@@ -3,7 +3,7 @@
 
 import { cleanName, failure, HttpError, ID, idList, json, MAX_BATCH } from './http.ts';
 import { encryptedInside, requireEncryptedInto, sealedName, wrappedKey } from './sealed.ts';
-import { isSealedName } from '@golemdocs/ops';
+import { isSealedName, sameFolderName } from '@golemdocs/ops';
 import { subscriptionRequired } from './subscriptions.ts';
 import type { UserDb } from './userDb.ts';
 
@@ -99,8 +99,23 @@ const encryptedNow = (ok: readonly { folder: { id: string }; encryptedNow: boole
  * One folder of a PUT: `name` and `parentId` may be left out of an update to keep them. `encrypted` (with `wrappedKey`, the folder's own
  * key) turns encryption on for what goes into it, or (false) off again; inside an encrypted folder a folder is always encrypted and its name
  * sealed (docs/encrypted-folders.md). A new `wrappedKey` on an encrypted folder replaces its key: the person changed theirs.
+ *
+ * `reuse` (a folder made because a path names it, `AI/Conversations/Chat.md`): if a folder of that name is already in that place, it is
+ * answered instead and nothing is made, so two sessions saving into the same new path at once end up with one folder, not two. A later
+ * item of the same request whose `parentId` is the id asked for goes into the folder answered. Not inside an encrypted folder, where
+ * names are sealed and can't be compared here (the client still finds one it knows by name).
  */
-export type FolderInput = { id?: unknown; name?: unknown; parentId?: unknown; encrypted?: unknown; wrappedKey?: unknown };
+export type FolderInput = { id?: unknown; name?: unknown; parentId?: unknown; encrypted?: unknown; wrappedKey?: unknown; reuse?: unknown };
+
+/** The folder in `parentId` that a path naming `name` means: the oldest of that name there, if any. */
+function namedIn<T extends Pick<FolderRow, 'id' | 'name' | 'parent_id' | 'created_at'>>(rows: Iterable<T>, parentId: string | null, name: string): T | undefined {
+  let best: T | undefined;
+  for (const row of rows) {
+    if (row.parent_id !== parentId || !sameFolderName(row.name, name)) continue;
+    if (!best || row.created_at < best.created_at || (row.created_at === best.created_at && row.id < best.id)) best = row;
+  }
+  return best;
+}
 
 /** An item that did not go through, and why (`failure` turns it into what the client sees). */
 export interface Refused {
@@ -120,12 +135,17 @@ export async function putFolders(db: UserDb, items: FolderInput[]): Promise<{ ok
   const failed: Refused[] = [];
   const statements: { sql: string; params: unknown[] }[] = [];
   const now = Date.now();
+  // Ids asked for by `reuse` items, to the folder each was answered with.
+  const reused = new Map<string, string>();
+  // `reuse` items that made a folder: another request may have made the same one meanwhile, so which one stands is read once they are in.
+  const settle: { at: number; asked: string; name: string; parentId: string | null }[] = [];
   for (const item of items) {
     const id = typeof item?.id === 'string' ? item.id : '';
     try {
       if (!ID.test(id)) throw new HttpError(400, 'expected an id');
       const existing = folders.get(id);
-      const parentId = item.parentId === undefined ? (existing?.parent_id ?? null) : item.parentId;
+      const askedParent = item.parentId === undefined ? (existing?.parent_id ?? null) : item.parentId;
+      const parentId = typeof askedParent === 'string' ? (reused.get(askedParent) ?? askedParent) : askedParent;
       if (parentId !== null && typeof parentId !== 'string') throw new HttpError(400, 'expected { name, parentId }');
       // Encryption (sealed.ts): an encrypted folder has its own key; inside one, every folder is encrypted and its name sealed.
       if (item.encrypted !== undefined && typeof item.encrypted !== 'boolean') throw new HttpError(400, 'expected { encrypted: true | false }');
@@ -137,6 +157,13 @@ export async function putFolders(db: UserDb, items: FolderInput[]): Promise<{ ok
       const name = into || (typeof given === 'string' && isSealedName(given)) ? sealedName(given) : typeof given === 'string' ? cleanName(given) : null;
       if (!name) throw new HttpError(400, 'expected { name, parentId }');
       if (!encrypted && isSealedName(name)) throw new HttpError(400, 'a folder that is not encrypted has a readable name', 'sealed');
+      const byPath = item.reuse === true && !existing && !into && !encrypted;
+      const same = byPath ? namedIn(folders.values(), parentId, name) : undefined;
+      if (same) {
+        reused.set(id, same.id);
+        ok.push({ folder: describeFolder(same), created: false, encryptedNow: false });
+        continue;
+      }
       // The parent must exist, and must not be this folder or inside it.
       let at: string | null = parentId;
       for (let depth = 0; at !== null; depth++) {
@@ -147,6 +174,16 @@ export async function putFolders(db: UserDb, items: FolderInput[]): Promise<{ ok
       }
       const row: FolderRow = { id, name, parent_id: parentId, created_at: existing?.created_at ?? now, updated_at: now, encrypted: encrypted ? 1 : 0, wrapped_key: wrapped };
       folders.set(id, row);
+      if (byPath) {
+        // Made only if no folder of that name is there by the time it is written: another request may have made one since the read above.
+        statements.push({
+          sql: 'INSERT INTO folders (id, name, parent_id, created_at, updated_at, encrypted, wrapped_key) SELECT ?, ?, ?, ?, ?, 0, NULL WHERE NOT EXISTS (SELECT 1 FROM folders WHERE parent_id IS ? AND lower(name) = lower(?))',
+          params: [id, name, parentId, now, now, parentId, name],
+        });
+        settle.push({ at: ok.length, asked: id, name, parentId });
+        ok.push({ folder: describeFolder(row), created: true, encryptedNow: false });
+        continue;
+      }
       // Only what this request changes: another in flight (a rename just as it is moved) read the table before this wrote, and the other way round.
       const changed = [
         ...(item.name !== undefined ? ['name = excluded.name'] : []),
@@ -169,6 +206,16 @@ export async function putFolders(db: UserDb, items: FolderInput[]): Promise<{ ok
     // One transaction, so none of them was saved.
     failed.push(...ok.splice(0).map((r) => ({ id: r.folder.id, cause: error })));
     console.error(error);
+    return { ok, failed };
+  }
+  if (settle.length) {
+    const after = await db.all<FolderRow>('SELECT * FROM folders');
+    for (const { at, asked, name, parentId } of settle) {
+      // The folder of that name there now: this one, or the one another request made first. (So a client makes a path one folder
+      // per request: a folder asked for inside one that lost such a race would go into a folder that was never made.)
+      const standing = namedIn(after, parentId, name);
+      if (standing && standing.id !== asked) ok[at] = { folder: describeFolder(standing), created: false, encryptedNow: false };
+    }
   }
   return { ok, failed };
 }

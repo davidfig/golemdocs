@@ -410,15 +410,15 @@ export async function listFolders(): Promise<Folder[]> {
  * are made in order, so a folder may go inside one earlier in the list. An update may leave out
  * the name or the parent, to keep it.
  */
-export async function putFolders(folders: readonly { id: string; name?: string; parentId?: string | null; encrypted?: boolean; wrappedKey?: string }[]): Promise<BatchResult<Folder>> {
+export async function putFolders(folders: readonly { id: string; name?: string; parentId?: string | null; encrypted?: boolean; wrappedKey?: string; reuse?: boolean }[]): Promise<BatchResult<Folder>> {
   // Inside an encrypted folder a folder's name is sealed, with its own key (docs/encrypted-folders.md): where it goes, or where it is.
   const wanted = await Promise.all(
-    folders.map(async ({ id, name, parentId, encrypted, wrappedKey }) => {
+    folders.map(async ({ id, name, parentId, encrypted, wrappedKey, reuse }) => {
       const known = folderInfo(id);
       const inside = isEncryptedFolder(parentId !== undefined ? parentId : (known?.parentId ?? null));
       const key = wrappedKey ?? known?.wrappedKey;
       const sent = name !== undefined && inside && key ? await sealNameWith(key, name) : name;
-      return { id, name: sent, parentId, ...(encrypted !== undefined ? { encrypted } : {}), ...(wrappedKey ? { wrappedKey } : {}) };
+      return { id, name: sent, parentId, ...(encrypted !== undefined ? { encrypted } : {}), ...(wrappedKey ? { wrappedKey } : {}), ...(reuse ? { reuse } : {}) };
     }),
   );
   return chunked(wanted, (chunk) => batch<Folder>('PUT', '/api/folders', { folders: chunk }));

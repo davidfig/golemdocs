@@ -20,7 +20,7 @@ import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
 import { blankSource, lastNewKind, rememberNewKind } from './ui/newKinds.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, rememberLastDoc, setUrl, wantedDoc } from './address.ts';
-import { adoptGuestFolders, createFolder, renameEntry, setLinkKeeper } from './folderOps.ts';
+import { adoptGuestFolders, createFolder, folderAtPath, renameEntry, setLinkKeeper } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
 import { isSealedName } from '@golemdocs/ops';
 import { setEncryptionHost, showUnlock } from './encryption/ui.ts';
@@ -201,7 +201,7 @@ import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngi
 import { isVectorFormat } from './formats/roomDoc.ts';
 import { ensureUids } from './vector/nodes.ts';
 import type { Scene } from './vector/model.ts';
-import { docAddress, findByTitle, parseDocAddress, splitLink, normalizeTitle, type LinkPlaces } from './formats/wikiLinks.ts';
+import { docAddress, findByTitle, parseDocAddress, splitLink, type LinkPlaces } from './formats/wikiLinks.ts';
 import { rewriteDocumentLinks } from './formats/docLinks.ts';
 import { LiveKeeper } from './live/keeper.ts';
 import { LiveWorker, LiveWorkerDown } from './live/liveClient.ts';
@@ -3694,19 +3694,9 @@ function checkLive(localId: string, opened = true): void {
 /** A document's path in the vault: its folders and name. */
 const vaultPath = (e: LibraryEntry): string => [...folderPath(library.folders, folderOf(e, library.folders)).map((f) => f.name), e.name].join('/');
 
-/** The folder at a vault path, made (with those above it) if it isn't there; null for the top level. */
-async function vaultFolder(names: readonly string[]): Promise<string | null> {
-  let parent: string | null = null;
-  const cloud = accountForFiles() !== null;
-  for (const name of names) {
-    let folder = library.folders.find((f) => f.parentId === parent && normalizeTitle(f.name) === normalizeTitle(name));
-    if (!folder) {
-      folder = await createFolder(cloud, name, parent);
-      library.update({ folders: [...library.folders, folder] });
-    }
-    parent = folder.id;
-  }
-  return parent;
+/** The folder at a vault path (below `parent`, else from the top), made (with those above it) if it isn't there; null for the top level. */
+function vaultFolder(names: readonly string[], parent: string | null = null): Promise<string | null> {
+  return folderAtPath(accountForFiles() !== null, names, parent, () => library.folders, (folder) => library.update({ folders: [...library.folders, folder] }));
 }
 
 /** Stores a document's new bytes by its vault path (made, with its folders, when `key` is null): a script's or a page's edit. Its key. */
@@ -4830,17 +4820,7 @@ async function openDocumentLink(title: string, section = ''): Promise<void> {
   const target = splitLink(title, linkPlaces().from);
   if (!target.name) return;
   // `[[Notes/Plan]]` makes the folder Notes (and any inside it) as well as the document, unless they are there already.
-  let parent: string | null = target.folders.length ? null : newDocumentFolder;
-  const cloud = accountForFiles() !== null;
-  for (const name of target.folders) {
-    let folder = library.folders.find((f) => f.parentId === parent && normalizeTitle(f.name) === normalizeTitle(name));
-    if (!folder) {
-      folder = await createFolder(cloud, name, parent);
-      library.update({ folders: [...library.folders, folder] });
-    }
-    parent = folder.id;
-  }
-  newDocumentFolder = parent;
+  newDocumentFolder = await vaultFolder(target.folders, target.folders.length ? null : newDocumentFolder);
   const extension = FORMATS[current.kind].extensions[0] ?? '.docx';
   const text = EMPTY_TEXT.has(current.kind) ? sourceFromFile(`${target.name}${extension}`, new ArrayBuffer(0)) : null;
   open(text ?? { kind: 'blank', name: `${target.name}.docx` });
@@ -9794,6 +9774,8 @@ installAutomation({
   open: (source) => openSource(source),
   opensBegun: () => opensBegun,
   ping: () => worker.ping(),
+  storeVault: (path, bytes) => storeVaultDocument(path, bytes, null),
+  vaultFolders: () => library.folders.map((f) => ({ id: f.id, path: folderPath(library.folders, f.id).map((p) => p.name).join('/') })),
 });
 
 // Lower-level hooks the end-to-end tests read (camera, pages, editors' state); agents should prefer `window.golem`.

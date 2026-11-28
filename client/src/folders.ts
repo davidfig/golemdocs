@@ -2,6 +2,8 @@
 // a document is in one folder (or at the top level). Pure rules only; where the folders are kept
 // (this browser, or the account) is folderOps.ts.
 
+import { sameFolderName } from '@golemdocs/ops';
+
 export interface Folder {
   id: string;
   name: string;
@@ -32,6 +34,11 @@ function byName(a: Folder, b: Folder): number {
 /** The folders directly inside `parentId` (null: the top level). */
 export function childFolders(folders: readonly Folder[], parentId: string | null): Folder[] {
   return folders.filter((f) => f.parentId === parentId).sort(byName);
+}
+
+/** The folder in `parentId` (null: the top level) that a path naming `name` means: the oldest of that name there (as paths compare names). */
+export function childNamed(folders: readonly Folder[], parentId: string | null, name: string): Folder | undefined {
+  return folders.filter((f) => f.parentId === parentId && sameFolderName(f.name, name)).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
 }
 
 /**

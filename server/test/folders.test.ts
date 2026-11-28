@@ -60,6 +60,30 @@ test('an update keeps the name or parent it leaves out', async () => {
   assert.equal((await call('PUT', `/api/folders/${id()}`, { parentId: null })).status, 400);
 });
 
+test('a folder made by path (reuse) answers the folder of that name already there, and makes it only once when asked twice at once', async () => {
+  const list = async () => ((await (await call('GET', '/api/folders')).json()) as any[]).map((f) => [f.name, f.parentId]);
+  const put = async (folders: unknown[]) => (await (await call('PUT', '/api/folders', { folders })).json()) as { ok: any[]; failed: any[] };
+  const ai = await folder('AI');
+  // Same place, same name as a path compares it: the folder there is answered, nothing new is made.
+  const again = await put([{ id: id(), name: ' ai ', parentId: null, reuse: true }]);
+  assert.equal(again.ok[0].id, ai);
+  // A folder inside one that was answered goes into the one answered.
+  const asked = id();
+  const nested = await put([
+    { id: asked, name: 'AI', parentId: null, reuse: true },
+    { id: id(), name: 'Conversations', parentId: asked, reuse: true },
+  ]);
+  assert.equal(nested.ok[0].id, ai);
+  assert.equal(nested.ok[1].parentId, ai);
+  // Two sessions making the same new folder at the same moment: one folder, and both are told it.
+  const [one, two] = await Promise.all([1, 2].map(() => put([{ id: id(), name: 'Notes', parentId: null, reuse: true }])));
+  assert.equal(one.ok[0].id, two.ok[0].id);
+  assert.deepEqual((await list()).filter(([name]) => name === 'Notes'), [['Notes', null]]);
+  // Without reuse a second folder of the same name is still made (the person asked for it).
+  await folder('AI');
+  assert.equal((await list()).filter(([name]) => name === 'AI').length, 2);
+});
+
 test('a folder cannot go inside itself or its own subfolder, or into a missing folder', async () => {
   const a = await folder('A');
   const b = await folder('B', a);

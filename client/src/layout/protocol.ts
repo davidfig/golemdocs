@@ -266,7 +266,17 @@ export interface RoomState {
  */
 export type ToWorker =
   /** Flow view: lay pages out this many points wide, with slim margins (null: the document's own page sizes), and lay the open document out again. */
-  | { type: 'reflow'; width: number | null }
+  /** Flow view's settings, and focus mode's (`focus`); a field left out stays as it was (no `width`: the layout is left alone). */
+  | {
+      type: 'reflow';
+      width?: number | null;
+      measure?: number | null;
+      breaks?: boolean;
+      focus?: boolean;
+      /** Where the reader is: a point of a page as laid out now, kept `screen` points below the top of the view through the new layout. */
+      view?: { page: number; x: number; y: number; screen: number };
+    }
+  | { type: 'headings'; doc: number; request: number }
   /** Draw formatting marks (¶, dots for spaces, tab arrows) on pages laid out from now on, and lay the open document out again. */
   | { type: 'marks'; on: boolean }
   /** Screen Reader Mode: send the text around the caret with each selection (`SelectionUpdate.context`), and answer `a11yPages`. */
@@ -406,7 +416,8 @@ export interface LayoutUpdate {
   /** While the document is first laid out: how many pages it will have (exact for a PDF, an estimate otherwise), when more than `order` holds. */
   expected?: number;
   /** After a change made outside the app: scroll so this point (page id, y on it) is at the top of the view, as the text there was before. */
-  keep?: { page: number; y: number };
+  /** `screen`: how far below the top of the view that point goes, in points (none: at the top). */
+  keep?: { page: number; y: number; screen?: number };
 }
 
 /** Caret and selection highlight, in page-relative points. */
@@ -470,6 +481,8 @@ export interface SelectionUpdate {
   remoteRects: { color: number; rects: number[] }[];
   /** The document's comments, in order, and where each one's text starts (page id and y), if laid out. */
   comments: { id: string; author: string; initials?: string; date?: string; parentId?: string; resolved?: boolean; text: string; page: number | null; y: number }[];
+  /** Focus mode: the band each page gives the paragraph the selection ends in (page id, top and bottom from the page's top). */
+  band?: { page: number; top: number; bottom: number }[];
   /** The thread (its first comment's id) the caret is in. */
   activeComment: string | null;
   /** Highlight over commented text: page id, x, y, width, height per rectangle. */
@@ -544,6 +557,8 @@ export type FromWorker =
   | { type: 'livePart'; request: number; part: string | null }
   /** The answer to `outline`: null when no document is open in the worker (a PDF, a plain text file, a workbook). */
   | { type: 'outline'; request: number; nodes: OutlineNode[] | null }
+  /** The document's headings for the outline panel, or null when it has none to give. */
+  | { type: 'headings'; request: number; headings: A11yHeading[] | null }
   | { type: 'pong'; request: number }
   /** The text at the point a `textAt` asked about: paragraph index and offset, or null (no text there, or no document). */
   | { type: 'textAt'; request: number; place: [number, number] | null }

@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Camera, CSS_PX_PER_POINT, zoomPercent } from '../src/view/camera.ts';
+import { Camera, clampFlowAxis, CSS_PX_PER_POINT, zoomPercent } from '../src/view/camera.ts';
 
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -234,4 +234,43 @@ test('zoom shows as a whole percentage, with a decimal below 10%', () => {
   assert.equal(zoomPercent(0.333), 33);
   assert.equal(zoomPercent(0.08), 8);
   assert.equal(zoomPercent(0.002), 0.2);
+});
+
+test('Flow: the text can be moved from its start halfway down the view to its end halfway up, and is never centred', () => {
+  // A view 600 points tall over text from 0 to 2000.
+  assert.equal(clampFlowAxis(0, 0, 2000, 600, true), 0, 'at the top, where it starts');
+  assert.equal(clampFlowAxis(-1000, 0, 2000, 600, true), -300, 'the start comes down at most to the middle');
+  assert.equal(clampFlowAxis(5000, 0, 2000, 600, true), 1700, 'the end goes up at most to the middle');
+  assert.equal(clampFlowAxis(5000, 0, 2000, 600, false), 1400, 'without scrolling past the end, the end stays at the bottom');
+  // Shorter than the view: it stays where it is put, from the top, rather than being centred.
+  assert.equal(clampFlowAxis(0, 0, 200, 600, true), 0);
+  assert.equal(clampFlowAxis(-150, 0, 200, 600, true), -150);
+  assert.equal(clampFlowAxis(100, 0, 200, 600, false), 0, 'not past its start without scrolling past the end');
+});
+
+test('Flow: clampFlow centres the column across the view', () => {
+  const camera = new Camera();
+  camera.zoom = 1;
+  camera.x = 999;
+  camera.y = -5000;
+  camera.scrollPastEnd = true;
+  const cssWidth = 1200;
+  const cssHeight = 800;
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, cssWidth, cssHeight);
+  const viewWidth = cssWidth / CSS_PX_PER_POINT;
+  assert.equal(camera.x, 250 - viewWidth / 2);
+  assert.equal(camera.y, -cssHeight / CSS_PX_PER_POINT / 2);
+});
+
+test('Flow: typewriter scrolling lets the end come up to the middle even without scrolling past the end', () => {
+  const camera = new Camera();
+  camera.zoom = 1;
+  camera.scrollPastEnd = false;
+  const view = 800 / CSS_PX_PER_POINT;
+  camera.y = 1e6;
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800);
+  assert.equal(camera.y, 3000 - view, 'the end stays at the bottom');
+  camera.y = 1e6;
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800, true);
+  assert.equal(camera.y, 3000 - view / 2, 'the last line can be centred');
 });

@@ -60,7 +60,8 @@ export function openPopup(owner: HTMLElement, panel: HTMLElement, onClose?: () =
   while (stack.length && !stack[stack.length - 1].panel.contains(owner)) closeTop();
   listen();
   panel.classList.add('wm-popup');
-  if (!keyed.has(panel)) panel.addEventListener('mousedown', (e) => e.preventDefault());
+  // A press keeps the focus where it was, so the popup stays open; but a text box in it (a font or size box behind "…") takes it, to be typed in.
+  if (!keyed.has(panel)) panel.addEventListener('mousedown', (e) => !(e.target as Element).closest?.('input, textarea') && e.preventDefault());
   const sheet = narrow().matches;
   const backdrop = sheet ? h('div', { class: 'wm-sheet-backdrop' }) : undefined;
   if (sheet) panel.classList.add('wm-sheet');

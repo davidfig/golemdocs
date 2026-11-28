@@ -771,6 +771,13 @@ html.wm-titlebar .wm-corner {
   padding: 2px 2px 3px;
 }
 
+/* View › Toolbars › Show on One Row: Standard and Formatting never wrap; what doesn't fit goes behind a "…" (Chrome.fitRow).
+   A format's own toolbars still wrap onto the rows after them. */
+.wm-toolbars.wm-one-row > .wm-toolbar:is([data-toolbar='Standard'], [data-toolbar='Formatting']) {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
 .wm-toolbars[hidden],
 .wm-toolbar[hidden] {
   display: none;
@@ -3322,6 +3329,18 @@ html.wm-titlebar .wm-corner {
   border: 1px solid var(--wm-menu-border);
   border-radius: var(--wm-radius);
   box-shadow: var(--wm-float-shadow);
+}
+
+/* A separator the row ended its kept part before goes behind the "…" with the rest, but doesn't start the panel. */
+.wm-overflow > .wm-tsep:first-child {
+  display: none;
+}
+
+/* On a computer it holds the end of the toolbars' one row (Show on One Row): a block of buttons, not one long line. */
+@media (min-width: 721px) {
+  .wm-overflow {
+    max-width: min(calc(100vw - 8px), 420px);
+  }
 }
 
 /* Fingers need bigger targets than a mouse. */

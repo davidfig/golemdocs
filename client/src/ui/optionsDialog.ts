@@ -1,5 +1,5 @@
-// Tools › Options: preferences that are not tied to one document, on four tabs (General, Editing, Drawing, Accessibility),
-// and a fifth, AI, in the desktop app.
+// Tools › Options: preferences that are not tied to one document, on six tabs (General, View, Editing, Drawing, Accessibility, Live Blocks)
+// and a seventh, AI, in the desktop app; General, which holds only the desktop app's updates, is left out in a browser.
 // Each applies as it is changed and is kept (see drawingOptions.ts). The dialog opens on the tab it was last left on.
 
 import { t } from '../i18n/index.ts';
@@ -16,6 +16,7 @@ import { AUTO_UPDATE_CHOICES, autoUpdateMinutes, setAutoUpdateMinutes, type Auto
 import { IS_MAC } from './shortcuts.ts';
 import { inAppMenuOnMac, keepMenuInFullScreen, setInAppMenuOnMac, setKeepMenuInFullScreen } from './fullScreen.ts';
 import { scrollPastEndOn, setScrollPastEnd } from './scrollOptions.ts';
+import { flowOptions, LINE_LENGTHS, setFlowOption, type FlowOptions, type LineLength } from './flowOptions.ts';
 import { footerWordPeriod, setFooterWordPeriod } from './footerWords.ts';
 import { WORD_PERIODS, type WordPeriod } from '../wordHistory.ts';
 import { showDialog } from './popup.ts';
@@ -29,8 +30,18 @@ function check(label: string, on: boolean, set: (value: boolean) => void): HTMLE
   return h('label', {}, box, label);
 }
 
+/** Runs menu commands for the settings that are the menu's own (View › Toolbars), so the two can never differ. */
+export interface OptionsCommands {
+  label(id: string): string;
+  checked(id: string): boolean;
+  run(id: string): void;
+}
+
+/** View › Toolbars' settings, repeated on the View tab. */
+const TOOLBAR_SETTINGS = ['view.toolbars', 'view.toolbar.standard', 'view.toolbar.formatting', 'view.toolbarsOneRow'];
+
 /** The dialog's tab strip and the panes under it. */
-export function optionsPanel(open?: 'ai'): { tabs: HTMLElement; body: HTMLElement } {
+export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: HTMLElement; body: HTMLElement } {
   const smoothing = choiceButton({ label: t('dialogs.options.pencilSmoothing'), groups: () => [{ values: SMOOTHING_LEVELS }], name: (v) => t(`dialogs.options.${v as Smoothing}`), width: 120 }, (v) => {
     smoothing.set(v);
     setPencilSmoothing(v as Smoothing);
@@ -69,21 +80,39 @@ export function optionsPanel(open?: 'ai'): { tabs: HTMLElement; body: HTMLElemen
     },
   );
   autoUpdate.set(String(autoUpdateMinutes()));
+  const lineLength = choiceButton({ label: t('dialogs.options.lineLength'), groups: () => [{ values: [...LINE_LENGTHS] }], name: (v) => t(`dialogs.options.lineLength.${v as LineLength}`), width: 200 }, (v) => {
+    lineLength.set(v);
+    setFlowOption('lineLength', v as LineLength);
+  });
+  lineLength.set(flowOptions().lineLength);
+  const flowCheck = (label: string, key: keyof Omit<FlowOptions, 'lineLength'>) => check(label, flowOptions()[key], (on) => setFlowOption(key, on));
   const fieldset = (legend: string, ...children: HTMLElement[]) => h('fieldset', {}, h('legend', { text: legend }), ...children);
   const row = (label: string, control: HTMLElement) => h('div', { class: 'wm-options-row' }, h('span', { text: label }), control);
   const pane = (...fieldsets: HTMLElement[]) => h('div', { class: 'wm-options-pane' }, ...fieldsets);
-  const general = pane(
+  const view = pane(
     fieldset(
       t('dialogs.options.view'),
       row(t('wordCount.footer'), footerWords.el),
       check(t('dialogs.options.scrollPastEnd'), scrollPastEndOn(), setScrollPastEnd),
       check(t('dialogs.options.fullScreenMenu'), keepMenuInFullScreen(), setKeepMenuInFullScreen),
       ...(IS_MAC && desktopMenu() ? [check(t('dialogs.options.macInAppMenu'), inAppMenuOnMac(), setInAppMenuOnMac)] : []),
+      flowCheck(t('dialogs.options.outline'), 'outline'),
     ),
+    ...(commands ? [toolbarSettings(commands, fieldset)] : []),
+    fieldset(
+      t('dialogs.options.flow'),
+      row(t('dialogs.options.lineLength'), lineLength.el),
+      flowCheck(t('dialogs.options.flowPageBreaks'), 'pageBreaks'),
+      flowCheck(t('dialogs.options.focusMode'), 'focus'),
+      flowCheck(t('dialogs.options.typewriter'), 'typewriter'),
+      h('p', { class: 'wm-hint', text: t('dialogs.options.flowHint') }),
+    ),
+  );
+  const general = pane(
     // The desktop app updates itself; a browser tab is never reloaded on its own.
     ...(isDesktopApp() ? [fieldset(t('update.auto.legend'), row(t('update.auto'), autoUpdate.el), h('p', { class: 'wm-hint', text: t('update.auto.hint') }))] : []),
-    fieldset(t('dialogs.options.live'), row(t('dialogs.options.liveLimit'), liveLimit.el), h('p', { class: 'wm-hint', text: t('dialogs.options.liveHint') })),
   );
+  const live = pane(fieldset(t('dialogs.options.live'), row(t('dialogs.options.liveLimit'), liveLimit.el), h('p', { class: 'wm-hint', text: t('dialogs.options.liveHint') })));
   const editing = pane(fieldset(t('dialogs.options.autocorrect'), ...AUTOCORRECT_KEYS.map((rule) => check(t(`dialogs.options.${rule}`), autoCorrectOptions()[rule], (on) => setAutoCorrect(rule, on))), h('div', { class: 'wm-options-row' }, editList)));
   const drawing = pane(
     fieldset(
@@ -106,23 +135,39 @@ export function optionsPanel(open?: 'ai'): { tabs: HTMLElement; body: HTMLElemen
   // Chats reach their models through the desktop app, so only it has the AI tab (docs/ai-chat.md).
   const llm = llmBridge();
   const ai = llm ? aiPane(llm) : null;
-  const panes: (readonly [string, HTMLElement])[] = [
-    [t('dialogs.options.general'), general],
-    [t('dialogs.options.editing'), editing],
-    [t('dialogs.options.drawing'), drawing],
-    [t('a11y.options.title'), access],
-    ...(ai ? [[t('chat.options.tab'), ai] as const] : []),
-  ];
+  const panes = (
+    [
+      [t('dialogs.options.general'), general],
+      [t('dialogs.options.view'), view],
+      [t('dialogs.options.editing'), editing],
+      [t('dialogs.options.drawing'), drawing],
+      [t('a11y.options.title'), access],
+      [t('dialogs.options.live'), live],
+      ...(ai ? [[t('chat.options.tab'), ai] as const] : []),
+    ] as const
+  ).filter(([, el]) => el.childElementCount > 0);
   const first = open === 'ai' && ai ? panes.length - 1 : Math.min(lastTab, panes.length - 1);
   const tabs = tabStrip(panes, first, (i) => (lastTab = i));
   // Every pane sits in the same cell, so the dialog keeps the size of the largest whichever tab is showing.
-  return { tabs, body: h('div', { class: 'wm-options' }, ...panes.map(([, pane]) => pane)) };
+  return { tabs, body: h('div', { class: 'wm-options' }, ...panes.map(([, el]) => el)) };
+}
+
+function toolbarSettings(commands: OptionsCommands, fieldset: (legend: string, ...children: HTMLElement[]) => HTMLElement): HTMLElement {
+  const customize = h('button', { class: 'wm-button', text: commands.label('view.customizeToolbars'), attrs: { type: 'button' } });
+  customize.addEventListener('click', () => commands.run('view.customizeToolbars'));
+  const checks = TOOLBAR_SETTINGS.map((id) => check(commands.label(id), commands.checked(id), () => commands.run(id)));
+  const group = fieldset(t('dialogs.options.toolbars'), ...checks, h('div', { class: 'wm-options-row' }, customize));
+  // The menu, Customize (whose dialog gives the focus back here when it closes) or another of these can change them all.
+  const sync = () => TOOLBAR_SETTINGS.forEach((id, i) => (checks[i].querySelector('input')!.checked = commands.checked(id)));
+  group.addEventListener('change', sync);
+  group.addEventListener('focusin', sync);
+  return group;
 }
 
 /** The tab the dialog was last left on, for the next time it opens (this visit only). */
 let lastTab = 0;
 
-export function showOptions(onClose: () => void, open?: 'ai'): void {
-  const { tabs, body } = optionsPanel(open);
+export function showOptions(onClose: () => void, commands?: OptionsCommands, open?: 'ai'): void {
+  const { tabs, body } = optionsPanel(commands, open);
   showDialog(t('dialogs.options.title'), body, onClose, { top: tabs, className: 'wm-options-dialog' });
 }

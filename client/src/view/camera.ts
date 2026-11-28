@@ -67,6 +67,20 @@ export class Camera {
   }
 
   /**
+   * Flow view: the text is a column centred across the view, never scrolled sideways, and is never centred up and down however
+   * short it is (each new line would move it). It may be scrolled until its start is halfway down the view, so the person can
+   * put the line they write at the height they like, and (with `pastEnd`, Scroll Past End by default) until its end is halfway up.
+   */
+  clampFlow(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number, pastEnd = this.scrollPastEnd): void {
+    const pointsPerCss = 1 / (this.zoom * CSS_PX_PER_POINT);
+    const view = cssHeight * pointsPerCss;
+    this.x = bounds.x + bounds.width / 2 - (cssWidth * pointsPerCss) / 2;
+    if (bounds.height <= 0) return;
+    const end = bounds.y + bounds.height;
+    this.y = clampFlowAxis(this.y, bounds.y, end, view, pastEnd);
+  }
+
+  /**
    * Keeps the view over text that starts at the top-left corner, as a text file does: the view never shows anything before `bounds`,
    * may run `padding` CSS px past its end, and text smaller than the view sits at its start rather than in the middle.
    */
@@ -101,6 +115,13 @@ function clampAxis(origin: number, start: number, size: number, view: number, pa
   const room = axisRoom(size, view, pad);
   if (room < 0) return min + room / 2;
   return Math.min(Math.max(origin, min), min + room + view * slack);
+}
+
+/** Flow's range for the top of the view: from the start halfway down the view to the end halfway up (or at the bottom, without `pastEnd`). */
+export function clampFlowAxis(origin: number, start: number, end: number, view: number, pastEnd: boolean): number {
+  const min = start - view / 2;
+  const max = Math.max(start, pastEnd ? end - view / 2 : end - view);
+  return Math.min(Math.max(origin, min), max);
 }
 
 /** How far `clampAxis` lets the view move along an axis (any unit): the content and its padding less the view; below 0 when it fits, and is centered. */

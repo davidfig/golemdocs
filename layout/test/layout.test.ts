@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { WordDocument, type Paragraph, type Run, type Table } from '@golemdocs/docx';
-import { encodePage, FontSet, GLYPH_INSTANCE_BYTES, layoutDocument, setFormattingMarks, setReflowWidth, type PageLayout } from '../src/index.ts';
+import { encodePage, FontSet, GLYPH_INSTANCE_BYTES, layoutDocument, reflowPieceWidth, setFormattingMarks, setReflow, setReflowWidth, type PageLayout } from '../src/index.ts';
 
 // Uses the generated font metrics in client/public/fonts (run `pnpm fonts` first).
 const FONT_DIR = path.resolve(import.meta.dirname, '../../client/public/fonts');
@@ -235,6 +235,74 @@ test('reflow ignores page breaks and leaves no margin at the cuts', skip, async 
     assert.equal(pages.length, 1, 'no page break in Flow view');
   } finally {
     setReflowWidth(null);
+  }
+});
+
+test('Flow caps a line at the chosen characters of body text: the pieces are the column and its sides', skip, async () => {
+  const doc = await WordDocument.create();
+  doc.body = [paragraph([run(LOREM.repeat(4))])];
+  setReflow({ width: 1200, measure: 70 });
+  try {
+    const { pages, sections } = await layoutDocument(doc, fonts!);
+    const [section] = sections;
+    // 70 characters of half an em each: the body text size it implies is an ordinary one.
+    const body = section.contentWidth / 35;
+    assert.ok(body >= 10 && body <= 12, `${section.contentWidth} wide`);
+    assert.equal(pages[0].width, section.contentWidth + 48, 'as wide as the column and its sides, not the window');
+    assert.equal(section.left, 24);
+    assert.ok(pages[0].lines.every((l) => l.x >= section.left - 0.5 && l.x + l.width <= section.left + section.contentWidth + 0.5));
+    // Any window wider than that lays the document out the same way: a zoom out needs no new layout.
+    setReflow({ width: 2000 });
+    assert.equal((await layoutDocument(doc, fonts!)).pages[0].width, pages[0].width);
+    // A window narrower than the measure is filled, as before.
+    setReflow({ width: 300 });
+    const narrow = await layoutDocument(doc, fonts!);
+    assert.equal(narrow.pages[0].width, 300);
+    assert.equal(narrow.sections[0].left, 24);
+  } finally {
+    setReflow({ width: null, measure: null });
+  }
+});
+
+test('reflowPieceWidth: the window without a measure, else at most the column and its sides', () => {
+  setReflow({ width: null, measure: null });
+  assert.equal(reflowPieceWidth(11), null);
+  setReflow({ width: 500, measure: null });
+  assert.equal(reflowPieceWidth(11), 500);
+  setReflow({ width: 1000, measure: 60 });
+  try {
+    assert.equal(reflowPieceWidth(12), 360 + 48);
+    assert.equal(reflowPieceWidth(24), 720 + 48, 'bigger body text, wider column');
+    setReflow({ width: 400 });
+    assert.equal(reflowPieceWidth(12), 400);
+  } finally {
+    setReflow({ width: null, measure: null });
+  }
+});
+
+test('Flow with break rules draws a dashed rule where a page break falls, and stays one piece', skip, async () => {
+  const doc = await WordDocument.create();
+  const broken = paragraph([run('after the break')]);
+  broken.properties = { pageBreakBefore: true };
+  const inline = paragraph([{ kind: 'run', properties: {}, attrs: {}, content: [{ kind: 'text', text: 'Third' }, { kind: 'break', type: 'page' }, { kind: 'text', text: 'Fourth' }] }]);
+  doc.body = [paragraph([run('before the break')]), broken, inline];
+  const rules = (page: PageLayout) => page.foreground.count;
+  setReflow({ width: 400 });
+  let plain: PageLayout[];
+  try {
+    plain = (await layoutDocument(doc, fonts!)).pages;
+    setReflow({ width: 400, breaks: true });
+    const { pages } = await layoutDocument(doc, fonts!);
+    assert.equal(pages.length, 1, 'still one piece');
+    assert.ok(rules(pages[0]) > rules(plain[0]), 'dashes drawn');
+    const y = (text: string) => pages[0].lines.find((l) => l.paragraph.children.some((c) => c.kind === 'run' && c.content.some((x) => x.kind === 'text' && x.text === text)))!.y;
+    const plainY = (text: string) => plain[0].lines.find((l) => l.paragraph.children.some((c) => c.kind === 'run' && c.content.some((x) => x.kind === 'text' && x.text === text)))!.y;
+    assert.ok(y('after the break') > plainY('after the break'), 'room is made for the rule');
+    const third = pages[0].lines.filter((l) => l.paragraph === inline);
+    assert.equal(third.length, 2, 'the paragraph with a break in it goes on in the same piece');
+    assert.ok(third[1].y - (third[0].y + third[0].height) >= 17, 'with a rule between its lines');
+  } finally {
+    setReflow({ width: null, breaks: false });
   }
 });
 

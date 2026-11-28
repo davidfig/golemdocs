@@ -43,10 +43,11 @@ import { analyticsPanel } from './analyticsPanel.ts';
 import { feedbackPanel, showFeedbackDialog } from './feedback.ts';
 import { MenuBar, cmd, sep, sub, type MenuItem, type TopMenu } from './menu.ts';
 import type { DrawerDocument, DrawerEntry } from './menuDrawer.ts';
-import { closePopup, openPopup, popupOpenFor, setPopupLayer, showConfirm, showDialog } from './popup.ts';
+import { closePopup, narrow, openPopup, popupOpenFor, setPopupLayer, showConfirm, showDialog } from './popup.ts';
 import { showZoomList, zoomPresets } from './zoomList.ts';
 import { IS_MAC, isUsableShortcut, matches, shortcutFromEvent, type Shortcut, type ShortcutSpec } from './shortcuts.ts';
 import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, toggleFullScreen } from './fullScreen.ts';
+import { flowOptions, LINE_LENGTHS, setFlowOption } from './flowOptions.ts';
 import { Toolbar, btn, colorButton, comboBox, control, tableGridButton, tsep, type Control, type PaletteControl, type ToolbarItem } from './toolbar.ts';
 import { debugSettings } from './debugSettings.ts';
 import { autoFormatOn, setAutoFormat } from './autoFormat.ts';
@@ -62,6 +63,7 @@ import { SyncButton } from './syncButton.ts';
 import { DocumentTitle } from './documentTitle.ts';
 import { displayDocumentName } from '../documentName.ts';
 import { DEFAULT_LAYOUT, MOBILE_KEYS, MOBILE_PRIMARY, SEPARATOR, loadLayout, saveLayout, type ToolbarLayout } from './toolbarLayout.ts';
+import { ROW_TOOLBARS, rowCut, setToolbarsOneRow, toolbarsOneRow, type RowPart } from './toolbarRow.ts';
 import { desktopBridge, desktopMenu, isDesktopApp, llmBridge, showInFileManagerLabel } from '../desktop/bridge.ts';
 import { anyLocked, isUnlocked } from '../encryption/session.ts';
 import { decryptDocuments, documentItems, encryptDocuments, lockNow, showUnlock } from '../encryption/ui.ts';
@@ -84,6 +86,8 @@ export interface ChromeOptions {
 }
 
 const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
+/** What the one-row fit leaves at the end of the row for the "…" button and the end of its toolbar (Chrome.fitRow). */
+const MORE_ROOM = 34;
 const DEFAULT_FONTS = ['Arial', 'Calibri', 'Cambria', 'Comic Sans MS', 'Courier New', 'Georgia', 'JetBrains Mono', 'Segoe UI', 'Times New Roman'];
 const symbols = (): [string, string][] => [
   ['©', t('chrome.symbol.copyright')],
@@ -185,6 +189,8 @@ export class Chrome {
       e.preventDefault();
       this.customize();
     });
+    new ResizeObserver(() => this.fitRow(true)).observe(this.toolbarsEl);
+    narrow().addEventListener('change', () => this.fitRow(true));
     this.corner = this.buildCorner();
     this.docTitle = new DocumentTitle(this.menuBar.el, this.corner, this.buildDocumentMeta(), (name) => host.renameDocument(name), () => host.focusEditor());
     this.el = h('div', { class: 'wm-chrome' }, this.menuBar.el, this.docTitle.el, this.corner, this.toolbarsEl);
@@ -256,6 +262,11 @@ export class Chrome {
     });
   }
 
+  /** Show on One Row came from the account (settingsSync.ts). */
+  rereadToolbarRow(): void {
+    this.refresh();
+  }
+
   /** The saved shortcuts changed (they came from the account): menus and keys follow them. */
   rereadShortcuts(): void {
     this.registry.rereadShortcuts();
@@ -278,6 +289,7 @@ export class Chrome {
   refresh(): void {
     for (const toolbar of this.toolbars) toolbar.refresh(this.state);
     this.syncToolbarsHidden();
+    this.fitRow();
     this.menuBar.refresh();
     this.nativeMenu?.schedule();
     this.syncFormatBox();
@@ -443,6 +455,16 @@ export class Chrome {
       a('view.wholePage', t('chrome.view.wholePage'), { kind: 'zoom', to: 'wholePage' }),
       a('view.allPages', t('chrome.view.allPages'), { kind: 'zoom', to: 'allPages' }, { shortcut: { mac: 'Alt+F' } }),
     );
+    // Flow's options (View › Flow Options, and Tools › Options › View): they are preferences, so they can be set in any view.
+    for (const length of LINE_LENGTHS) {
+      r.add({ id: `view.lineLength.${length}`, label: t(`chrome.view.lineLength.${length}`), run: () => setFlowOption('lineLength', length), checked: () => flowOptions().lineLength === length, radio: true });
+    }
+    r.add(
+      { id: 'view.flowPageBreaks', label: t('chrome.view.flowPageBreaks'), tooltip: t('chrome.view.flowPageBreaks.tip'), run: () => setFlowOption('pageBreaks', !flowOptions().pageBreaks), checked: () => flowOptions().pageBreaks },
+      { id: 'view.focusMode', label: t('chrome.view.focusMode'), tooltip: t('chrome.view.focusMode.tip'), run: () => setFlowOption('focus', !flowOptions().focus), checked: () => flowOptions().focus },
+      { id: 'view.typewriter', label: t('chrome.view.typewriter'), tooltip: t('chrome.view.typewriter.tip'), run: () => setFlowOption('typewriter', !flowOptions().typewriter), checked: () => flowOptions().typewriter },
+      { id: 'view.outline', label: t('chrome.view.outline'), run: () => setFlowOption('outline', !flowOptions().outline), checked: () => flowOptions().outline },
+    );
     for (const name of ['Standard', 'Formatting']) {
       r.add({
         id: `view.toolbar.${name.toLowerCase()}`,
@@ -451,6 +473,16 @@ export class Chrome {
         checked: () => this.layout.find((t) => t.name === name)?.visible ?? false,
       });
     }
+    r.add({
+      id: 'view.toolbarsOneRow',
+      label: t('chrome.view.toolbarsOneRow'),
+      tooltip: t('chrome.view.toolbarsOneRow.tip'),
+      run: () => {
+        setToolbarsOneRow(!toolbarsOneRow());
+        this.refresh();
+      },
+      checked: toolbarsOneRow,
+    });
     for (const { id, label } of SCHEMES) {
       r.add({ id: `view.theme.${id}`, label, run: () => setScheme(id), checked: () => currentScheme() === id, radio: true });
     }
@@ -851,6 +883,8 @@ export class Chrome {
       cmd('view.html.document'),
       cmd('view.html.source'),
       cmd('view.formattingMarks'),
+      cmd('view.outline'),
+      cmd('view.focusMode'),
       cmd('view.pageWidth'),
       cmd('view.darkMode'),
       cmd('view.darkPages'),
@@ -971,12 +1005,13 @@ export class Chrome {
           cmd('slides.sorter'),
           cmd('slides.editMaster'),
           cmd('view.markdownSource'),
+          sub(t('chrome.view.flowOptions'), [...LINE_LENGTHS.map((length) => cmd(`view.lineLength.${length}`)), sep, cmd('view.flowPageBreaks'), cmd('view.focusMode'), cmd('view.typewriter')]),
           sep,
           cmd('view.html.page'),
           cmd('view.html.document'),
           cmd('view.html.source'),
           sep,
-          sub(t('chrome.view.toolbars'), [cmd('view.toolbars'), sep, cmd('view.toolbar.standard'), cmd('view.toolbar.formatting'), sep, cmd('view.customizeToolbars')]),
+          sub(t('chrome.view.toolbars'), [cmd('view.toolbars'), sep, cmd('view.toolbar.standard'), cmd('view.toolbar.formatting'), sep, cmd('view.toolbarsOneRow'), cmd('view.customizeToolbars')]),
           sub(t('chrome.view.colorScheme'), [...SCHEMES.map(({ id }) => cmd(`view.theme.${id}`)), sep, cmd('view.darkMode'), cmd('view.darkPages'), cmd('view.matchSystem')]),
           sep,
           cmd('view.ruler'),
@@ -987,6 +1022,7 @@ export class Chrome {
           cmd('view.editForm'),
           sep,
           cmd('view.pagesPanel'),
+          cmd('view.outline'),
           cmd('slides.notes'),
           cmd('view.filesPanel'),
           cmd('view.chatPanel'),
@@ -2072,6 +2108,71 @@ export class Chrome {
     });
   }
 
+  /**
+   * View › Toolbars › Show on One Row (toolbarRow.ts): Standard and Formatting stay on one row, and the parts that don't
+   * fit go behind a "…" at the end of the last of them that still shows something, Formatting's included. A format's own
+   * toolbars keep their rows, and a phone has its own (Toolbar.fit).
+   */
+  private fitRow(force = false): void {
+    const bars = this.toolbars.filter((bar) => ROW_TOOLBARS.includes(bar.name) && !bar.el.classList.contains('wm-mobile-only'));
+    if (bars.some((bar) => bar.overflowOpen())) return;
+    const on = toolbarsOneRow() && !narrow().matches;
+    // A refresh runs on every caret move and every frame of a zoom: the row is only measured again when what it holds, or its
+    // width, changed (the ResizeObserver forces it for anything else that moves).
+    const key = `${on}|${this.toolbarsEl.hidden}|${bars.map((bar) => bar.rowKey()).join('|')}`;
+    if (!force && key === this.rowKey) return;
+    this.rowKey = key;
+    for (const bar of bars) {
+      bar.rowManaged = on;
+      bar.restore();
+    }
+    const row = this.toolbarsEl;
+    row.classList.toggle('wm-one-row', on);
+    const shown = bars.filter((bar) => !bar.el.hidden);
+    // Not displayed (an ancestor hidden, or not yet in the page): nothing can be measured; the ResizeObserver fits it once it shows.
+    if (!on || row.hidden || !shown.length || !row.clientWidth) return;
+    const style = getComputedStyle(row);
+    const gap = parseFloat(style.columnGap) || 0;
+    const rowLeft = row.getBoundingClientRect().left;
+    const end = row.clientWidth - (parseFloat(style.paddingRight) || 0);
+    // Where each part would end with the toolbars side by side on one line, whether or not Formatting has wrapped.
+    const owners: { bar: Toolbar; index: number }[] = [];
+    const parts: RowPart[] = [];
+    let x = shown[0].el.getBoundingClientRect().left - rowLeft;
+    for (const bar of shown) {
+      const left = bar.el.getBoundingClientRect().left;
+      bar.parts().forEach(({ el, separator }, index) => {
+        owners.push({ bar, index });
+        parts.push({ right: el.getClientRects().length ? x + el.getBoundingClientRect().right - left : null, separator });
+      });
+      x += bar.el.offsetWidth + gap;
+    }
+    if (x - gap <= end) return;
+    const spill = (cut: number) => {
+      const last = cut > 0 ? owners[cut - 1] : { bar: shown[0], index: -1 };
+      const after = shown.slice(shown.indexOf(last.bar) + 1);
+      last.bar.spill(last.index + 1, after.map((bar) => bar.parts().map((p) => p.el)));
+      for (const bar of after) bar.setSpilled();
+    };
+    const fits = () => {
+      const visible = shown.filter((bar) => !bar.el.hidden);
+      const top = visible[0].el.offsetTop;
+      return visible.every((bar) => bar.el.offsetTop === top) && visible[visible.length - 1].el.getBoundingClientRect().right - rowLeft <= end + 0.5;
+    };
+    // Room for the "…" button and the end of its toolbar; if that guess was short, one part less until it fits.
+    let cut = rowCut(parts, end - MORE_ROOM);
+    for (;;) {
+      spill(cut);
+      if (cut === 0 || fits()) return;
+      for (const bar of shown) bar.restore();
+      cut--;
+      while (cut > 0 && (parts[cut - 1].separator || parts[cut - 1].right === null)) cut--;
+    }
+  }
+
+  /** What the one-row fit last measured (fitRow). */
+  private rowKey = '';
+
   /** (Re)creates the toolbars from the layout. */
   private buildToolbars(): void {
     const r = this.registry;
@@ -2086,6 +2187,7 @@ export class Chrome {
     for (const toolbar of this.toolbars) toolbar.dispose();
     this.toolbars.length = 0;
     this.toolbarsEl.replaceChildren();
+    this.rowKey = ''; // new toolbars: the row is fitted afresh
     for (const t of this.layout) {
       const toolbar = new Toolbar(t.name, r, t.items.map(item));
       toolbar.setShown(t.visible && t.items.length > 0);
@@ -2171,6 +2273,8 @@ export class Chrome {
   private customize(): void {
     this.menuBar.close(false);
     closePopup();
+    // Opened from a dialog (Tools › Options › View): the keyboard goes back there, as the document is inert under it.
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement.closest('dialog[open]') ? document.activeElement : null;
     showCustomize({
       layout: () => this.layout,
       defaults: DEFAULT_LAYOUT,
@@ -2180,7 +2284,7 @@ export class Chrome {
         return iconElement(c ? c.icon : this.registry.get(id).icon);
       },
       apply: (layout) => this.setLayout(layout),
-      onClose: () => this.options.host.focusEditor(),
+      onClose: () => (opener?.isConnected && opener.closest('dialog[open]') ? opener.focus() : this.options.host.focusEditor()),
     });
   }
 

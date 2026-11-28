@@ -15,7 +15,9 @@ import {
   FontSet,
   LayoutSession,
   setFormattingMarks,
-  setReflowWidth,
+  reflowBreaks,
+  reflowMeasure,
+  setReflow,
   toModel,
   type EncodedPage,
   PageLayout,
@@ -36,7 +38,7 @@ import { isWdoc, readWdoc, WDOC_VERSION, writeWdoc, type Extensions } from '../f
 import type { FormField } from '@golemdocs/pdf';
 import type { PdfAnnotator } from './pdfAnnotator.ts';
 import { getLocale, loadLocale, t } from '../i18n/index.ts';
-import { caretContext, CONTEXT_RADIUS, headings, HeadingReader, jumpTarget, outlineNodes, pageNodes, readableText, type A11yPage, type CaretContext, type OutlineNode } from './a11y.ts';
+import { caretContext, CONTEXT_RADIUS, headings, HeadingReader, jumpTarget, outlineNodes, pageNodes, readableText, type A11yHeading, type A11yPage, type CaretContext, type OutlineNode } from './a11y.ts';
 import { headingAt, placeIndex } from '../desktop/vaultLink.ts';
 
 /** The welcome text in the current language (`welcome/<locale>.md`), else English. Each is its own small chunk. */
@@ -347,6 +349,8 @@ async function load(source: DocumentSource, fonts: FontSet): Promise<Loaded> {
 
 /** Screen Reader Mode is on: selections carry the text around the caret (see a11y.ts). */
 let screenReader = false;
+/** Focus mode: selections carry the band of the paragraph being written (`SelectionUpdate.band`). */
+let focusBand = false;
 
 /** Commands that change the editor's settings rather than the document (they work with none open). */
 const SETTINGS_COMMANDS = new Set<WireCommand['kind']>(['spellWords', 'spellIgnored', 'spellCheck', 'autoFormat', 'autoCorrect', 'liveOwner']);
@@ -466,7 +470,8 @@ class OpenDocument {
   /** Text a change made outside the app put in (see `refresh`), highlighted for a moment from `at`. */
   private changeMarks: { marks: DocumentChange[]; at: number } | null = null;
   /** Where the top of the view was in the text before that change (a position, and how far below its line), kept there until it is laid out. */
-  private keepView: { pos: Pos; dy: number } | null = null;
+  /** `screen`: how far below the top of the view it is kept, in points (none: at the top). */
+  private keepView: { pos: Pos; dy: number; screen?: number } | null = null;
   /** When the last command arrived (for the latency readout). */
   private commandAt = 0;
   /** How long the last command waited to be handled, and behind what (View › Debug › Edit times). */
@@ -521,6 +526,26 @@ class OpenDocument {
     if (!session || this.closed || this.format === 'pdf') return;
     session.invalidate([], { structural: true });
     void this.pump();
+  }
+
+  /** How wide Flow lays this document's pieces out with the settings as they are now (null: Flow is off, or nothing is laid out). */
+  flowWidth(): number | null {
+    return this.session && this.format !== 'pdf' ? this.session.flowWidth() : null;
+  }
+
+  /**
+   * Flow's width is about to change: the text at `view` (a point of a page as laid out now) is kept `screen` points below the top
+   * of the view while the document is laid out again (`keep` in the updates), so the reader's place doesn't move.
+   */
+  holdView(view: { page: number; x: number; y: number; screen: number }): void {
+    const { editor, session, replica } = this;
+    if (!editor || !session || !replica || this.closed) return;
+    const page = session.displayPages.find((p) => p.id === view.page);
+    const at = page && editor.hitTest(page, view.x, view.y);
+    if (!at) return;
+    const pos = { paragraph: replica.id(at.paragraph), offset: at.offset };
+    const caret = editor.caretAt(pos);
+    if (caret?.page.id === view.page) this.keepView = { pos, dy: view.y - caret.y, screen: view.screen };
   }
 
   /**
@@ -673,7 +698,7 @@ class OpenDocument {
     if (!keepView || !editor || !session) return undefined;
     if (!session.needsLayout) this.keepView = null;
     const caret = editor.caretAt(keepView.pos);
-    return caret ? { page: caret.page.id, y: caret.y + keepView.dy } : undefined;
+    return caret ? { page: caret.page.id, y: caret.y + keepView.dy, ...(keepView.screen && { screen: keepView.screen }) } : undefined;
   }
 
   /** The highlights over what a change made outside the app put in, while they last. */
@@ -760,6 +785,7 @@ class OpenDocument {
       ...(this.jumpMissed && { jumpMissed: this.jumpMissed }),
       ...(this.placeMissed && { placeMissed: true as const }),
       ...(this.heading !== undefined && { heading: this.heading }),
+      ...(focusBand && { band: this.paragraphBand(editor) }),
     };
     this.search = null;
     this.jumpMissed = undefined;
@@ -776,6 +802,28 @@ class OpenDocument {
     this.sendPresence();
     this.scheduleSelectionHtml(editor, update.text);
     return update;
+  }
+
+  /** Focus mode: where the paragraph the selection ends in lies, on each page it has lines on (empty outside the body). */
+  private paragraphBand(editor: Editor): NonNullable<SelectionUpdate['band']> {
+    const session = this.session;
+    if (!session || !editor.selectionIndex()) return [];
+    const bands = new Map<number, { page: number; top: number; bottom: number }>();
+    for (const { page, line } of session.linesOf(editor.selection.focus.paragraph)) {
+      const band = bands.get(page.id);
+      if (!band) bands.set(page.id, { page: page.id, top: line.y, bottom: line.y + line.height });
+      else {
+        band.top = Math.min(band.top, line.y);
+        band.bottom = Math.max(band.bottom, line.y + line.height);
+      }
+    }
+    return [...bands.values()];
+  }
+
+  /** The document's headings for the outline panel, or null when the open document has none to give (a PDF's pages). */
+  headingsForPanel(): A11yHeading[] | null {
+    if (this.annotator || !this.editor || !this.document || this.closed) return null;
+    return this.headingList();
   }
 
   /** The text around the caret for the hidden textarea (Screen Reader Mode). */
@@ -3395,8 +3443,22 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       current?.relayout();
       break;
     case 'reflow':
-      setReflowWidth(message.width);
-      current?.relayout();
+      if (message.focus !== undefined && message.focus !== focusBand) {
+        focusBand = message.focus;
+        current?.sendSelection();
+      }
+      if (message.width === undefined) break;
+      {
+        // A width that comes to the same pieces (a zoom while the column is narrower than the window) needs no new layout.
+        const before = current?.flowWidth() ?? null;
+        const breaks = reflowBreaks();
+        // A measure set or not also moves the text down (more room above it, as a reading page has).
+        const measured = reflowMeasure() !== null;
+        setReflow({ ...message, width: message.width });
+        if (current && current.flowWidth() === before && reflowBreaks() === breaks && (reflowMeasure() !== null) === measured) break;
+        if (message.view) current?.holdView(message.view);
+        current?.relayout();
+      }
       break;
     case 'media':
       void media(message.doc, message.request, message.part);
@@ -3430,6 +3492,9 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       break;
     case 'outline':
       post({ type: 'outline', request: message.request, nodes: current?.doc === message.doc ? current.outline() : null });
+      break;
+    case 'headings':
+      post({ type: 'headings', request: message.request, headings: current?.doc === message.doc ? current.headingsForPanel() : null });
       break;
     case 'ping':
       post({ type: 'pong', request: message.request });

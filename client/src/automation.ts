@@ -33,6 +33,10 @@ export interface AutomationContext {
   ping: () => Promise<void>;
   /** The open document's word history (wordHistory.ts), once loaded, or null when its writing is not kept. */
   wordHistory: () => Promise<WordHistoryInfo | null>;
+  /** Stores a document's bytes by its vault path, as a script or the desktop vault does (making its folders); its key. */
+  storeVault: (path: string, bytes: Uint8Array) => Promise<string>;
+  /** Every folder, as a path from the top (`AI/Conversations`), with its id. */
+  vaultFolders: () => { id: string; path: string }[];
 }
 
 export interface WordHistoryInfo {
@@ -103,6 +107,10 @@ export interface GolemAutomation {
     open(source: string, timeoutMs?: number): Promise<void>;
     wordHistory(): Promise<WordHistoryInfo | null>;
   };
+  vault: {
+    store(path: string, text: string): Promise<string>;
+    folders(): { id: string; path: string }[];
+  };
   selection(): { text: string; caret: unknown };
   dialogs(): DialogInfo[];
   waitIdle(timeoutMs?: number): Promise<void>;
@@ -119,6 +127,8 @@ golem.doc.markdown()              the whole document as Markdown (word processin
 golem.doc.select(p, from?, to?)   selects in paragraph p (an outline index), from/to as offsets in it; waits for it
 golem.doc.open(source)            opens a document ("welcome", "local:<id>", ...) and waits until it is laid out
 golem.doc.wordHistory()           the words at the end of each day written in it ({ today, days }), or null if not kept
+golem.vault.store(path, text)     saves a document by its vault path ("Notes/Plan.md") as a script would, making its folders; its key
+golem.vault.folders()             every folder as a path from the top, with its id
 golem.selection()                 the selected text and the caret
 golem.dialogs()                   open dialogs and cards: title, fields (label, value), buttons
 golem.waitIdle(timeoutMs?)        resolves once the document is loaded, the layout worker has caught up and a frame is drawn
@@ -319,6 +329,10 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
         await waitIdle(Math.max(until - performance.now(), 1000));
       },
       wordHistory: () => context.wordHistory(),
+    },
+    vault: {
+      store: (path, text) => context.storeVault(path, new TextEncoder().encode(text)),
+      folders: () => context.vaultFolders(),
     },
     selection: () => context.selection(),
     dialogs: () => listDialogs(),

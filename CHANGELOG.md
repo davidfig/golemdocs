@@ -1,10 +1,39 @@
 # What’s New in Golem Docs
 
-## 0.53.0 - Unreleased
+## 0.53.1 - Unreleased
 
 ### Added
 
 - Chat with an AI model in the desktop app, laid out like claude.ai, in a panel beside the document you have open: File › New Chat starts a chat, View › Chat (⌘⇧K) shows or hides the panel, and your chats are a click away under its title. The model names each new chat after its first reply, and you can rename a chat from its title (or with F2). Replies stream in as they are written, and Stop, Copy and Retry work as you'd expect. Set up a model in Tools › Options › AI: Anthropic with an API key, or a model running on your computer in Jan, Ollama or LM Studio. Keys stay in your Mac's keychain. Each chat is an ordinary Markdown file in your vault, so it syncs and can be read by other apps: new chats start in the AI/Conversations folder, and you can move one next to the documents it's about. Chats show with their own icon in the Files sidebar and on the Documents screen, and right-click › Open as Document opens one as Markdown.
+
+### Fixed
+
+- Tools › Options › View shows the toolbars as they are after Customize changes them, and the keyboard goes back to Options when Customize closes.
+- In a book read in Flow view, the place you are reading stays where it was on screen when the text flows again (after a window resize, say), instead of jumping to the top.
+- When two devices or tabs signed in to the same account save into a folder that doesn't exist yet at the same moment (an AI agent or a script writing to `AI/Conversations`, say), you get one folder holding both documents instead of a folder of the same name for each.
+
+## 0.53.0 - 2026-11-28
+
+### Added
+
+- Flow view can keep the text in a centred column on a wide screen, which is easier to read. Choose how long a line may get (Narrow, Medium, Wide or Full Width) from View › Flow Options or Tools › Options › View. Full Width, as before, is the default.
+- Flow view shows a faint dashed line where a page or section break falls, so you can still see where printed pages will split. Turn it off with View › Flow Options › Show Page Breaks.
+- Focus Mode (View › Flow Options) fades everything but the paragraph you are writing, and Typewriter Scrolling keeps the line you are writing in the middle of the window.
+- The Standard and Formatting toolbars now share a single row, leaving more room for the document. Buttons that don’t fit go behind a “…” button at the end of the row. To have two rows again, turn off View › Toolbars › Show on One Row.
+- Tools › Options › View has the toolbar settings too: which toolbars show, Show on One Row and Customize.
+- View › Outline shows the document's headings in a panel beside it. Click one to go there; the heading you are in is marked. With the keyboard, F6 reaches the panel, the arrow keys move between headings, Enter goes to one and Escape goes back to the document.
+
+### Changed
+
+- Tools › Options has a View tab, which holds the status bar, scrolling and full screen settings (from General) and the new Flow settings. In a browser the dialog opens on View, as General only holds the desktop app's update settings.
+- Tools › Options keeps the Live Blocks setting on a tab of its own, at the end.
+- Flow view leaves more room above the start of the document, and the whole window is the page's colour: no gray shows above the start or past the end of the text.
+- In Flow view a short document starts at the top of the window instead of in the middle, so it no longer moves up as you type. Scroll up at the start to bring the text down to where you like to write, as far as the middle of the window; Typewriter Scrolling now keeps the first lines in the middle too.
+- Zooming in Flow view is smooth: the text just grows or shrinks, and only flows again once the window is too narrow for the line length. When it does flow again (at Full Width, or when you resize the window), the line you are writing, or the middle of the window, stays where it was.
+
+### Fixed
+
+- A document opening in Flow view no longer jumps a moment after it appears.
 
 ## 0.52.0 - 2026-11-28
 

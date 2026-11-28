@@ -2,7 +2,7 @@
 // nothing leaves the device. Signed in, the account is where documents live and these are its
 // cache: each is marked with the account it belongs to and linked to its cloud copy (../library.ts).
 import type { DocIndex } from '@golemdocs/docx';
-import { HISTORY_SNAPSHOT_MAX, isSealed, LOCAL_LIMITS, sealedKeyId, TRASH_MS, byteBudget, shouldCheckpoint, versionsToDrop, type VersionStamp } from '@golemdocs/ops';
+import { HISTORY_SNAPSHOT_MAX, isSealed, LOCAL_LIMITS, sealedKeyId, TRASH_MS, byteBudget, sameFolderName, shouldCheckpoint, versionsToDrop, type VersionStamp } from '@golemdocs/ops';
 import type { Folder } from '../folders.ts';
 import { t } from '../i18n/index.ts';
 import { traced } from '../quietRunner.ts';
@@ -529,6 +529,21 @@ export async function putLocalFolder(folder: Folder): Promise<void> {
   const tx = db.transaction(FOLDERS, 'readwrite');
   tx.objectStore(FOLDERS).put(folder);
   await finished(tx);
+}
+
+/**
+ * Keeps a folder made because a path names it, unless this browser already has a folder of that name in that place (another tab may have
+ * just made it): that one is answered instead. One transaction, so two tabs can't both make it.
+ */
+export async function putLocalFolderByPath(folder: Folder): Promise<Folder> {
+  const db = await openDb();
+  const tx = db.transaction(FOLDERS, 'readwrite');
+  const store = tx.objectStore(FOLDERS);
+  const all = (await done(store.getAll())) as Folder[];
+  const same = all.filter((f) => f.parentId === folder.parentId && !f.wrappedKey && sameFolderName(f.name, folder.name)).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+  if (!same) store.put(folder);
+  await finished(tx);
+  return same ?? folder;
 }
 
 /**

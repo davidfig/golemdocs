@@ -1,0 +1,58 @@
+/* The outline panel (see outlinePanel.ts): the document's headings beside it. Its frame and title bar are the pages panel's (pagesPanel.css). */
+
+.wm-outline-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.wm-outline-item {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 3px 10px 3px calc(10px + var(--depth, 0) * 14px);
+  border: 0;
+  border-left: 3px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.wm-outline-item:hover {
+  background: var(--wm-hot);
+}
+
+.wm-outline-item:focus-visible {
+  outline: 2px solid var(--wm-hot-border);
+  outline-offset: -2px;
+}
+
+/* The heading the caret is under: a bar at its side and bold text, so it is not told by colour alone. */
+.wm-outline-item[aria-current] {
+  border-left-color: var(--wm-hot-border);
+  font-weight: 600;
+}
+
+.wm-outline-empty {
+  margin: 0;
+  padding: 10px;
+  color: var(--wm-muted);
+}
+
+.wm-outline-empty[hidden] {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .wm-outline-item[aria-current] {
+    border-left-color: Highlight;
+  }
+}

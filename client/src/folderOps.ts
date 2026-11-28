@@ -2,10 +2,11 @@
 // is made there first, so it only happens if it is saved); otherwise they are this browser's.
 
 import { listFolders, moveDocuments, putFolders, renameCloudDocument, throwIfFailed, type BatchResult } from './cloud.ts';
-import { folderContents, folderOf, folderPath, isInside, parentsFirst, type Folder } from './folders.ts';
-import { deleteLocalFolder, listLocalFolders, putLocalFolder, removeLocalFolderRecord, setSavedFolder, setSavedName, updateLocalFolder } from './storage/local.ts';
+import { childNamed, folderContents, folderOf, folderPath, isInside, parentsFirst, type Folder } from './folders.ts';
+import { deleteLocalFolder, listLocalFolders, putLocalFolder, putLocalFolderByPath, removeLocalFolderRecord, setSavedFolder, setSavedName, updateLocalFolder } from './storage/local.ts';
 import type { LibraryChange } from './linkRename.ts';
 import { isEncryptedFolder, newKey, sealNameWith } from './encryption/session.ts';
+import { folderNameKey } from '@golemdocs/ops';
 import { addFoldersToCatalogue, moveDocsInCatalogue, putDocInCatalogue, updateFoldersInCatalogue, type LibraryEntry } from './sync.ts';
 
 /** Folders that were not saved by a batch call (the cloud's answer for each), as an error naming the first reason. */
@@ -23,8 +24,12 @@ function saved<T extends { id: string }>(result: BatchResult<T>): T[] {
   return result.ok;
 }
 
-/** New folders, each in its `parentId` (null: the top level); in order, so one may go inside another made earlier in the list. */
-export async function createFolders(cloud: boolean, wanted: readonly { name: string; parentId: string | null; id?: string }[]): Promise<Folder[]> {
+/**
+ * New folders, each in its `parentId` (null: the top level); in order, so one may go inside another made earlier in the list. One with
+ * `reuse` (made because a path names it) is the folder of that name already in that place, if another session has made one: see
+ * `folderAtPath`.
+ */
+export async function createFolders(cloud: boolean, wanted: readonly { name: string; parentId: string | null; id?: string; reuse?: boolean }[]): Promise<Folder[]> {
   const now = Date.now();
   // Inside an encrypted folder a new folder is encrypted too, with a key of its own and its name sealed (docs/encrypted-folders.md).
   const folders: Folder[] = await Promise.all(
@@ -39,12 +44,49 @@ export async function createFolders(cloud: boolean, wanted: readonly { name: str
   );
   if (cloud) {
     // The Files panel lists from the cached catalogue first: without the folders, they (and what is put in them) would vanish until the account answers.
-    const done = saved(await putFolders(folders));
+    const done = saved(await putFolders(folders.map((f, i) => (wanted[i]!.reuse ? { ...f, reuse: true } : f))));
     addFoldersToCatalogue(done);
     return shownAs(done, folders);
   }
-  for (const folder of folders) await putLocalFolder(folder.wrappedKey ? { ...folder, name: await sealNameWith(folder.wrappedKey, folder.name) } : folder);
-  return folders;
+  const kept: Folder[] = [];
+  for (const [i, folder] of folders.entries()) {
+    if (folder.wrappedKey) await putLocalFolder({ ...folder, name: await sealNameWith(folder.wrappedKey, folder.name) });
+    else if (wanted[i]!.reuse) {
+      kept.push(await putLocalFolderByPath(folder));
+      continue;
+    } else await putLocalFolder(folder);
+    kept.push(folder);
+  }
+  return kept;
+}
+
+/** Folders being made by path in this session, by place and name: a second save into the same new path waits for the first's folder. */
+const makingByPath = new Map<string, Promise<Folder>>();
+
+/**
+ * The folder at a path of names below `parentId` (null: the top level; an empty path is `parentId` itself), made, with those above it,
+ * where there is none. `known` gives the folders this session knows (read again at each step), and `made` is told each folder that
+ * it didn't (to add it to the library). Two sessions of an account, or two saves in this one, making the same new path at once get one
+ * folder: the account (or this browser's store) answers the folder already there, and a save here waits for one already being made.
+ */
+export async function folderAtPath(cloud: boolean, names: readonly string[], parentId: string | null, known: () => readonly Folder[], made: (folder: Folder) => void): Promise<string | null> {
+  let parent = parentId;
+  for (const name of names) {
+    let folder = childNamed(known(), parent, name);
+    if (!folder) {
+      const key = `${cloud ? 'cloud' : 'local'}\u0000${parent ?? ''}\u0000${folderNameKey(name)}`;
+      let making = makingByPath.get(key);
+      if (!making) {
+        making = createFolders(cloud, [{ name, parentId: parent, reuse: true }]).then(([f]) => f!);
+        makingByPath.set(key, making);
+        void making.finally(() => makingByPath.delete(key)).catch(() => {});
+      }
+      folder = await making;
+      if (!known().some((f) => f.id === folder!.id)) made(folder);
+    }
+    parent = folder.id;
+  }
+  return parent;
 }
 
 /**

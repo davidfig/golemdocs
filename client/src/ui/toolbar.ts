@@ -41,13 +41,17 @@ export class Toolbar {
   private readonly overflow: HTMLDivElement;
   private readonly resizeObserver = new ResizeObserver(() => this.fit());
   private readonly onNarrowChange = () => this.fit();
+  /** With the toolbars on one row (toolbarRow.ts), the row decides what overflows rather than each toolbar. */
+  rowManaged = false;
+  /** Hidden because all of it went behind an earlier toolbar's "…" (the one-row fit). */
+  private spilled = false;
 
   constructor(
     readonly name: string,
     registry: CommandRegistry,
     items: ToolbarItem[],
   ) {
-    this.el = h('div', { class: 'wm-toolbar', attrs: { role: 'toolbar', 'aria-label': toolbarTitle(name) } });
+    this.el = h('div', { class: 'wm-toolbar', attrs: { role: 'toolbar', 'aria-label': toolbarTitle(name), 'data-toolbar': name } });
     for (const item of items) {
       if (item.type === 'separator') {
         const el = h('span', { class: 'wm-tsep', attrs: { role: 'separator' } });
@@ -82,6 +86,7 @@ export class Toolbar {
 
   /** Moves the buttons that don't fit into the overflow panel (all of them stay in the row when it is wide). */
   private fit(): void {
+    if (this.rowManaged && !narrow().matches) return;
     if (this.el.hidden || !this.el.clientWidth || popupOpenFor(this.more)) return;
     // Only move buttons back when some are in the overflow: moving a hovered button out of the row and back
     // drops its :hover, so its outline would flicker on every refresh.
@@ -99,7 +104,58 @@ export class Toolbar {
   /** Whether the user has this toolbar turned on (it can still be empty for the format). */
   setShown(shown: boolean): void {
     this.shown = shown;
-    this.el.hidden = !shown || this.empty;
+    this.syncHidden();
+  }
+
+  private syncHidden(): void {
+    this.el.hidden = !this.shown || this.empty || this.spilled;
+  }
+
+  /** What the one-row fit depends on: whether this toolbar shows, and which of its parts do. */
+  rowKey(): string {
+    return `${this.shown && !this.empty}:${this.entries.map(({ el }) => (el.hidden ? 0 : 1)).join('')}`;
+  }
+
+  /** The row's parts in order, separators included, for the one-row fit. */
+  parts(): readonly { el: HTMLElement; separator: boolean }[] {
+    return this.entries.map(({ el, control }) => ({ el, separator: !control }));
+  }
+
+  /** Whether the "…" panel is open (the one-row fit leaves the row alone meanwhile). */
+  overflowOpen(): boolean {
+    return popupOpenFor(this.more);
+  }
+
+  /** Puts back in the row whatever the one-row fit moved out. Only the moved parts move, so a hovered button keeps its hover. */
+  restore(): void {
+    for (const { el } of this.entries) if (el.parentElement !== this.el) this.el.insertBefore(el, this.more);
+    this.overflow.replaceChildren();
+    this.more.hidden = true;
+    if (this.spilled) {
+      this.spilled = false;
+      this.syncHidden();
+    }
+  }
+
+  /**
+   * The one-row fit: this toolbar's parts from `from` on go behind its "…" button, followed by `later`, the parts of
+   * the toolbars after it (which are then hidden with setSpilled), a separator before each toolbar's.
+   */
+  spill(from: number, later: readonly HTMLElement[][]): void {
+    for (const { el } of this.entries.slice(from)) this.overflow.append(el);
+    for (const parts of later) {
+      if (!parts.length) continue;
+      if (this.overflow.childElementCount) this.overflow.append(h('span', { class: 'wm-tsep', attrs: { role: 'separator' } }));
+      this.overflow.append(...parts);
+    }
+    // Parts the format hides go too, but only something shown is worth a "…".
+    this.more.hidden = ![...this.overflow.children].some((el) => !(el as HTMLElement).hidden && !el.classList.contains('wm-tsep'));
+  }
+
+  /** Hides this toolbar, all of whose parts went behind an earlier one's "…". */
+  setSpilled(): void {
+    this.spilled = true;
+    this.syncHidden();
   }
 
   private empty = false;
@@ -126,7 +182,7 @@ export class Toolbar {
       visible++;
     }
     this.empty = visible === 0;
-    this.el.hidden = !this.shown || this.empty;
+    this.syncHidden();
     this.fit();
   }
 }

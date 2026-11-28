@@ -30,7 +30,7 @@ import { cjkLangOf, type FieldValues, type LayoutContext, type RunStyle } from '
 import { isCjk, type CjkLang } from './fonts/cjk.ts';
 import { addEmoji, MAYBE_EMOJI } from './fonts/emoji.ts';
 import type { FaceMetrics } from './fonts/faceMetrics.ts';
-import { REFLOW_SIDE, REFLOW_VERTICAL, reflowWidth } from './reflow.ts';
+import { REFLOW_BREAK_GAP, REFLOW_SIDE, REFLOW_VERTICAL, REFLOW_VERTICAL_MEASURED, reflowBreaks, reflowMeasure, reflowPieceWidth, reflowWidth } from './reflow.ts';
 import { emitLine, layoutParagraph, ParagraphCache, type FloatSpec, type ParagraphLayout, emitBoxBottom, emitBoxJoin, emitBoxTop, sameBox, type BorderBox } from './paragraph.ts';
 import { clearTableStyles, cutBox, emitBox, emitRow, emitRowSlice, flattenBlocks, layoutBox, layoutTable, type BoxLayout, type TableLayout } from './table.ts';
 
@@ -110,8 +110,9 @@ export interface PageStart {
   bottom: number;
 }
 
-function geometry(props: SectionProperties, previous: SectionGeometry | undefined): SectionGeometry {
-  const reflow = reflowWidth();
+/** `bodySize`: the document's body text size in points, which Flow's line length is measured in. */
+function geometry(props: SectionProperties, previous: SectionGeometry | undefined, bodySize = 11): SectionGeometry {
+  const reflow = reflowPieceWidth(bodySize);
   if (reflow !== null) {
     const height = twips(props.pageSize?.h, 15840);
     const contentWidth = Math.max(reflow - 2 * REFLOW_SIDE, 36);
@@ -614,6 +615,16 @@ export class LayoutSession {
     return this.restartAt !== Infinity;
   }
 
+  /** The document's body text size in points (its Normal style's), which Flow's line length is measured in. */
+  bodySize(): number {
+    return (this.ctx.resolver.run(undefined).size ?? 20) / 2;
+  }
+
+  /** How wide Flow lays this document's pieces out with the settings as they are now, or null while Flow is off. */
+  flowWidth(): number | null {
+    return reflowPieceWidth(this.bodySize());
+  }
+
   /**
    * Pages to show now: while a run is in progress, its new pages followed by old pages
    * after them (a best guess until the run finishes).
@@ -905,13 +916,28 @@ export class LayoutSession {
 
     // Flow view (web): one unbroken column; page and section breaks are ignored.
     const flowing = reflowWidth() !== null;
+    const bodySize = this.bodySize();
+    const flowTop = reflowMeasure() === null ? REFLOW_VERTICAL : REFLOW_VERTICAL_MEASURED;
+    /** Flow view: a faint dashed rule across the column where a page or section break would have started a page. */
+    const breakRule = () => {
+      // At the very bottom of a piece there is no room for it: the cut between pieces is no place for a rule anyway.
+      if (!flowing || !reflowBreaks() || atTop || y + REFLOW_BREAK_GAP > bottom) return;
+      closeBox();
+      y += REFLOW_BREAK_GAP / 2;
+      const color = packColor(0xa0a0a0);
+      for (let x = 0; x < section.contentWidth; x += 6) page.foreground.push(section.left + x, y - 0.25, Math.min(3, section.contentWidth - x), 0.5, color);
+      y += REFLOW_BREAK_GAP / 2;
+      // What comes after a break starts afresh, as at the top of a page.
+      atTop = true;
+      naturalBreak = false;
+    };
 
     const bodyArea = (first: boolean, number: number) => {
       const header = partHeight(partFor(doc, section.headers, section, first, number), section.contentWidth);
       const footer = partHeight(partFor(doc, section.footers, section, first, number), section.contentWidth);
       // Negative margins fix the body position regardless of header/footer size.
       // Flow view has no pages to see: only the very start of the document gets some room above.
-      if (flowing) return { top: from + pages.length === 0 ? REFLOW_VERTICAL : 0, bottom: section.height };
+      if (flowing) return { top: from + pages.length === 0 ? flowTop : 0, bottom: section.height };
       return {
         top: section.top < 0 ? -section.top : Math.max(section.top, section.header + header),
         bottom: section.height - (section.bottom < 0 ? -section.bottom : Math.max(section.bottom, section.footer + footer)),
@@ -1051,7 +1077,10 @@ export class LayoutSession {
       const lines = p.lines;
       let i = fromLine;
       if (fromLine === 0) {
-        if (p.pageBreakBefore && !atTop && !flowing) newPage(false, { blockIndex: index }, true);
+        if (p.pageBreakBefore && !atTop) {
+          if (flowing) breakRule();
+          else newPage(false, { blockIndex: index }, true);
+        }
         const suppress = atTop && naturalBreak;
         y += suppress ? 0 : spaceAbove;
         const room = bottom - y;
@@ -1076,12 +1105,14 @@ export class LayoutSession {
           if (h + line.height > room + 0.01 && !(atTop && fit === 0)) break;
           h += line.height;
           fit++;
-          if (line.pageBreak && !flowing) break;
+          if (line.pageBreak) break;
         }
         const endsWithBreak = !flowing && fit > 0 && lines[i + fit - 1].pageBreak;
+        // Flow view: a break in the text stops the run of lines only to draw its rule; the text carries on in the same piece.
+        const flowBreak = flowing && fit > 0 && lines[i + fit - 1].pageBreak;
         // A column break goes on to the next column; a page break always starts a page.
         const forcePage = endsWithBreak && !lines[i + fit - 1].columnBreak;
-        if (i + fit < lines.length && !endsWithBreak && p.widowControl && lines.length > 1) {
+        if (i + fit < lines.length && !endsWithBreak && !flowBreak && p.widowControl && lines.length > 1) {
           // Orphan: don't leave a paragraph's first line alone at the bottom of a page.
           if (i === 0 && fit === 1 && !atTop) fit = 0;
           // Widow: don't leave its last line alone at the top of the next page.
@@ -1100,6 +1131,11 @@ export class LayoutSession {
           if (i + k === lines.length - 1 && p.box) openBox = { box: p.box, page, x: columnLeft(), bottom: y };
         }
         i += fit;
+        if (flowBreak) {
+          // A column break shows nothing: Flow has no columns.
+          if (!lines[i - 1].columnBreak) breakRule();
+          continue;
+        }
         if (i < lines.length) newPage(!endsWithBreak, { blockIndex: index, line: i }, forcePage);
         else if (endsWithBreak) newPage(false, { blockIndex: index + 1, previous: info(p), pendingAfter: p.spaceAfter }, forcePage);
       }
@@ -1219,7 +1255,7 @@ export class LayoutSession {
           openPage(resume);
         } else {
           closeColumns();
-          section = geometry(sb.properties, sections[s - 1]);
+          section = geometry(sb.properties, sections[s - 1], bodySize);
           sections[s] = section;
           firstOfSection = true;
           previous = null;
@@ -1239,6 +1275,7 @@ export class LayoutSession {
             if (blank) newPage(false, { blockIndex: 0, restartable: false }, true);
             newPage(false, { blockIndex: 0 }, true);
           } else {
+            if (flowing && type !== 'continuous') breakRule();
             // A continuous section carries on below the lowest column of the one before.
             column = 0;
             y = Math.max(y, lowest);

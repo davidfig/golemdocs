@@ -20,7 +20,7 @@ import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
 import { blankSource, lastNewKind, rememberNewKind } from './ui/newKinds.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, rememberLastDoc, setUrl, wantedDoc } from './address.ts';
-import { adoptGuestFolders, createFolder, renameEntry, setLinkKeeper } from './folderOps.ts';
+import { adoptGuestFolders, createFolder, folderAtPath, renameEntry, setLinkKeeper } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
 import { isSealedName } from '@golemdocs/ops';
 import { setEncryptionHost, showUnlock } from './encryption/ui.ts';
@@ -68,6 +68,7 @@ import { loadView, saveView, type SavedView } from './viewMemory.ts';
 import { BookReading, type ReadingPlace } from './reading.ts';
 import { FilesPanel } from './ui/filesPanel.ts';
 import { PagesPanel } from './ui/pagesPanel.ts';
+import { OutlinePanel } from './ui/outlinePanel.ts';
 import { FormLayer } from './ui/formLayer.ts';
 import { PdfEditTools } from './ui/pdfEditTools.ts';
 import { PdfTextLayer } from './ui/pdfTextLayer.ts';
@@ -117,6 +118,7 @@ import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
 import { Camera, CSS_PX_PER_POINT } from './view/camera.ts';
 import { onScrollPastEndChange, rereadScrollPastEnd, scrollPastEndOn } from './ui/scrollOptions.ts';
+import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption } from './ui/flowOptions.ts';
 import { GpuPage } from './webgl/gpuPage.ts';
 import { PageRenderer, type FrameStats } from './webgl/pageRenderer.ts';
 import { getLocale, initLocale, t, type MessageKey } from './i18n/index.ts';
@@ -202,7 +204,7 @@ import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngi
 import { isVectorFormat } from './formats/roomDoc.ts';
 import { ensureUids } from './vector/nodes.ts';
 import type { Scene } from './vector/model.ts';
-import { docAddress, findByTitle, parseDocAddress, splitLink, normalizeTitle, type LinkPlaces } from './formats/wikiLinks.ts';
+import { docAddress, findByTitle, parseDocAddress, splitLink, type LinkPlaces } from './formats/wikiLinks.ts';
 import { rewriteDocumentLinks } from './formats/docLinks.ts';
 import { LiveKeeper } from './live/keeper.ts';
 import { LiveWorker, LiveWorkerDown } from './live/liveClient.ts';
@@ -267,6 +269,11 @@ const camera = new Camera();
 camera.scrollPastEnd = scrollPastEndOn();
 onScrollPastEndChange(() => {
   camera.scrollPastEnd = scrollPastEndOn();
+  requestRender();
+});
+// Flow's options: the next frame sends the worker what changed (syncReflow, syncFocus), and the outline panel follows its choice.
+onFlowOptionsChange(() => {
+  syncOutlinePanel();
   requestRender();
 });
 const renderer = new PageRenderer(gl, deskColor);
@@ -419,6 +426,10 @@ let loaded = false;
 let cameraPlaced = false;
 /** The user has scrolled or zoomed since opening (streaming then stops moving the camera). */
 let userMoved = false;
+/** Where the last kept place (`keep` in a layout update) put the view, or 'let go' once the view moved away from it. */
+let keepHeldAt: number | 'let go' | null = null;
+/** The paragraph of the heading chosen in the outline: the selection that reaches it is placed near the top of the window, not just into view. */
+let outlineJump: number | null = null;
 /** The source of the open document (`local:<id>`, ...); its view is remembered under `viewMemoryKey`. */
 let viewDocKey: string | null = null;
 /** The source the next open() is for, until that call takes it as `viewKey`. */
@@ -555,7 +566,8 @@ function goToReading(place: ReadingPlace): void {
 }
 
 /** The worker says where the text being brought into view is: a page, and a point on it. */
-function showReadingPlace(page: GpuPage, y: number): void {
+/** `screen`: how far below the top of the view the place goes, in points (a Flow re-layout keeps it where it was); else near the top. */
+function showReadingPlace(page: GpuPage, y: number, screen?: number): void {
   const hold = readingHold;
   if (!hold) return;
   // Moved since the view was last put there: the person is reading somewhere else now.
@@ -564,7 +576,7 @@ function showReadingPlace(page: GpuPage, y: number): void {
     return;
   }
   if (wordView()) goToPage(pages.indexOf(page));
-  else camera.y = page.y + y - READING_TOP_PX / (camera.zoom * CSS_PX_PER_POINT);
+  else camera.y = page.y + y - (screen ?? READING_TOP_PX / (camera.zoom * CSS_PX_PER_POINT));
   hold.y = camera.y;
   readingLanded = `${camera.x}/${camera.y}/${camera.zoom}`;
   hidePagesForPlace(false);
@@ -800,6 +812,9 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   // One renderer for every document: clear() drops the old textures and any loads still under way.
   renderer.images?.clear();
   renderer.images ??= new ImageRenderer(gl!, { bytes: (part) => worker.media(part) }, assetLoaded, requestRender);
+  renderer.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
+  keepHeldAt = null;
+  outlineJump = null;
   grid = options.grid ?? false;
   gridState.columns = expectedPages = 0;
   loaded = false;
@@ -910,7 +925,11 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   current.roomRequested = keptRoom !== null || requestedRoom !== undefined;
   current.room = keptRoom;
   showWatch();
-  // Flow view: the worker lays the document out at the window's width from the start, not after a re-layout once the first frame asks.
+  // Flow view: the worker lays the document out at the window's width from the start, not after a re-layout once the first frame asks,
+  // and at the zoom it was left at, which placeCamera puts back once the first pages arrive: laid out at another, the text would
+  // flow again just after it appears.
+  const savedCamera = pendingView?.camera;
+  if (savedCamera?.reflow && viewMode === 'flow') camera.zoom = Math.min(Math.max(savedCamera.zoom, camera.minZoom), camera.maxZoom);
   syncReflow(true);
   worker.open(source, {
     opened(docName, format, fixedPages, outdated) {
@@ -1479,10 +1498,18 @@ function applyLayout(update: LayoutUpdate): void {
   pagesPanel.setPages(pages);
   arrange();
   // The file changed outside the app: the text that was at the top of the view stays there. In a book, the place being read is brought there.
-  const kept = update.keep && pagesById.get(update.keep.page);
-  if (kept && isBook() && readingHold) showReadingPlace(kept, update.keep!.y);
-  else if (kept) camera.y = kept.y + update.keep!.y;
+  // A long layout sends that place with every slice; once the person scrolls (or the caret is brought into view), they lead.
+  if (!update.keep) keepHeldAt = null;
+  else if (keepHeldAt === 'let go' || (keepHeldAt !== null && Math.abs(camera.y - keepHeldAt) > 1)) keepHeldAt = 'let go';
+  const kept = keepHeldAt !== 'let go' && update.keep && pagesById.get(update.keep.page);
+  if (kept && isBook() && readingHold) showReadingPlace(kept, update.keep!.y, update.keep!.screen);
+  else if (kept) camera.y = kept.y + update.keep!.y - (update.keep!.screen ?? 0);
+  if (kept) {
+    clampView();
+    keepHeldAt = camera.y;
+  }
   shelf.keep(pagesInReach());
+  refreshOutlineSoon(); // headings change only as the text is laid out again
   if (newDrawingSince) {
     for (const page of pages) {
       const added = page.images.find((i) => i.svg && !newDrawingSince!.has(i.svg));
@@ -1541,18 +1568,58 @@ function reflowTarget(): number | null {
 
 let reflowSent: number | null = null;
 let reflowTimer = 0;
+/** Flow's line length and break rules as last told to the worker (sent with the width, so one layout follows a change of both). */
+let flowSent = '';
 
-/** Tells the worker the width to lay out at when it has changed (a resize or zoom), once things settle. */
+/** Tells the worker the width to lay out at when it has changed (a resize or zoom), once things settle, and Flow's options when they change. */
 function syncReflow(immediate = false): void {
   const target = reflowTarget();
-  if (target === reflowSent) return;
+  const { lineLength, pageBreaks } = flowOptions();
+  const flow = `${lineLength}/${pageBreaks}`;
+  if (target === reflowSent && (flow === flowSent || target === null)) return;
   const send = (): void => {
+    const was = reflowSent;
     reflowSent = reflowTarget();
-    worker.setReflow(reflowSent);
+    flowSent = flow;
+    // Flow's width changes under a document already laid out in Flow: the reader's place is kept where it is on screen.
+    const view = was !== null && reflowSent !== null && loaded && !keepPages ? readingPoint() : undefined;
+    worker.setReflow(reflowSent, lineCharacters(lineLength), pageBreaks, view);
   };
   clearTimeout(reflowTimer);
-  if (immediate || target === null) send();
+  if (immediate || target === null || target === reflowSent) send();
   else reflowTimer = window.setTimeout(send, 150);
+}
+
+/**
+ * The point to keep still on screen while Flow lays the text out again: the caret when it is in view (what is being written),
+ * else the middle of the window. A point of a page as laid out now, and how far below the top of the view it is, in points.
+ */
+function readingPoint(): { page: number; x: number; y: number; screen: number } | undefined {
+  const viewHeight = canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT);
+  const caret = selection.focus ?? selection.caret;
+  const page = caret && pagesById.get(caret.page);
+  if (caret && page) {
+    const top = page.y + caret.y;
+    if (top >= camera.y && top + caret.height <= camera.y + viewHeight) return { page: caret.page, x: caret.x, y: caret.y + caret.height / 2, screen: top + caret.height / 2 - camera.y };
+  }
+  const middle = pageAt(canvas.clientWidth / 2, canvas.clientHeight / 2);
+  if (!middle) return undefined;
+  return { page: middle.page.id, x: middle.page.width / 2, y: middle.y, screen: viewHeight / 2 };
+}
+
+/** Focus mode is on and applies here (Flow view on a document of text). */
+const focusing = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().focus;
+/** Typewriter scrolling is on and applies here. */
+const typewriting = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().typewriter;
+let focusSent = false;
+
+/** Tells the worker whether selections should carry the paragraph's band (focus mode), and stops fading when it is off. */
+function syncFocus(): void {
+  const on = focusing();
+  if (!on) renderer.focusBand = null;
+  if (on === focusSent) return;
+  focusSent = on;
+  worker.setFocusBand(on);
 }
 
 /** Word's page view (not reflowed text, a grid or a picture). */
@@ -1582,7 +1649,7 @@ function placeCamera(): void {
     return;
   }
   if (reflowing()) {
-    // Flow view: the text fills the window from the top, at the zoom the user has.
+    // Flow view: the text fills the window from the top, at the zoom the user has (clampView centres it).
     camera.x = bounds.x;
     camera.y = bounds.y;
   } else if (grid) {
@@ -2057,9 +2124,11 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'word.footer': rereadViewOptions,
   'word.footerWords': rereadFooterWordPeriod,
   'word.toolbarsShown': rereadViewOptions,
+  'word.toolbarsOneRow': () => chrome.rereadToolbarRow(),
   'word.fullScreenMenus': rereadFullScreenOptions,
   'golem.macInAppMenu': rereadFullScreenOptions,
   'word.scrollPastEnd': rereadScrollPastEnd,
+  'word.flow': rereadFlowOptions,
   'wm.largeWrap': () => textView.rereadWrap(),
   'vector.selectAfterPencil': rereadDrawingOptions,
   'vector.returnToSelect': rereadDrawingOptions,
@@ -3637,19 +3706,9 @@ function checkLive(localId: string, opened = true): void {
 /** A document's path in the vault: its folders and name. */
 const vaultPath = (e: LibraryEntry): string => [...folderPath(library.folders, folderOf(e, library.folders)).map((f) => f.name), e.name].join('/');
 
-/** The folder at a vault path, made (with those above it) if it isn't there; null for the top level. */
-async function vaultFolder(names: readonly string[]): Promise<string | null> {
-  let parent: string | null = null;
-  const cloud = accountForFiles() !== null;
-  for (const name of names) {
-    let folder = library.folders.find((f) => f.parentId === parent && normalizeTitle(f.name) === normalizeTitle(name));
-    if (!folder) {
-      folder = await createFolder(cloud, name, parent);
-      library.update({ folders: [...library.folders, folder] });
-    }
-    parent = folder.id;
-  }
-  return parent;
+/** The folder at a vault path (below `parent`, else from the top), made (with those above it) if it isn't there; null for the top level. */
+function vaultFolder(names: readonly string[], parent: string | null = null): Promise<string | null> {
+  return folderAtPath(accountForFiles() !== null, names, parent, () => library.folders, (folder) => library.update({ folders: [...library.folders, folder] }));
 }
 
 /** Stores a document's new bytes by its vault path (made, with its folders, when `key` is null): a script's or a page's edit. Its key. */
@@ -4773,17 +4832,7 @@ async function openDocumentLink(title: string, section = ''): Promise<void> {
   const target = splitLink(title, linkPlaces().from);
   if (!target.name) return;
   // `[[Notes/Plan]]` makes the folder Notes (and any inside it) as well as the document, unless they are there already.
-  let parent: string | null = target.folders.length ? null : newDocumentFolder;
-  const cloud = accountForFiles() !== null;
-  for (const name of target.folders) {
-    let folder = library.folders.find((f) => f.parentId === parent && normalizeTitle(f.name) === normalizeTitle(name));
-    if (!folder) {
-      folder = await createFolder(cloud, name, parent);
-      library.update({ folders: [...library.folders, folder] });
-    }
-    parent = folder.id;
-  }
-  newDocumentFolder = parent;
+  newDocumentFolder = await vaultFolder(target.folders, target.folders.length ? null : newDocumentFolder);
   const extension = FORMATS[current.kind].extensions[0] ?? '.docx';
   const text = EMPTY_TEXT.has(current.kind) ? sourceFromFile(`${target.name}${extension}`, new ArrayBuffer(0)) : null;
   open(text ?? { kind: 'blank', name: `${target.name}.docx` });
@@ -5303,7 +5352,14 @@ function applySelection(update: SelectionUpdate): void {
       requestCaretRender();
     }, CARET_BLINK_MS);
   }
-  if (update.reveal && update.focus) reveal(update.focus);
+  renderer.focusBand = focusing() ? (update.band ?? null) : null;
+  outlinePanel.setCaret(update.at ? update.at.focus[0] : null);
+  if (outlineJump !== null && update.focus && update.at?.focus[0] === outlineJump) {
+    // A heading chosen in the outline: it goes near the top of the window, with what follows it below.
+    outlineJump = null;
+    const page = pagesById.get(update.focus.page);
+    if (page) camera.y = page.y + update.focus.y - (canvas.clientHeight / 6) / (camera.zoom * CSS_PX_PER_POINT);
+  } else if (update.reveal && update.focus) reveal(update.focus);
   requestRender();
 }
 
@@ -5356,7 +5412,9 @@ function reveal(caret: NonNullable<SelectionUpdate['focus']>): void {
   const x = page.x + caret.x;
   const top = page.y + caret.y;
   const bottom = top + caret.height;
-  if (top < camera.y + margin) camera.y = top - margin;
+  // Typewriter scrolling: the line being written stays at the middle of the window, and the text moves past it.
+  if (typewriting()) camera.y = (top + bottom) / 2 - viewHeight / 2;
+  else if (top < camera.y + margin) camera.y = top - margin;
   else if (bottom > camera.y + viewHeight - margin) camera.y = bottom + margin - viewHeight;
   if (x < camera.x + margin) camera.x = x - margin;
   else if (x > camera.x + viewWidth - margin) camera.x = x + margin - viewWidth;
@@ -5437,8 +5495,12 @@ function clampView(): void {
   else if (sheetView.active) camera.clampToStart(sheetView.bounds(), width, height);
   else if (slidesView.active) camera.clamp(slidesView.bounds(), width, height, 48);
   else {
-    if (!pendingView) camera.clamp(bounds, width, height); // a restored position may lie past the pages that have arrived so far
-    if (renderer.flat) camera.x = bounds.x;
+    // Flow view: the column is centred and never scrolls sideways (a zoom only scales it until the window is narrower than the column),
+    // and the text starts at the top however short it is, but may be moved down to where the person likes to write (Camera.clampFlow).
+    if (renderer.flat) {
+      if (pendingView) camera.x = bounds.x + bounds.width / 2 - width / (camera.zoom * CSS_PX_PER_POINT) / 2;
+      else camera.clampFlow(bounds, width, height, camera.scrollPastEnd || typewriting()); // typewriter scrolling centres the last line too
+    } else if (!pendingView) camera.clamp(bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }
 
@@ -5587,6 +5649,7 @@ function render(): void {
   const start = performance.now();
   const caretVisible = caretOn && document.activeElement === input && document.hasFocus();
   syncReflow();
+  syncFocus();
   renderer.flat = reflowing();
   // A lone page has no seam to hide: it keeps its shadow like any page.
   renderer.joined = pagesJoined() && pages.length > 1;
@@ -5663,6 +5726,7 @@ function render(): void {
   commentsPanel.position();
   screenReader.render({ x: camera.x, y: camera.y, scale: camera.zoom * CSS_PX_PER_POINT, width: canvas.clientWidth, height: canvas.clientHeight }, textView.active ? [] : pages);
   syncPagesPanel();
+  syncOutlinePanel();
   updateFooter();
   updateRuler();
   cropLayer.position();
@@ -6810,7 +6874,7 @@ const chromeHost = createChromeHost({
   showSpelling: () => spellDialog.open(),
   showThesaurus: () => void thesaurusDialog.open(),
   showWordCount: () => wordCountDialog.open(),
-  showOptions: () => showOptions(focusInput),
+  showOptions: () => showOptions(focusInput, optionsCommands()),
   paste: async () => {
     const clip = await readClipboard();
     if (clip) pasteClipboard(clip);
@@ -8872,6 +8936,15 @@ Object.assign(window, { pageViewer: { state: () => pageView.state() } });
 // file (Markdown that says `kind: conversation`) in AI/Conversations, read and written as the vault's files are, apart from the open
 // document.
 
+/** What Tools › Options runs of the menus' commands (its View tab's toolbar settings). */
+function optionsCommands(): Parameters<typeof showOptions>[1] {
+  return {
+    label: (id) => chrome.registry.get(id).plainLabel,
+    checked: (id) => chrome.registry.isChecked(chrome.registry.get(id)),
+    run: (id) => void chrome.registry.execute(id, { refocus: false }),
+  };
+}
+
 /** New chats are kept here, in the vault. */
 const CONVERSATIONS_FOLDER = ['AI', 'Conversations'];
 
@@ -8958,7 +9031,7 @@ const chats = chatDock({
       await renameListed(entry, name);
       return name;
     },
-    options: () => showOptions(focusInput, 'ai'),
+    options: () => showOptions(focusInput, optionsCommands(), 'ai'),
     copy: (text) => void copyText(text),
   },
 });
@@ -9309,6 +9382,49 @@ const pagesPanel = new PagesPanel(document.getElementById('workspace')!, {
   focusEditor: focusInput,
 });
 document.getElementById('workspace')!.prepend(pagesPanel.el);
+
+// The document's headings beside it, to see its shape and move around it (View › Outline; see ui/outlinePanel.ts).
+const outlinePanel = new OutlinePanel(document.getElementById('workspace')!, {
+  go: (paragraph) => {
+    outlineJump = paragraph;
+    send({ kind: 'select', paragraph, from: 0, to: 0 });
+    focusInput();
+  },
+  close: () => setFlowOption('outline', false),
+  focusEditor: focusInput,
+});
+document.getElementById('workspace')!.prepend(outlinePanel.el);
+let outlineTimer = 0;
+/** When the headings were last asked for, while the answer is awaited. */
+let outlineAsked: number | null = null;
+
+/** The outline panel applies to this document: one of paragraphs, shown as text (not a PDF's own pages, a picture, a workbook...). */
+const outlineApplies = (): boolean =>
+  !current.none && !annotating && !isPicture() && !isDrawing() && !textView.active && !sheetView.active && !slidesView.active && !mediaView.active && !pageView.active;
+
+/** Shows the outline panel or not, as chosen and as the document allows; asks for the headings when it comes into view. */
+function syncOutlinePanel(): void {
+  const shown = flowOptions().outline && outlineApplies() && loaded;
+  if (shown === outlinePanel.visible) return;
+  outlinePanel.setVisible(shown);
+  if (shown) refreshOutlineSoon(0);
+}
+
+/** The headings are asked for again once the document has been still for a moment (after an edit or a new document). */
+function refreshOutlineSoon(delay = 400): void {
+  if (!outlinePanel.visible) return;
+  clearTimeout(outlineTimer);
+  outlineTimer = window.setTimeout(() => {
+    // An answer that never came (the document closed meanwhile) doesn't hold the outline up for good.
+    if (outlineAsked !== null && performance.now() - outlineAsked < 5000) return refreshOutlineSoon(delay);
+    const asked = (outlineAsked = performance.now());
+    void worker.headings().then((headings) => {
+      if (outlineAsked !== asked) return;
+      outlineAsked = null;
+      outlinePanel.setHeadings(headings ?? []);
+    });
+  }, delay);
+}
 onThemeChange(() => pagesPanel.recolor()); // the thumbnails turn dark or light with Dark Pages
 drawLayer.onUpdate(() => pagesPanel.refresh()); // a picture's shapes are in its thumbnail
 
@@ -9729,7 +9845,7 @@ function focusRegions(): Region[] {
   // The notes at the bottom of the window (a new version, reload, sign-in ran out), while they show (ui/notice.ts).
   const notices = [...document.querySelectorAll<HTMLElement>('.wm-notice:not([hidden])')].map(panel);
   const chatRegion = chats.region();
-  return [...chrome.regions(), ...documentRegions, ...layers, ...(chatRegion ? [chatRegion] : []), panel(commentsPanel.el), panel(filesPanel.el), panel(pagesPanel.el), panel(footer.el), ...notices];
+  return [...chrome.regions(), ...documentRegions, ...layers, ...(chatRegion ? [chatRegion] : []), panel(commentsPanel.el), panel(filesPanel.el), panel(pagesPanel.el), { el: outlinePanel.el, focus: () => outlinePanel.focus() || focusFirst(outlinePanel.el) }, panel(footer.el), ...notices];
 }
 
 window.addEventListener(
@@ -9812,6 +9928,8 @@ installAutomation({
   open: (source) => openSource(source),
   opensBegun: () => opensBegun,
   ping: () => worker.ping(),
+  storeVault: (path, bytes) => storeVaultDocument(path, bytes, null),
+  vaultFolders: () => library.folders.map((f) => ({ id: f.id, path: folderPath(library.folders, f.id).map((p) => p.name).join('/') })),
 });
 
 // Lower-level hooks the end-to-end tests read (camera, pages, editors' state); agents should prefer `window.golem`.

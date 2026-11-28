@@ -63,6 +63,7 @@ test.describe('Word history', () => {
     await app.type('one two');
     await app.menu('Tools', 'Options');
     const options = dialog(page, 'Options');
+    await options.getByRole('tab', { name: 'View' }).click();
     await pickChoice(options.getByRole('button', { name: 'Status bar shows:' }), 'Words written this month');
     await page.keyboard.press('Escape');
     await expect(page.locator('#footer')).toContainText('2 words this month');

@@ -14,3 +14,4 @@ export * from './accountStorage.ts';
 export * from './diff.ts';
 export * from './merge.ts';
 export * from './sealed.ts';
+export * from './folderNames.ts';

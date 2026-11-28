@@ -149,11 +149,13 @@ export function optionsPanel(commands?: OptionsCommands): { tabs: HTMLElement; b
 function toolbarSettings(commands: OptionsCommands, fieldset: (legend: string, ...children: HTMLElement[]) => HTMLElement): HTMLElement {
   const customize = h('button', { class: 'wm-button', text: commands.label('view.customizeToolbars'), attrs: { type: 'button' } });
   customize.addEventListener('click', () => commands.run('view.customizeToolbars'));
-  return fieldset(
-    t('dialogs.options.toolbars'),
-    ...TOOLBAR_SETTINGS.map((id) => check(commands.label(id), commands.checked(id), () => commands.run(id))),
-    h('div', { class: 'wm-options-row' }, customize),
-  );
+  const checks = TOOLBAR_SETTINGS.map((id) => check(commands.label(id), commands.checked(id), () => commands.run(id)));
+  const group = fieldset(t('dialogs.options.toolbars'), ...checks, h('div', { class: 'wm-options-row' }, customize));
+  // The menu, Customize (whose dialog gives the focus back here when it closes) or another of these can change them all.
+  const sync = () => TOOLBAR_SETTINGS.forEach((id, i) => (checks[i].querySelector('input')!.checked = commands.checked(id)));
+  group.addEventListener('change', sync);
+  group.addEventListener('focusin', sync);
+  return group;
 }
 
 /** The tab the dialog was last left on, for the next time it opens (this visit only). */

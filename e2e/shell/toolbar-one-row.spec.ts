@@ -2,7 +2,7 @@
 // behind one "…" at its end. Tools › Options › View repeats the toolbar settings.
 
 import type { Page } from '@playwright/test';
-import { expect, test } from '../fixtures';
+import { expect, pickChoice, test } from '../fixtures';
 import { choose } from './helpers';
 
 const row = (page: Page) => page.locator('.wm-toolbars');
@@ -89,5 +89,23 @@ test.describe('Toolbars on one row', () => {
     await dialog.getByRole('checkbox', { name: 'Formatting', exact: true }).uncheck();
     await expect(formatting(page)).toBeHidden();
     await expect(dialog).toBeVisible();
+  });
+
+  test('Customize opened from Tools › Options gives the keyboard back to Options, whose checkboxes follow what it changed', async ({ app, page }) => {
+    await app.blank();
+    await choose(app, 'Tools', 'Options…');
+    const dialog = page.getByRole('dialog', { name: 'Options' });
+    await dialog.getByRole('tab', { name: 'View' }).click();
+    const formattingCheck = dialog.getByRole('checkbox', { name: 'Formatting', exact: true });
+    await expect(formattingCheck).toBeChecked();
+    const customizeButton = dialog.getByRole('button', { name: /^Customize/ });
+    await customizeButton.click();
+    const customize = page.locator('dialog.wm-customize');
+    await pickChoice(customize.getByRole('button', { name: 'Toolbar', exact: true }), 'Formatting');
+    await customize.getByRole('checkbox', { name: /Show this toolbar/ }).uncheck();
+    await customize.locator('.wm-dialog-buttons').getByRole('button', { name: 'Close' }).click();
+    await expect(customize).toHaveCount(0);
+    await expect(customizeButton).toBeFocused();
+    await expect(formattingCheck).not.toBeChecked();
   });
 });

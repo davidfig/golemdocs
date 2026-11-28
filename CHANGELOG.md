@@ -1,5 +1,12 @@
 # What’s New in Golem Docs
 
+## 0.53.1 - Unreleased
+
+### Fixed
+
+- Tools › Options › View shows the toolbars as they are after Customize changes them, and the keyboard goes back to Options when Customize closes.
+- In a book read in Flow view, the place you are reading stays where it was on screen when the text flows again (after a window resize, say), instead of jumping to the top.
+
 ## 0.53.0 - 2026-11-28
 
 ### Added

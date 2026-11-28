@@ -561,7 +561,8 @@ function goToReading(place: ReadingPlace): void {
 }
 
 /** The worker says where the text being brought into view is: a page, and a point on it. */
-function showReadingPlace(page: GpuPage, y: number): void {
+/** `screen`: how far below the top of the view the place goes, in points (a Flow re-layout keeps it where it was); else near the top. */
+function showReadingPlace(page: GpuPage, y: number, screen?: number): void {
   const hold = readingHold;
   if (!hold) return;
   // Moved since the view was last put there: the person is reading somewhere else now.
@@ -570,7 +571,7 @@ function showReadingPlace(page: GpuPage, y: number): void {
     return;
   }
   if (wordView()) goToPage(pages.indexOf(page));
-  else camera.y = page.y + y - READING_TOP_PX / (camera.zoom * CSS_PX_PER_POINT);
+  else camera.y = page.y + y - (screen ?? READING_TOP_PX / (camera.zoom * CSS_PX_PER_POINT));
   hold.y = camera.y;
   readingLanded = `${camera.x}/${camera.y}/${camera.zoom}`;
   hidePagesForPlace(false);
@@ -1489,7 +1490,7 @@ function applyLayout(update: LayoutUpdate): void {
   if (!update.keep) keepHeldAt = null;
   else if (keepHeldAt === 'let go' || (keepHeldAt !== null && Math.abs(camera.y - keepHeldAt) > 1)) keepHeldAt = 'let go';
   const kept = keepHeldAt !== 'let go' && update.keep && pagesById.get(update.keep.page);
-  if (kept && isBook() && readingHold) showReadingPlace(kept, update.keep!.y);
+  if (kept && isBook() && readingHold) showReadingPlace(kept, update.keep!.y, update.keep!.screen);
   else if (kept) camera.y = kept.y + update.keep!.y - (update.keep!.screen ?? 0);
   if (kept) {
     clampView();

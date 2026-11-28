@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.53.0 - Unreleased
+
+### Added
+
+- Chat with an AI model in the desktop app, laid out like claude.ai, in a panel beside the document you have open: File › New Chat starts a chat, View › Chat (⌘⇧K) shows or hides the panel, and your chats are a click away under its title. The model names each new chat after its first reply, and you can rename a chat from its title (or with F2). Replies stream in as they are written, and Stop, Copy and Retry work as you'd expect. Set up a model in Tools › Options › AI: Anthropic with an API key, or a model running on your computer in Jan, Ollama or LM Studio. Keys stay in your Mac's keychain. Each chat is an ordinary Markdown file in your vault, so it syncs and can be read by other apps: new chats start in the AI/Conversations folder, and you can move one next to the documents it's about. Chats show with their own icon in the Files sidebar and on the Documents screen, and right-click › Open as Document opens one as Markdown.
+
 ## 0.52.0 - 2026-11-28
 
 ### Changed

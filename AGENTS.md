@@ -38,9 +38,9 @@ Add tests where reasonable. New logic, a bug fix or a changed behavior that can 
 
 To see a feature work in the app (not only in tests), open it in a browser and drive it through `window.golem` (`golem.help()` lists it): run commands by id, read the document's outline, text or Markdown, the selection and the open dialogs, and `await golem.waitIdle()` after each step. Use the real controls, by role and name, for what a person does with the pointer or keys, and a screenshot to confirm the look. See `docs/architecture/automation.md`. When the API lacks something you need, add it there by exposing an existing path (a command, a worker request, the DOM).
 
-## AI is done outside the app
+## The model runs outside the app
 
-The app has no AI of its own. People use AI by pointing an external agent (Claude Code, Codex, Cursor...) at their documents in the desktop or iOS vault folder, where every document is an ordinary file the app keeps in step with the account (see `docs/architecture/desktop.md`). Don't add an in-app assistant, model calls or tools for one; making the vault's files easy for such agents to read and edit is the way to help them.
+The app runs no model of its own. Its AI chat (`docs/ai-chat.md`) owns the conversation and its context, kept as ordinary Markdown documents, and sends it to a model the person sets up outside the app: a cloud API (Anthropic, or any OpenAI-compatible one) or a local runtime such as Jan or Ollama. Every model call goes through the desktop shell (`desktop/src-tauri/src/llm.rs`), which keeps the API keys in the Keychain: page code never calls a model or sees a key. Don't download, manage or run models in the app. People also use AI by pointing an external agent (Claude Code, Codex, Cursor...) at their documents in the desktop or iOS vault folder, where every document is an ordinary file the app keeps in step with the account (see `docs/architecture/desktop.md`); keep the vault's files easy for such agents to read and edit.
 
 ## Multiplayer
 

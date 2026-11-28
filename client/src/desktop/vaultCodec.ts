@@ -32,6 +32,7 @@ import { sourceFromFile } from '../formats/source.ts';
 import { delimitedWdoc, isWdoc, readWdoc, writeWdoc, WDOC_VERSION, type Extensions } from '../formats/wdoc.ts';
 import { vaultFormat, vaultKind } from './vaultFormats.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
+import { isConversation } from '../chat/conversation.ts';
 
 export { vaultFormat };
 
@@ -123,6 +124,8 @@ export async function fromVaultFile(file: Uint8Array, name: string, previous?: U
   if (format === 'xlsx' || format === 'pptx') return file;
   // A PDF becomes its own original: what was done to the one before it is in the file now.
   if (format === 'pdf') return writeWdoc({ manifest: { version: WDOC_VERSION, lens: 'pdf', origin: 'pdf', pagesCurrent: true }, document: null, original: file, extensions: {} });
+  // A conversation with an AI model is kept as its Markdown, as the chat view writes it (docs/ai-chat.md).
+  if (format === 'md' && isConversation(new TextDecoder().decode(file))) return file;
   // A Markdown file is merged into the document it was written from, so what Markdown can't hold (colours, fonts, pictures...)
   // stays everywhere the edit didn't reach (formats/markdownMerge.ts).
   if (format === 'md' && previous && isWdoc(previous)) {

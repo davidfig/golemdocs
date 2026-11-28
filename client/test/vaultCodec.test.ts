@@ -66,6 +66,14 @@ test('a document renamed to .md on disk is read afresh, not merged into what it 
   assert.ok(p.kind === 'paragraph' && p.properties.justification === undefined, 'nothing kept from the HTML document');
 });
 
+test('a conversation with an AI model stays its Markdown both ways, byte for byte', async () => {
+  const file = text('---\nkind: conversation\nuser: Ann\n---\n\n## Ann\n\nHi\n\n## m\n\n```ts\nconst a = 1;\n```\n');
+  const stored = await fromVaultFile(file, 'AI/Conversations/Hi.md');
+  assert.deepEqual(stored, file);
+  assert.equal(isWdoc(stored), false);
+  assert.deepEqual(await toVaultFile(stored, 'Hi.md'), file);
+});
+
 test('a plain text file keeps its lines', async () => {
   const source = 'first line\nsecond line\n\nthird after a blank\n';
   const stored = await fromVaultFile(text(source), 'todo.txt');

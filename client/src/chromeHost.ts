@@ -123,6 +123,12 @@ export interface AppHooks {
   audioAction(op: AudioOp): void;
   /** File › New Audio Recording. */
   newRecording(): Promise<void>;
+  /** File › New Chat: a conversation with an AI model, in the chat panel (docs/ai-chat.md). */
+  newChat(): Promise<void>;
+  /** View › Chat: shows or hides the chat panel. */
+  toggleChat(): void;
+  /** Whether chats can reach a model here (the desktop app). */
+  chatsAvailable(): boolean;
   /** File › New Folder: opens the Files sidebar and starts a folder there, ready to be named. */
   newFolder(): void;
   /** Edit › Copy Link to This Moment, for the open audio or video. */
@@ -408,6 +414,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
       if (action.kind === 'setFormMode') return app.annotating();
       if (action.kind === 'dialog') return action.name === 'find' || action.name === 'replace' || action.name === 'goTo' || action.name === 'spelling' || action.name === 'thesaurus' || action.name === 'columns' || action.name === 'paragraph' || action.name === 'font' || action.name === 'bulletsAndNumbering' || action.name === 'bordersAndShading' || action.name === 'tabs' || action.name === 'styles' || action.name === 'pageNumbers' || action.name === 'wordCount' || action.name === 'options' || action.name === 'pageSetup' || action.name === 'properties' || action.name === 'versionHistory' || action.name === 'trash' || action.name === 'vault' || action.name === 'updates' || action.name === 'pasteSpecial' || action.name === 'searchAll';
       if (action.kind === 'convert') return CONVERTIBLE.has(action.to);
+      if (action.kind === 'newChat' || action.kind === 'toggleChat') return app.chatsAvailable();
       if (action.kind === 'insertBreak') return action.break === 'line' || action.break === 'page' || action.break === 'column';
       if (action.kind === 'viewMode') return action.mode !== 'flow' || !(app.annotating() || app.isPicture());
       return SUPPORTED.has(action.kind);
@@ -433,6 +440,10 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
             }
           }
           return;
+        case 'newChat':
+          return app.newChat();
+        case 'toggleChat':
+          return app.toggleChat();
         case 'newRecording':
           await app.prepareNew(undefined);
           return app.newRecording();

@@ -62,7 +62,7 @@ import { SyncButton } from './syncButton.ts';
 import { DocumentTitle } from './documentTitle.ts';
 import { displayDocumentName } from '../documentName.ts';
 import { DEFAULT_LAYOUT, MOBILE_KEYS, MOBILE_PRIMARY, SEPARATOR, loadLayout, saveLayout, type ToolbarLayout } from './toolbarLayout.ts';
-import { desktopBridge, desktopMenu, isDesktopApp, showInFileManagerLabel } from '../desktop/bridge.ts';
+import { desktopBridge, desktopMenu, isDesktopApp, llmBridge, showInFileManagerLabel } from '../desktop/bridge.ts';
 import { anyLocked, isUnlocked } from '../encryption/session.ts';
 import { decryptDocuments, documentItems, encryptDocuments, lockNow, showUnlock } from '../encryption/ui.ts';
 import { NativeMenuSync } from '../desktop/nativeMenu.ts';
@@ -332,6 +332,7 @@ export class Chrome {
     r.add(
       a('file.new', t('chrome.file.new'), { kind: 'new' }, { icon: 'new', tooltip: t('chrome.file.new.tip') }),
       a('file.newRecording', t('chrome.file.newRecording'), { kind: 'newRecording' }, { icon: 'audioRecord' }),
+      a('file.newChat', t('chat.newMenu'), { kind: 'newChat' }, { icon: 'comment', tooltip: t('chat.newTip'), visible: () => llmBridge() !== null }),
       // ⇧⌘N only in the desktop app: a browser keeps it for a new private window.
       a('file.newFolder', t('chrome.file.newFolder'), { kind: 'newFolder' }, { icon: 'newFolder', ...(isDesktopApp() && { shortcut: 'Mod+Shift+N' }) }),
       a('file.open', t('chrome.file.open'), { kind: 'open' }, { icon: 'open', shortcut: 'Mod+O', tooltip: t('chrome.file.open.tip') }),
@@ -413,6 +414,7 @@ export class Chrome {
       a('view.pagesPanel', t('chrome.view.pagesPanel'), { kind: 'togglePagesPanel' }, { shortcut: 'Alt+P', checked: (s) => s.pagesPanel }),
       // ⌃⌘S is a Mac's Show Sidebar (Finder, Mail, Notes); Ctrl+Shift+L is free in the app and in every browser.
       a('view.filesPanel', t('chrome.view.filesPanel'), { kind: 'toggleFilesPanel' }, { shortcut: { mac: 'Ctrl+Mod+S', other: 'Mod+Shift+L' }, checked: (s) => s.filesPanel }),
+      a('view.chatPanel', t('chat.panelMenu'), { kind: 'toggleChat' }, { shortcut: 'Mod+Shift+K', checked: (s) => s.chatPanel, tooltip: t('chat.panelTip'), visible: () => llmBridge() !== null }),
       a('view.toolbars', t('chrome.view.showToolbars'), { kind: 'toggleToolbars' }, { checked: (s) => s.toolbars }),
       a('view.footer', t('chrome.view.footer'), { kind: 'toggleFooter' }, { checked: (s) => s.footer }),
       a('view.ruler', t('chrome.view.ruler'), { kind: 'toggleRuler' }, { checked: (s) => s.rulerVisible }),
@@ -898,6 +900,7 @@ export class Chrome {
         items: [
           cmd('file.new'),
           cmd('file.newRecording'),
+          cmd('file.newChat'),
           cmd('file.newFolder'),
           cmd('file.open'),
           this.openRecentItem(),
@@ -986,6 +989,7 @@ export class Chrome {
           cmd('view.pagesPanel'),
           cmd('slides.notes'),
           cmd('view.filesPanel'),
+          cmd('view.chatPanel'),
           cmd('view.footer'),
           sep,
           sub(

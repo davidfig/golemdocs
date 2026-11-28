@@ -30,6 +30,12 @@ test('every kind has a drawing', () => {
   for (const kind of new Set(KINDS.map(([, k]) => k))) assert.match(fileIconSvg(kind), /^<svg /);
 });
 
+test('a chat has its own drawing, not a Markdown page (its name alone says .md)', () => {
+  assert.equal(fileKind('Say hi.md'), 'md');
+  assert.match(fileIconSvg('chat'), /^<svg /);
+  assert.notEqual(fileIconSvg('chat'), fileIconSvg('md'));
+});
+
 test('a name splits into its stem and extension', () => {
   assert.deepEqual(splitExtension('Report.final.md'), ['Report.final', '.md']);
   assert.deepEqual(splitExtension('Untitled'), ['Untitled', '']);

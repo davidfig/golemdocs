@@ -3,6 +3,8 @@
 #[cfg(desktop)]
 mod link;
 #[cfg(desktop)]
+mod llm;
+#[cfg(desktop)]
 mod menu;
 #[cfg(desktop)]
 mod print;
@@ -66,6 +68,8 @@ fn builder() -> tauri::Builder<tauri::Wry> {
         // golemdocs:// links and Markdown files opened with the app (link.rs); a file from outside the vault comes in as on a phone.
         .manage(link::Links::default())
         .manage(incoming::Incoming::default())
+        // The AI chat's model calls (llm.rs).
+        .manage(llm::Requests::default())
         // A click in the native menu bar goes to the page, which knows what each item does.
         .on_menu_event(|app, event| {
             let _ = app.emit("native-menu", event.id().0.clone());
@@ -108,6 +112,12 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             incoming::incoming_pending,
             incoming::incoming_read,
             incoming::incoming_done,
+            llm::llm_providers,
+            llm::llm_provider_save,
+            llm::llm_provider_remove,
+            llm::llm_models,
+            llm::llm_stream,
+            llm::llm_cancel,
         ])
 }
 

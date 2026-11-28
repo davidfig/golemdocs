@@ -80,6 +80,10 @@ const MORE_DOTS = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="
 
 /** What the dashboard asks of the application. */
 export interface DashboardHost {
+  /** A conversation with an AI model (docs/ai-chat.md): it shows as a chat, opens in the chat panel, and has Open as Document. */
+  isChat?(entry: LibraryEntry): boolean;
+  /** Opens a chat as a Markdown document instead of in the chat panel. */
+  openAsDocument?(entry: LibraryEntry): void;
   /** Starts a blank document, to be filed in `folderId` (null: the top level) when it is first saved. */
   newDocument(folderId: string | null, docKind?: DocumentKind): void;
   /** The document open behind the dashboard (its ids in this browser and in the account), whose folder the dashboard starts in. */
@@ -1040,7 +1044,13 @@ export class Dashboard {
       });
       open = h('div', { class: 'wm-card-open' }, thumb, h('span', { class: 'wm-card-name' }, fileIcon(entry.name), input), h('span', { class: 'wm-card-meta', text: meta }));
     } else {
-      open = h('button', { class: 'wm-card-open', attrs: { type: 'button', 'aria-label': t('panels.dashboard.open', { name: entry.name }) } }, thumb, h('span', { class: 'wm-card-name', title: entry.name }, fileIcon(entry.name), setFileName(h('span', { class: 'wm-card-title' }), entry.name)), h('span', { class: 'wm-card-meta', text: meta }));
+      // A chat shows as one: its icon, and its name without the ".md" that says how it is kept.
+      const chat = !!this.host.isChat?.(entry);
+      const shown = chat ? splitExtension(entry.name)[0] : entry.name;
+      const title = h('span', { class: 'wm-card-title' });
+      if (chat) title.textContent = shown;
+      else setFileName(title, entry.name);
+      open = h('button', { class: 'wm-card-open', attrs: { type: 'button', 'aria-label': chat ? t('panels.dashboard.openChat', { name: shown }) : t('panels.dashboard.open', { name: entry.name }) } }, thumb, h('span', { class: 'wm-card-name', title: chat ? t('panels.files.chatItem', { name: shown }) : entry.name }, fileIcon(entry.name, chat ? 'chat' : undefined), title), h('span', { class: 'wm-card-meta', text: meta }));
       warmOnHover(open, () => this.host.warm(entry));
       open.addEventListener('click', () => {
         this.leave();
@@ -1085,6 +1095,9 @@ export class Dashboard {
     // The same commands, in the same order, as a document's menu in the Files pane (filesPanel.ts, fileItems).
     this.cardMenu(card, () => [
       { label: t('panels.files.openItem'), run: () => open.click() },
+      ...(this.host.isChat?.(entry) && this.host.openAsDocument
+        ? [{ label: t('panels.files.openAsDocument'), run: () => (this.leave(), this.host.openAsDocument!(entry)) }]
+        : []),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
       ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => rename.click() }]),

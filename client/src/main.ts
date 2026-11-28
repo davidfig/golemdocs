@@ -50,6 +50,7 @@ import {
   restoreTrashedSaved,
   trashSaved,
   putSearchIndex,
+  setSavedConversation,
   type SavedInfo,
 } from './storage/local.ts';
 import { folderContents, folderOf, folderPath, resolveFolder, type Folder } from './folders.ts';
@@ -137,7 +138,7 @@ import { cleanDocumentName } from './documentName.ts';
 import { PropertiesDialog } from './ui/propertiesDialog.ts';
 import { TrashActions } from './ui/trashActions.ts';
 import { VaultDialog } from './ui/vaultDialog.ts';
-import { copyText, desktopBridge, desktopUpdater, isDesktopApp, linkBridge } from './desktop/bridge.ts';
+import { copyText, desktopBridge, desktopUpdater, isDesktopApp, linkBridge, llmBridge } from './desktop/bridge.ts';
 import { printPdf } from './ui/printPdf.ts';
 import { vaultMemory } from './desktop/vaultMemory.ts';
 import { findInManifest, folderName, headingsAbove, makeLink, parseLink, pathInVault, revealPath, sectionHeadings, shownText, vaultMatches } from './desktop/vaultLink.ts';
@@ -171,6 +172,8 @@ import { SheetEditor } from './sheet/handle.ts';
 import type { AudioEditor } from './media/edit/audioEditor.ts';
 import { MediaViewer, spokenTime, type CaptionTrack } from './media/viewer.ts';
 import type { PageController, PageHost, PageResults } from './pages/controller.ts';
+import { isConversation, isConversationFile } from './chat/conversation.ts';
+import { chatDock } from './chat/mount.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
 import { PageMemory, readsAny } from './pages/trust.ts';
@@ -310,6 +313,8 @@ const pagesOpen = (): boolean => pagesChoice ?? roomForPages.matches;
 // closed otherwise (a phone); a choice is remembered in this browser.
 const FILES_KEY = 'word.filesPanel';
 let filesOpen = matchMedia('(min-width: 1100px)').matches;
+/** The chat panel is shown (chat/mount.ts). */
+let chatOpen = false;
 try {
   const saved = localStorage.getItem(FILES_KEY);
   if (saved === 'on' || saved === 'off') filesOpen = saved === 'on';
@@ -818,6 +823,13 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
 }
 
 function open(source: DocumentSource, options: OpenOptions = {}): void {
+  // A Markdown file that says `kind: conversation` is a chat with an AI model (docs/ai-chat.md), unless it was asked for as a
+  // document (Open as Document).
+  const chosenAsDocument = (options.localId && asDocumentIds.has(options.localId)) || (options.cloudId && asDocumentIds.has(options.cloudId));
+  if (!options.asDocument && !chosenAsDocument) {
+    const text = conversationText(source);
+    if (text !== null) return openConversation(options, text);
+  }
   // An HTML file shows as the page it makes, as a document, or as its source, as it was last shown here (docs/html-pages.md §2).
   if (!options.asDocument && !options.pageChecked && isHtmlSource(source)) {
     const latest = openTicket();
@@ -5623,6 +5635,7 @@ function render(): void {
     zoom: camera.zoom,
     pagesPanel: pagesOpen() && !textView.active && !sheetView.active && !reflowing(),
     filesPanel: filesOpen,
+    chatPanel: chatOpen,
     footer: footerOn,
     toolbars: toolbarsOn,
     rulerVisible: rulerOn,
@@ -6961,6 +6974,9 @@ const chromeHost = createChromeHost({
   openMediaFile: (file) => openMediaFile(file),
   audioAction: (op) => void audioOp(op),
   newRecording: () => newRecording(),
+  newChat: () => chats.newChat(),
+  toggleChat: () => chats.toggle(),
+  chatsAvailable: () => llmBridge() !== null,
   newFolder,
   slidesAction: (op) => slidesView.slidesOp(op),
   engine: () => (textView.active ? textEngine : sheetView.active ? sheetEngine : slidesView.active ? slidesEngine : mediaView.active ? mediaEngine : pageView.active ? pageEngine : null),
@@ -7578,7 +7594,15 @@ input.addEventListener('contextmenu', (e) => {
 // The dashboard of all documents (File ▸ Dashboard). Opening a document from it goes through the
 // same paths as File ▸ Open Recent.
 /** What the Documents screen and the Files Sidebar both ask of the app: one copy, so the two can't drift apart. */
+/** Chats opened with Open as Document, by their ids: they open as documents, not in the chat panel, for the rest of this session. */
+const asDocumentIds = new Set<string>();
+
 const libraryHost = {
+  isChat: (entry: LibraryEntry) => isChatEntry(entry),
+  openAsDocument: (entry: LibraryEntry) => {
+    for (const id of [entry.local?.id, entry.cloud?.id]) if (id) asDocumentIds.add(id);
+    libraryHost.open(entry);
+  },
   // File › Open and the Files pane both offer it on a folder of the account (docs/folder-sharing.md).
   shareFolder: (folder: Folder) => showFolderShareDialog({ id: folder.id, name: folder.name }),
   canShowInVault,
@@ -8843,6 +8867,131 @@ async function pageReadsOf(entry: LibraryEntry): Promise<string[]> {
 // What page view shows, for the end-to-end tests and agents.
 Object.assign(window, { pageViewer: { state: () => pageView.state() } });
 
+// --- The AI chat (docs/ai-chat.md) ------------------------------------------------------------------------------------------------
+// A panel docked on the right, beside whatever is open (chat/mount.ts, until panes land: docs/panes.md). Each chat is a conversation
+// file (Markdown that says `kind: conversation`) in AI/Conversations, read and written as the vault's files are, apart from the open
+// document.
+
+/** New chats are kept here, in the vault. */
+const CONVERSATIONS_FOLDER = ['AI', 'Conversations'];
+
+/** A conversation's text, when the source is one: Markdown kept as text (never as a document) that says so in its front matter. */
+function conversationText(source: DocumentSource): string | null {
+  if (source.kind !== 'md' || !('bytes' in source)) return null;
+  const bytes = new Uint8Array(source.bytes);
+  // Front matter starts the file: anything else is read no further.
+  if (bytes[0] !== 0x2d && !(bytes[0] === 0xef && bytes[3] === 0x2d)) return null;
+  const text = new TextDecoder().decode(bytes);
+  return isConversation(text) ? text : null;
+}
+
+/** A chat, wherever it is in the vault: a `.md` whose saved copy is a conversation (kept with each save, `SavedInfo.conversation`). */
+const isChatEntry = (e: LibraryEntry): boolean => /\.md$/i.test(e.name) && !!e.local?.conversation;
+
+/**
+ * Copies saved before whether they are a conversation was kept with each save: each `.md` is read once (only its start matters) and
+ * the answer kept, then the lists are drawn again. Runs as the library changes, so a file renamed to `.md` is looked at too.
+ */
+const conversationChecked = new Set<string>();
+let checkingConversations = false;
+async function checkConversations(): Promise<void> {
+  if (checkingConversations) return;
+  checkingConversations = true;
+  let found = false;
+  try {
+    for (const entry of library.entries) {
+      const local = entry.local;
+      if (!local || local.conversation !== undefined || local.encrypted || !/\.md$/i.test(entry.name) || conversationChecked.has(local.id)) continue;
+      conversationChecked.add(local.id);
+      const bytes = await storedBytes(entry).catch(() => null);
+      if (!bytes) continue;
+      const chat = isConversationFile(entry.name, new Uint8Array(bytes));
+      await setSavedConversation(local.id, chat);
+      found ||= chat;
+    }
+  } finally {
+    checkingConversations = false;
+  }
+  if (found) await library.reloadLocal();
+}
+
+/** A chat's file as saved, by its library key. */
+async function readChat(key: string): Promise<string | null> {
+  const entry = library.entries.find((e) => e.key === key);
+  const bytes = entry ? await storedBytes(entry).catch(() => null) : null;
+  return bytes ? new TextDecoder().decode(bytes) : null;
+}
+
+const chats = chatDock({
+  workspace: document.getElementById('workspace')!,
+  resizeLabel: () => t('panels.resize'),
+  changed: (open) => {
+    chatOpen = open;
+    chrome.update({ chatPanel: open });
+  },
+  host: {
+    llm: () => llmBridge(),
+    user: () => account?.name ?? account?.email?.split('@')[0] ?? guestName(),
+    chats: () => library.entries.filter(isChatEntry).map((e) => ({ key: e.key, name: e.name, updated: e.local?.updatedAt ?? e.cloud?.updatedAt ?? 0 })),
+    read: readChat,
+    async save(text, key, title) {
+      const bytes = new TextEncoder().encode(text);
+      const entry = key ? library.entries.find((e) => e.key === key) : undefined;
+      if (entry) return storeVaultDocument(vaultPath(entry), bytes, entry.key);
+      // A new chat: named after its first message, and never over another chat of that name.
+      const taken = new Set(library.entries.filter(isChatEntry).map((e) => e.name.toLowerCase()));
+      const base = cleanDocumentName(title) || t('chat.newTitle');
+      let name = `${base}.md`;
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}.md`;
+      const id = await storeVaultDocument([...CONVERSATIONS_FOLDER, name].join('/'), bytes, null);
+      return library.entries.find((e) => e.local?.id === id)?.key ?? id;
+    },
+    async rename(key, title) {
+      const entry = library.entries.find((e) => e.key === key);
+      const base = cleanDocumentName(title);
+      if (!entry || !base) return null;
+      // Never over another file in its folder: " 2", " 3"… as for a new chat.
+      const taken = new Set(library.entries.filter((e) => e.key !== key && e.folderId === entry.folderId).map((e) => e.name.toLowerCase()));
+      let name = `${base}.md`;
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}.md`;
+      if (name === entry.name) return name;
+      await renameListed(entry, name);
+      return name;
+    },
+    options: () => showOptions(focusInput, 'ai'),
+    copy: (text) => void copyText(text),
+  },
+});
+
+/** A conversation file opened from the vault: shown in the chat panel, and the document that was open stays open. */
+function openConversation(options: OpenOptions, text: string): void {
+  const key = options.localId ? (library.entries.find((e) => e.local?.id === options.localId)?.key ?? options.localId) : (options.cloudId ?? null);
+  wantedDocKey = null;
+  // The address goes back to the document still shown; when there is none yet (the app started on a chat), nothing is opened
+  // beside it, as when the app starts with nothing.
+  if (current.localId) rememberInUrl(`local:${current.localId}`);
+  else if (!current.name && !current.none) openSource('none', 'replace');
+  loadingScreen.hide();
+  if (key) void chats.openChat(key, text);
+}
+
+// For the end-to-end tests and agents: the chat shown, and its file as saved.
+Object.assign(window, {
+  chatView: {
+    state: () => chats.state(),
+    file: async () => {
+      const key = chats.state()?.key;
+      return key ? readChat(key) : null;
+    },
+  },
+});
+
+// The list of chats follows the library (a new chat's first save, another device's chat arriving).
+library.subscribe(() => {
+  chats.refresh();
+  void checkConversations();
+});
+
 // What the media viewer shows, for the end-to-end tests and agents.
 Object.assign(window, {
   mediaViewer: {
@@ -9579,7 +9728,8 @@ function focusRegions(): Region[] {
   const documentRegions = sheetView.active ? sheetView.regions() : slidesView.active ? slidesView.regions() : mediaView.active ? [mediaRegion] : pageRegion ? [pageRegion] : sourceRegion ? [sourceRegion, documentRegion] : [documentRegion];
   // The notes at the bottom of the window (a new version, reload, sign-in ran out), while they show (ui/notice.ts).
   const notices = [...document.querySelectorAll<HTMLElement>('.wm-notice:not([hidden])')].map(panel);
-  return [...chrome.regions(), ...documentRegions, ...layers, panel(commentsPanel.el), panel(filesPanel.el), panel(pagesPanel.el), panel(footer.el), ...notices];
+  const chatRegion = chats.region();
+  return [...chrome.regions(), ...documentRegions, ...layers, ...(chatRegion ? [chatRegion] : []), panel(commentsPanel.el), panel(filesPanel.el), panel(pagesPanel.el), panel(footer.el), ...notices];
 }
 
 window.addEventListener(

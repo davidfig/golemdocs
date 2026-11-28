@@ -38,6 +38,12 @@ fn main() {
             "link_pending",
             "clipboard_write_text",
             "app_log",
+            "llm_providers",
+            "llm_provider_save",
+            "llm_provider_remove",
+            "llm_models",
+            "llm_stream",
+            "llm_cancel",
         ])),
     )
     .expect("failed to run tauri-build");

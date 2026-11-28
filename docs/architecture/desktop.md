@@ -95,6 +95,8 @@ A folder someone shared with the account is copied into the vault under `Shared/
 | SVG, SVGZ | the drawing's SVG; for a drawing edited together, made from its objects (`withDrawingText`, `formats/drawingText.ts`, shared with the layout worker) | the drawing |
 | `.doc`, GIF, BMP, HEIC (read, never written) | as uploaded while the account holds the uploaded file; once the app has saved it, what the app edits it as (Word, PNG, JPEG) under the same name, which other programs recognise by its content | as is, as an upload: the app reads it when it is opened |
 
+A conversation with an AI model (Markdown whose front matter says `kind: conversation`, see [AI chat](../ai-chat.md)) is kept as its Markdown both ways, never wrapped as a `.wdoc`: the chat view writes it whole, and an agent may append to it on disk.
+
 A file changed on disk replaces the document, which the account keeps a version of: the same "file wins" rule as for text. A document the account holds as the file it was uploaded as goes out unchanged when its name says that format. The vault leaves alone only names no format reads (a `.zip`, a `.wdoc`, no extension). A file renamed to another extension is saved again in the new format.
 
 **Fonts.** Text formats need none. A PDF's edits set text in the app's fonts, and a PDF laid out from text, or a picture or drawing of a page of text, measures and draws it, so for those (`DRAWN`) the codec hands the writer the app's `FontSet`, loaded in the convert worker the first time one asks, the same way the layout worker loads it (`formats/appFonts.ts`: the manifest first, a face's metrics, atlas or font file only when used). A picture's or a PDF's own pages read nothing from it. The alternative, sending such documents to the layout worker, would tie the sync to whatever the editor has open and to its thread; the convert worker is already where every conversion runs.
@@ -214,3 +216,4 @@ pnpm desktop:dev
 | `desktop/src-tauri/src/link.rs`, `Info.plist`, `tauri.macos.conf.json` | `golemdocs://` links and `.md` files opened with the Mac app |
 | `client/src/desktop/vaultLink.ts` | reading and making links, finding the file and the place they name |
 | `desktop/src-tauri/src/menu.rs` | builds the native menu bar from the snapshot; sends clicks back |
+| `desktop/src-tauri/src/llm.rs` | the AI chat's model calls: providers, keys in the Keychain, streamed requests over a `Channel`, cancelling (see [AI chat](../ai-chat.md)) |

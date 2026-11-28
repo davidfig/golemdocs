@@ -35,6 +35,10 @@ import './filesPanel.css';
 
 export interface FilesPanelHost {
   open(entry: LibraryEntry): void;
+  /** A conversation with an AI model (docs/ai-chat.md): it shows as a chat, opens in the chat panel, and has Open as Document. */
+  isChat?(entry: LibraryEntry): boolean;
+  /** Opens a chat as a Markdown document instead of in the chat panel. */
+  openAsDocument?(entry: LibraryEntry): void;
   /** The pointer is on this document: a chance to start fetching what opening it needs. */
   warm(entry: LibraryEntry): void;
   /** Starts a blank document, to be filed in `folderId` (null: the top level) when it is first saved. */
@@ -315,13 +319,21 @@ export class FilesPanel {
     const id = folder ? `f:${row.folder.id}` : `d:${row.item.key}`;
     const name = folder ? row.folder.name : row.item.name;
     const renaming = this.renaming === (folder ? row.folder.id : `doc:${row.item.key}`);
-    const label = renaming ? this.renameInput(row) : folder ? h('span', { class: 'wm-files-name', text: name }) : setFileName(h('span', { class: 'wm-files-name' }), name);
+    // A chat shows as one: its icon, and its name without the ".md" that says how it is kept.
+    const chat = !folder && !!this.host.isChat?.(row.item);
+    const label = renaming
+      ? this.renameInput(row)
+      : folder
+        ? h('span', { class: 'wm-files-name', text: name })
+        : chat
+          ? h('span', { class: 'wm-files-name', text: splitExtension(name)[0] })
+          : setFileName(h('span', { class: 'wm-files-name' }), name);
     const el = h(
       // A field can't be inside a button.
       renaming ? 'div' : 'button',
       { class: `wm-files-row ${folder ? 'wm-files-folder' : 'wm-files-file'}`, attrs: { ...(renaming ? {} : { type: 'button' }), role: 'treeitem', 'data-row': id, tabindex: '-1', 'aria-level': String(row.depth + 1) }, title: name },
       // A file's icon sits in the column of its sibling folders' chevrons, so the indent shows the hierarchy.
-      folder ? h('span', { class: 'wm-files-twist' }, chevronIcon() as unknown as Node) : fileIcon(name),
+      folder ? h('span', { class: 'wm-files-twist' }, chevronIcon() as unknown as Node) : fileIcon(name, chat ? 'chat' : undefined),
       label,
       // Encrypted: a padlock, shut while locked (when the name also says so, so the padlock is not the only sign), open while unlocked.
       ...(lockOf(folder ? row.folder : row.item)),
@@ -337,6 +349,10 @@ export class FilesPanel {
         else input?.select();
       });
       return el;
+    }
+    if (chat) {
+      el.setAttribute('aria-label', t('panels.files.chatItem', { name: splitExtension(name)[0] }));
+      el.title = t('panels.files.chatItem', { name: splitExtension(name)[0] });
     }
     el.style.paddingLeft = `${6 + row.depth * 18}px`;
     if (folder) el.setAttribute('aria-expanded', String(row.open));
@@ -509,6 +525,7 @@ export class FilesPanel {
     if (entry.vault) return [{ label: t('panels.files.openItem'), run: () => this.host.open(entry) }, ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : [])];
     const items: PopupItem[] = [
       { label: t('panels.files.openItem'), run: () => this.host.open(entry) },
+      ...(this.host.isChat?.(entry) && this.host.openAsDocument ? [{ label: t('panels.files.openAsDocument'), run: () => this.host.openAsDocument!(entry) }] : []),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(entry.cloud && !entry.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.share(entry.cloud!.id, entry.cloud!.name) }] : []),
       ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => this.startRename(`doc:${entry.key}`) }]),

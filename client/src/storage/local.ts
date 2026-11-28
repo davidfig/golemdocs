@@ -10,6 +10,7 @@ import { isEncryptedFolder, knowKey, markSealedCopy, newKey, openSealedFile, ope
 import { CHUNK_ALGO, CHUNK_MIN_FILE, assemble, chunkBytes } from './chunker.ts';
 import type { Chunked } from './chunker.ts';
 import type { JournalMarker } from './editJournal.ts';
+import { isConversationFile } from '../chat/conversation.ts';
 
 export interface SavedInfo {
   id: string;
@@ -36,6 +37,11 @@ export interface SavedInfo {
    */
   encrypted?: true;
   wrappedKey?: string;
+  /**
+   * A conversation with an AI model (docs/ai-chat.md), wherever it is: shown as a chat in the lists and in the chat panel's list. Set
+   * from the bytes on every save of a `.md`; absent on copies saved before it was kept (main.ts checks those once) and on anything else.
+   */
+  conversation?: boolean;
 }
 
 /** A first-page thumbnail, and which save of the document it shows. */
@@ -417,6 +423,9 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
     delete info.encrypted;
     delete info.wrappedKey;
   }
+  // Whether it is a chat, read from what is saved (never from a sealed copy, whose bytes can't be read here).
+  if (!info.encrypted && /\.md$/i.test(input.name)) info.conversation = isConversationFile(input.name, view);
+  else delete info.conversation;
   if (cloud) {
     info.cloudId = cloud.id;
     info.cloudSyncedAt = info.updatedAt;
@@ -485,6 +494,15 @@ export async function setSavedFolder(id: string, folderId: string | null): Promi
     const { folderId: _was, ...rest } = info;
     tx.objectStore(META).put(folderId === null ? rest : { ...rest, folderId });
   }
+  await finished(tx);
+}
+
+/** Records whether a saved copy is a conversation (for copies saved before that was kept with each save). */
+export async function setSavedConversation(id: string, conversation: boolean): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
+  if (info) tx.objectStore(META).put({ ...info, conversation });
   await finished(tx);
 }
 

@@ -1185,6 +1185,9 @@ dependencies = [
 name = "golemdocs-desktop"
 version = "0.49.0"
 dependencies = [
+ "reqwest",
+ "rustls",
+ "security-framework",
  "serde",
  "serde_json",
  "tauri",

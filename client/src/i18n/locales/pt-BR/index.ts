@@ -31,7 +31,8 @@ import { vault } from './vault.ts';
 import { vector } from './vector.ts';
 import { viewer } from './viewer.ts';
 import { pages } from './pages.ts';
+import { chat } from './chat.ts';
 import { pageSetup } from './pageSetup.ts';
 import { wordCount } from './wordCount.ts';
 
-export const messages: Partial<Messages> = { ...a11y, ...a11ySheet, ...app, ...chrome, ...columns, ...dialogs, ...encryption, ...history, ...textEditor, ...sheet, ...shapes, ...slides, ...link, ...live, ...scripts, ...math, ...media, ...menus, ...panels, ...picture, ...spelling, ...table, ...vault, ...vector, ...viewer, ...wordCount, ...pages, ...pageSetup, ...properties, ...pasteSpecial, ...format, ...paragraph };
+export const messages: Partial<Messages> = { ...a11y, ...a11ySheet, ...app, ...chrome, ...columns, ...dialogs, ...encryption, ...history, ...textEditor, ...sheet, ...shapes, ...slides, ...link, ...live, ...scripts, ...math, ...media, ...menus, ...panels, ...picture, ...spelling, ...table, ...vault, ...vector, ...viewer, ...wordCount, ...pages, ...pageSetup, ...properties, ...pasteSpecial, ...format, ...paragraph, ...chat };

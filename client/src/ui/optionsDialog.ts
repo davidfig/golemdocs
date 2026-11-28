@@ -1,4 +1,5 @@
-// Tools › Options: preferences that are not tied to one document, on four tabs (General, Editing, Drawing, Accessibility).
+// Tools › Options: preferences that are not tied to one document, on four tabs (General, Editing, Drawing, Accessibility),
+// and a fifth, AI, in the desktop app.
 // Each applies as it is changed and is kept (see drawingOptions.ts). The dialog opens on the tab it was last left on.
 
 import { t } from '../i18n/index.ts';
@@ -9,7 +10,8 @@ import { h, segmented, tabStrip } from './dom.ts';
 import { choiceButton } from './dropdown.ts';
 import { CARET_WIDTHS, caretBlinks, caretWidth, setCaretBlinks, setCaretWidth, type CaretWidth } from './accessibilityOptions.ts';
 import { screenReaderOn, setScreenReader } from './screenReader.ts';
-import { desktopMenu, isDesktopApp } from '../desktop/bridge.ts';
+import { desktopMenu, isDesktopApp, llmBridge } from '../desktop/bridge.ts';
+import { aiPane } from './aiOptions.ts';
 import { AUTO_UPDATE_CHOICES, autoUpdateMinutes, setAutoUpdateMinutes, type AutoUpdateMinutes } from '../desktop/autoUpdate.ts';
 import { IS_MAC } from './shortcuts.ts';
 import { inAppMenuOnMac, keepMenuInFullScreen, setInAppMenuOnMac, setKeepMenuInFullScreen } from './fullScreen.ts';
@@ -28,7 +30,7 @@ function check(label: string, on: boolean, set: (value: boolean) => void): HTMLE
 }
 
 /** The dialog's tab strip and the panes under it. */
-export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
+export function optionsPanel(open?: 'ai'): { tabs: HTMLElement; body: HTMLElement } {
   const smoothing = choiceButton({ label: t('dialogs.options.pencilSmoothing'), groups: () => [{ values: SMOOTHING_LEVELS }], name: (v) => t(`dialogs.options.${v as Smoothing}`), width: 120 }, (v) => {
     smoothing.set(v);
     setPencilSmoothing(v as Smoothing);
@@ -101,21 +103,26 @@ export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
       row(t('a11y.options.caretWidth'), widths.el),
     ),
   );
-  const panes = [
+  // Chats reach their models through the desktop app, so only it has the AI tab (docs/ai-chat.md).
+  const llm = llmBridge();
+  const ai = llm ? aiPane(llm) : null;
+  const panes: (readonly [string, HTMLElement])[] = [
     [t('dialogs.options.general'), general],
     [t('dialogs.options.editing'), editing],
     [t('dialogs.options.drawing'), drawing],
     [t('a11y.options.title'), access],
-  ] as const;
-  const tabs = tabStrip(panes, Math.min(lastTab, panes.length - 1), (i) => (lastTab = i));
+    ...(ai ? [[t('chat.options.tab'), ai] as const] : []),
+  ];
+  const first = open === 'ai' && ai ? panes.length - 1 : Math.min(lastTab, panes.length - 1);
+  const tabs = tabStrip(panes, first, (i) => (lastTab = i));
   // Every pane sits in the same cell, so the dialog keeps the size of the largest whichever tab is showing.
-  return { tabs, body: h('div', { class: 'wm-options' }, general, editing, drawing, access) };
+  return { tabs, body: h('div', { class: 'wm-options' }, ...panes.map(([, pane]) => pane)) };
 }
 
 /** The tab the dialog was last left on, for the next time it opens (this visit only). */
 let lastTab = 0;
 
-export function showOptions(onClose: () => void): void {
-  const { tabs, body } = optionsPanel();
+export function showOptions(onClose: () => void, open?: 'ai'): void {
+  const { tabs, body } = optionsPanel(open);
   showDialog(t('dialogs.options.title'), body, onClose, { top: tabs, className: 'wm-options-dialog' });
 }

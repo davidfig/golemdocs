@@ -280,6 +280,8 @@ export type Action =
   /** The screen of thumbnails of every document. */
   /** A blank document. `folderId` is where it is filed (null: the top level); left out, the folder of the open document. `docKind` is its type; left out, the one used last. */
   | { kind: 'new'; folderId?: string | null; docKind?: DocumentKind }
+  | { kind: 'newChat' }
+  | { kind: 'toggleChat' }
   | { kind: 'open' }
   /** Put the open document away (saved, as it always is), leaving no document open. */
   | { kind: 'close' }
@@ -638,6 +640,8 @@ export interface ChromeState {
   pagesPanel: boolean;
   /** The files sidebar is pulled out beside the document. */
   filesPanel: boolean;
+  /** The AI chat panel is shown (docs/ai-chat.md). */
+  chatPanel: boolean;
   rulerVisible: boolean;
   /** The space between pages is hidden (Print layout). */
   collapsePages: boolean;
@@ -710,6 +714,7 @@ export const DEFAULT_STATE: ChromeState = {
   viewMode: 'print',
   pagesPanel: false,
   filesPanel: false,
+  chatPanel: false,
   rulerVisible: false,
   collapsePages: false,
   footer: false,

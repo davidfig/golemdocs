@@ -4,7 +4,7 @@
 
 import { isTextName } from '../formats/textFiles.ts';
 
-export type FileKind = 'doc' | 'md' | 'txt' | 'code' | 'pdf' | 'html' | 'epub' | 'sheet' | 'tex' | 'markup' | 'eml' | 'notebook' | 'image' | 'vector' | 'slides';
+export type FileKind = 'chat' | 'doc' | 'md' | 'txt' | 'code' | 'pdf' | 'html' | 'epub' | 'sheet' | 'tex' | 'markup' | 'eml' | 'notebook' | 'image' | 'vector' | 'slides';
 
 const BY_EXTENSION: Record<string, FileKind> = {
   md: 'md', markdown: 'md',
@@ -40,6 +40,8 @@ const FOLD = 'M9.5 1.5v2.8a.7.7 0 0 0 .7.7h2.8';
 
 /** The page's fill and the strokes drawn on it. */
 const DRAWINGS: Record<FileKind, { fill: string; body: string }> = {
+  // An AI chat (a conversation file, docs/ai-chat.md): a speech bubble.
+  chat: { fill: '#d97757', body: `<path d="M5.2 7.2h5.6a.8.8 0 0 1 .8.8v2.8a.8.8 0 0 1-.8.8H7.6l-1.8 1.4v-1.4h-.6a.8.8 0 0 1-.8-.8V8a.8.8 0 0 1 .8-.8z" fill="${WHITE}" stroke-width="1"/>` },
   doc: { fill: '#5b8def', body: `<path d="M5.5 7.5h5M5.5 9.5h5M5.5 11.5h3" stroke="${WHITE}"/>` },
   md: { fill: MIST, body: `<path d="M5 12V8l1.5 2L8 8v4M10.5 8v3.5m-1-1l1 1 1-1" stroke="${INK}" stroke-width="1.1"/>` },
   txt: { fill: WHITE, body: `<path d="M5.5 7.5h5M5.5 9.5h5M5.5 11.5h3" stroke="${LINE}"/>` },
@@ -66,9 +68,8 @@ export function fileIconSvg(kind: FileKind): string {
   );
 }
 
-/** An icon element for a file name, to put before it. */
-export function fileIcon(name: string): HTMLSpanElement {
-  const kind = fileKind(name);
+/** An icon element for a file name, to put before it; `kind` when it is known to be other than its name says (a chat). */
+export function fileIcon(name: string, kind: FileKind = fileKind(name)): HTMLSpanElement {
   const el = document.createElement('span');
   el.className = 'wm-file-icon';
   el.dataset.kind = kind;

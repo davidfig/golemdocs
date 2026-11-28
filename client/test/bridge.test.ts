@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { copyText, desktopBridge, fileManagerName, fromBase64, isMissingCommand, linkBridge, macPrinter, ShellTooOldError, toBase64 } from '../src/desktop/bridge.ts';
+import { copyText, desktopBridge, fileManagerName, fromBase64, isMissingCommand, linkBridge, LlmError, llmBridge, macPrinter, ShellTooOldError, toBase64 } from '../src/desktop/bridge.ts';
 import { incomingBridge } from '../src/desktop/incoming.ts';
 
 /** A shell with only the commands in `have`; any other call rejects the way Tauri does. */
@@ -244,4 +244,50 @@ test('the app log is written through the shell, a shell too old to keep one is n
   assert.equal(asked, 1);
   shell({ app_log: Promise.reject('Permission denied') });
   await desktopBridge()!.log!('still fine');
+});
+
+test('model calls: a shell without them is too old, and its errors become LlmError with the status', async () => {
+  shell({});
+  await assert.rejects(llmBridge()!.providers(), ShellTooOldError);
+  shell({ llm_models: Promise.reject(JSON.stringify({ status: 401, body: 'invalid x-api-key' })) });
+  const error = await llmBridge()!.models('p1').then(() => null, (e: unknown) => e);
+  assert.ok(error instanceof LlmError);
+  assert.equal(error.status, 401);
+  assert.equal(error.body, 'invalid x-api-key');
+  shell({ llm_models: Promise.reject(JSON.stringify({ status: 0, body: 'cancelled' })) });
+  const stopped = await llmBridge()!.models('p1').then(() => null, (e: unknown) => e);
+  assert.ok(stopped instanceof LlmError && stopped.cancelled);
+});
+
+test('a streamed model call hands each line to the caller through a channel, and needs a shell with channels', async () => {
+  const g = globalThis as Record<string, unknown>;
+  class Channel<T> {
+    onmessage: (message: T) => void = () => {};
+  }
+  let sent: Record<string, unknown> | undefined;
+  g.__TAURI__ = {
+    core: {
+      Channel,
+      invoke: async (command: string, args: Record<string, unknown>) => {
+        if (command !== 'llm_stream') return Promise.reject(`Command ${command} not found`);
+        sent = args;
+        const channel = args.onEvent as Channel<string>;
+        channel.onmessage('data: {"a":1}');
+        channel.onmessage('data: [DONE]');
+        return 200;
+      },
+    },
+  };
+  const lines: string[] = [];
+  assert.equal(await llmBridge()!.stream('p1', '{"x":1}', 'r1', (l) => lines.push(l)), 200);
+  assert.deepEqual(lines, ['data: {"a":1}', 'data: [DONE]']);
+  assert.equal(sent!.provider, 'p1');
+  assert.equal(sent!.body, '{"x":1}');
+  assert.equal(sent!.id, 'r1');
+  g.__TAURI__ = { core: { invoke: async () => 200 } };
+  await assert.rejects(llmBridge()!.stream('p1', '{}', 'r2', () => {}), ShellTooOldError);
+});
+
+test('model calls are not offered in a browser', () => {
+  assert.equal(llmBridge(), null);
 });

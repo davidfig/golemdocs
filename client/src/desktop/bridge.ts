@@ -295,6 +295,88 @@ export function macPrinter(): { open(name: string, bytes: Uint8Array): Promise<v
 /** True inside the desktop app. */
 export const isDesktopApp = (): boolean => tauriCore() !== null;
 
+/** A model endpoint set up on this computer (docs/ai-chat.md). Its key, if any, stays in the shell. */
+export interface LlmProvider {
+  id: string;
+  kind: 'anthropic' | 'openai';
+  label: string;
+  baseUrl: string;
+  hasKey: boolean;
+}
+
+/** A failed model call: the HTTP status (0 when no answer came, or it was stopped) and what the endpoint said. */
+export class LlmError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(body || `HTTP ${status}`);
+    this.name = 'LlmError';
+  }
+  get cancelled(): boolean {
+    return this.status === 0 && this.body === 'cancelled';
+  }
+}
+
+/**
+ * The AI chat's model calls, made by the shell (desktop/src-tauri/src/llm.rs): the page can't reach `localhost`, and never sees a
+ * key. Null outside the desktop app. Every call rejects with `ShellTooOldError` in a shell without the commands.
+ */
+export interface LlmBridge {
+  providers(): Promise<LlmProvider[]>;
+  /** Adds (no `id`) or changes a provider. `key`: a new key, `''` to forget it, left out to keep it (when the address is unchanged). */
+  save(input: { id?: string; kind: LlmProvider['kind']; label: string; baseUrl?: string; key?: string }): Promise<LlmProvider>;
+  remove(id: string): Promise<void>;
+  /** The provider's `/models` answer, parsed. */
+  models(provider: string): Promise<unknown>;
+  /** Sends `body` (the API's own JSON) and calls `line` with each line of the streamed answer. Resolves with the HTTP status. */
+  stream(provider: string, body: string, id: string, line: (text: string) => void): Promise<number>;
+  cancel(id: string): Promise<void>;
+}
+
+interface TauriChannel<T> {
+  onmessage: (message: T) => void;
+}
+
+/** The shell's errors from llm.rs are `{"status", "body"}` JSON; anything else (a missing command) is passed on as it is. */
+function llmFailure(error: unknown): unknown {
+  if (isMissingCommand(error)) return new ShellTooOldError();
+  try {
+    const parsed = JSON.parse(String(error)) as { status?: unknown; body?: unknown };
+    if (typeof parsed.status === 'number') return new LlmError(parsed.status, String(parsed.body ?? ''));
+  } catch {
+    // not one of ours
+  }
+  return error;
+}
+
+export function llmBridge(): LlmBridge | null {
+  const tauri = (globalThis as { __TAURI__?: { core?: TauriCore & { Channel?: new <T>() => TauriChannel<T> } } }).__TAURI__;
+  const core = isTouchDevice() ? null : tauri?.core;
+  if (!core || typeof core.invoke !== 'function') return null;
+  const call = async <T>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    try {
+      return await core.invoke<T>(command, args);
+    } catch (error) {
+      throw llmFailure(error);
+    }
+  };
+  return {
+    providers: () => call<LlmProvider[]>('llm_providers'),
+    save: (input) => call<LlmProvider>('llm_provider_save', { input }),
+    remove: (id) => call<void>('llm_provider_remove', { id }),
+    models: async (provider) => JSON.parse(await call<string>('llm_models', { provider })) as unknown,
+    stream(provider, body, id, line) {
+      const Channel = core.Channel;
+      if (!Channel) return Promise.reject(new ShellTooOldError());
+      const onEvent = new Channel<string>();
+      onEvent.onmessage = line;
+      return call<number>('llm_stream', { provider, body, id, onEvent });
+    },
+    cancel: (id) => call<void>('llm_cancel', { id }),
+  };
+}
+
 /**
  * `golemdocs://` links and vault files the desktop app was opened with (desktop/src-tauri/src/link.rs), taken once each.
  * Null in a browser or on a phone; in a shell too old to have them, `pending` gives none.

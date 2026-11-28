@@ -1,0 +1,583 @@
+/* The AI chat (chat/view.ts) in its dock on the right of the workspace (chat/mount.ts), until panes land (docs/panes.md). Laid out
+   like claude.ai: the chat's name with its list under it, the conversation, the composer under it (in the middle of an empty chat).
+   Colours are the theme's, so dark and high contrast follow. */
+
+.wm-chat-dock {
+  position: relative;
+  flex: none;
+  display: flex;
+  min-width: 0;
+  border-left: 1px solid var(--wm-toolbar-border);
+  background: var(--wm-field-bg);
+}
+
+.wm-chat-dock[hidden] {
+  display: none;
+}
+
+/* The handle on the dock's left edge: dragged left, the dock grows. */
+.wm-chat-dock-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  z-index: 3;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.wm-chat-dock-resizer:hover,
+.wm-chat-dock-resizer.wm-resizing,
+.wm-chat-dock-resizer:focus-visible {
+  outline: none;
+  background: var(--wm-accent);
+}
+
+.wm-chat-panel {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--wm-text);
+  font: 14px/1.5 var(--wm-font);
+}
+
+.wm-chat-panel svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* --- The header: the chat's name (opening the list), New Chat, Close --------------------------------------------------------- */
+
+.wm-chat-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 8px 8px 10px;
+}
+
+.wm-chat-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wm-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wm-chat-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wm-chat-pick .wm-dropdown-caret {
+  flex: none;
+}
+
+.wm-chat-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wm-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.wm-chat-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.wm-chat-pick:hover,
+.wm-chat-icon:hover {
+  background: var(--wm-row-hover);
+  color: var(--wm-text);
+}
+
+/* --- The list of chats: dropped down from the header ------------------------------------------------------------------------- */
+
+.wm-chat-recents {
+  position: absolute;
+  top: 44px;
+  left: 10px;
+  right: 10px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, 70%);
+  padding: 6px;
+  border: 1px solid var(--wm-border);
+  border-radius: 10px;
+  background: var(--wm-field-bg);
+  box-shadow: 0 4px 16px var(--wm-shadow);
+}
+
+.wm-chat-recents[hidden] {
+  display: none;
+}
+
+.wm-chat-side-heading {
+  margin: 4px 8px;
+  color: var(--wm-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wm-chat-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.wm-chat-item {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wm-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.wm-chat-item:hover {
+  background: var(--wm-row-hover);
+}
+
+.wm-chat-item.current {
+  background: var(--wm-checked);
+  font-weight: 600;
+}
+
+.wm-chat-empty-list {
+  padding: 5px 8px;
+  color: var(--wm-muted);
+  font-size: 13px;
+}
+
+/* --- The conversation ------------------------------------------------------------------------------------------------------ */
+
+.wm-chat-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+}
+
+.wm-chat-thread,
+.wm-chat-bottom {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+.wm-chat-thread {
+  padding-bottom: 24px;
+}
+
+.wm-chat-turn {
+  margin: 20px 0;
+}
+
+.wm-chat-user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.wm-chat-bubble {
+  max-width: 80%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--wm-face);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.wm-chat-reply {
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.wm-chat-actions {
+  display: flex;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.wm-chat-action {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wm-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.wm-chat-action:hover {
+  background: var(--wm-row-hover);
+  color: var(--wm-text);
+}
+
+.wm-chat-thinking {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--wm-accent);
+  animation: wm-chat-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes wm-chat-pulse {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-chat-thinking {
+    animation: none;
+  }
+}
+
+.wm-chat-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--wm-error);
+  border-radius: 8px;
+  color: var(--wm-error);
+}
+
+.wm-chat-error p {
+  flex: 1;
+  margin: 0;
+}
+
+/* --- A reply's Markdown ---------------------------------------------------------------------------------------------------- */
+
+.wm-chat-md > :first-child {
+  margin-top: 0;
+}
+
+.wm-chat-md p,
+.wm-chat-md ul,
+.wm-chat-md ol,
+.wm-chat-md blockquote {
+  margin: 0 0 10px;
+}
+
+.wm-chat-md h3,
+.wm-chat-md h4,
+.wm-chat-md h5,
+.wm-chat-md h6 {
+  margin: 16px 0 6px;
+  font-size: 15px;
+}
+
+.wm-chat-md h3 {
+  font-size: 17px;
+}
+
+.wm-chat-md blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--wm-border);
+  color: var(--wm-muted);
+}
+
+.wm-chat-md hr {
+  border: 0;
+  border-top: 1px solid var(--wm-border);
+}
+
+.wm-chat-md a {
+  color: var(--wm-link);
+}
+
+.wm-chat-md code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--wm-face);
+  font: 0.9em ui-monospace, Menlo, Consolas, monospace;
+}
+
+.wm-chat-code {
+  margin: 0 0 12px;
+  border: 1px solid var(--wm-toolbar-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.wm-chat-code-bar {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 10px;
+  background: var(--wm-face);
+  color: var(--wm-muted);
+  font-size: 12px;
+}
+
+.wm-chat-code pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.wm-chat-code pre code {
+  padding: 0;
+  background: none;
+}
+
+.wm-chat-table {
+  margin: 0 0 12px;
+  overflow-x: auto;
+}
+
+.wm-chat-table table {
+  border-collapse: collapse;
+}
+
+.wm-chat-table th,
+.wm-chat-table td {
+  padding: 4px 10px;
+  border: 1px solid var(--wm-toolbar-border);
+}
+
+.wm-chat-link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--wm-link);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* --- The composer ---------------------------------------------------------------------------------------------------------- */
+
+.wm-chat-bottom {
+  flex: none;
+  padding-bottom: 14px;
+}
+
+.wm-chat-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 10px 8px 14px;
+  border: 1px solid var(--wm-border);
+  border-radius: 16px;
+  background: var(--wm-field-bg);
+  box-shadow: 0 2px 8px var(--wm-shadow);
+}
+
+.wm-chat-composer:focus-within {
+  border-color: var(--wm-accent);
+  box-shadow: 0 0 0 3px var(--wm-accent-ring);
+}
+
+.wm-chat-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 24px;
+  max-height: 240px;
+  padding: 2px 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--wm-text);
+  font: inherit;
+}
+
+.wm-chat-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The model: plain text with its caret, as claude.ai shows it, until pointed at. */
+.wm-chat-composer .wm-chat-model {
+  height: 28px;
+  padding: 0 8px;
+  border-color: transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wm-muted);
+  font-size: 13px;
+}
+
+.wm-chat-composer .wm-chat-model:hover:not(:disabled) {
+  background: var(--wm-row-hover);
+  color: var(--wm-text);
+}
+
+.wm-chat-spacer {
+  flex: 1;
+}
+
+.wm-chat-send {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--wm-accent);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.wm-chat-send[hidden] {
+  display: none;
+}
+
+.wm-chat-send:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.wm-chat-send svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.8;
+}
+
+.wm-chat-stop svg {
+  fill: currentColor;
+}
+
+.wm-chat-pick:focus-visible,
+.wm-chat-icon:focus-visible,
+.wm-chat-item:focus-visible,
+.wm-chat-action:focus-visible,
+.wm-chat-send:focus-visible,
+.wm-chat-link-button:focus-visible {
+  outline: 2px solid var(--wm-accent);
+  outline-offset: 1px;
+}
+
+.wm-chat-note {
+  margin: 8px 4px 0;
+  color: var(--wm-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.wm-chat-note:empty,
+.wm-chat-note[hidden] {
+  display: none;
+}
+
+.wm-chat-greeting {
+  display: none;
+}
+
+/* An empty chat: a greeting and the composer, in the middle of the panel. */
+.wm-chat-empty .wm-chat-log {
+  display: none;
+}
+
+.wm-chat-empty .wm-chat-bottom {
+  margin-top: auto;
+  margin-bottom: auto;
+  padding-bottom: 10vh;
+}
+
+.wm-chat-empty .wm-chat-greeting {
+  display: block;
+  margin: 0 0 20px;
+  font-size: 24px;
+  font-weight: 400;
+  text-align: center;
+}
+
+@media (forced-colors: active) {
+  .wm-chat-bubble,
+  .wm-chat-composer,
+  .wm-chat-send {
+    border: 1px solid CanvasText;
+  }
+  .wm-chat-recents {
+    border-color: CanvasText;
+  }
+  .wm-chat-item.current {
+    outline: 1px solid Highlight;
+  }
+  .wm-chat-dock-resizer:hover,
+  .wm-chat-dock-resizer.wm-resizing,
+  .wm-chat-dock-resizer:focus-visible {
+    background: Highlight;
+  }
+  .wm-chat-thinking {
+    background: CanvasText;
+  }
+}
+
+/* Renaming a chat: its name becomes a field in the header; Rename heads the drop-down. */
+.wm-chat-name-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  font-weight: 600;
+}
+
+.wm-chat-rename {
+  margin-bottom: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--wm-toolbar-border);
+  border-radius: 6px 6px 0 0;
+}
+
+.wm-chat-rename[hidden] {
+  display: none;
+}

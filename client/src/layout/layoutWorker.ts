@@ -16,6 +16,7 @@ import {
   LayoutSession,
   setFormattingMarks,
   reflowBreaks,
+  reflowMeasure,
   setReflow,
   toModel,
   type EncodedPage,
@@ -3451,8 +3452,10 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
         // A width that comes to the same pieces (a zoom while the column is narrower than the window) needs no new layout.
         const before = current?.flowWidth() ?? null;
         const breaks = reflowBreaks();
+        // A measure set or not also moves the text down (more room above it, as a reading page has).
+        const measured = reflowMeasure() !== null;
         setReflow({ ...message, width: message.width });
-        if (current && current.flowWidth() === before && reflowBreaks() === breaks) break;
+        if (current && current.flowWidth() === before && reflowBreaks() === breaks && (reflowMeasure() !== null) === measured) break;
         if (message.view) current?.holdView(message.view);
         current?.relayout();
       }

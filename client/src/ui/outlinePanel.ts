@@ -18,7 +18,7 @@ export interface OutlinePanelHost {
 }
 
 export class OutlinePanel {
-  readonly el = h('aside', { class: 'wm-pages wm-outline', attrs: { 'aria-label': t('panels.outline.label') } });
+  readonly el = h('aside', { class: 'wm-outline', attrs: { 'aria-label': t('panels.outline.label') } });
   private readonly list = h('ul', { class: 'wm-outline-list', attrs: { 'aria-label': t('panels.outline.label') } });
   private readonly empty = h('p', { class: 'wm-outline-empty', text: t('panels.outline.empty') });
   private headings: readonly OutlineHeading[] = [];

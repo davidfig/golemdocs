@@ -111,6 +111,11 @@ export class Toolbar {
     this.el.hidden = !this.shown || this.empty || this.spilled;
   }
 
+  /** What the one-row fit depends on: whether this toolbar shows, and which of its parts do. */
+  rowKey(): string {
+    return `${this.shown && !this.empty}:${this.entries.map(({ el }) => (el.hidden ? 0 : 1)).join('')}`;
+  }
+
   /** The row's parts in order, separators included, for the one-row fit. */
   parts(): readonly { el: HTMLElement; separator: boolean }[] {
     return this.entries.map(({ el, control }) => ({ el, separator: !control }));

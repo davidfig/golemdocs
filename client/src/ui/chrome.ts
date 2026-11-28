@@ -189,8 +189,8 @@ export class Chrome {
       e.preventDefault();
       this.customize();
     });
-    new ResizeObserver(() => this.fitRow()).observe(this.toolbarsEl);
-    narrow().addEventListener('change', () => this.fitRow());
+    new ResizeObserver(() => this.fitRow(true)).observe(this.toolbarsEl);
+    narrow().addEventListener('change', () => this.fitRow(true));
     this.corner = this.buildCorner();
     this.docTitle = new DocumentTitle(this.menuBar.el, this.corner, this.buildDocumentMeta(), (name) => host.renameDocument(name), () => host.focusEditor());
     this.el = h('div', { class: 'wm-chrome' }, this.menuBar.el, this.docTitle.el, this.corner, this.toolbarsEl);
@@ -262,12 +262,12 @@ export class Chrome {
     });
   }
 
-  /** The saved shortcuts changed (they came from the account): menus and keys follow them. */
   /** Show on One Row came from the account (settingsSync.ts). */
   rereadToolbarRow(): void {
     this.refresh();
   }
 
+  /** The saved shortcuts changed (they came from the account): menus and keys follow them. */
   rereadShortcuts(): void {
     this.registry.rereadShortcuts();
     this.refresh();
@@ -2109,10 +2109,15 @@ export class Chrome {
    * fit go behind a "…" at the end of the last of them that still shows something, Formatting's included. A format's own
    * toolbars keep their rows, and a phone has its own (Toolbar.fit).
    */
-  private fitRow(): void {
+  private fitRow(force = false): void {
     const bars = this.toolbars.filter((bar) => ROW_TOOLBARS.includes(bar.name) && !bar.el.classList.contains('wm-mobile-only'));
     if (bars.some((bar) => bar.overflowOpen())) return;
     const on = toolbarsOneRow() && !narrow().matches;
+    // A refresh runs on every caret move and every frame of a zoom: the row is only measured again when what it holds, or its
+    // width, changed (the ResizeObserver forces it for anything else that moves).
+    const key = `${on}|${this.toolbarsEl.hidden}|${bars.map((bar) => bar.rowKey()).join('|')}`;
+    if (!force && key === this.rowKey) return;
+    this.rowKey = key;
     for (const bar of bars) {
       bar.rowManaged = on;
       bar.restore();
@@ -2120,7 +2125,8 @@ export class Chrome {
     const row = this.toolbarsEl;
     row.classList.toggle('wm-one-row', on);
     const shown = bars.filter((bar) => !bar.el.hidden);
-    if (!on || row.hidden || !shown.length) return;
+    // Not displayed (an ancestor hidden, or not yet in the page): nothing can be measured; the ResizeObserver fits it once it shows.
+    if (!on || row.hidden || !shown.length || !row.clientWidth) return;
     const style = getComputedStyle(row);
     const gap = parseFloat(style.columnGap) || 0;
     const rowLeft = row.getBoundingClientRect().left;
@@ -2160,6 +2166,9 @@ export class Chrome {
     }
   }
 
+  /** What the one-row fit last measured (fitRow). */
+  private rowKey = '';
+
   /** (Re)creates the toolbars from the layout. */
   private buildToolbars(): void {
     const r = this.registry;
@@ -2174,6 +2183,7 @@ export class Chrome {
     for (const toolbar of this.toolbars) toolbar.dispose();
     this.toolbars.length = 0;
     this.toolbarsEl.replaceChildren();
+    this.rowKey = ''; // new toolbars: the row is fitted afresh
     for (const t of this.layout) {
       const toolbar = new Toolbar(t.name, r, t.items.map(item));
       toolbar.setShown(t.visible && t.items.length > 0);
@@ -2259,6 +2269,8 @@ export class Chrome {
   private customize(): void {
     this.menuBar.close(false);
     closePopup();
+    // Opened from a dialog (Tools › Options › View): the keyboard goes back there, as the document is inert under it.
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement.closest('dialog[open]') ? document.activeElement : null;
     showCustomize({
       layout: () => this.layout,
       defaults: DEFAULT_LAYOUT,
@@ -2268,7 +2280,7 @@ export class Chrome {
         return iconElement(c ? c.icon : this.registry.get(id).icon);
       },
       apply: (layout) => this.setLayout(layout),
-      onClose: () => this.options.host.focusEditor(),
+      onClose: () => (opener?.isConnected && opener.closest('dialog[open]') ? opener.focus() : this.options.host.focusEditor()),
     });
   }
 

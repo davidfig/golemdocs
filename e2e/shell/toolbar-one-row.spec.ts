@@ -53,6 +53,19 @@ test.describe('Toolbars on one row', () => {
     await expect(more(page)).toHaveAttribute('aria-expanded', 'false');
   });
 
+  test('a text box behind "…" (the font size, say) can be clicked into and typed in', async ({ app, page }) => {
+    await page.setViewportSize({ width: 760, height: 700 });
+    await app.blank();
+    await more(page).click();
+    const box = panel(page).locator('input[role=combobox]:not([readonly])').filter({ visible: true }).first();
+    await box.click();
+    await expect(box).toBeFocused();
+    await box.fill('');
+    await page.keyboard.type('14');
+    await expect(box).toHaveValue(/14/);
+    await expect(panel(page)).toBeVisible();
+  });
+
   test('a window wide enough shows every button and no "…"', async ({ app, page }) => {
     await page.setViewportSize({ width: 1600, height: 800 });
     await app.blank();

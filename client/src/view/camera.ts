@@ -69,15 +69,15 @@ export class Camera {
   /**
    * Flow view: the text is a column centred across the view, never scrolled sideways, and is never centred up and down however
    * short it is (each new line would move it). It may be scrolled until its start is halfway down the view, so the person can
-   * put the line they write at the height they like, and (with `scrollPastEnd`) until its end is halfway up.
+   * put the line they write at the height they like, and (with `pastEnd`, Scroll Past End by default) until its end is halfway up.
    */
-  clampFlow(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number): void {
+  clampFlow(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number, pastEnd = this.scrollPastEnd): void {
     const pointsPerCss = 1 / (this.zoom * CSS_PX_PER_POINT);
     const view = cssHeight * pointsPerCss;
     this.x = bounds.x + bounds.width / 2 - (cssWidth * pointsPerCss) / 2;
     if (bounds.height <= 0) return;
     const end = bounds.y + bounds.height;
-    this.y = clampFlowAxis(this.y, bounds.y, end, view, this.scrollPastEnd);
+    this.y = clampFlowAxis(this.y, bounds.y, end, view, pastEnd);
   }
 
   /**

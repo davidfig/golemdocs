@@ -421,6 +421,10 @@ let loaded = false;
 let cameraPlaced = false;
 /** The user has scrolled or zoomed since opening (streaming then stops moving the camera). */
 let userMoved = false;
+/** Where the last kept place (`keep` in a layout update) put the view, or 'let go' once the view moved away from it. */
+let keepHeldAt: number | 'let go' | null = null;
+/** The paragraph of the heading chosen in the outline: the selection that reaches it is placed near the top of the window, not just into view. */
+let outlineJump: number | null = null;
 /** The source of the open document (`local:<id>`, ...); its view is remembered under `viewMemoryKey`. */
 let viewDocKey: string | null = null;
 /** The source the next open() is for, until that call takes it as `viewKey`. */
@@ -802,6 +806,9 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   // One renderer for every document: clear() drops the old textures and any loads still under way.
   renderer.images?.clear();
   renderer.images ??= new ImageRenderer(gl!, { bytes: (part) => worker.media(part) }, assetLoaded, requestRender);
+  renderer.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
+  keepHeldAt = null;
+  outlineJump = null;
   grid = options.grid ?? false;
   gridState.columns = expectedPages = 0;
   loaded = false;
@@ -1478,10 +1485,18 @@ function applyLayout(update: LayoutUpdate): void {
   pagesPanel.setPages(pages);
   arrange();
   // The file changed outside the app: the text that was at the top of the view stays there. In a book, the place being read is brought there.
-  const kept = update.keep && pagesById.get(update.keep.page);
+  // A long layout sends that place with every slice; once the person scrolls (or the caret is brought into view), they lead.
+  if (!update.keep) keepHeldAt = null;
+  else if (keepHeldAt === 'let go' || (keepHeldAt !== null && Math.abs(camera.y - keepHeldAt) > 1)) keepHeldAt = 'let go';
+  const kept = keepHeldAt !== 'let go' && update.keep && pagesById.get(update.keep.page);
   if (kept && isBook() && readingHold) showReadingPlace(kept, update.keep!.y);
   else if (kept) camera.y = kept.y + update.keep!.y - (update.keep!.screen ?? 0);
+  if (kept) {
+    clampView();
+    keepHeldAt = camera.y;
+  }
   shelf.keep(pagesInReach());
+  refreshOutlineSoon(); // headings change only as the text is laid out again
   if (newDrawingSince) {
     for (const page of pages) {
       const added = page.images.find((i) => i.svg && !newDrawingSince!.has(i.svg));
@@ -5346,10 +5361,9 @@ function applySelection(update: SelectionUpdate): void {
   }
   renderer.focusBand = focusing() ? (update.band ?? null) : null;
   outlinePanel.setCaret(update.at ? update.at.focus[0] : null);
-  refreshOutlineSoon();
-  if (outlineJump && update.focus) {
+  if (outlineJump !== null && update.focus && update.at?.focus[0] === outlineJump) {
     // A heading chosen in the outline: it goes near the top of the window, with what follows it below.
-    outlineJump = false;
+    outlineJump = null;
     const page = pagesById.get(update.focus.page);
     if (page) camera.y = page.y + update.focus.y - (canvas.clientHeight / 6) / (camera.zoom * CSS_PX_PER_POINT);
   } else if (update.reveal && update.focus) reveal(update.focus);
@@ -5492,7 +5506,7 @@ function clampView(): void {
     // and the text starts at the top however short it is, but may be moved down to where the person likes to write (Camera.clampFlow).
     if (renderer.flat) {
       if (pendingView) camera.x = bounds.x + bounds.width / 2 - width / (camera.zoom * CSS_PX_PER_POINT) / 2;
-      else camera.clampFlow(bounds, width, height);
+      else camera.clampFlow(bounds, width, height, camera.scrollPastEnd || typewriting()); // typewriter scrolling centres the last line too
     } else if (!pendingView) camera.clamp(bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }
@@ -9238,7 +9252,7 @@ document.getElementById('workspace')!.prepend(pagesPanel.el);
 // The document's headings beside it, to see its shape and move around it (View › Outline; see ui/outlinePanel.ts).
 const outlinePanel = new OutlinePanel(document.getElementById('workspace')!, {
   go: (paragraph) => {
-    outlineJump = true;
+    outlineJump = paragraph;
     send({ kind: 'select', paragraph, from: 0, to: 0 });
     focusInput();
   },
@@ -9246,10 +9260,9 @@ const outlinePanel = new OutlinePanel(document.getElementById('workspace')!, {
   focusEditor: focusInput,
 });
 document.getElementById('workspace')!.prepend(outlinePanel.el);
-/** A heading was chosen in the outline: the selection it brings is placed near the top of the window, not just into view. */
-let outlineJump = false;
 let outlineTimer = 0;
-let outlineAsked = false;
+/** When the headings were last asked for, while the answer is awaited. */
+let outlineAsked: number | null = null;
 
 /** The outline panel applies to this document: one of paragraphs, shown as text (not a PDF's own pages, a picture, a workbook...). */
 const outlineApplies = (): boolean =>
@@ -9268,10 +9281,12 @@ function refreshOutlineSoon(delay = 400): void {
   if (!outlinePanel.visible) return;
   clearTimeout(outlineTimer);
   outlineTimer = window.setTimeout(() => {
-    if (outlineAsked) return refreshOutlineSoon(delay);
-    outlineAsked = true;
+    // An answer that never came (the document closed meanwhile) doesn't hold the outline up for good.
+    if (outlineAsked !== null && performance.now() - outlineAsked < 5000) return refreshOutlineSoon(delay);
+    const asked = (outlineAsked = performance.now());
     void worker.headings().then((headings) => {
-      outlineAsked = false;
+      if (outlineAsked !== asked) return;
+      outlineAsked = null;
       outlinePanel.setHeadings(headings ?? []);
     });
   }, delay);

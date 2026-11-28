@@ -1,4 +1,4 @@
-/* The outline panel (see outlinePanel.ts): the document's headings beside it. Its frame and title bar are the pages panel's (.wm-pages). */
+/* The outline panel (see outlinePanel.ts): the document's headings beside it. Its frame and title bar are the pages panel's (pagesPanel.css). */
 
 .wm-outline-list {
   flex: 1;

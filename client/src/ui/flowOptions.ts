@@ -1,8 +1,10 @@
 // Flow view's choices (Tools › Options › View, and View › Flow Options): how long a line may get, whether page breaks show as a
-// rule, focus mode, typewriter scrolling, and the outline panel. A preference, so it follows the account (settingsSync.ts).
-// Kept as one JSON value under FLOW_KEY; a choice missing from it (an older copy, or none at all) takes its default.
+// rule, focus mode, typewriter scrolling, and the outline panel. The choices of look follow the account (settingsSync.ts), kept
+// as one JSON value under FLOW_KEY; a choice missing from it (an older copy, or none at all) takes its default. Whether the
+// outline panel is open is this screen's layout, as the pages panel's is, so it stays on this device, under OUTLINE_KEY.
 
 export const FLOW_KEY = 'word.flow';
+export const OUTLINE_KEY = 'word.outline';
 
 /** How long a line of body text may get in Flow, in characters; 'full' fills the window as Flow did before. */
 export type LineLength = 'narrow' | 'medium' | 'wide' | 'full';
@@ -47,7 +49,7 @@ export const lineCharacters = (length: LineLength): number | null => CHARACTERS[
 
 const read = (): FlowOptions => {
   try {
-    return parseFlowOptions(localStorage.getItem(FLOW_KEY));
+    return { ...parseFlowOptions(localStorage.getItem(FLOW_KEY)), outline: localStorage.getItem(OUTLINE_KEY) === '1' };
   } catch {
     return { ...FLOW_DEFAULTS };
   }
@@ -71,7 +73,11 @@ export function setFlowOption<K extends keyof FlowOptions>(key: K, value: FlowOp
   if (options[key] === value) return;
   options = { ...options, [key]: value };
   try {
-    localStorage.setItem(FLOW_KEY, JSON.stringify(options));
+    if (key === 'outline') localStorage.setItem(OUTLINE_KEY, value ? '1' : '0');
+    else {
+      const { outline: _, ...synced } = options;
+      localStorage.setItem(FLOW_KEY, JSON.stringify(synced));
+    }
   } catch {
     // The choice is not kept.
   }

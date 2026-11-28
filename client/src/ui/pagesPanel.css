@@ -1,6 +1,7 @@
-/* The pages panel (see pagesPanel.ts): a column of page thumbnails left of the editor. */
+/* The pages panel (see pagesPanel.ts): a column of page thumbnails left of the editor. The outline panel wears the same frame. */
 
-.wm-pages {
+.wm-pages,
+.wm-outline {
   display: flex;
   flex: none;
   flex-direction: column;
@@ -12,7 +13,8 @@
   font: 12px/1.4 var(--wm-font);
 }
 
-.wm-pages[hidden] {
+.wm-pages[hidden],
+.wm-outline[hidden] {
   display: none;
 }
 

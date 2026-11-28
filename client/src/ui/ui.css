@@ -3331,6 +3331,11 @@ html.wm-titlebar .wm-corner {
   box-shadow: var(--wm-float-shadow);
 }
 
+/* A separator the row ended its kept part before goes behind the "…" with the rest, but doesn't start the panel. */
+.wm-overflow > .wm-tsep:first-child {
+  display: none;
+}
+
 /* On a computer it holds the end of the toolbars' one row (Show on One Row): a block of buttons, not one long line. */
 @media (min-width: 721px) {
   .wm-overflow {

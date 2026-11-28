@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SYNCED_KEYS } from '../src/settingsSync.ts';
-import { FLOW_DEFAULTS, FLOW_KEY, lineCharacters, LINE_LENGTHS, parseFlowOptions } from '../src/ui/flowOptions.ts';
+import { FLOW_DEFAULTS, FLOW_KEY, flowOptions, lineCharacters, LINE_LENGTHS, OUTLINE_KEY, parseFlowOptions, setFlowOption } from '../src/ui/flowOptions.ts';
 import { headingAt, sameHeadings } from '../src/ui/outlineHeadings.ts';
 
 test('Flow options follow the account', () => {
@@ -54,4 +54,20 @@ test('the outline is built again only when its headings change', () => {
   assert.ok(!sameHeadings(a, [{ level: 1, text: 'One!', paragraph: 0 }]));
   assert.ok(!sameHeadings(a, [{ level: 1, text: 'One', paragraph: 1 }]));
   assert.ok(!sameHeadings(a, []));
+});
+
+test('whether the outline is open stays on this device; the other choices follow the account', () => {
+  const store = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+  };
+  setFlowOption('outline', true);
+  setFlowOption('focus', true);
+  assert.equal(flowOptions().outline, true);
+  assert.equal(store.get(OUTLINE_KEY), '1');
+  assert.ok(!SYNCED_KEYS.includes(OUTLINE_KEY));
+  const synced = JSON.parse(store.get(FLOW_KEY)!) as Record<string, unknown>;
+  assert.equal(synced.focus, true);
+  assert.ok(!('outline' in synced));
 });

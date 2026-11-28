@@ -1,7 +1,8 @@
 /* The drag handle on a sidebar's right edge (see sidebarResize.ts). */
 
 .wm-files,
-.wm-pages {
+.wm-pages,
+.wm-outline {
   position: relative;
 }
 

@@ -261,3 +261,16 @@ test('Flow: clampFlow centres the column across the view', () => {
   assert.equal(camera.x, 250 - viewWidth / 2);
   assert.equal(camera.y, -cssHeight / CSS_PX_PER_POINT / 2);
 });
+
+test('Flow: typewriter scrolling lets the end come up to the middle even without scrolling past the end', () => {
+  const camera = new Camera();
+  camera.zoom = 1;
+  camera.scrollPastEnd = false;
+  const view = 800 / CSS_PX_PER_POINT;
+  camera.y = 1e6;
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800);
+  assert.equal(camera.y, 3000 - view, 'the end stays at the bottom');
+  camera.y = 1e6;
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800, true);
+  assert.equal(camera.y, 3000 - view / 2, 'the last line can be centred');
+});

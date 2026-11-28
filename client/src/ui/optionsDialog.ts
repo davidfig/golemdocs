@@ -1,5 +1,5 @@
-// Tools › Options: preferences that are not tied to one document, on five tabs (General, Editing, Drawing, Accessibility, Live Blocks);
-// a tab with nothing to show here (General holds only the desktop app's updates) is left out.
+// Tools › Options: preferences that are not tied to one document, on six tabs (General, View, Editing, Drawing, Accessibility, Live Blocks);
+// General, which holds only the desktop app's updates, is left out in a browser.
 // Each applies as it is changed and is kept (see drawingOptions.ts). The dialog opens on the tab it was last left on.
 
 import { t } from '../i18n/index.ts';
@@ -15,6 +15,7 @@ import { AUTO_UPDATE_CHOICES, autoUpdateMinutes, setAutoUpdateMinutes, type Auto
 import { IS_MAC } from './shortcuts.ts';
 import { inAppMenuOnMac, keepMenuInFullScreen, setInAppMenuOnMac, setKeepMenuInFullScreen } from './fullScreen.ts';
 import { scrollPastEndOn, setScrollPastEnd } from './scrollOptions.ts';
+import { flowOptions, LINE_LENGTHS, setFlowOption, type FlowOptions, type LineLength } from './flowOptions.ts';
 import { footerWordPeriod, setFooterWordPeriod } from './footerWords.ts';
 import { WORD_PERIODS, type WordPeriod } from '../wordHistory.ts';
 import { showDialog } from './popup.ts';
@@ -68,17 +69,34 @@ export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
     },
   );
   autoUpdate.set(String(autoUpdateMinutes()));
+  const lineLength = choiceButton({ label: t('dialogs.options.lineLength'), groups: () => [{ values: [...LINE_LENGTHS] }], name: (v) => t(`dialogs.options.lineLength.${v as LineLength}`), width: 200 }, (v) => {
+    lineLength.set(v);
+    setFlowOption('lineLength', v as LineLength);
+  });
+  lineLength.set(flowOptions().lineLength);
+  const flowCheck = (label: string, key: keyof Omit<FlowOptions, 'lineLength'>) => check(label, flowOptions()[key], (on) => setFlowOption(key, on));
   const fieldset = (legend: string, ...children: HTMLElement[]) => h('fieldset', {}, h('legend', { text: legend }), ...children);
   const row = (label: string, control: HTMLElement) => h('div', { class: 'wm-options-row' }, h('span', { text: label }), control);
   const pane = (...fieldsets: HTMLElement[]) => h('div', { class: 'wm-options-pane' }, ...fieldsets);
-  const general = pane(
+  const view = pane(
     fieldset(
       t('dialogs.options.view'),
       row(t('wordCount.footer'), footerWords.el),
       check(t('dialogs.options.scrollPastEnd'), scrollPastEndOn(), setScrollPastEnd),
       check(t('dialogs.options.fullScreenMenu'), keepMenuInFullScreen(), setKeepMenuInFullScreen),
       ...(IS_MAC && desktopMenu() ? [check(t('dialogs.options.macInAppMenu'), inAppMenuOnMac(), setInAppMenuOnMac)] : []),
+      flowCheck(t('dialogs.options.outline'), 'outline'),
     ),
+    fieldset(
+      t('dialogs.options.flow'),
+      row(t('dialogs.options.lineLength'), lineLength.el),
+      flowCheck(t('dialogs.options.flowPageBreaks'), 'pageBreaks'),
+      flowCheck(t('dialogs.options.focusMode'), 'focus'),
+      flowCheck(t('dialogs.options.typewriter'), 'typewriter'),
+      h('p', { class: 'wm-hint', text: t('dialogs.options.flowHint') }),
+    ),
+  );
+  const general = pane(
     // The desktop app updates itself; a browser tab is never reloaded on its own.
     ...(isDesktopApp() ? [fieldset(t('update.auto.legend'), row(t('update.auto'), autoUpdate.el), h('p', { class: 'wm-hint', text: t('update.auto.hint') }))] : []),
   );
@@ -105,6 +123,7 @@ export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
   const panes = (
     [
       [t('dialogs.options.general'), general],
+      [t('dialogs.options.view'), view],
       [t('dialogs.options.editing'), editing],
       [t('dialogs.options.drawing'), drawing],
       [t('a11y.options.title'), access],

@@ -47,6 +47,7 @@ import { closePopup, openPopup, popupOpenFor, setPopupLayer, showConfirm, showDi
 import { showZoomList, zoomPresets } from './zoomList.ts';
 import { IS_MAC, isUsableShortcut, matches, shortcutFromEvent, type Shortcut, type ShortcutSpec } from './shortcuts.ts';
 import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, toggleFullScreen } from './fullScreen.ts';
+import { flowOptions, LINE_LENGTHS, setFlowOption } from './flowOptions.ts';
 import { Toolbar, btn, colorButton, comboBox, control, tableGridButton, tsep, type Control, type PaletteControl, type ToolbarItem } from './toolbar.ts';
 import { debugSettings } from './debugSettings.ts';
 import { autoFormatOn, setAutoFormat } from './autoFormat.ts';
@@ -440,6 +441,16 @@ export class Chrome {
       a('view.pageWidth', t('chrome.view.pageWidth'), { kind: 'zoom', to: 'pageWidth' }),
       a('view.wholePage', t('chrome.view.wholePage'), { kind: 'zoom', to: 'wholePage' }),
       a('view.allPages', t('chrome.view.allPages'), { kind: 'zoom', to: 'allPages' }, { shortcut: { mac: 'Alt+F' } }),
+    );
+    // Flow's options (View › Flow Options, and Tools › Options › View): they are preferences, so they can be set in any view.
+    for (const length of LINE_LENGTHS) {
+      r.add({ id: `view.lineLength.${length}`, label: t(`chrome.view.lineLength.${length}`), run: () => setFlowOption('lineLength', length), checked: () => flowOptions().lineLength === length, radio: true });
+    }
+    r.add(
+      { id: 'view.flowPageBreaks', label: t('chrome.view.flowPageBreaks'), tooltip: t('chrome.view.flowPageBreaks.tip'), run: () => setFlowOption('pageBreaks', !flowOptions().pageBreaks), checked: () => flowOptions().pageBreaks },
+      { id: 'view.focusMode', label: t('chrome.view.focusMode'), tooltip: t('chrome.view.focusMode.tip'), run: () => setFlowOption('focus', !flowOptions().focus), checked: () => flowOptions().focus },
+      { id: 'view.typewriter', label: t('chrome.view.typewriter'), tooltip: t('chrome.view.typewriter.tip'), run: () => setFlowOption('typewriter', !flowOptions().typewriter), checked: () => flowOptions().typewriter },
+      { id: 'view.outline', label: t('chrome.view.outline'), run: () => setFlowOption('outline', !flowOptions().outline), checked: () => flowOptions().outline },
     );
     for (const name of ['Standard', 'Formatting']) {
       r.add({
@@ -849,6 +860,8 @@ export class Chrome {
       cmd('view.html.document'),
       cmd('view.html.source'),
       cmd('view.formattingMarks'),
+      cmd('view.outline'),
+      cmd('view.focusMode'),
       cmd('view.pageWidth'),
       cmd('view.darkMode'),
       cmd('view.darkPages'),
@@ -968,6 +981,7 @@ export class Chrome {
           cmd('slides.sorter'),
           cmd('slides.editMaster'),
           cmd('view.markdownSource'),
+          sub(t('chrome.view.flowOptions'), [...LINE_LENGTHS.map((length) => cmd(`view.lineLength.${length}`)), sep, cmd('view.flowPageBreaks'), cmd('view.focusMode'), cmd('view.typewriter')]),
           sep,
           cmd('view.html.page'),
           cmd('view.html.document'),
@@ -984,6 +998,7 @@ export class Chrome {
           cmd('view.editForm'),
           sep,
           cmd('view.pagesPanel'),
+          cmd('view.outline'),
           cmd('slides.notes'),
           cmd('view.filesPanel'),
           cmd('view.footer'),

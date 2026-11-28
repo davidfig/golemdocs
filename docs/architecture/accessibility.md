@@ -74,7 +74,7 @@ Messages already shown in a dialog (Find's "No matches", a form's error) keep th
 
 `ui/focusRegions.ts`:
 
-- **F6 / Shift+F6** cycle between the parts of the window: menu bar, each visible toolbar, the document, the side panels (comments, files, pages), the status bar and the notes at the bottom of the window while they show. `chrome.regions()` gives the menu bar and toolbars; `main.ts` adds the rest.
+- **F6 / Shift+F6** cycle between the parts of the window: menu bar, each visible toolbar, the document, the side panels (comments, files, pages, outline), the status bar and the notes at the bottom of the window while they show. `chrome.regions()` gives the menu bar and toolbars; `main.ts` adds the rest.
 - **Toolbars** are `role="toolbar"`. Their buttons stay out of the Tab order, because Tab in the document is a tab character.
   - The arrow keys, Home and End move between the controls.
   - Enter and Space press the focused control.

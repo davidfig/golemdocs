@@ -53,6 +53,11 @@ export class PageRenderer {
   forced: ForcedColors | null = null;
   /** Empty sheets for pages not laid out yet (the page grid while a document loads), sorted by y like the pages. */
   blanks: readonly Page[] = [];
+  /**
+   * Focus mode: the part of each page the paragraph being written covers (page id, top and bottom in points from the page's top).
+   * Everything else on the pages is faded toward the page's color. Null, or empty, fades nothing.
+   */
+  focusBand: readonly { page: number; top: number; bottom: number }[] | null = null;
 
   /** `darkPages`: dark sheets with light letters (View › Color Scheme › Dark Pages); pictures of pages leave it off. */
   render(camera: Camera, pages: readonly GpuPage[], selection?: SelectionLayer, caretVisible = true, darkPages = false): FrameStats {
@@ -81,7 +86,9 @@ export class PageRenderer {
     }
 
     gl.viewport(0, 0, camera.width, camera.height);
-    const [r, g, b] = this.deskColor();
+    // Flow view has no pages to see: the whole window is the page's colour, above the start and past the end of the text too.
+    const flatRgb = this.forced ? this.forced.page : darkPages ? DARK_PAGE_RGB : 0xffffff;
+    const [r, g, b] = this.flat ? [((flatRgb >> 16) & 0xff) / 255, ((flatRgb >> 8) & 0xff) / 255, (flatRgb & 0xff) / 255] : this.deskColor();
     gl.clearColor(r, g, b, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
@@ -92,9 +99,9 @@ export class PageRenderer {
       if (blank.x < right && blank.x + blank.width > left && blank.y + blank.height > top) sheets.push(blank);
     }
     for (const page of sheets) {
-      const x0 = Math.round((page.x - left) * scale);
+      // Flow view: the sheet runs from edge to edge of the window, however wide the column on it (and while the text lags a zoom).
+      const x0 = this.flat ? Math.min(Math.round((page.x - left) * scale), 0) : Math.round((page.x - left) * scale);
       const y0 = Math.round((shownTop(page) - top) * scale);
-      // Flow view: the text lags a zoom by a moment, so the sheet meets the window's edge meanwhile.
       const x1 = this.flat ? Math.max(Math.round((page.x + page.width - left) * scale), camera.width) : Math.round((page.x + page.width - left) * scale);
       const y1 = Math.round((shownBottom(page) - top) * scale);
       // A soft drop shadow: a few faint layers, each larger than the last, sinking below the sheet.
@@ -133,7 +140,36 @@ export class PageRenderer {
       glyphs = drawn.glyphs;
     }
 
+    if (this.focusBand?.length) drawCalls += this.fade(camera, darkPages);
+
     return { pages: pages.length, visiblePages: this.visible.length, glyphs, drawCalls };
+  }
+
+  /** Focus mode: covers the visible pages, except the band of the paragraph being written, with their own color, mostly opaque. */
+  private fade(camera: Camera, darkPages: boolean): number {
+    const band = this.focusBand!;
+    const scale = camera.scale;
+    // High contrast keeps the text readable: a lighter fade, so faded text still meets the system's contrast.
+    const color = this.forced ? packColor(this.forced.page, 0.45) : packColor(darkPages ? DARK_PAGE_RGB : 0xffffff, 0.7);
+    const cover = (page: Page, from: number, to: number) => {
+      const y0 = Math.max(0, Math.round((page.y + from - camera.y) * scale));
+      const y1 = Math.min(camera.height, Math.round((page.y + to - camera.y) * scale));
+      if (y1 <= y0) return;
+      const x0 = this.flat ? 0 : Math.max(0, Math.round((page.x - camera.x) * scale));
+      const x1 = this.flat ? camera.width : Math.min(camera.width, Math.round((page.x + page.width - camera.x) * scale));
+      this.sheets.add(x0, y0, x1 - x0, y1 - y0, color);
+    };
+    for (const page of this.visible) {
+      const parts = band.filter((b) => b.page === page.id).sort((a, b) => a.top - b.top);
+      let y = shownTop(page) - page.y;
+      for (const part of parts) {
+        cover(page, y, part.top);
+        y = Math.max(y, part.bottom);
+      }
+      cover(page, y, shownBottom(page) - page.y);
+    }
+    this.sheets.flush(camera.width, camera.height);
+    return 1;
   }
 
   /** Draws what is on the visible pages, over their sheets. */

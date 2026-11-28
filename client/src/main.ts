@@ -67,6 +67,7 @@ import { loadView, saveView, type SavedView } from './viewMemory.ts';
 import { BookReading, type ReadingPlace } from './reading.ts';
 import { FilesPanel } from './ui/filesPanel.ts';
 import { PagesPanel } from './ui/pagesPanel.ts';
+import { OutlinePanel } from './ui/outlinePanel.ts';
 import { FormLayer } from './ui/formLayer.ts';
 import { PdfEditTools } from './ui/pdfEditTools.ts';
 import { PdfTextLayer } from './ui/pdfTextLayer.ts';
@@ -116,6 +117,7 @@ import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
 import { Camera, CSS_PX_PER_POINT } from './view/camera.ts';
 import { onScrollPastEndChange, rereadScrollPastEnd, scrollPastEndOn } from './ui/scrollOptions.ts';
+import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption } from './ui/flowOptions.ts';
 import { GpuPage } from './webgl/gpuPage.ts';
 import { PageRenderer, type FrameStats } from './webgl/pageRenderer.ts';
 import { getLocale, initLocale, t, type MessageKey } from './i18n/index.ts';
@@ -264,6 +266,11 @@ const camera = new Camera();
 camera.scrollPastEnd = scrollPastEndOn();
 onScrollPastEndChange(() => {
   camera.scrollPastEnd = scrollPastEndOn();
+  requestRender();
+});
+// Flow's options: the next frame sends the worker what changed (syncReflow, syncFocus), and the outline panel follows its choice.
+onFlowOptionsChange(() => {
+  syncOutlinePanel();
   requestRender();
 });
 const renderer = new PageRenderer(gl, deskColor);
@@ -898,7 +905,11 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   current.roomRequested = keptRoom !== null || requestedRoom !== undefined;
   current.room = keptRoom;
   showWatch();
-  // Flow view: the worker lays the document out at the window's width from the start, not after a re-layout once the first frame asks.
+  // Flow view: the worker lays the document out at the window's width from the start, not after a re-layout once the first frame asks,
+  // and at the zoom it was left at, which placeCamera puts back once the first pages arrive: laid out at another, the text would
+  // flow again just after it appears.
+  const savedCamera = pendingView?.camera;
+  if (savedCamera?.reflow && viewMode === 'flow') camera.zoom = Math.min(Math.max(savedCamera.zoom, camera.minZoom), camera.maxZoom);
   syncReflow(true);
   worker.open(source, {
     opened(docName, format, fixedPages, outdated) {
@@ -1469,7 +1480,7 @@ function applyLayout(update: LayoutUpdate): void {
   // The file changed outside the app: the text that was at the top of the view stays there. In a book, the place being read is brought there.
   const kept = update.keep && pagesById.get(update.keep.page);
   if (kept && isBook() && readingHold) showReadingPlace(kept, update.keep!.y);
-  else if (kept) camera.y = kept.y + update.keep!.y;
+  else if (kept) camera.y = kept.y + update.keep!.y - (update.keep!.screen ?? 0);
   shelf.keep(pagesInReach());
   if (newDrawingSince) {
     for (const page of pages) {
@@ -1529,18 +1540,58 @@ function reflowTarget(): number | null {
 
 let reflowSent: number | null = null;
 let reflowTimer = 0;
+/** Flow's line length and break rules as last told to the worker (sent with the width, so one layout follows a change of both). */
+let flowSent = '';
 
-/** Tells the worker the width to lay out at when it has changed (a resize or zoom), once things settle. */
+/** Tells the worker the width to lay out at when it has changed (a resize or zoom), once things settle, and Flow's options when they change. */
 function syncReflow(immediate = false): void {
   const target = reflowTarget();
-  if (target === reflowSent) return;
+  const { lineLength, pageBreaks } = flowOptions();
+  const flow = `${lineLength}/${pageBreaks}`;
+  if (target === reflowSent && (flow === flowSent || target === null)) return;
   const send = (): void => {
+    const was = reflowSent;
     reflowSent = reflowTarget();
-    worker.setReflow(reflowSent);
+    flowSent = flow;
+    // Flow's width changes under a document already laid out in Flow: the reader's place is kept where it is on screen.
+    const view = was !== null && reflowSent !== null && loaded && !keepPages ? readingPoint() : undefined;
+    worker.setReflow(reflowSent, lineCharacters(lineLength), pageBreaks, view);
   };
   clearTimeout(reflowTimer);
-  if (immediate || target === null) send();
+  if (immediate || target === null || target === reflowSent) send();
   else reflowTimer = window.setTimeout(send, 150);
+}
+
+/**
+ * The point to keep still on screen while Flow lays the text out again: the caret when it is in view (what is being written),
+ * else the middle of the window. A point of a page as laid out now, and how far below the top of the view it is, in points.
+ */
+function readingPoint(): { page: number; x: number; y: number; screen: number } | undefined {
+  const viewHeight = canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT);
+  const caret = selection.focus ?? selection.caret;
+  const page = caret && pagesById.get(caret.page);
+  if (caret && page) {
+    const top = page.y + caret.y;
+    if (top >= camera.y && top + caret.height <= camera.y + viewHeight) return { page: caret.page, x: caret.x, y: caret.y + caret.height / 2, screen: top + caret.height / 2 - camera.y };
+  }
+  const middle = pageAt(canvas.clientWidth / 2, canvas.clientHeight / 2);
+  if (!middle) return undefined;
+  return { page: middle.page.id, x: middle.page.width / 2, y: middle.y, screen: viewHeight / 2 };
+}
+
+/** Focus mode is on and applies here (Flow view on a document of text). */
+const focusing = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().focus;
+/** Typewriter scrolling is on and applies here. */
+const typewriting = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().typewriter;
+let focusSent = false;
+
+/** Tells the worker whether selections should carry the paragraph's band (focus mode), and stops fading when it is off. */
+function syncFocus(): void {
+  const on = focusing();
+  if (!on) renderer.focusBand = null;
+  if (on === focusSent) return;
+  focusSent = on;
+  worker.setFocusBand(on);
 }
 
 /** Word's page view (not reflowed text, a grid or a picture). */
@@ -1570,7 +1621,7 @@ function placeCamera(): void {
     return;
   }
   if (reflowing()) {
-    // Flow view: the text fills the window from the top, at the zoom the user has.
+    // Flow view: the text fills the window from the top, at the zoom the user has (clampView centres it).
     camera.x = bounds.x;
     camera.y = bounds.y;
   } else if (grid) {
@@ -2048,6 +2099,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'word.fullScreenMenus': rereadFullScreenOptions,
   'golem.macInAppMenu': rereadFullScreenOptions,
   'word.scrollPastEnd': rereadScrollPastEnd,
+  'word.flow': rereadFlowOptions,
   'wm.largeWrap': () => textView.rereadWrap(),
   'vector.selectAfterPencil': rereadDrawingOptions,
   'vector.returnToSelect': rereadDrawingOptions,
@@ -5291,7 +5343,15 @@ function applySelection(update: SelectionUpdate): void {
       requestCaretRender();
     }, CARET_BLINK_MS);
   }
-  if (update.reveal && update.focus) reveal(update.focus);
+  renderer.focusBand = focusing() ? (update.band ?? null) : null;
+  outlinePanel.setCaret(update.at ? update.at.focus[0] : null);
+  refreshOutlineSoon();
+  if (outlineJump && update.focus) {
+    // A heading chosen in the outline: it goes near the top of the window, with what follows it below.
+    outlineJump = false;
+    const page = pagesById.get(update.focus.page);
+    if (page) camera.y = page.y + update.focus.y - (canvas.clientHeight / 6) / (camera.zoom * CSS_PX_PER_POINT);
+  } else if (update.reveal && update.focus) reveal(update.focus);
   requestRender();
 }
 
@@ -5344,7 +5404,9 @@ function reveal(caret: NonNullable<SelectionUpdate['focus']>): void {
   const x = page.x + caret.x;
   const top = page.y + caret.y;
   const bottom = top + caret.height;
-  if (top < camera.y + margin) camera.y = top - margin;
+  // Typewriter scrolling: the line being written stays at the middle of the window, and the text moves past it.
+  if (typewriting()) camera.y = (top + bottom) / 2 - viewHeight / 2;
+  else if (top < camera.y + margin) camera.y = top - margin;
   else if (bottom > camera.y + viewHeight - margin) camera.y = bottom + margin - viewHeight;
   if (x < camera.x + margin) camera.x = x - margin;
   else if (x > camera.x + viewWidth - margin) camera.x = x + margin - viewWidth;
@@ -5425,8 +5487,12 @@ function clampView(): void {
   else if (sheetView.active) camera.clampToStart(sheetView.bounds(), width, height);
   else if (slidesView.active) camera.clamp(slidesView.bounds(), width, height, 48);
   else {
-    if (!pendingView) camera.clamp(bounds, width, height); // a restored position may lie past the pages that have arrived so far
-    if (renderer.flat) camera.x = bounds.x;
+    // Flow view: the column is centred and never scrolls sideways (a zoom only scales it until the window is narrower than the column),
+    // and the text starts at the top however short it is, but may be moved down to where the person likes to write (Camera.clampFlow).
+    if (renderer.flat) {
+      if (pendingView) camera.x = bounds.x + bounds.width / 2 - width / (camera.zoom * CSS_PX_PER_POINT) / 2;
+      else camera.clampFlow(bounds, width, height);
+    } else if (!pendingView) camera.clamp(bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }
 
@@ -5575,6 +5641,7 @@ function render(): void {
   const start = performance.now();
   const caretVisible = caretOn && document.activeElement === input && document.hasFocus();
   syncReflow();
+  syncFocus();
   renderer.flat = reflowing();
   // A lone page has no seam to hide: it keeps its shadow like any page.
   renderer.joined = pagesJoined() && pages.length > 1;
@@ -5650,6 +5717,7 @@ function render(): void {
   commentsPanel.position();
   screenReader.render({ x: camera.x, y: camera.y, scale: camera.zoom * CSS_PX_PER_POINT, width: canvas.clientWidth, height: canvas.clientHeight }, textView.active ? [] : pages);
   syncPagesPanel();
+  syncOutlinePanel();
   updateFooter();
   updateRuler();
   cropLayer.position();
@@ -9160,6 +9228,48 @@ const pagesPanel = new PagesPanel(document.getElementById('workspace')!, {
   focusEditor: focusInput,
 });
 document.getElementById('workspace')!.prepend(pagesPanel.el);
+
+// The document's headings beside it, to see its shape and move around it (View › Outline; see ui/outlinePanel.ts).
+const outlinePanel = new OutlinePanel(document.getElementById('workspace')!, {
+  go: (paragraph) => {
+    outlineJump = true;
+    send({ kind: 'select', paragraph, from: 0, to: 0 });
+    focusInput();
+  },
+  close: () => setFlowOption('outline', false),
+  focusEditor: focusInput,
+});
+document.getElementById('workspace')!.prepend(outlinePanel.el);
+/** A heading was chosen in the outline: the selection it brings is placed near the top of the window, not just into view. */
+let outlineJump = false;
+let outlineTimer = 0;
+let outlineAsked = false;
+
+/** The outline panel applies to this document: one of paragraphs, shown as text (not a PDF's own pages, a picture, a workbook...). */
+const outlineApplies = (): boolean =>
+  !current.none && !annotating && !isPicture() && !isDrawing() && !textView.active && !sheetView.active && !slidesView.active && !mediaView.active && !pageView.active;
+
+/** Shows the outline panel or not, as chosen and as the document allows; asks for the headings when it comes into view. */
+function syncOutlinePanel(): void {
+  const shown = flowOptions().outline && outlineApplies() && loaded;
+  if (shown === outlinePanel.visible) return;
+  outlinePanel.setVisible(shown);
+  if (shown) refreshOutlineSoon(0);
+}
+
+/** The headings are asked for again once the document has been still for a moment (after an edit or a new document). */
+function refreshOutlineSoon(delay = 400): void {
+  if (!outlinePanel.visible) return;
+  clearTimeout(outlineTimer);
+  outlineTimer = window.setTimeout(() => {
+    if (outlineAsked) return refreshOutlineSoon(delay);
+    outlineAsked = true;
+    void worker.headings().then((headings) => {
+      outlineAsked = false;
+      outlinePanel.setHeadings(headings ?? []);
+    });
+  }, delay);
+}
 onThemeChange(() => pagesPanel.recolor()); // the thumbnails turn dark or light with Dark Pages
 drawLayer.onUpdate(() => pagesPanel.refresh()); // a picture's shapes are in its thumbnail
 
@@ -9579,7 +9689,7 @@ function focusRegions(): Region[] {
   const documentRegions = sheetView.active ? sheetView.regions() : slidesView.active ? slidesView.regions() : mediaView.active ? [mediaRegion] : pageRegion ? [pageRegion] : sourceRegion ? [sourceRegion, documentRegion] : [documentRegion];
   // The notes at the bottom of the window (a new version, reload, sign-in ran out), while they show (ui/notice.ts).
   const notices = [...document.querySelectorAll<HTMLElement>('.wm-notice:not([hidden])')].map(panel);
-  return [...chrome.regions(), ...documentRegions, ...layers, panel(commentsPanel.el), panel(filesPanel.el), panel(pagesPanel.el), panel(footer.el), ...notices];
+  return [...chrome.regions(), ...documentRegions, ...layers, panel(commentsPanel.el), panel(filesPanel.el), panel(pagesPanel.el), { el: outlinePanel.el, focus: () => outlinePanel.focus() || focusFirst(outlinePanel.el) }, panel(footer.el), ...notices];
 }
 
 window.addEventListener(

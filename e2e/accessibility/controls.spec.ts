@@ -85,11 +85,13 @@ test.describe('Tools › Options', () => {
     await app.menu('Tools', 'Options');
     const options = app.page.getByRole('dialog', { name: 'Options' });
     const tabs = options.getByRole('tablist');
-    await expect(tabs.getByRole('tab')).toHaveText(['General', 'Editing', 'Drawing', 'Accessibility', 'Live Blocks']);
-    const general = tabs.getByRole('tab', { name: 'General' });
-    await expect(general).toHaveAttribute('aria-selected', 'true');
-    await expect(options.getByRole('tabpanel', { name: 'General' }).getByRole('group', { name: 'View' })).toBeVisible();
-    await general.focus();
+    // General holds only the desktop app's updates, so a browser starts on View; Live Blocks comes last.
+    await expect(tabs.getByRole('tab')).toHaveText(['View', 'Editing', 'Drawing', 'Accessibility', 'Live Blocks']);
+    const view = tabs.getByRole('tab', { name: 'View' });
+    await expect(view).toHaveAttribute('aria-selected', 'true');
+    await expect(options.getByRole('tabpanel', { name: 'View' }).getByRole('group', { name: 'View' })).toBeVisible();
+    await expect(options.getByRole('tabpanel', { name: 'View' }).getByRole('group', { name: 'Flow' })).toBeVisible();
+    await view.focus();
     await app.press('ArrowRight');
     await expect(tabs.getByRole('tab', { name: 'Editing' })).toBeFocused();
     await expect(options.getByRole('checkbox', { name: 'Raise ordinals (1st, 2nd, 3rd)' })).toBeVisible();

@@ -34,6 +34,7 @@ const KEYS = [
   'word.footerWords', // what the status bar's word count shows (Tools › Word Count)
   'word.fullScreenMenus', // Tools › Options: keep the menu bar in full screen
   'word.scrollPastEnd', // Tools › Options: scroll half a screen past the end of the document
+  'word.flow', // Flow view's options: line length, page break rules, focus mode, typewriter scrolling, outline panel
   'golem.macInAppMenu', // Tools › Options: menus in the window on a Mac
   'golem.screenReader', // Tools › Screen Reader Mode
   'golem.mediaCaptions', // captions on audio and video (Playback › Captions)

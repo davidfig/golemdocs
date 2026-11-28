@@ -70,6 +70,7 @@ export class LayoutClient {
   private readonly textRequests = new Map<number, (place: [number, number] | null) => void>();
   private readonly partRequests = new Map<number, (part: string | null) => void>();
   private readonly outlineRequests = new Map<number, (nodes: OutlineNode[] | null) => void>();
+  private readonly headingRequests = new Map<number, (headings: A11yHeading[] | null) => void>();
   private readonly pongs = new Map<number, () => void>();
   private readonly spellRequests = new Map<number, (answer: { marks: TextMark[][]; issue: SpellIssue | null; loading: boolean }) => void>();
   private readonly refreshRequests = new Map<number, (done: boolean | 'typed') => void>();
@@ -177,9 +178,17 @@ export class LayoutClient {
     this.send({ type: 'a11yPages', doc: this.doc, pages, headings });
   }
 
-  /** Lay pages out `width` points wide (Flow view), or at the document's own sizes (null). */
-  setReflow(width: number | null): void {
-    this.send({ type: 'reflow', width });
+  /**
+   * Lay pages out `width` points wide (Flow view), or at the document's own sizes (null). `measure` caps a line at that many
+   * characters of body text (null: the whole width) and `breaks` draws a rule where a page break falls; left out, they stay as they were.
+   */
+  setReflow(width: number | null, measure?: number | null, breaks?: boolean, view?: { page: number; x: number; y: number; screen: number }): void {
+    this.send({ type: 'reflow', width, ...(measure !== undefined && { measure }), ...(breaks !== undefined && { breaks }), ...(view && { view }) });
+  }
+
+  /** Focus mode: whether selections carry the band of the paragraph being written (`SelectionUpdate.band`). */
+  setFocusBand(on: boolean): void {
+    this.send({ type: 'reflow', focus: on });
   }
 
   command(command: WireCommand): void {
@@ -262,6 +271,15 @@ export class LayoutClient {
     return new Promise((resolve) => {
       this.partRequests.set(request, resolve);
       this.send({ type: 'livePart', doc: this.doc, request });
+    });
+  }
+
+  /** The open document's headings (none in tables), for the outline panel; null when it has none to give (a PDF's own pages). */
+  headings(): Promise<A11yHeading[] | null> {
+    const request = this.nextRequest++;
+    return new Promise((resolve) => {
+      this.headingRequests.set(request, resolve);
+      this.send({ type: 'headings', doc: this.doc, request });
     });
   }
 
@@ -431,6 +449,11 @@ export class LayoutClient {
     if (message.type === 'livePart') {
       this.partRequests.get(message.request)?.(message.part);
       this.partRequests.delete(message.request);
+      return;
+    }
+    if (message.type === 'headings') {
+      this.headingRequests.get(message.request)?.(message.headings);
+      this.headingRequests.delete(message.request);
       return;
     }
     if (message.type === 'outline') {

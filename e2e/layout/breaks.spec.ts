@@ -101,9 +101,10 @@ test.describe('Print Layout and Flow views', () => {
     await expect.poll(() => pageBoxes(app.page)).toEqual([{ width: 612, height: 792 }]);
   });
 
-  test('Flow view has slim margins: the text starts nearer the page edge', async ({ app }) => {
+  test('Flow view at Full Width has slim margins: the text starts nearer the page edge', async ({ app }) => {
     const before = (await caretOf(app.page))!.x;
     expect(before).toBeGreaterThanOrEqual(72);
+    await choose(app, 'View', 'Flow Options', 'Full Width');
     await choose(app, 'View', 'Flow');
     await expect.poll(async () => (await caretOf(app.page))?.x).toBeLessThan(before);
   });

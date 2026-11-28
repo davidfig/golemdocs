@@ -85,6 +85,8 @@ test.describe('Print Layout and Flow views', () => {
   test('Flow view reflows the text to the window width; Print Layout keeps the page size', async ({ app, page }) => {
     await app.blank();
     await app.type('Some text to lay out.');
+    // The text fills the window at Full Width (a capped line length keeps the column narrower).
+    await app.run('view.lineLength.full');
     const print = await pagesInfo(page);
     await choose(app, 'View', 'Flow');
     await expect
@@ -102,6 +104,8 @@ test.describe('Print Layout and Flow views', () => {
   test('resizing the window reflows a Flow view document', async ({ app, page }) => {
     await app.blank();
     await app.type('Reflow me when the window changes size.');
+    // The text fills the window at Full Width (a capped line length keeps the column narrower).
+    await app.run('view.lineLength.full');
     await choose(app, 'View', 'Flow');
     // The text fills the window: the page is as wide (in points) as the canvas at the current zoom.
     const fills = async () => {
@@ -257,6 +261,7 @@ test.describe('Full Screen', () => {
   test('keeps the menu bar, and hides only the toolbars, when Options says so', { tag: '@heavy' }, async ({ app, page }) => {
     await app.blank();
     await app.menu('Tools', 'Options');
+    await page.getByRole('dialog', { name: 'Options' }).getByRole('tab', { name: 'View' }).click();
     await page.getByRole('checkbox', { name: 'Keep the menu bar in full screen' }).check();
     await page.keyboard.press('Escape');
     await app.menu('View', 'Full Screen');

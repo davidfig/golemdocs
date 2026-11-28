@@ -2,9 +2,24 @@
 
 ## 0.53.0 - Unreleased
 
+### Added
+
+- Flow view can keep the text in a centred column on a wide screen, which is easier to read. Choose how long a line may get (Narrow, Medium, Wide or Full Width) from View › Flow Options or Tools › Options › View. Full Width, as before, is the default.
+- Flow view shows a faint dashed line where a page or section break falls, so you can still see where printed pages will split. Turn it off with View › Flow Options › Show Page Breaks.
+- Focus Mode (View › Flow Options) fades everything but the paragraph you are writing, and Typewriter Scrolling keeps the line you are writing in the middle of the window.
+- View › Outline shows the document's headings in a panel beside it. Click one to go there; the heading you are in is marked. With the keyboard, F6 reaches the panel, the arrow keys move between headings, Enter goes to one and Escape goes back to the document.
+
 ### Changed
 
+- Tools › Options has a View tab, which holds the status bar, scrolling and full screen settings (from General) and the new Flow settings. In a browser the dialog opens on View, as General only holds the desktop app's update settings.
 - Tools › Options keeps the Live Blocks setting on a tab of its own, at the end.
+- Flow view leaves more room above the start of the document, and the whole window is the page's colour: no gray shows above the start or past the end of the text.
+- In Flow view a short document starts at the top of the window instead of in the middle, so it no longer moves up as you type. Scroll up at the start to bring the text down to where you like to write, as far as the middle of the window; Typewriter Scrolling now keeps the first lines in the middle too.
+- Zooming in Flow view is smooth: the text just grows or shrinks, and only flows again once the window is too narrow for the line length. When it does flow again (at Full Width, or when you resize the window), the line you are writing, or the middle of the window, stays where it was.
+
+### Fixed
+
+- A document opening in Flow view no longer jumps a moment after it appears.
 
 ## 0.52.0 - 2026-11-28
 

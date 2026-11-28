@@ -184,6 +184,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.darkPages': '深色页面(&P)',
   'chrome.view.matchSystem': '跟随系统(&M)',
   'chrome.view.customizeToolbars': '自定义(&Z)…',
+  'chrome.view.toolbarsOneRow': '在一行中显示(&O)',
+  'chrome.view.toolbarsOneRow.tip': '将工具栏保持在一行。放不下的按钮会收进行末的“…”按钮。',
   'chrome.help.shortcuts': '键盘快捷键(&K)',
   'chrome.help.about': '关于 {name}(&A)',
   'chrome.help.website': '{name} 网站(&W)',

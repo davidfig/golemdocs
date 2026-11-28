@@ -150,6 +150,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.general': '一般',
   'dialogs.options.editing': '編輯',
   'dialogs.options.view': '檢視',
+  'dialogs.options.toolbars': '工具列',
   'dialogs.options.fullScreenMenu': '在全螢幕時保留功能表列',
   'dialogs.options.scrollPastEnd': '允許捲動到文件結尾之後半個畫面',
   'dialogs.options.flow': '流動',

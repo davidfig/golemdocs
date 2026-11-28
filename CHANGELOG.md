@@ -7,6 +7,8 @@
 - Flow view can keep the text in a centred column on a wide screen, which is easier to read. Choose how long a line may get (Narrow, Medium, Wide or Full Width) from View › Flow Options or Tools › Options › View. Full Width, as before, is the default.
 - Flow view shows a faint dashed line where a page or section break falls, so you can still see where printed pages will split. Turn it off with View › Flow Options › Show Page Breaks.
 - Focus Mode (View › Flow Options) fades everything but the paragraph you are writing, and Typewriter Scrolling keeps the line you are writing in the middle of the window.
+- The Standard and Formatting toolbars now share a single row, leaving more room for the document. Buttons that don’t fit go behind a “…” button at the end of the row. To have two rows again, turn off View › Toolbars › Show on One Row.
+- Tools › Options › View has the toolbar settings too: which toolbars show, Show on One Row and Customize.
 - View › Outline shows the document's headings in a panel beside it. Click one to go there; the heading you are in is marked. With the keyboard, F6 reaches the panel, the arrow keys move between headings, Enter goes to one and Escape goes back to the document.
 
 ### Changed

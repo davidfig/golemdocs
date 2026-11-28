@@ -184,6 +184,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.darkPages': '&Pagine scure',
   'chrome.view.matchSystem': 'Come &sistema',
   'chrome.view.customizeToolbars': 'Personali&zza…',
+  'chrome.view.toolbarsOneRow': 'Mostra su una sola &riga',
+  'chrome.view.toolbarsOneRow.tip': 'Tiene le barre degli strumenti su una sola riga. I pulsanti che non entrano finiscono dietro il pulsante «…» alla fine.',
   'chrome.help.shortcuts': '&Tasti di scelta rapida',
   'chrome.help.about': '&Informazioni su {name}',
   'chrome.help.website': 'Sito &web di {name}',

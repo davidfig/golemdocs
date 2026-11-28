@@ -150,6 +150,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.general': '일반',
   'dialogs.options.editing': '편집',
   'dialogs.options.view': '보기',
+  'dialogs.options.toolbars': '도구 모음',
   'dialogs.options.fullScreenMenu': '전체 화면에서도 메뉴 표시줄 유지',
   'dialogs.options.scrollPastEnd': '문서 끝 아래로 반 화면만큼 더 스크롤할 수 있게 하기',
   'dialogs.options.flow': '흐름',

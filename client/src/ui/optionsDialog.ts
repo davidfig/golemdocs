@@ -29,8 +29,18 @@ function check(label: string, on: boolean, set: (value: boolean) => void): HTMLE
   return h('label', {}, box, label);
 }
 
+/** Runs menu commands for the settings that are the menu's own (View › Toolbars), so the two can never differ. */
+export interface OptionsCommands {
+  label(id: string): string;
+  checked(id: string): boolean;
+  run(id: string): void;
+}
+
+/** View › Toolbars' settings, repeated on the View tab. */
+const TOOLBAR_SETTINGS = ['view.toolbars', 'view.toolbar.standard', 'view.toolbar.formatting', 'view.toolbarsOneRow'];
+
 /** The dialog's tab strip and the panes under it. */
-export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
+export function optionsPanel(commands?: OptionsCommands): { tabs: HTMLElement; body: HTMLElement } {
   const smoothing = choiceButton({ label: t('dialogs.options.pencilSmoothing'), groups: () => [{ values: SMOOTHING_LEVELS }], name: (v) => t(`dialogs.options.${v as Smoothing}`), width: 120 }, (v) => {
     smoothing.set(v);
     setPencilSmoothing(v as Smoothing);
@@ -87,6 +97,7 @@ export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
       ...(IS_MAC && desktopMenu() ? [check(t('dialogs.options.macInAppMenu'), inAppMenuOnMac(), setInAppMenuOnMac)] : []),
       flowCheck(t('dialogs.options.outline'), 'outline'),
     ),
+    ...(commands ? [toolbarSettings(commands, fieldset)] : []),
     fieldset(
       t('dialogs.options.flow'),
       row(t('dialogs.options.lineLength'), lineLength.el),
@@ -135,10 +146,20 @@ export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
   return { tabs, body: h('div', { class: 'wm-options' }, ...panes.map(([, el]) => el)) };
 }
 
+function toolbarSettings(commands: OptionsCommands, fieldset: (legend: string, ...children: HTMLElement[]) => HTMLElement): HTMLElement {
+  const customize = h('button', { class: 'wm-button', text: commands.label('view.customizeToolbars'), attrs: { type: 'button' } });
+  customize.addEventListener('click', () => commands.run('view.customizeToolbars'));
+  return fieldset(
+    t('dialogs.options.toolbars'),
+    ...TOOLBAR_SETTINGS.map((id) => check(commands.label(id), commands.checked(id), () => commands.run(id))),
+    h('div', { class: 'wm-options-row' }, customize),
+  );
+}
+
 /** The tab the dialog was last left on, for the next time it opens (this visit only). */
 let lastTab = 0;
 
-export function showOptions(onClose: () => void): void {
-  const { tabs, body } = optionsPanel();
+export function showOptions(onClose: () => void, commands?: OptionsCommands): void {
+  const { tabs, body } = optionsPanel(commands);
   showDialog(t('dialogs.options.title'), body, onClose, { top: tabs, className: 'wm-options-dialog' });
 }

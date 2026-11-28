@@ -148,6 +148,7 @@ export const dialogs = {
   'dialogs.options.general': 'General',
   'dialogs.options.editing': 'Editing',
   'dialogs.options.view': 'View',
+  'dialogs.options.toolbars': 'Toolbars',
   'dialogs.options.fullScreenMenu': 'Keep the menu bar in full screen',
   'dialogs.options.scrollPastEnd': 'Allow scrolling half a screen past the end of the document',
   'dialogs.options.flow': 'Flow',

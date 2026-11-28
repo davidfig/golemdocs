@@ -184,6 +184,8 @@ export const chrome: Catalog = {
   'chrome.view.darkPages': 'Темные с&траницы',
   'chrome.view.matchSystem': 'Как в систем&е',
   'chrome.view.customizeToolbars': 'Настро&йка…',
+  'chrome.view.toolbarsOneRow': 'В о&дну строку',
+  'chrome.view.toolbarsOneRow.tip': 'Панели инструментов занимают одну строку. Кнопки, которые не помещаются, убираются за кнопку «…» в её конце.',
   'chrome.help.shortcuts': 'Сочетания &клавиш',
   'chrome.help.about': '&О программе {name}',
   'chrome.help.website': '&Сайт {name}',

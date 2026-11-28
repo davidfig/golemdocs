@@ -150,6 +150,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.general': 'Allgemein',
   'dialogs.options.editing': 'Bearbeiten',
   'dialogs.options.view': 'Ansicht',
+  'dialogs.options.toolbars': 'Symbolleisten',
   'dialogs.options.fullScreenMenu': 'Menüleiste im Vollbildmodus beibehalten',
   'dialogs.options.scrollPastEnd': 'Scrollen bis eine halbe Bildschirmhöhe hinter das Dokumentende erlauben',
   'dialogs.options.flow': 'Fließtext',

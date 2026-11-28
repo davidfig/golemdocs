@@ -150,6 +150,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.general': '全般',
   'dialogs.options.editing': '編集',
   'dialogs.options.view': '表示',
+  'dialogs.options.toolbars': 'ツール バー',
   'dialogs.options.fullScreenMenu': '全画面表示でもメニュー バーを表示する',
   'dialogs.options.scrollPastEnd': '文書の末尾より半画面分先までスクロールできるようにする',
   'dialogs.options.flow': 'フロー',

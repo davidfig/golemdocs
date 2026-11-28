@@ -184,6 +184,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.darkPages': '深色頁面(&P)',
   'chrome.view.matchSystem': '配合系統(&M)',
   'chrome.view.customizeToolbars': '自訂(&Z)…',
+  'chrome.view.toolbarsOneRow': '在同一列顯示(&O)',
+  'chrome.view.toolbarsOneRow.tip': '將工具列保持在同一列。放不下的按鈕會收進列尾的「…」按鈕。',
   'chrome.help.shortcuts': '鍵盤快速鍵(&K)',
   'chrome.help.about': '關於 {name}(&A)',
   'chrome.help.website': '{name} 網站(&W)',

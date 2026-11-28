@@ -150,6 +150,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.general': 'Geral',
   'dialogs.options.editing': 'Edição',
   'dialogs.options.view': 'Exibir',
+  'dialogs.options.toolbars': 'Barras de ferramentas',
   'dialogs.options.fullScreenMenu': 'Manter a barra de menus em tela inteira',
   'dialogs.options.scrollPastEnd': 'Permitir rolar meia tela além do fim do documento',
   'dialogs.options.flow': 'Fluxo',

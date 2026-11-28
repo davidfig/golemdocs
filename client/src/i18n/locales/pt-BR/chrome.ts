@@ -184,6 +184,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.darkPages': 'Pági&nas Escuras',
   'chrome.view.matchSystem': '&Seguir o Sistema',
   'chrome.view.customizeToolbars': 'Personali&zar…',
+  'chrome.view.toolbarsOneRow': 'Mostrar em uma &linha',
+  'chrome.view.toolbarsOneRow.tip': 'Mantém as barras de ferramentas em uma linha. Os botões que não cabem ficam atrás do botão “…” no final.',
   'chrome.help.shortcuts': '&Atalhos de Teclado',
   'chrome.help.about': '&Sobre o {name}',
   'chrome.help.website': 'Site do {name} (&W)',

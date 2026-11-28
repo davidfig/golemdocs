@@ -43,7 +43,7 @@ import { analyticsPanel } from './analyticsPanel.ts';
 import { feedbackPanel, showFeedbackDialog } from './feedback.ts';
 import { MenuBar, cmd, sep, sub, type MenuItem, type TopMenu } from './menu.ts';
 import type { DrawerDocument, DrawerEntry } from './menuDrawer.ts';
-import { closePopup, openPopup, popupOpenFor, setPopupLayer, showConfirm, showDialog } from './popup.ts';
+import { closePopup, narrow, openPopup, popupOpenFor, setPopupLayer, showConfirm, showDialog } from './popup.ts';
 import { showZoomList, zoomPresets } from './zoomList.ts';
 import { IS_MAC, isUsableShortcut, matches, shortcutFromEvent, type Shortcut, type ShortcutSpec } from './shortcuts.ts';
 import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, toggleFullScreen } from './fullScreen.ts';
@@ -63,6 +63,7 @@ import { SyncButton } from './syncButton.ts';
 import { DocumentTitle } from './documentTitle.ts';
 import { displayDocumentName } from '../documentName.ts';
 import { DEFAULT_LAYOUT, MOBILE_KEYS, MOBILE_PRIMARY, SEPARATOR, loadLayout, saveLayout, type ToolbarLayout } from './toolbarLayout.ts';
+import { ROW_TOOLBARS, rowCut, setToolbarsOneRow, toolbarsOneRow, type RowPart } from './toolbarRow.ts';
 import { desktopBridge, desktopMenu, isDesktopApp, showInFileManagerLabel } from '../desktop/bridge.ts';
 import { anyLocked, isUnlocked } from '../encryption/session.ts';
 import { decryptDocuments, documentItems, encryptDocuments, lockNow, showUnlock } from '../encryption/ui.ts';
@@ -85,6 +86,8 @@ export interface ChromeOptions {
 }
 
 const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
+/** What the one-row fit leaves at the end of the row for the "…" button and the end of its toolbar (Chrome.fitRow). */
+const MORE_ROOM = 34;
 const DEFAULT_FONTS = ['Arial', 'Calibri', 'Cambria', 'Comic Sans MS', 'Courier New', 'Georgia', 'JetBrains Mono', 'Segoe UI', 'Times New Roman'];
 const symbols = (): [string, string][] => [
   ['©', t('chrome.symbol.copyright')],
@@ -186,6 +189,8 @@ export class Chrome {
       e.preventDefault();
       this.customize();
     });
+    new ResizeObserver(() => this.fitRow()).observe(this.toolbarsEl);
+    narrow().addEventListener('change', () => this.fitRow());
     this.corner = this.buildCorner();
     this.docTitle = new DocumentTitle(this.menuBar.el, this.corner, this.buildDocumentMeta(), (name) => host.renameDocument(name), () => host.focusEditor());
     this.el = h('div', { class: 'wm-chrome' }, this.menuBar.el, this.docTitle.el, this.corner, this.toolbarsEl);
@@ -258,6 +263,11 @@ export class Chrome {
   }
 
   /** The saved shortcuts changed (they came from the account): menus and keys follow them. */
+  /** Show on One Row came from the account (settingsSync.ts). */
+  rereadToolbarRow(): void {
+    this.refresh();
+  }
+
   rereadShortcuts(): void {
     this.registry.rereadShortcuts();
     this.refresh();
@@ -279,6 +289,7 @@ export class Chrome {
   refresh(): void {
     for (const toolbar of this.toolbars) toolbar.refresh(this.state);
     this.syncToolbarsHidden();
+    this.fitRow();
     this.menuBar.refresh();
     this.nativeMenu?.schedule();
     this.syncFormatBox();
@@ -460,6 +471,16 @@ export class Chrome {
         checked: () => this.layout.find((t) => t.name === name)?.visible ?? false,
       });
     }
+    r.add({
+      id: 'view.toolbarsOneRow',
+      label: t('chrome.view.toolbarsOneRow'),
+      tooltip: t('chrome.view.toolbarsOneRow.tip'),
+      run: () => {
+        setToolbarsOneRow(!toolbarsOneRow());
+        this.refresh();
+      },
+      checked: toolbarsOneRow,
+    });
     for (const { id, label } of SCHEMES) {
       r.add({ id: `view.theme.${id}`, label, run: () => setScheme(id), checked: () => currentScheme() === id, radio: true });
     }
@@ -987,7 +1008,7 @@ export class Chrome {
           cmd('view.html.document'),
           cmd('view.html.source'),
           sep,
-          sub(t('chrome.view.toolbars'), [cmd('view.toolbars'), sep, cmd('view.toolbar.standard'), cmd('view.toolbar.formatting'), sep, cmd('view.customizeToolbars')]),
+          sub(t('chrome.view.toolbars'), [cmd('view.toolbars'), sep, cmd('view.toolbar.standard'), cmd('view.toolbar.formatting'), sep, cmd('view.toolbarsOneRow'), cmd('view.customizeToolbars')]),
           sub(t('chrome.view.colorScheme'), [...SCHEMES.map(({ id }) => cmd(`view.theme.${id}`)), sep, cmd('view.darkMode'), cmd('view.darkPages'), cmd('view.matchSystem')]),
           sep,
           cmd('view.ruler'),
@@ -2081,6 +2102,62 @@ export class Chrome {
       // Focus moves out and back in when a command hands it back to the document: not a flicker.
       timer = window.setTimeout(() => typing(document.activeElement === input && document.body.classList.contains('wm-typing')), 150);
     });
+  }
+
+  /**
+   * View › Toolbars › Show on One Row (toolbarRow.ts): Standard and Formatting stay on one row, and the parts that don't
+   * fit go behind a "…" at the end of the last of them that still shows something, Formatting's included. A format's own
+   * toolbars keep their rows, and a phone has its own (Toolbar.fit).
+   */
+  private fitRow(): void {
+    const bars = this.toolbars.filter((bar) => ROW_TOOLBARS.includes(bar.name) && !bar.el.classList.contains('wm-mobile-only'));
+    if (bars.some((bar) => bar.overflowOpen())) return;
+    const on = toolbarsOneRow() && !narrow().matches;
+    for (const bar of bars) {
+      bar.rowManaged = on;
+      bar.restore();
+    }
+    const row = this.toolbarsEl;
+    row.classList.toggle('wm-one-row', on);
+    const shown = bars.filter((bar) => !bar.el.hidden);
+    if (!on || row.hidden || !shown.length) return;
+    const style = getComputedStyle(row);
+    const gap = parseFloat(style.columnGap) || 0;
+    const rowLeft = row.getBoundingClientRect().left;
+    const end = row.clientWidth - (parseFloat(style.paddingRight) || 0);
+    // Where each part would end with the toolbars side by side on one line, whether or not Formatting has wrapped.
+    const owners: { bar: Toolbar; index: number }[] = [];
+    const parts: RowPart[] = [];
+    let x = shown[0].el.getBoundingClientRect().left - rowLeft;
+    for (const bar of shown) {
+      const left = bar.el.getBoundingClientRect().left;
+      bar.parts().forEach(({ el, separator }, index) => {
+        owners.push({ bar, index });
+        parts.push({ right: el.getClientRects().length ? x + el.getBoundingClientRect().right - left : null, separator });
+      });
+      x += bar.el.offsetWidth + gap;
+    }
+    if (x - gap <= end) return;
+    const spill = (cut: number) => {
+      const last = cut > 0 ? owners[cut - 1] : { bar: shown[0], index: -1 };
+      const after = shown.slice(shown.indexOf(last.bar) + 1);
+      last.bar.spill(last.index + 1, after.map((bar) => bar.parts().map((p) => p.el)));
+      for (const bar of after) bar.setSpilled();
+    };
+    const fits = () => {
+      const visible = shown.filter((bar) => !bar.el.hidden);
+      const top = visible[0].el.offsetTop;
+      return visible.every((bar) => bar.el.offsetTop === top) && visible[visible.length - 1].el.getBoundingClientRect().right - rowLeft <= end + 0.5;
+    };
+    // Room for the "…" button and the end of its toolbar; if that guess was short, one part less until it fits.
+    let cut = rowCut(parts, end - MORE_ROOM);
+    for (;;) {
+      spill(cut);
+      if (cut === 0 || fits()) return;
+      for (const bar of shown) bar.restore();
+      cut--;
+      while (cut > 0 && (parts[cut - 1].separator || parts[cut - 1].right === null)) cut--;
+    }
   }
 
   /** (Re)creates the toolbars from the layout. */

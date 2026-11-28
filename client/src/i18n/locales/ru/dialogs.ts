@@ -150,6 +150,7 @@ export const dialogs: Catalog = {
   'dialogs.options.general': 'Общие',
   'dialogs.options.editing': 'Правка',
   'dialogs.options.view': 'Вид',
+  'dialogs.options.toolbars': 'Панели инструментов',
   'dialogs.options.fullScreenMenu': 'Оставлять строку меню в полноэкранном режиме',
   'dialogs.options.scrollPastEnd': 'Разрешить прокрутку на пол-экрана за конец документа',
   'dialogs.options.flow': 'Поток',

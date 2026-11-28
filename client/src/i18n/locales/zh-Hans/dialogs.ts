@@ -150,6 +150,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.general': '常规',
   'dialogs.options.editing': '编辑',
   'dialogs.options.view': '视图',
+  'dialogs.options.toolbars': '工具栏',
   'dialogs.options.fullScreenMenu': '全屏时保留菜单栏',
   'dialogs.options.scrollPastEnd': '允许滚动到文档末尾之后半屏',
   'dialogs.options.flow': '流式',

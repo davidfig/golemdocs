@@ -182,6 +182,8 @@ export const chrome = {
   'chrome.view.darkPages': 'Dark &Pages',
   'chrome.view.matchSystem': '&Match System',
   'chrome.view.customizeToolbars': 'Customi&ze…',
+  'chrome.view.toolbarsOneRow': 'Show on &One Row',
+  'chrome.view.toolbarsOneRow.tip': 'Keep the toolbars on one row. Buttons that don’t fit go behind the “…” button at its end.',
   'chrome.help.shortcuts': '&Keyboard Shortcuts',
   'chrome.help.about': '&About {name}',
   'chrome.help.website': '{name} Web&site',

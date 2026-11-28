@@ -41,6 +41,7 @@ const KEYS = [
   'golem.caretWidth', // Tools › Options › Accessibility
   'golem.caretBlink',
   'word.toolbarsShown', // View › Toolbars › Show Toolbars
+  'word.toolbarsOneRow', // View › Toolbars › Show on One Row
   'wm.largeWrap',
   'vector.selectAfterPencil', // drawing options (Tools › Options)
   'vector.returnToSelect',

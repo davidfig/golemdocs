@@ -184,6 +184,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.darkPages': 'Dunkle Seite&n',
   'chrome.view.matchSystem': 'Systemeinstellung &folgen',
   'chrome.view.customizeToolbars': '&Anpassen…',
+  'chrome.view.toolbarsOneRow': 'In &einer Zeile anzeigen',
+  'chrome.view.toolbarsOneRow.tip': 'Hält die Symbolleisten in einer Zeile. Schaltflächen, die nicht hineinpassen, liegen hinter der Schaltfläche „…“ an ihrem Ende.',
   'chrome.help.shortcuts': '&Tastenkombinationen',
   'chrome.help.about': '&Info über {name}',
   'chrome.help.website': '{name}-&Website',

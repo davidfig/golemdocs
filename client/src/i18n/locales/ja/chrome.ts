@@ -184,6 +184,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.darkPages': 'ダーク ページ(&P)',
   'chrome.view.matchSystem': 'システムに合わせる(&M)',
   'chrome.view.customizeToolbars': 'ユーザー設定(&Z)…',
+  'chrome.view.toolbarsOneRow': '1 行に表示(&O)',
+  'chrome.view.toolbarsOneRow.tip': 'ツール バーを 1 行に収めます。入りきらないボタンは、末尾の「…」ボタンの中に入ります。',
   'chrome.help.shortcuts': 'キーボード ショートカット(&K)',
   'chrome.help.about': '{name} のバージョン情報(&A)',
   'chrome.help.website': '{name} の Web サイト(&W)',

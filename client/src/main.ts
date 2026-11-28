@@ -2096,6 +2096,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'word.footer': rereadViewOptions,
   'word.footerWords': rereadFooterWordPeriod,
   'word.toolbarsShown': rereadViewOptions,
+  'word.toolbarsOneRow': () => chrome.rereadToolbarRow(),
   'word.fullScreenMenus': rereadFullScreenOptions,
   'golem.macInAppMenu': rereadFullScreenOptions,
   'word.scrollPastEnd': rereadScrollPastEnd,
@@ -6865,7 +6866,12 @@ const chromeHost = createChromeHost({
   showSpelling: () => spellDialog.open(),
   showThesaurus: () => void thesaurusDialog.open(),
   showWordCount: () => wordCountDialog.open(),
-  showOptions: () => showOptions(focusInput),
+  showOptions: () =>
+    showOptions(focusInput, {
+      label: (id) => chrome.registry.get(id).plainLabel,
+      checked: (id) => chrome.registry.isChecked(chrome.registry.get(id)),
+      run: (id) => void chrome.registry.execute(id, { refocus: false }),
+    }),
   paste: async () => {
     const clip = await readClipboard();
     if (clip) pasteClipboard(clip);

@@ -184,6 +184,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.darkPages': '어두운 페이지(&P)',
   'chrome.view.matchSystem': '시스템 설정에 맞춤(&M)',
   'chrome.view.customizeToolbars': '사용자 지정(&Z)…',
+  'chrome.view.toolbarsOneRow': '한 줄로 표시(&O)',
+  'chrome.view.toolbarsOneRow.tip': '도구 모음을 한 줄로 유지합니다. 들어가지 않는 단추는 끝에 있는 "…" 단추 안에 들어갑니다.',
   'chrome.help.shortcuts': '바로 가기 키(&K)',
   'chrome.help.about': '{name} 정보(&A)',
   'chrome.help.website': '{name} 웹사이트(&W)',

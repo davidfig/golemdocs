@@ -1,4 +1,5 @@
-// Tools › Options: preferences that are not tied to one document, on four tabs (General, Editing, Drawing, Accessibility).
+// Tools › Options: preferences that are not tied to one document, on five tabs (General, Editing, Drawing, Accessibility, Live Blocks);
+// a tab with nothing to show here (General holds only the desktop app's updates) is left out.
 // Each applies as it is changed and is kept (see drawingOptions.ts). The dialog opens on the tab it was last left on.
 
 import { t } from '../i18n/index.ts';
@@ -80,8 +81,8 @@ export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
     ),
     // The desktop app updates itself; a browser tab is never reloaded on its own.
     ...(isDesktopApp() ? [fieldset(t('update.auto.legend'), row(t('update.auto'), autoUpdate.el), h('p', { class: 'wm-hint', text: t('update.auto.hint') }))] : []),
-    fieldset(t('dialogs.options.live'), row(t('dialogs.options.liveLimit'), liveLimit.el), h('p', { class: 'wm-hint', text: t('dialogs.options.liveHint') })),
   );
+  const live = pane(fieldset(t('dialogs.options.live'), row(t('dialogs.options.liveLimit'), liveLimit.el), h('p', { class: 'wm-hint', text: t('dialogs.options.liveHint') })));
   const editing = pane(fieldset(t('dialogs.options.autocorrect'), ...AUTOCORRECT_KEYS.map((rule) => check(t(`dialogs.options.${rule}`), autoCorrectOptions()[rule], (on) => setAutoCorrect(rule, on))), h('div', { class: 'wm-options-row' }, editList)));
   const drawing = pane(
     fieldset(
@@ -101,15 +102,18 @@ export function optionsPanel(): { tabs: HTMLElement; body: HTMLElement } {
       row(t('a11y.options.caretWidth'), widths.el),
     ),
   );
-  const panes = [
-    [t('dialogs.options.general'), general],
-    [t('dialogs.options.editing'), editing],
-    [t('dialogs.options.drawing'), drawing],
-    [t('a11y.options.title'), access],
-  ] as const;
+  const panes = (
+    [
+      [t('dialogs.options.general'), general],
+      [t('dialogs.options.editing'), editing],
+      [t('dialogs.options.drawing'), drawing],
+      [t('a11y.options.title'), access],
+      [t('dialogs.options.live'), live],
+    ] as const
+  ).filter(([, el]) => el.childElementCount > 0);
   const tabs = tabStrip(panes, Math.min(lastTab, panes.length - 1), (i) => (lastTab = i));
   // Every pane sits in the same cell, so the dialog keeps the size of the largest whichever tab is showing.
-  return { tabs, body: h('div', { class: 'wm-options' }, general, editing, drawing, access) };
+  return { tabs, body: h('div', { class: 'wm-options' }, ...panes.map(([, el]) => el)) };
 }
 
 /** The tab the dialog was last left on, for the next time it opens (this visit only). */

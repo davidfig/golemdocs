@@ -85,7 +85,7 @@ test.describe('Tools › Options', () => {
     await app.menu('Tools', 'Options');
     const options = app.page.getByRole('dialog', { name: 'Options' });
     const tabs = options.getByRole('tablist');
-    await expect(tabs.getByRole('tab')).toHaveText(['General', 'Editing', 'Drawing', 'Accessibility']);
+    await expect(tabs.getByRole('tab')).toHaveText(['General', 'Editing', 'Drawing', 'Accessibility', 'Live Blocks']);
     const general = tabs.getByRole('tab', { name: 'General' });
     await expect(general).toHaveAttribute('aria-selected', 'true');
     await expect(options.getByRole('tabpanel', { name: 'General' }).getByRole('group', { name: 'View' })).toBeVisible();
@@ -98,5 +98,7 @@ test.describe('Tools › Options', () => {
     await expect(options).toBeHidden();
     await app.menu('Tools', 'Options');
     await expect(app.page.getByRole('dialog', { name: 'Options' }).getByRole('tab', { name: 'Editing' })).toHaveAttribute('aria-selected', 'true');
+    await app.page.getByRole('dialog', { name: 'Options' }).getByRole('tab', { name: 'Live Blocks' }).click();
+    await expect(app.page.getByRole('tabpanel', { name: 'Live Blocks' }).getByRole('button', { name: 'Update in the background up to' })).toBeVisible();
   });
 });

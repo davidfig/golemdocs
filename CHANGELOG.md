@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.53.0 - Unreleased
+
+### Changed
+
+- Tools › Options keeps the Live Blocks setting on a tab of its own, at the end.
+
 ## 0.52.0 - 2026-11-28
 
 ### Changed

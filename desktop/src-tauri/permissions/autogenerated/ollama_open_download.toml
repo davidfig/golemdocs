@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ollama-open-download"
+description = "Enables the ollama_open_download command without any pre-configured scope."
+commands.allow = ["ollama_open_download"]
+
+[[permission]]
+identifier = "deny-ollama-open-download"
+description = "Denies the ollama_open_download command without any pre-configured scope."
+commands.deny = ["ollama_open_download"]

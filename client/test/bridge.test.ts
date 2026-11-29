@@ -288,6 +288,54 @@ test('a streamed model call hands each line to the caller through a channel, and
   await assert.rejects(llmBridge()!.stream('p1', '{}', 'r2', () => {}), ShellTooOldError);
 });
 
+test('Ollama calls: a shell from before the guided setup is too old, though its model calls work', async () => {
+  shell({ llm_providers: [] });
+  assert.deepEqual(await llmBridge()!.providers(), []);
+  const ollama = llmBridge()!.ollama;
+  await assert.rejects(ollama.status(), ShellTooOldError);
+  await assert.rejects(ollama.call('tags'), ShellTooOldError);
+  await assert.rejects(ollama.openDownload(), ShellTooOldError);
+  // A shell with channels but no pull command.
+  (globalThis as { __TAURI__: { core: Record<string, unknown> } }).__TAURI__.core.Channel = class {};
+  await assert.rejects(ollama.pull('qwen3:8b', 'd1', () => {}), ShellTooOldError);
+});
+
+test('Ollama calls send their JSON to the shell, parse its answers and pass on its failures', async () => {
+  const g = globalThis as Record<string, unknown>;
+  class Channel<T> {
+    onmessage: (message: T) => void = () => {};
+  }
+  const sent: [string, Record<string, unknown>][] = [];
+  g.__TAURI__ = {
+    core: {
+      Channel,
+      invoke: async (command: string, args: Record<string, unknown> = {}) => {
+        sent.push([command, args]);
+        if (command === 'ollama_status') return { installed: true, version: '0.40.19', memory: 17179869184 };
+        if (command === 'ollama_request' && args.path === 'show') return Promise.reject(JSON.stringify({ status: 404, body: '{"error":"model not found"}' }));
+        if (command === 'ollama_request') return '{"models":[]}';
+        if (command === 'ollama_pull') {
+          (args.onEvent as Channel<string>).onmessage('{"status":"success"}');
+          return 200;
+        }
+        return Promise.reject(`Command ${command} not found`);
+      },
+    },
+  };
+  const ollama = llmBridge()!.ollama;
+  assert.deepEqual(await ollama.status(), { installed: true, version: '0.40.19', memory: 17179869184 });
+  assert.deepEqual(await ollama.call('tags'), { models: [] });
+  assert.deepEqual(sent.at(-1), ['ollama_request', { path: 'tags' }]);
+  const missing = await ollama.call('show', { model: 'x' }).then(() => null, (e: unknown) => e);
+  assert.ok(missing instanceof LlmError && missing.status === 404);
+  assert.deepEqual(sent.at(-1), ['ollama_request', { path: 'show', body: '{"model":"x"}' }]);
+  const lines: string[] = [];
+  assert.equal(await ollama.pull('qwen3:8b', 'd1', (l) => lines.push(l)), 200);
+  assert.deepEqual(lines, ['{"status":"success"}']);
+  assert.equal(sent.at(-1)![1].model, 'qwen3:8b');
+  assert.equal(sent.at(-1)![1].id, 'd1');
+});
+
 test('model calls are not offered in a browser', () => {
   assert.equal(llmBridge(), null);
 });

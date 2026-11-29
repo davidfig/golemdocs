@@ -332,6 +332,30 @@ export interface LlmBridge {
   /** Sends `body` (the API's own JSON) and calls `line` with each line of the streamed answer. Resolves with the HTTP status. */
   stream(provider: string, body: string, id: string, line: (text: string) => void): Promise<number>;
   cancel(id: string): Promise<void>;
+  /** Ollama on this computer, for the guided setup (docs/ai-chat.md). */
+  ollama: OllamaBridge;
+}
+
+/** What the shell knows of Ollama on this computer. `version`: its server answered (`null`: not running). */
+export interface OllamaStatus {
+  installed: boolean;
+  version: string | null;
+  /** The computer's memory in bytes (0: unknown). */
+  memory: number;
+}
+
+/**
+ * Ollama's own server on this computer (localhost:11434), reached through the shell (llm.rs), which allows only these calls.
+ * Each rejects with `ShellTooOldError` in a shell without them, and with `LlmError` when Ollama fails.
+ */
+export interface OllamaBridge {
+  status(): Promise<OllamaStatus>;
+  /** One of Ollama's API calls (`version`, `tags`, `ps`, `show`, `create`), its answer parsed. */
+  call(path: 'version' | 'tags' | 'ps' | 'show' | 'create', body?: unknown): Promise<unknown>;
+  /** Downloads a model, calling `line` with each line of progress (JSON). `id` names it for `LlmBridge.cancel`. */
+  pull(model: string, id: string, line: (text: string) => void): Promise<number>;
+  /** Opens Ollama's download page in the browser. */
+  openDownload(): Promise<void>;
 }
 
 interface TauriChannel<T> {
@@ -374,6 +398,18 @@ export function llmBridge(): LlmBridge | null {
       return call<number>('llm_stream', { provider, body, id, onEvent });
     },
     cancel: (id) => call<void>('llm_cancel', { id }),
+    ollama: {
+      status: () => call<OllamaStatus>('ollama_status'),
+      call: async (path, body) => JSON.parse(await call<string>('ollama_request', { path, ...(body !== undefined && { body: JSON.stringify(body) }) })) as unknown,
+      pull(model, id, line) {
+        const Channel = core.Channel;
+        if (!Channel) return Promise.reject(new ShellTooOldError());
+        const onEvent = new Channel<string>();
+        onEvent.onmessage = line;
+        return call<number>('ollama_pull', { model, id, onEvent });
+      },
+      openDownload: () => call<void>('ollama_open_download'),
+    },
   };
 }
 

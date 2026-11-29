@@ -118,6 +118,10 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             llm::llm_models,
             llm::llm_stream,
             llm::llm_cancel,
+            llm::ollama_status,
+            llm::ollama_request,
+            llm::ollama_pull,
+            llm::ollama_open_download,
         ])
 }
 

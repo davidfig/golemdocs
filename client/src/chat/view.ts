@@ -19,6 +19,7 @@ import { PROVIDERS_CHANGED } from '../ui/aiOptions.ts';
 import './chat.css';
 
 import { ChatList, type ChatListing } from './list.ts';
+import { CHOSEN_MODEL_KEY } from './localModels.ts';
 
 export type { ChatListing };
 
@@ -73,7 +74,8 @@ interface ModelChoice {
   model: string;
 }
 
-const MODEL_KEY = 'golem.chat.model';
+/** The model last picked, which a new chat starts with (the local setup sets it too). */
+const MODEL_KEY = CHOSEN_MODEL_KEY;
 /** Models whose server refused a request with tools: they are asked without them from then on (on this computer). */
 const NO_TOOLS_KEY = 'golem.chat.noTools';
 /** About what the tools' descriptions take of a request. */

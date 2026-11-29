@@ -6,8 +6,10 @@ plan, its reasons and the decisions behind it are kept in the owner's notes ("Lo
 
 ## Rules
 
-- **The model runs outside the app.** Golem Docs never downloads, manages or runs models. It calls an endpoint the person sets up:
-  Anthropic's Messages API, or any OpenAI-compatible `/v1/chat/completions` (Jan, Ollama, LM Studio, `llama-server`, other clouds).
+- **The model runs outside the app.** Golem Docs never runs, bundles or installs a model or a runtime. It calls an endpoint the person
+  sets up: Anthropic's Messages API, or any OpenAI-compatible `/v1/chat/completions` (Ollama, Jan, LM Studio, `llama-server`, other
+  clouds). For a model on this computer it guides the person to Ollama and asks Ollama to download one (see *A model on this
+  computer*); Ollama does the downloading and running.
 - **Every model call goes through the native shell** (`desktop/src-tauri/src/llm.rs`). WebKit refuses requests from golemdocs.com to
   `localhost`, so the page can't reach local runtimes, and an API key must never be readable by page code. The shell keeps each
   provider's key in the system Keychain, bound to that provider's address: the page can name a provider, never read its key or send it
@@ -64,7 +66,10 @@ The file is the record; the prompt is rebuilt from it each turn.
 | Piece | File | What it does |
 | --- | --- | --- |
 | Shell commands | `desktop/src-tauri/src/llm.rs` | Providers (kept in the app's config folder), keys (Keychain), streaming requests (`reqwest`, a Tauri `Channel` per request), cancelling, listing models |
-| Bridge | `client/src/desktop/bridge.ts` (`llmBridge`) | Typed calls; a shell without these commands is "too old" |
+| Bridge | `client/src/desktop/bridge.ts` (`llmBridge`, its `ollama`) | Typed calls; a shell without these commands is "too old" |
+| Ollama commands | `desktop/src-tauri/src/llm.rs` (`ollama_status`, `ollama_request`, `ollama_pull`, `ollama_open_download`) | Whether Ollama is installed and running and the computer's memory; Ollama's own API on `localhost:11434` only, and only `version`, `tags`, `ps`, `show`, `create`; a download streamed through a `Channel` and stopped by `llm_cancel`; Ollama's download page in the browser |
+| Local models | `client/src/chat/localModels.ts` | The models offered, the one recommended for the memory, the context window, Golem's copy's name, reading Ollama's answers and download progress; pure, tested |
+| Local setup | `client/src/ui/localModelSetup.ts` | The guided setup, shown in Options › AI under "On This Computer" |
 | Providers | `client/src/chat/providers.ts` | Builds each API's request body (tools, tool calls and results included) and reads its stream (text deltas, tool calls, token counts, stop reason); pure, tested |
 | Tools | `client/src/chat/tools.ts` | The model's tools, run against a `ToolHost` (the vault as `chat/host.ts` gives it), the approval preview, projects' system prompt, the tool lines in the file; pure, tested |
 | Conversation | `client/src/chat/conversation.ts` | Parses and writes the file; pure, tested |
@@ -72,7 +77,7 @@ The file is the record; the prompt is rebuilt from it each turn.
 | Chat panel | `client/src/chat/view.ts`, `entry.ts` | The claude.ai-style panel (`ChatController`), its own lazily loaded chunk with `chat.css` |
 | Chat list | `client/src/chat/list.ts` | The chats, newest first, the one shown marked; the panel's drop-down today, the Chats pane later |
 | Pane | `client/src/chat/mount.ts` | The Chat pane kind (`chat`): registers it with the pane system, makes the one `ChatController` when a pane first needs it, and shows the pane for Window › Chat, File › New Chat and a conversation opened from the vault |
-| Options › AI | `client/src/ui/aiOptions.ts` (a tab of `optionsDialog.ts`, desktop only) | Adding a provider: Anthropic with a key, or an OpenAI-compatible address with an optional key |
+| Options › AI | `client/src/ui/aiOptions.ts` (a tab of `optionsDialog.ts`, desktop only) | Adding a model: on this computer (the local setup), Anthropic with a key, or another server's OpenAI-compatible address with an optional key |
 | Host | `client/src/chat/host.ts` (`chatHost`, `ChatDocument`) | What the panel is given of the app: reads and saves chats in the vault, gives the tools the vault (`vaultText`, `editVaultText`), finds a chat's project, and reaches the open document only through `ChatDocument` (its kind, text, selection, and for a formatted document its outline, select, paste and delete; for a text file, Replace), so nothing else of the chat knows which editor shows it |
 | Wiring | `client/src/main.ts` (`openChatDocument`, `chatHost`, `chatPane`, `openConversation`) | Builds the `ChatDocument` from the editor that is showing, hands `chatHost` the library, opens a conversation file in the panel (leaving the document open), File › New Chat and Window › Chat (`newChat`, `toggleChat` in `chromeHost.ts`), `window.chatView.state()` and `.file()` |
 
@@ -200,6 +205,41 @@ already does. About eight tools at most: small models choose worse from a long l
   a quiet step ("Read Work/Plans/Q3 — 1,200 words", `replyPieces`); later requests send the lines as text, so the model knows what it
   looked at and what it changed.
 
+## A model on this computer
+
+One runtime is recommended, Ollama: free and open source, with Mac and Windows installers, a server that starts itself at login on
+`localhost:11434` (OpenAI-compatible at `/v1`), and an API that downloads models with progress, lists them and describes them. Jan, LM
+Studio and `llama-server` still work by their address, under "Other Server".
+
+- **Where.** Tools › Options › AI: the "Set Up a Model on This Computer…" button, and "Add a Model…", whose first kind is "On This
+  Computer". With no model set up yet, the pane opens on it (so the chat's "Set Up a Model…" lands there). One implementation,
+  `localModelSetup`. The phone app has no AI tab (`llmBridge` is null on a touch device).
+- **The steps.** A status line says whether Ollama is not installed, installed but not running (found where its installers put it), or
+  running, and is checked again every 3 seconds while it is shown. Not installed: "Get Ollama" opens ollama.com/download in the browser
+  (the shell opens it; the Mac web view ignores `window.open`). Running: one model, recommended for the memory, with "Other models" in
+  its drop-down (the others that fit, and models Ollama has already), and "Download <model> (<size>)", or "Use <model>" when Ollama has
+  it. The download shows a bar (`progressBar`), announced every quarter, and Cancel; Ollama keeps what it got, so downloading again
+  carries on.
+- **The model.** `LOCAL_MODELS` lists models that call tools reliably (the chat's edits depend on it), all with Ollama's "tools" badge;
+  it lives in page code, so a website deploy changes the picks. Picked from ollama.com/library on 2026-11-29: `qwen3:4b` (2.5 GB) below
+  12 GB of memory, `qwen3:8b` (5.2 GB) below 30 GB, and `qwen3:30b` (19 GB, Qwen3-30B-A3B, a mixture of experts with 3B active, so it
+  answers about as fast as the 4B) from 32 GB. One family at every size behaves alike; `qwen3:14b` and `gpt-oss:20b` are the other
+  choices. A model must take no more than about two thirds of the memory to be offered.
+- **The context window.** Ollama's default depends on the graphics memory (4,096 below 24 GB, 32k to 48 GB, 256k above; its FAQ
+  still says 4,096), its OpenAI-compatible endpoint can't set one, and a prompt as long as the window is cut from the start without an
+  error. So Golem sets it: once the model is there, it makes its own copy with `/api/create` (`{model: "qwen3:8b-16k", from:
+  "qwen3:8b", parameters: {num_ctx: 16384}}`), checks with `/api/show` that the copy has that `num_ctx`, and stores the same number as
+  the provider's context size. The window is 8k below 12 GB, 16k below 30 GB, 32k below 60 GB and 64k above, never more than the model
+  takes (`<arch>.context_length` from `/api/show`).
+- **Then.** The Ollama provider (`http://localhost:11434/v1`, or the one already set up for that server) gets the context size, the
+  copy becomes the model a new chat starts with (`golem.chat.model`), and the list and any open chat read the providers again.
+- **Checked against Ollama 0.40.19** (Homebrew, a 64 GB Mac, 2026-11-29): the download's lines are what `PullReader` reads (replayed
+  in full); `/api/create` with `parameters: {num_ctx}` makes a copy whose `/api/show` and `/api/ps` report that window; the default
+  window here was 262,144 (the 256k rule, capped by the model); a 12,930-token prompt to a 4,096 copy came back `200` with
+  `prompt_tokens: 2050` and the start gone, only a "truncating input prompt" line in Ollama's log; a 2,855-token one was kept whole, so
+  Golem's budget (a quarter kept for the reply) stays clear of it; the copy called a tool through `/v1`. `OLLAMA_E2E=1` runs the setup
+  in `e2e/chat/localModel.spec.ts` against a real Ollama, and `cargo test -- --ignored` the shell's calls.
+
 ## Long chats
 
 A model reads only so much at once (its context window), so a long chat is shortened before it is sent, never in the file
@@ -246,6 +286,8 @@ A model reads only so much at once (its context window), so a long chat is short
 ## Not done
 
 - iOS: the commands are registered for the desktop shell only.
+- The local setup has not been tried in the Windows app, nor on an 8 or 16 GB computer (only the picks for them are tested). Ollama
+  installed but not running is told to the person; the app doesn't start it.
 - The plain website: no chat (needs the relay, M4).
 - Tools can't rename, move or delete, and change a formatted document only while it is open.
 - Projects' linked notes (`[[links]]` in `Project.md`) are not sent; the model can read them with its tools.

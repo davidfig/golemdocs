@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { choose, seedStorage, stored } from './helpers';
 
-const FLAGS = { status: false, edit: false, load: false, pages: false, cpu: false, fps: false, frameTimes: false };
+const FLAGS = { status: false, edit: false, load: false, pages: false, cpu: false, fps: false, frameTimes: false, testPane: false };
 const flags = (on: Partial<typeof FLAGS>) => JSON.stringify({ ...FLAGS, ...on });
 const renderInfo = (page: Page) => page.locator('#renderInfo');
 const statusPanels = (page: Page) => page.locator('#statusPanels .debug-panel');

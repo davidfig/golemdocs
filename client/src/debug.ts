@@ -8,7 +8,7 @@ export const DEBUG_FLAGS = [
   { key: 'status', panel: 'Document', label: 'Status', hint: 'Sync and collaboration status, and the room' },
   { key: 'edit', panel: 'Document', label: 'Edit times', hint: 'How long edits take to reach the screen: the last one, the worst in the last minute (and how much of it was the layout worker), and how many were slow' },
   { key: 'load', panel: 'Document', label: 'Load times', hint: 'How long the document took to load, in parts' },
-  { key: 'testPane', panel: 'Document', label: 'Second document pane (test)', hint: 'Shows the open document again, read-only, in a document pane of its own beside the first: for testing two panes drawn on one canvas (docs/panes-stage-4.md)' },
+  { key: 'testPane', panel: 'Document', label: 'Second document pane (test)', hint: 'Opens a copy of the document, editable, in a document pane of its own beside the first: for testing two panes drawn on one canvas (docs/panes-stage-4.md)' },
   { key: 'pages', panel: 'Render', label: 'Pages and glyphs', hint: 'Pages visible, glyphs drawn and draw calls per frame' },
   { key: 'cpu', panel: 'Render', label: 'CPU time', hint: 'How long the last frame took to submit to the GPU' },
   { key: 'fps', panel: 'Render', label: 'FPS and render light', hint: 'Frame rate of the last stretch of drawing (it holds there while the canvas is idle: it only draws on demand), beside a light that flashes whenever the canvas draws' },

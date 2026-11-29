@@ -8043,7 +8043,7 @@ const mediaView = new MediaViewer(document.getElementById('viewport')!, {
       /* not remembered: captions start off next time */
     }
   },
-  canEdit: () => editableAudio() && !audioReadOnly,
+  canEdit: () => editableAudio() && !session.audioReadOnly,
   edit: () => void audioOp('edit'),
 });
 
@@ -8074,15 +8074,14 @@ const mediaEngine: DocumentEngine = {
 /** The audio editor, while the open audio is edited, and the open it is being fetched for. Its file can't be changed while another session holds it, or by someone who may only look. */
 let audioEditor: AudioEditor | null = null;
 let audioOpening: OpenDocument | null = null;
-let audioReadOnly = false;
 
 /** Whether the open file is audio that can be edited: one kept here. */
 function editableAudio(): boolean {
-  return mediaView.active && session.doc.kind === 'audio' && !!mediaInput?.blob && !session.doc.inPlace;
+  return mediaView.active && session.doc.kind === 'audio' && !!session.mediaInput?.blob && !session.doc.inPlace;
 }
 
 function setAudioReadOnly(on: boolean): void {
-  audioReadOnly = on;
+  session.audioReadOnly = on;
   if (audioEditor) audioEditor.readOnly = on;
   mediaView.refresh();
   requestRender();
@@ -8092,7 +8091,7 @@ function mediaState(): ReturnType<typeof mediaView.state> {
   const state = mediaView.state();
   if (!state) return null;
   const editor = audioEditor;
-  return { ...state, ...(editor && { playing: editor.playing }), canEdit: editableAudio() && !audioReadOnly, editing: !!editor, selected: !!editor?.hasSelection, readOnly: audioReadOnly || !!editor?.working, recording: !!editor?.recording, spectrogram: !!editor?.spectrogramShown, unsaved: !!editor?.unsaved };
+  return { ...state, ...(editor && { playing: editor.playing }), canEdit: editableAudio() && !session.audioReadOnly, editing: !!editor, selected: !!editor?.hasSelection, readOnly: session.audioReadOnly || !!editor?.working, recording: !!editor?.recording, spectrogram: !!editor?.spectrogramShown, unsaved: !!editor?.unsaved };
 }
 
 /** The open audio or video's file, as edited (but for a lossy file's edits, which are saved only when asked); null when it is not kept here. Asked for now, so a document opened next doesn't change it. */
@@ -8124,8 +8123,8 @@ function editorSave(purpose: 'stored' | 'file'): { bytes: Promise<Uint8Array>; i
 }
 
 function mediaBytes(): Promise<Uint8Array<ArrayBuffer>> | null {
-  if (!mediaView.active || !mediaInput?.blob) return null;
-  const input = mediaInput;
+  if (!mediaView.active || !session.mediaInput?.blob) return null;
+  const input = session.mediaInput;
   if (audioEditor?.dirty && !audioEditor.lossy) {
     const type = mediaMime(mediaView.name);
     return audioEditor.save().then((bytes) => {
@@ -8152,11 +8151,11 @@ async function audioOp(op: AudioOp): Promise<void> {
 
 /** Edits the open audio. `selectAll`: a new recording, to be recorded over. */
 async function editAudio(selectAll = false): Promise<void> {
-  if (audioEditor || audioOpening || !editableAudio() || audioReadOnly) return;
+  if (audioEditor || audioOpening || !editableAudio() || session.audioReadOnly) return;
   const doc = (audioOpening = session.doc);
-  const input = mediaInput!;
+  const input = session.mediaInput!;
   const name = mediaView.name;
-  const still = (): boolean => session.doc === doc && mediaInput === input && !audioReadOnly;
+  const still = (): boolean => session.doc === doc && session.mediaInput === input && !session.audioReadOnly;
   try {
     const { AudioEditor, CantEdit } = await import('./media/edit/audioEditor.ts');
     const bytes = new Uint8Array(await (input.edited ?? input.blob!).arrayBuffer());
@@ -8200,7 +8199,7 @@ async function editAudio(selectAll = false): Promise<void> {
 
 /** Plays the open audio's file in place of what was opened, as it was edited. */
 function showEditedAudio(at: number): void {
-  const input = mediaInput!;
+  const input = session.mediaInput!;
   const name = mediaView.name;
   URL.revokeObjectURL(input.url);
   input.blob = input.edited!;
@@ -8215,7 +8214,7 @@ function showEditedAudio(at: number): void {
 /** Back to the player, with the sound as edited. */
 async function finishAudioEditing(): Promise<void> {
   const editor = audioEditor;
-  const input = mediaInput;
+  const input = session.mediaInput;
   if (!editor || !input?.blob) return;
   await editor.finishRecording();
   if (audioEditor !== editor) return;
@@ -8234,7 +8233,7 @@ async function finishAudioEditing(): Promise<void> {
   if (edited) {
     const type = mediaMime(mediaView.name);
     const bytes = await editor.save().catch((e: unknown) => void reportError((e as Error).message));
-    if (!bytes || audioEditor !== editor || mediaInput !== input) return;
+    if (!bytes || audioEditor !== editor || session.mediaInput !== input) return;
     input.edited = new Blob([bytes], { type });
     if (session.doc.unsavedSince) void saveInBrowser();
   }
@@ -8249,7 +8248,7 @@ async function finishAudioEditing(): Promise<void> {
 /** Saves a lossy file's edits: an MP3 as itself, encoded once; any other as a new FLAC beside it, which opens. Resolves true when it is done. */
 async function saveLossyAudio(): Promise<boolean> {
   const editor = audioEditor;
-  const input = mediaInput;
+  const input = session.mediaInput;
   if (!editor?.unsaved || !input?.blob) return false;
   const doc = session.doc;
   const name = mediaView.name;
@@ -8369,21 +8368,19 @@ function vaultMediaEntries(files: readonly { path: string; size: number; mtimeMs
   });
 }
 
-/** What the open audio or video plays from: a blob of its bytes (kept when saved), or a vault file's address; and the caption blobs to let go of. */
-let mediaInput: { blob: Blob | null; /** The file as last saved from the audio editor. */ edited?: Blob; url: string; captions: string[]; key: string | null } | null = null;
 
 /** Puts the open audio or video away and lets go of its blobs (and so of the memory they hold). */
 function closeMedia(): void {
-  if (!mediaView.active && !mediaInput) return;
+  if (!mediaView.active && !session.mediaInput) return;
   audioEditor?.close();
   audioEditor = null;
   audioOpening = null;
   mediaView.close();
-  if (mediaInput) {
-    if (mediaInput.blob) URL.revokeObjectURL(mediaInput.url);
-    for (const url of mediaInput.captions) URL.revokeObjectURL(url);
+  if (session.mediaInput) {
+    if (session.mediaInput.blob) URL.revokeObjectURL(session.mediaInput.url);
+    for (const url of session.mediaInput.captions) URL.revokeObjectURL(url);
   }
-  mediaInput = null;
+  session.mediaInput = null;
 }
 
 /** Where this audio or video was left on this device, to start there again (per device: positions don't follow the account). */
@@ -8398,7 +8395,7 @@ function mediaPositions(): Record<string, number> {
 
 function rememberMediaPosition(seconds: number, duration: number): void {
   // The key it was opened under: by the time it is closed, the next document's is in `viewDocKey`.
-  const key = mediaInput?.key;
+  const key = session.mediaInput?.key;
   if (!key) return;
   const positions = mediaPositions();
   delete positions[key];
@@ -8425,18 +8422,18 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
   const blob = 'blob' in input ? input.blob : null;
   const url = blob ? URL.createObjectURL(blob) : (input as { url: string }).url;
   const size = blob ? blob.size : (input as { size: number }).size;
-  mediaInput = { blob, url, captions: [], key: viewDocKey };
+  session.mediaInput = { blob, url, captions: [], key: viewDocKey };
   // Too big to keep, or a vault file the account doesn't have: it plays from where it is and is saved nowhere.
   opening.inPlace = !!options.vaultPath || playsInPlace(name, size);
   // What is only played has no room (see joinRoomOf); audio that can be edited has one.
   const moment = opening.asked.moment ?? null;
   const resumeAt = viewDocKey ? mediaPositions()[viewDocKey] : undefined;
   mediaView.open({ name, kind, url, size, moment, resumeAt });
-  audioReadOnly = opening.shared?.role === 'viewer';
+  session.audioReadOnly = opening.shared?.role === 'viewer';
   if (keptRoom) {
     opening.room = keptRoom;
     opening.roomRequested = true;
-    audioReadOnly ||= !!(keptRoom.watching || keptRoom.catchingUp);
+    session.audioReadOnly ||= !!(keptRoom.watching || keptRoom.catchingUp);
     session.sheetRoomDoc = opening;
     session.sheetRoomHandle?.client.refreshed(options.version);
   } else if (!editableAudio()) opening.roomRequested = true;
@@ -8527,12 +8524,12 @@ async function loadCaptions(doc: OpenDocument, files: ReturnType<typeof captionF
   } finally {
     converter?.stop();
   }
-  if (session.doc !== doc || !mediaInput) {
+  if (session.doc !== doc || !session.mediaInput) {
     for (const track of tracks) URL.revokeObjectURL(track.url);
     return;
   }
-  for (const url of mediaInput.captions) URL.revokeObjectURL(url);
-  mediaInput.captions = tracks.map((track) => track.url);
+  for (const url of session.mediaInput.captions) URL.revokeObjectURL(url);
+  session.mediaInput.captions = tracks.map((track) => track.url);
   mediaView.setCaptions(tracks);
 }
 

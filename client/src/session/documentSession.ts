@@ -2,11 +2,13 @@
 // state in here step by step; for now it holds the `OpenDocument` and the types an open is asked with.
 
 import { t } from '../i18n/index.ts';
-import type { LayoutUpdate, RoomState, SelectionUpdate } from '../layout/protocol.ts';
+import type { LayoutUpdate, RoomState, SelectionUpdate, WordStats } from '../layout/protocol.ts';
 import { QuietRunner } from '../quietRunner.ts';
+import type { BookReading } from '../reading.ts';
 import type { SheetRoom } from '../sheet/sheetSync.ts';
 import type { TextRoom } from '../textEditor/view.ts';
 import type { Scene } from '../vector/model.ts';
+import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
 import type { Ignored } from '../spelling/ignored.ts';
 import type { EditJournal } from '../storage/editJournal.ts';
@@ -218,6 +220,23 @@ export class DocumentSession implements PaneSession {
   markdownSource: { doc: OpenDocument; base: Uint8Array; changes: number; text: string; view: { x: number; y: number; zoom: number }; refused?: boolean } | null = null;
   /** Showing or leaving the source, which takes a moment: a second ask meanwhile is let go. */
   sourceSwitching = false;
+
+  /** What its audio or video plays from: a blob of its bytes (kept when saved), or a vault file's address; and the caption blobs to let go of. */
+  mediaInput: { blob: Blob | null; /** The file as last saved from the audio editor. */ edited?: Blob; url: string; captions: string[]; key: string | null } | null = null;
+  /** Its audio may only be listened to (shared with this person to look at, or held by another session). */
+  audioReadOnly = false;
+
+  /** The book it is, and where it is being read. */
+  reading: BookReading | null = null;
+
+  /** The counts of the whole document and of the selection, as the worker last gave them (null: none, or not asked for yet). */
+  footerWords: WordStats | null = null;
+  footerSelection: WordStats | null = null;
+  /** Asks for the counts again once editing pauses. */
+  footerTimer = 0;
+  /** Its word history (wordHistory.ts), when its writing is kept; and the account id it was opened with. */
+  docWords: DocumentWords | null = null;
+  docWordsCloudId: string | null = null;
 
   constructor(
     private readonly view: SessionView,

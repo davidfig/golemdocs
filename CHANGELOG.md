@@ -2,6 +2,10 @@
 
 ## 0.53.1 - Unreleased
 
+### Changed
+
+- In Flow view the text starts at the top of the window, with a little space above it, instead of letting you scroll it halfway down the window (typewriter scrolling still can, to keep the first line in the middle).
+
 ### Fixed
 
 - Tools › Options › View shows the toolbars as they are after Customize changes them, and the keyboard goes back to Options when Customize closes.

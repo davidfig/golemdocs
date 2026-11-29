@@ -166,27 +166,30 @@ test.describe('Flow options', () => {
       expect(Math.abs(after.y - scaled.y)).toBeLessThan(4);
     });
 
-    test('a short document starts at the top, and can be scrolled down to where the person likes to write', async ({ app, page }) => {
+    test('a short document starts at the top and stays there; typewriter scrolling lets it come down to the middle', async ({ app, page }) => {
       await app.blank();
       await app.type('A short note.');
       await app.run('view.flow');
       await page.setViewportSize({ width: 1500, height: 1400 });
       await app.idle();
+      const canvas = await page.locator('#canvas').boundingBox();
+      const scrollUp = async () => {
+        await page.mouse.move(canvas!.x + canvas!.width / 2, canvas!.y + canvas!.height / 2);
+        for (let i = 0; i < 20; i++) await page.mouse.wheel(0, -200);
+        await app.idle();
+      };
       const top = await view(page);
       expect(top.y).toBeLessThan(120);
-      // Scrolling up at the very start brings the text down, as far as the middle of the window.
-      const canvas = await page.locator('#canvas').boundingBox();
-      await page.mouse.move(canvas!.x + canvas!.width / 2, canvas!.y + canvas!.height / 2);
-      for (let i = 0; i < 20; i++) await page.mouse.wheel(0, -200);
+      // Scrolling up at the very start moves the text down by no more than a little padding.
+      await scrollUp();
+      expect(Math.abs((await view(page)).y - top.y)).toBeLessThan(30);
+      // With typewriter scrolling the first line can sit in the middle of the window.
+      await app.run('view.typewriter');
       await app.idle();
+      await scrollUp();
       const down = await view(page);
       expect(down.y).toBeGreaterThan(top.y + 300);
       expect(down.y).toBeLessThan(canvas!.height / 2 + 120);
-      // Typing a line more leaves it where it was put.
-      await app.press('Enter');
-      await app.type('Another line.');
-      await app.idle();
-      expect(Math.abs((await view(page)).y - down.y - (await page.evaluate(() => window.golem.selection().caret!.height)) * (96 / 72))).toBeLessThan(30);
     });
 
     test('a document reopened in Flow at its own zoom is laid out once, at that zoom', async ({ app, page }) => {

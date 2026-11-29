@@ -5484,10 +5484,10 @@ function clampView(): void {
   else if (slidesView.active) camera.clamp(slidesView.bounds(), width, height, 48);
   else {
     // Flow view: the column is centred and never scrolls sideways (a zoom only scales it until the window is narrower than the column),
-    // and the text starts at the top however short it is, but may be moved down to where the person likes to write (Camera.clampFlow).
+    // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the middle; Camera.clampFlow).
     if (renderer.flat) {
       if (pendingView) camera.x = bounds.x + bounds.width / 2 - width / (camera.zoom * CSS_PX_PER_POINT) / 2;
-      else camera.clampFlow(bounds, width, height, camera.scrollPastEnd || typewriting()); // typewriter scrolling centres the last line too
+      else camera.clampFlow(bounds, width, height, camera.scrollPastEnd || typewriting(), typewriting()); // typewriter scrolling centres the first and last lines too
     } else if (!pendingView) camera.clamp(bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }

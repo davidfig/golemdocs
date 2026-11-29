@@ -31,19 +31,17 @@ This plan comes from an inventory of the code after stage 3 (line numbers drift;
   `showSelection`.
 - **In Files, Cmd+click already opens a file's menu** on a Mac (`ui/filesPanel.ts`), so it can't also be Open to the Side.
 
-## Decisions to make first
+## Decisions (made with David, 2026-11-29)
 
-- **Editors per pane, handed over on each open** (like the view), rather than per session: built once for a pane by a factory,
-  given the pane's view and getters for its session. A new open in the pane keeps them. Recommended: building them per open would
-  cost a frame of set-up on every open and gains nothing.
-- **Open to the Side's gesture**, since Cmd+click is taken in Files: Alt+click (Option on a Mac, as Finder and VS Code's "open to
-  the side" don't agree on one), plus an Open to the Side item on a file's right-click menu and in File › Open. Recommended:
-  Alt+click and the menu items.
-- **A second pane early, for testing.** After the canvas and pointer steps, a second pane can be shown read-only with page
-  documents, behind the Debug menu (View › Debug) and the automation API only, so the drawing, pointers, wheel and zoom per pane are
-  tested on two real panes before the editors are made per pane. It ships to nobody until stage 4 is done. Recommended.
-- **The ruler and the status bar** stay the app's and follow the active document (one ruler, at the top of the active pane), rather
-  than one per pane. Recommended for stage 4; per-pane rulers can come later.
+- **Editors per pane, handed over on each open** (like the view), not per session: built once for a pane by a factory, given the
+  pane's view and getters for its session. A new open in the pane keeps them, so opening costs no set-up.
+- **Open to the Side** is Alt+click (Option on a Mac) on a file in Files, since Cmd+click already opens a file's menu there, plus
+  an Open to the Side item on a file's right-click menu and in File › Open.
+- **A second pane early, for testing**: after the canvas and pointer steps, a read-only second pane with page documents, shown
+  only from View › Debug and the automation API, so drawing, pointers, wheel and zoom per pane are tested on two real panes before
+  the editors are made per pane. It ships to nobody until stage 4 is done.
+- **One ruler and one status bar**, following the active document (the ruler over the active pane); per-pane rulers can come
+  later.
 
 ## The moves, in order
 

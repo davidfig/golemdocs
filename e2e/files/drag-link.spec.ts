@@ -9,7 +9,7 @@ const row = (page: Page, name: string) => page.locator('.wm-files .wm-files-file
 
 /** Where the page is on the screen, for a drop. */
 const onPage = async (page: Page) => {
-  const box = (await page.locator('#viewport canvas').first().boundingBox())!;
+  const box = (await page.locator('#canvas').first().boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + 120 };
 };
 
@@ -23,7 +23,7 @@ test('a document dropped on a Markdown note becomes a link to it, and a plain te
 
   // beta.md is open: drop alpha on its page.
   const at = await onPage(page);
-  await row(page, 'alpha').dragTo(page.locator('#viewport canvas').first(), { targetPosition: { x: at.x, y: 120 } });
+  await row(page, 'alpha').dragTo(page.locator('#canvas').first(), { targetPosition: { x: at.x, y: 120 } });
   await expect.poll(() => app.text()).toContain('alpha');
   const file = await app.download(() => app.menu('File', 'Download'));
   expect(file.text).toContain('[[alpha]]');
@@ -31,6 +31,6 @@ test('a document dropped on a Markdown note becomes a link to it, and a plain te
   // A plain text document can't hold a link.
   await row(page, 'plain').click();
   await expect.poll(() => app.text()).toContain('just text');
-  await row(page, 'alpha').dragTo(page.locator('#viewport canvas').first(), { targetPosition: { x: at.x, y: 120 } });
+  await row(page, 'alpha').dragTo(page.locator('#canvas').first(), { targetPosition: { x: at.x, y: 120 } });
   expect(await app.text()).not.toContain('alpha');
 });

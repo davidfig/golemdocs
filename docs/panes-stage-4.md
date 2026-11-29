@@ -89,7 +89,12 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    canvas take the surface (`HTMLElement`). Hiding the pages while a book finds its place (`hidePagesForPlace`) still hides the
    canvas, so it would hide every pane: per pane, with the second pane (step 7).
 5. **Pointers find their pane** (stage 3, step 6). A press, wheel or gesture finds the document pane under it, works in that view's
-   coordinates and keeps it to the end of the gesture; the overlays' capture-phase listeners act only in their own pane.
+   coordinates and keeps it to the end of the gesture; the overlays' capture-phase listeners act only in their own pane. Done for
+   what a pane shows needs (the rest is editing, steps 8–9): with a surface per pane the browser already gives each pane its own
+   pointer events, so `listenToView(surface, sessionOf)` puts the wheel (scroll, and zoom with Ctrl or Cmd) and the trackpad pinch on
+   each surface, moving the view of the session that pane shows when the event comes. Pressing, selecting and dragging, and the
+   overlays' capture-phase listeners, stay the first pane's until its editors are per pane. Checked on the test pane: each pane
+   scrolls and zooms on its own, clipped to its rectangle.
 6. **Sessions by pane** (stage 3, step 7). `DocumentSessions.get(id)` is a map; the document kind is no longer `single`, and only
    the last document pane is `fixed`. Done: `show(kind, { another: true })` adds a second pane even of a single
    kind, and a `fixed` kind can't close only its last pane (`PaneSystem.fixed`). The document kind asks `DocumentSessions` for a

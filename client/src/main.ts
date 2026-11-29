@@ -6361,41 +6361,50 @@ const WHEEL_GESTURE_GAP_MS = 200;
 let wheelZooming = false;
 let lastWheelTime = -Infinity;
 let lastWheelMagnitude = 0;
-session.surface.addEventListener(
-  'wheel',
-  (e) => {
-    e.preventDefault();
-    const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? session.view.height : 1;
-    session.view.userMoved = true;
-    const zoomKey = e.ctrlKey || e.metaKey;
-    const magnitude = Math.hypot(e.deltaX, e.deltaY) * unit;
-    const coasting = e.timeStamp - lastWheelTime <= WHEEL_GESTURE_GAP_MS && magnitude <= lastWheelMagnitude * 2 + 8;
-    if (!zoomKey) wheelZooming = false;
-    else if (wheelZooming || !coasting) wheelZooming = true;
-    lastWheelTime = e.timeStamp;
-    lastWheelMagnitude = magnitude;
-    if (wheelZooming) session.view.camera.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * unit * 0.01));
-    else session.view.camera.panBy(e.deltaX * unit, e.deltaY * unit);
-    requestRender();
-  },
-  { passive: false },
-);
-
 // Safari and the desktop app's WebKit view send a trackpad pinch as gesture events (with a running `scale`), not as
 // ctrl+wheel; zoom the canvas by the change in scale since the last event.
 type GestureEvent = Event & { scale: number; clientX: number; clientY: number };
 let gestureScale = 1;
-session.surface.addEventListener('gesturestart', (ev) => {
-  gestureScale = (ev as GestureEvent).scale || 1;
-});
-session.surface.addEventListener('gesturechange', (ev) => {
-  const g = ev as GestureEvent;
-  const rect = session.surface.getBoundingClientRect();
-  session.view.userMoved = true;
-  session.view.camera.zoomAt(g.clientX - rect.left, g.clientY - rect.top, g.scale / gestureScale);
-  gestureScale = g.scale;
-  requestRender();
-});
+/**
+ * Scrolling and zooming a view (docs/panes-stage-4.md, step 5): the wheel, ctrl/cmd+wheel and a trackpad pinch on a pane's surface
+ * move that pane's view, whichever pane has the keyboard. `sessionOf`: the session the pane shows when the event comes.
+ */
+function listenToView(surface: HTMLElement, sessionOf: () => DocumentSession): void {
+  surface.addEventListener(
+    'wheel',
+    (e) => {
+      const s = sessionOf();
+      e.preventDefault();
+      const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? s.view.height : 1;
+      s.view.userMoved = true;
+      const zoomKey = e.ctrlKey || e.metaKey;
+      const magnitude = Math.hypot(e.deltaX, e.deltaY) * unit;
+      const coasting = e.timeStamp - lastWheelTime <= WHEEL_GESTURE_GAP_MS && magnitude <= lastWheelMagnitude * 2 + 8;
+      if (!zoomKey) wheelZooming = false;
+      else if (wheelZooming || !coasting) wheelZooming = true;
+      lastWheelTime = e.timeStamp;
+      lastWheelMagnitude = magnitude;
+      if (wheelZooming) s.view.camera.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * unit * 0.01));
+      else s.view.camera.panBy(e.deltaX * unit, e.deltaY * unit);
+      requestRender();
+    },
+    { passive: false },
+  );
+
+  surface.addEventListener('gesturestart', (ev) => {
+    gestureScale = (ev as GestureEvent).scale || 1;
+  });
+  surface.addEventListener('gesturechange', (ev) => {
+    const s = sessionOf();
+    const g = ev as GestureEvent;
+    const rect = s.surface.getBoundingClientRect();
+    s.view.userMoved = true;
+    s.view.camera.zoomAt(g.clientX - rect.left, g.clientY - rect.top, g.scale / gestureScale);
+    gestureScale = g.scale;
+    requestRender();
+  });
+}
+listenToView(session.surface, () => session);
 
 // A pinch or ctrl/cmd+wheel anywhere else (toolbars, panels, dialogs) would zoom the whole page and break the
 // layout; the document's own zoom is the canvas's (above). Safari's pinch is a separate gesture event.
@@ -9620,6 +9629,7 @@ function makePaneSession(): DocumentSession {
   );
   s.images = new ImageRenderer(gl!, { bytes: (part) => s.channel.media(part) }, assetLoaded, requestRender);
   s.view.camera.scrollPastEnd = scrollPastEndOn();
+  listenToView(surface, () => s);
   new ResizeObserver(([entry]) => {
     sizeCamera(s.view.camera, entry);
     if (s.pages.length && !s.view.userMoved) placeCamera(s);

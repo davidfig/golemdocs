@@ -106,6 +106,8 @@ export function noDocument(): OpenDocument {
 export interface SessionView {
   readonly id: string;
   readonly el: HTMLElement;
+  /** The element the document is drawn in (the document pane's viewport): the view's size is its size. */
+  readonly viewport: HTMLElement;
   focus(): boolean;
   regions(): Region[];
   /** Draws the frame again (a page's glyphs were unpacked). */
@@ -254,7 +256,7 @@ export class DocumentSession implements PaneSession {
   ) {
     this.id = host.id;
     this.el = host.el;
-    this.view = before?.view ?? new DocumentView();
+    this.view = before?.view ?? new DocumentView(host.viewport);
     this.shelf = new PageShelf(() => host.redraw());
     this.selection = before?.selection ?? new SelectionLayer(host.gl);
     this.images = before?.images ?? null;

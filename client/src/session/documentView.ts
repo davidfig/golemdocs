@@ -2,11 +2,24 @@
 // One per document pane; from stage 6, two for the same document shown in two panes. For now it holds the view's state, and
 // main.ts's functions that move the view (clampView, reveal, pageAt, arrange, placeCamera) read it here.
 
-import type { Bounds, GridState } from '../document/arrange.ts';
-import { Camera } from '../view/camera.ts';
+import { shownBottom, shownTop, type Bounds, type GridState } from '../document/arrange.ts';
+import type { SelectionUpdate } from '../layout/protocol.ts';
+import { Camera, CSS_PX_PER_POINT } from '../view/camera.ts';
+import type { GpuPage } from '../webgl/gpuPage.ts';
 import type { SavedView } from '../viewMemory.ts';
 
 export class DocumentView {
+  /** `frame`: the element the view fills, whose size is the view's (the document pane's viewport). */
+  constructor(private readonly frame: HTMLElement) {}
+
+  /** The view's size, in CSS pixels. */
+  get width(): number {
+    return this.frame.clientWidth;
+  }
+  get height(): number {
+    return this.frame.clientHeight;
+  }
+
   /** Where the document is looked at from: its scroll and zoom. */
   readonly camera = new Camera();
   /** The extent of the pages as arranged, which the camera is kept to. */
@@ -39,4 +52,44 @@ export class DocumentView {
   flowSent = '';
   /** Focus mode's band as last told to the worker. */
   focusSent = false;
+
+  /** The page of `pages` at a point of the view (CSS pixels from its top-left), or the nearest one, and the point on it. */
+  pageAt(pages: readonly GpuPage[], cssX: number, cssY: number): { page: GpuPage; x: number; y: number } | null {
+    const point = this.camera.toDocument(cssX, cssY);
+    let best: GpuPage | null = null;
+    let bestDistance = Infinity;
+    for (const page of pages) {
+      const dx = point.x < page.x ? page.x - point.x : point.x > page.x + page.width ? point.x - page.x - page.width : 0;
+      const top = shownTop(page);
+      const bottom = shownBottom(page);
+      const dy = point.y < top ? top - point.y : point.y > bottom ? point.y - bottom : 0;
+      const distance = dx * dx + dy * dy;
+      if (distance < bestDistance) {
+        best = page;
+        bestDistance = distance;
+        if (distance === 0) break;
+      }
+    }
+    return best && { page: best, x: point.x - best.x, y: point.y - best.y };
+  }
+
+  /**
+   * Scrolls the caret on `page` into view, with a margin. `typewriter`: Typewriter scrolling, where the line being written stays at
+   * the middle of the view and the text moves past it.
+   */
+  reveal(page: GpuPage, caret: NonNullable<SelectionUpdate['focus']>, typewriter: boolean): void {
+    const camera = this.camera;
+    const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
+    const viewWidth = this.width * pointsPerCss;
+    const viewHeight = this.height * pointsPerCss;
+    const margin = 24 * pointsPerCss;
+    const x = page.x + caret.x;
+    const top = page.y + caret.y;
+    const bottom = top + caret.height;
+    if (typewriter) camera.y = (top + bottom) / 2 - viewHeight / 2;
+    else if (top < camera.y + margin) camera.y = top - margin;
+    else if (bottom > camera.y + viewHeight - margin) camera.y = bottom + margin - viewHeight;
+    if (x < camera.x + margin) camera.x = x - margin;
+    else if (x > camera.x + viewWidth - margin) camera.x = x + margin - viewWidth;
+  }
 }

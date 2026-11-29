@@ -140,7 +140,7 @@ Each stage ships on its own, behind the full e2e suite, with the app working as 
 | 1 | **Pane layout, one document.** The layout tree, dividers, groups with tabs, moving, the commands, F6, kept per device. Pane kinds: the document area (as one pane, holding today's single document), Chat, Chats, Files, Pages, Comments, Search. `sidebarResize.ts` and the panels' own toggles go. | Chats beside the document, any number of them; panels moved and sized anywhere | 1–2 weeks |
 | 2 | **`DocumentSession` extracted** ([plan](panes-stage-2.md)). Pure refactor: one session, everything per-document moved into it. No behaviour change. | Nothing | 1–2 weeks; the riskiest |
 | 3 | **Drawing several sessions** on the one canvas, by pane rectangle; the worker's map of documents. A second document pane opens read-only. | Two documents side by side, the second for reading | 1 week |
-| 4 | **Editing in any pane**: the overlay editors per session (text, sheet, slides, media, page), selection, undo, find, rooms and autosave per session. | Edit any document in any pane | 1–2 weeks |
+| 4 | **Editing in any pane**: the overlay editors per session (text, sheet, slides, media, page), selection, undo, find, rooms and autosave per session. Takes in stage 2's steps 11 and 15 ([plan](panes-stage-2.md)): the session builds its editors and is made after what it uses. | Edit any document in any pane | 1–2 weeks |
 | 5 | **Memory limits**: textures given back for hidden panes, documents closed past the limit and reopened when shown. | Many documents open without slowing down | days |
 | 6 | **One document in two panes**: one session, a camera per pane. | The same document in two places (top and bottom of a long report) | days to a week |
 

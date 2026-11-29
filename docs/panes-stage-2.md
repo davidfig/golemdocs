@@ -163,7 +163,10 @@ every step the app behaves exactly as before; the full e2e suite runs before the
     drawings (picture, Draw and drawing undo, `baseFor`, `embeddedDrawing`), Markdown source, audio and media, book reading, word
     counts and history.
 11. **The editors and overlays are built by the session** (one session, so still one of each), each given the session's camera
-    rather than the global.
+    rather than the global. Moved to stage 4 (decided with David): since step 14 each open makes a new session, so editors built
+    by the session would have to be built once and handed over on every open, which makes them the pane's, not the document's;
+    stage 4 ("the overlay editors per session") is where each document gets its own. They already use `session.view.camera`
+    (step 12), the pane's camera, which every session in the pane shares.
 
 The AI chat (`client/src/chat/host.ts`) reaches the document only through `openChatDocument()` in `main.ts`, the one place that
 looks at which editor is active. When the session exists, build it from `activeSession()`; nothing else of the chat's changes.
@@ -177,7 +180,11 @@ looks at which editor is active. When the session exists, build it from `activeS
     `session.view`, holding the camera, `bounds`, the grid and its state, `cameraPlaced`, `userMoved`, `keepHeldAt`,
     `outlineJump`, `pendingView` / `viewRestored`, the reading hold, and what Flow and focus mode last told the worker. Not done
     yet: the functions as its methods, and its size from its rectangle (the canvas is still the view's size; the two are the
-    same while there is one document pane).
+    same while there is one document pane). Second half, done: the view's size is its frame's (`DocumentView.width` / `height`,
+    the document pane's viewport), which every `canvas.clientWidth` / `clientHeight` reads now (the canvas fills the viewport, so
+    the numbers are the same until stage 3 draws several panes on one canvas); `pageAt` and `reveal` are its methods. `clampView`,
+    `arrange` and `placeCamera` stay in `main.ts`: each asks which editor holds the document, so they move with the editors
+    (stage 4).
 13. **`render` split** into the app's frame (scheduling, stats, chrome) and `view.draw()` (the document, its overlays, the caret mirror),
     called for the one view. Done: `render` is the app's frame (scheduling, frame stats, the chrome, the panes and panels, the
     layers panel, debug), and calls `drawView(session)` (what Flow and focus mode tell the worker, then the pages or the editor
@@ -199,8 +206,13 @@ looks at which editor is active. When the session exists, build it from `activeS
     drawing (`keep.picture`). What one open hands the next goes in its ask, not on the session (which the next open replaces): a
     Markdown note's Insert › Drawing opens the note again with `OpenAsk.newDrawing`, the drawings it had, so the new one is opened
     for drawing once it shows (found by `vector-embedded.spec.ts` when it was set on the session). Not done yet: saving, leaving rooms and closing the editors are still `beginOpen`'s, ahead of
-    `next`; and closing is still opening "none".
-15. **Session made after everything it uses**, so the start-up order no longer depends on the first open being last.
+    `next`; and closing is still opening "none". Moved to stage 3: closing a document pane is where a session has to be let go of
+    with nothing opened after it; until then File › Close keeps opening the empty document under the No Document screen, which
+    every command, `golem.waitIdle` and the first layout already handle, rather than adding a session with no document to all of
+    them for no change anyone sees.
+15. **Session made after everything it uses**, so the start-up order no longer depends on the first open being last. Moved to
+    stage 4 with step 11 (decided with David): the session is made at start-up, before the editors, because the selection layer
+    and the camera are set up early; it can be made last only once it builds the editors.
 
 **E. Tests and automation**
 

@@ -13,6 +13,13 @@ import type { SheetEditor } from '../sheet/handle.ts';
 import type { SlidesEditor } from '../slides/handle.ts';
 import type { MediaViewer } from '../media/viewer.ts';
 import type { PageController } from '../pages/controller.ts';
+import type { LoadingScreen } from '../ui/loadingScreen.ts';
+import type { NothingOpenScreen } from '../ui/nothingOpen.ts';
+import type { SelectionHandles } from '../ui/selectionHandles.ts';
+import type { PointerLayer } from '../ui/pointerLayer.ts';
+import type { PictureFrame } from '../ui/pictureFrame.ts';
+import type { WatchBanner } from '../ui/watchBanner.ts';
+import type { CropLayer } from '../ui/cropLayer.ts';
 import type { Scene } from '../vector/model.ts';
 import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
@@ -123,6 +130,15 @@ export interface PaneEditors {
   media?: MediaViewer;
   /** The page view (HTML pages shown as pages), built the first time the pane shows one. */
   page?: PageController;
+  /** What is laid over the pane's view: the loading and No Document screens, a finger's selection handles, other people's
+   *  pointers, the frame of a selected picture, who holds a watched document, and cropping a picture. */
+  loading?: LoadingScreen;
+  nothing?: NothingOpenScreen;
+  handles?: SelectionHandles;
+  pointers?: PointerLayer;
+  frame?: PictureFrame;
+  watch?: WatchBanner;
+  crop?: CropLayer;
 }
 
 /** What the page gives a session for showing it in a document pane: where it is drawn, and how it takes the keyboard. */

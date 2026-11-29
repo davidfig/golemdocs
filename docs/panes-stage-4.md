@@ -143,7 +143,13 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    menus follow it. Then the player (`makeMediaViewer`; `mediaView` is the active pane's) and the page view: each pane builds its own
    the first time it shows a page (`DocumentSession.editors.page`, the chunk loaded once), and the `pageView` facade reads the active
    pane's. The audio editor stays one at a time: while it is open, the active pane can't change. Not tried in a second pane yet
-   (no audio, video or page in the dev library's top folder); covered for the first pane by the e2e run.
+   (no audio, video or page in the dev library's top folder); covered for the first pane by the e2e run. Then what is laid over a
+   pane's view: the loading and No Document screens, a finger's selection handles, other people's pointers, the selected picture's
+   frame, the watched document's banner and cropping, each made per pane on its viewport and camera and reading its own pane's
+   session (`makeSelectionHandles`... `makeCropLayer`). `useEditorsOf(s)` points every one of these globals at the active pane's, for
+   `activate` and for closing the active pane. Left as one for the app until the Layers pane can follow the active document: the
+   vector editor (it listens for keys on `document` all the time), the Draw layer, the form layer and the PDF tools (they share the
+   Layers pane, or listen on `window`), so pictures, drawings and a PDF's own pages still keep the keyboard in their pane.
 
 **D. Opening and saving per pane ★**
 

@@ -356,6 +356,22 @@ onSurfaces(
   true,
 );
 
+/** The active pane's editors and overlays become the ones `textView`, `sheetView`... and `cropLayer` name (each pane has its own). */
+function useEditorsOf(s: DocumentSession): void {
+  const e = s.editors;
+  textView = e.text ?? textView;
+  sheetView = e.sheet ?? sheetView;
+  slidesView = e.slides ?? slidesView;
+  mediaView = e.media ?? mediaView;
+  loadingScreen = e.loading ?? loadingScreen;
+  nothingOpenScreen = e.nothing ?? nothingOpenScreen;
+  selectionHandles = e.handles ?? selectionHandles;
+  pointerLayer = e.pointers ?? pointerLayer;
+  pictureFrame = e.frame ?? pictureFrame;
+  watchBanner = e.watch ?? watchBanner;
+  cropLayer = e.crop ?? cropLayer;
+}
+
 /**
  * Makes `s` (a document pane's session) the active one: the textarea goes into its pane, and the chrome, the dialogs and the side
  * panes show it. Until each pane has its own editors (step 8), only documents the layout worker holds can be active beside another
@@ -367,10 +383,7 @@ function activate(s: DocumentSession): void {
     x.annotating || x.embeddedDrawing !== null || PICTURE_KINDS.includes(x.doc.kind) || VECTOR_KINDS.includes(x.doc.kind) || (x === session && audioEditor !== null);
   if (usesEditors(session) || usesEditors(s)) return;
   session = s;
-  if (s.editors.text) textView = s.editors.text;
-  if (s.editors.sheet) sheetView = s.editors.sheet;
-  if (s.editors.slides) slidesView = s.editors.slides;
-  if (s.editors.media) mediaView = s.editors.media;
+  useEditorsOf(s);
   s.viewport.append(input);
   if (s.lastSelection) showSelection(s.lastSelection);
   pagesPanel.setPages(s.pages);
@@ -1671,12 +1684,21 @@ function placeCamera(s: DocumentSession = session): void {
   }
 }
 
-const loadingScreen = new LoadingScreen(session.viewport);
-
-const nothingOpenScreen = new NothingOpenScreen(session.viewport, {
-  newDocument: () => void Promise.resolve(chromeHost.perform({ kind: 'new' })).then(focusInput),
-  open: () => void dashboard.show(),
-});
+/** A document pane's loading screen and No Document screen, on its viewport. */
+function makeLoadingScreen(viewport: HTMLElement): LoadingScreen {
+  return new LoadingScreen(viewport);
+}
+function makeNothingOpenScreen(viewport: HTMLElement): NothingOpenScreen {
+  return new NothingOpenScreen(viewport, {
+    newDocument: () => void Promise.resolve(chromeHost.perform({ kind: 'new' })).then(focusInput),
+    open: () => void dashboard.show(),
+  });
+}
+/** The active pane's loading and No Document screens (each pane has its own: `DocumentSession.editors`). */
+let loadingScreen = makeLoadingScreen(session.viewport);
+let nothingOpenScreen = makeNothingOpenScreen(session.viewport);
+firstSession().editors.loading = loadingScreen;
+firstSession().editors.nothing = nothingOpenScreen;
 
 /** File › Close: the open document is put away (saved first, as any document left is) and nothing is open in its place. */
 function closeDocument(): void {
@@ -7940,16 +7962,24 @@ const searchPanel = new SearchPanel({
 });
 
 // The handles at the ends of a selection made with a finger (see ui/selectionHandles.ts).
-const selectionHandles = new SelectionHandles(session.viewport, { camera: session.view.camera, page: (id) => session.pagesById.get(id), order: (id) => session.pages.indexOf(session.pagesById.get(id)!) });
+const makeSelectionHandles = (viewport: HTMLElement, camera: Camera, of: () => DocumentSession): SelectionHandles =>
+  new SelectionHandles(viewport, { camera, page: (id) => of().pagesById.get(id), order: (id) => of().pages.indexOf(of().pagesById.get(id)!) });
 // Other people's mouse pointers (see ui/pointerLayer.ts).
-const pointerLayer = new PointerLayer(session.viewport, { camera: session.view.camera, page: (index) => session.pages[index] });
+const makePointerLayer = (viewport: HTMLElement, camera: Camera, of: () => DocumentSession): PointerLayer => new PointerLayer(viewport, { camera, page: (index) => of().pages[index] });
 // The frame around the picture selected in the text (see ui/pictureFrame.ts).
-const pictureFrame = new PictureFrame(session.viewport, {
-  camera: session.view.camera,
-  page: (id) => session.pagesById.get(id),
-  resized: (box, framed) => send({ kind: 'resizeDrawing', width: box.width, height: box.height, ...(framed.floating && { page: framed.page, x: box.x, y: box.y }) }),
-});
-const watchBanner = new WatchBanner(session.viewport, () => void takeOverEditing());
+const makePictureFrame = (viewport: HTMLElement, camera: Camera, of: () => DocumentSession): PictureFrame =>
+  new PictureFrame(viewport, {
+    camera,
+    page: (id) => of().pagesById.get(id),
+    resized: (box, framed) => send({ kind: 'resizeDrawing', width: box.width, height: box.height, ...(framed.floating && { page: framed.page, x: box.x, y: box.y }) }, of()),
+  });
+const makeWatchBanner = (viewport: HTMLElement): WatchBanner => new WatchBanner(viewport, () => void takeOverEditing());
+/** The active pane's overlays (each document pane has its own, `DocumentSession.editors`; `activate` switches them). */
+let selectionHandles = makeSelectionHandles(session.viewport, session.view.camera, firstSession);
+let pointerLayer = makePointerLayer(session.viewport, session.view.camera, firstSession);
+let pictureFrame = makePictureFrame(session.viewport, session.view.camera, firstSession);
+let watchBanner = makeWatchBanner(session.viewport);
+Object.assign(firstSession().editors, { handles: selectionHandles, pointers: pointerLayer, frame: pictureFrame, watch: watchBanner });
 
 /** Shows who holds the open document, if someone else does (see WatchBanner). */
 function showWatch(): void {
@@ -7957,7 +7987,9 @@ function showWatch(): void {
   watchBanner.update({ watching: room?.watching ?? false, holder: room?.holder ?? null, canTakeOver: room?.role !== 'viewer' && room?.mode !== 'offline' });
 }
 // Cropping a picture (see ui/cropLayer.ts).
-const cropLayer = new CropLayer(session.viewport, { camera: session.view.camera, page: () => session.pages[0] });
+const makeCropLayer = (viewport: HTMLElement, camera: Camera, of: () => DocumentSession): CropLayer => new CropLayer(viewport, { camera, page: () => of().pages[0] });
+let cropLayer = makeCropLayer(session.viewport, session.view.camera, firstSession);
+firstSession().editors.crop = cropLayer;
 // Text files too big to be documents (see textEditor/view.ts).
 /** A document pane's large-text editor (plain text files, a Markdown source), on its viewport and camera. */
 function makeTextEditor(viewport: HTMLElement, camera: Camera): TextEditor {
@@ -9702,10 +9734,7 @@ registerDocumentPane({
       // The active pane closed: the first one has the keyboard again.
       const first = firstSession();
       session = first;
-      textView = first.editors.text!;
-      sheetView = first.editors.sheet!;
-      slidesView = first.editors.slides!;
-      mediaView = first.editors.media!;
+      useEditorsOf(first);
       first.viewport.append(input);
       if (first.lastSelection) showSelection(first.lastSelection);
       pagesPanel.setPages(first.pages);
@@ -9733,6 +9762,15 @@ function makePaneSession(): DocumentSession {
   s.editors.sheet = makeSheetEditor(dom.viewport, s.view.camera);
   s.editors.slides = makeSlidesEditor(dom.viewport, s.view.camera);
   s.editors.media = makeMediaViewer(dom.viewport);
+  Object.assign(s.editors, {
+    loading: makeLoadingScreen(dom.viewport),
+    nothing: makeNothingOpenScreen(dom.viewport),
+    handles: makeSelectionHandles(dom.viewport, s.view.camera, () => s),
+    pointers: makePointerLayer(dom.viewport, s.view.camera, () => s),
+    frame: makePictureFrame(dom.viewport, s.view.camera, () => s),
+    watch: makeWatchBanner(dom.viewport),
+    crop: makeCropLayer(dom.viewport, s.view.camera, () => s),
+  });
   s.view.camera.scrollPastEnd = scrollPastEndOn();
   listenToView(surface, () => s);
   listenOnSurface(surface);

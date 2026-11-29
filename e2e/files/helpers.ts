@@ -7,6 +7,19 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, type App } from './fixtures';
 
+// --- The Files tree ------------------------------------------------------------------------------
+
+/**
+ * Opens the Files tree's own menu (New document, New folder...), as a right-click where no file is. The tests share one account, so
+ * the tree lists every document the tests before saved there: no fixed point of it is sure to be free of rows. So the menu is asked
+ * of the tree itself, which no row can be in the way of.
+ */
+export async function openFilesTreeMenu(tree: Locator): Promise<void> {
+  const box = await tree.boundingBox();
+  if (!box) throw new Error('the Files tree is not showing');
+  await tree.dispatchEvent('contextmenu', { clientX: box.x + 100, clientY: box.y + Math.min(300, box.height / 2), button: 2 });
+}
+
 // --- The Move dialog ----------------------------------------------------------------------------
 
 /** Moves to `folder` in the Move dialog (`dialog`, or the one open): picks it in the list, then presses Move. */

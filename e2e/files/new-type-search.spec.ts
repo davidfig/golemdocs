@@ -1,4 +1,5 @@
 import { expect, test } from '../fixtures';
+import { openFilesTreeMenu } from './helpers';
 
 // The list of types New makes is long: a search box at its top finds one by typing.
 test.describe('Searching the types New makes', () => {
@@ -37,7 +38,7 @@ test.describe('Searching the types New makes', () => {
   test('the right-click menu’s list of every type can be searched too', async ({ app, page }) => {
     await app.blank();
     await app.menu('Window', 'Files Sidebar');
-    await page.locator('.wm-files .wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+    await openFilesTreeMenu(page.locator('.wm-files .wm-files-tree'));
     await page.locator('.wm-popup-menu').first().getByRole('menuitem', { name: 'New document' }).hover();
     const submenu = page.getByRole('menu', { name: 'New document' });
     await submenu.getByRole('searchbox', { name: 'Search types' }).fill('csv');

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from './fixtures';
-import { status } from './helpers';
+import { openFilesTreeMenu, status } from './helpers';
 
 /** A folder on disk: `Project/top.txt`, `Project/Docs/plan.md`, `Project/Docs/Deep/q1.txt`. */
 function makeFolder(): { root: string; folder: string } {
@@ -49,7 +49,7 @@ test('the Files sidebar right-click menu has Import folder', async ({ app, page 
   try {
     await app.goto('?doc=welcome');
     await app.menu('Window', 'Files Sidebar');
-    await page.locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+    await openFilesTreeMenu(page.locator('.wm-files-tree'));
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Import folder' }).click()]);
     await chooser.setFiles(folder);
     await expect.poll(() => status(page)).toBe('Imported documents: 3');

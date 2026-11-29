@@ -14,6 +14,16 @@ import type { PaneInfo, PaneSystem } from './panes/paneSystem.ts';
 
 export const AUTOMATION_VERSION = 1;
 
+/** What `golem.doc` can do with a document: the active document pane's, or a given pane's (`golem.doc.in`). */
+export interface GolemDoc {
+  outline(): Promise<OutlineNode[] | null>;
+  text(): Promise<string>;
+  markdown(): Promise<string>;
+  select(paragraph: number, from?: number, to?: number): Promise<void>;
+  open(source: string, timeoutMs?: number): Promise<void>;
+  wordHistory(): Promise<WordHistoryInfo | null>;
+}
+
 /** What main.ts gives the API. */
 export interface AutomationContext {
   registry: CommandRegistry;
@@ -106,13 +116,9 @@ export interface GolemAutomation {
     list(filter?: string): CommandInfo[];
     run(id: string): boolean;
   };
-  doc: {
-    outline(): Promise<OutlineNode[] | null>;
-    text(): Promise<string>;
-    markdown(): Promise<string>;
-    select(paragraph: number, from?: number, to?: number): Promise<void>;
-    open(source: string, timeoutMs?: number): Promise<void>;
-    wordHistory(): Promise<WordHistoryInfo | null>;
+  doc: GolemDoc & {
+    /** The document in document pane `paneId` (`golem.panes.list()` gives the ids): the same calls, about that pane's document. */
+    in(paneId: string): GolemDoc;
   };
   vault: {
     store(path: string, text: string): Promise<string>;
@@ -148,6 +154,7 @@ golem.doc.markdown()              the whole document as Markdown (word processin
 golem.doc.select(p, from?, to?)   selects in paragraph p (an outline index), from/to as offsets in it; waits for it
 golem.doc.open(source)            opens a document ("welcome", "local:<id>", ...) and waits until it is laid out
 golem.doc.wordHistory()           the words at the end of each day written in it ({ today, days }), or null if not kept
+golem.doc.in(paneId)              the same calls, about the document in document pane paneId (golem.panes.list() gives the ids)
 golem.vault.store(path, text)     saves a document by its vault path ("Notes/Plan.md") as a script would, making its folders; its key
 golem.vault.folders()             every folder as a path from the top, with its id
 golem.selection()                 the selected text and the caret
@@ -315,6 +322,29 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
     await frame();
   }
 
+  /** The document in the active document pane (one today: the session's). */
+  const doc: GolemDoc = {
+    outline: () => context.outline(),
+    text: () => context.text(),
+    markdown: () => context.markdown(),
+    async select(paragraph, from = 0, to = from) {
+      context.select(paragraph, from, to);
+      await waitIdle();
+    },
+    async open(source, timeoutMs = 30_000) {
+      // The source is read (perhaps fetched) before the document begins to open and `loaded` is cleared: wait for that first.
+      const before = context.opensBegun();
+      const until = performance.now() + timeoutMs;
+      context.open(source);
+      while (context.opensBegun() === before) {
+        if (performance.now() > until) throw new Error(`golem.doc.open: "${source}" did not begin to open in ${timeoutMs} ms (status: ${context.status() || 'none'})`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await waitIdle(Math.max(until - performance.now(), 1000));
+    },
+    wordHistory: () => context.wordHistory(),
+  };
+
   return {
     version: AUTOMATION_VERSION,
     help: () => HELP,
@@ -339,27 +369,7 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
       list: (filter) => listCommands(registry, filter),
       run: (id) => runCommand(registry, id),
     },
-    doc: {
-      outline: () => context.outline(),
-      text: () => context.text(),
-      markdown: () => context.markdown(),
-      async select(paragraph, from = 0, to = from) {
-        context.select(paragraph, from, to);
-        await waitIdle();
-      },
-      async open(source, timeoutMs = 30_000) {
-        // The source is read (perhaps fetched) before the document begins to open and `loaded` is cleared: wait for that first.
-        const before = context.opensBegun();
-        const until = performance.now() + timeoutMs;
-        context.open(source);
-        while (context.opensBegun() === before) {
-          if (performance.now() > until) throw new Error(`golem.doc.open: "${source}" did not begin to open in ${timeoutMs} ms (status: ${context.status() || 'none'})`);
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        await waitIdle(Math.max(until - performance.now(), 1000));
-      },
-      wordHistory: () => context.wordHistory(),
-    },
+    doc: { ...doc, in: (paneId) => docIn(context, doc, paneId) },
     vault: {
       store: (path, text) => context.storeVault(path, new TextEncoder().encode(text)),
       folders: () => context.vaultFolders(),
@@ -369,6 +379,20 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
     waitIdle,
     panes: paneApi(context.panes),
   };
+}
+
+/**
+ * `golem.doc.in(paneId)`: the document in a given document pane. There is one document session today, shown in the one document
+ * pane, so this checks the pane is a document pane and answers as `golem.doc` does; once several documents are open (stage 3 of
+ * docs/panes.md), it asks that pane's session.
+ */
+function docIn(context: AutomationContext, doc: GolemDoc, paneId: string): GolemDoc {
+  const panes = context.panes()?.list() ?? [];
+  const pane = panes.find((p) => p.id === paneId);
+  const documents = panes.filter((p) => p.kind === 'document').map((p) => p.id);
+  if (!pane) throw new Error(`golem.doc.in: no pane "${paneId}"; the document panes are ${documents.join(', ') || 'none'}`);
+  if (pane.kind !== 'document') throw new Error(`golem.doc.in: pane "${paneId}" is ${pane.kind}, not a document; the document panes are ${documents.join(', ') || 'none'}`);
+  return doc;
 }
 
 function paneApi(get: () => PaneSystem | null): GolemAutomation['panes'] {

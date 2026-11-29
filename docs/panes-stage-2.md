@@ -202,7 +202,10 @@ looks at which editor is active. When the session exists, build it from `activeS
 
 **E. Tests and automation**
 
-16. **`window.golem.doc` and the e2e hooks follow the active session**, with `golem.doc.in(paneId)` ready for stage 3.
+16. **`window.golem.doc` and the e2e hooks follow the active session**, with `golem.doc.in(paneId)` ready for stage 3. Done: the
+    automation context's functions and the `window` hooks read `session` when called (it is a `let`, replaced on each open), so
+    they follow the session shown. `golem.doc.in(paneId)` checks the pane is a document pane (naming the document panes when it is
+    not) and answers as `golem.doc`, the one session's; stage 3 gives it that pane's session (`createAutomation`, `docIn`).
 
 ## For stage 3, found on the way
 

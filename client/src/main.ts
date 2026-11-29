@@ -128,7 +128,8 @@ import { autoCorrectOptions, autoCorrectReplacements, onAutoCorrect, rereadAutoC
 import { autoFormatOn, onAutoFormat, rereadAutoFormat } from './ui/autoFormat.ts';
 import { SpellMenu } from './ui/spellMenu.ts';
 import { ThesaurusDialog } from './ui/thesaurusDialog.ts';
-import { loadIgnored, saveIgnored, withIgnored, type Ignored } from './spelling/ignored.ts';
+import { loadIgnored, saveIgnored, withIgnored } from './spelling/ignored.ts';
+import { DocumentSession, noDocument, type EditedPicture, type Jump, type OpenAsk, type OpenDocument } from './session/documentSession.ts';
 import { showColumnsDialog } from './ui/columnsDialog.ts';
 import { showParagraphDialog } from './ui/paragraphDialog.ts';
 import { showPageSetupDialog } from './ui/pageSetupDialog.ts';
@@ -179,7 +180,7 @@ import { pageBar } from './pages/pageBar.ts';
 import { PageMemory, readsAny } from './pages/trust.ts';
 import type { PageOrigin } from './pages/trust.ts';
 import { isMediaName, mediaMime, playsInPlace } from './media/mediaFiles.ts';
-import { formatClock, momentFragment, parseMoment, type MediaMoment } from './media/timecode.ts';
+import { formatClock, momentFragment, parseMoment } from './media/timecode.ts';
 import { captionFilesFor, isSrtName, srtToVtt } from './media/captions.ts';
 import { SlidesEditor } from './slides/handle.ts';
 import { showAdjustDialog, showBackgroundDialog, showPictureCanvasDialog, showResizeDialog } from './ui/pictureDialogs.ts';
@@ -224,7 +225,7 @@ import { ScreenReaderSupport } from './screenReaderSupport.ts';
 import { cycleRegions, focusFirst, type Region } from './ui/focusRegions.ts';
 import { PaneSystem } from './panes/paneSystem.ts';
 import { registerPaneKind, type PaneHost, type PaneKind, type PaneView } from './panes/kinds.ts';
-import { registerDocumentPane, type DocumentSession } from './panes/documentPane.ts';
+import { registerDocumentPane } from './panes/documentPane.ts';
 import type { Layout } from './panes/layout.ts';
 import { caretBlinks, caretPoints, forcedColors, onAccessibilityChange, rereadCaretOptions } from './ui/accessibilityOptions.ts';
 import { rereadScreenReader, screenReaderOn } from './ui/screenReader.ts';
@@ -446,7 +447,7 @@ const textCaret = (): boolean => !grid && !annotating && !isPicture() && !isDraw
 
 /** Remembers where the open document is scrolled to, its zoom, caret and selection, so opening it again returns there. */
 function rememberView(): void {
-  const key = viewMemoryKey(current.localId, viewDocKey);
+  const key = viewMemoryKey(session.doc.localId, viewDocKey);
   if (!key || !loaded || !cameraPlaced) return;
   const view: SavedView = {};
   if (!grid) view.camera = { x: camera.x, y: camera.y, zoom: camera.zoom, reflow: reflowing() };
@@ -475,7 +476,7 @@ const ACCOUNT_WAIT_MS = 10_000;
 /** How far below the top of the view the place is looked for (CSS px): below the gap above a page, inside its top margin. */
 const READING_TOP_PX = 24;
 
-const isBook = (): boolean => reading !== null && current.kind === 'epub';
+const isBook = (): boolean => reading !== null && session.doc.kind === 'epub';
 
 /** A book is being opened at its place, which isn't laid out yet. */
 const restoringBook = (): boolean => readingHold !== null && readingHold.y === null && !loaded;
@@ -494,7 +495,7 @@ function hidePagesForPlace(on: boolean): void {
   window.clearTimeout(restoreCover);
   canvas.style.visibility = on ? 'hidden' : '';
   if (on) {
-    const name = current.name;
+    const name = session.doc.name;
     restoreCover = window.setTimeout(() => {
       if (!restoringBook()) return;
       showLoading(name);
@@ -717,7 +718,7 @@ function openTicket(): () => boolean {
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
 type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean };
 
-/** Everything that starts a new document, before whatever shows it is asked for it: the old one is put away, the page's state is reset, and `current` is the new one. */
+/** Everything that starts a new document, before whatever shows it is asked for it: the old one is put away, the page's state is reset, and `session.doc` is the new one. */
 /** How many documents have begun opening (the automation API's `doc.open` waits for the next). */
 let opensBegun = 0;
 
@@ -759,7 +760,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   // A picture that was changed comes back as the same document, so its undo history goes on; any other opening starts afresh.
   if (!options.pictureEdit) pictureHistory = { undo: [], redo: [] };
   const encrypted = isEncryptedFolder(options.localId ? null : newDocumentFolder) || (!!options.localId && isSealedCopy(options.localId));
-  current = {
+  session.doc = {
     localId: options.localId ?? null,
     journal: !options.shared && !options.detour && !encrypted && journalsSupported() ? new EditJournal(localStorage, crypto.randomUUID(), pageId) : null,
     ...(encrypted && { encrypted: true }),
@@ -779,10 +780,10 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   };
   if (options.none) nothingOpenScreen.show();
   else nothingOpenScreen.hide();
-  if (!current.builtIn) rememberNewKind(current.kind);
+  if (!session.doc.builtIn) rememberNewKind(session.doc.kind);
   // Meant for this document only: a later one isn't filed there by mistake.
   newDocumentFolder = null;
-  const opening = current;
+  const opening = session.doc;
   showSync();
   // A changed drawing keeps showing its old page until the new one is laid out, so nothing flashes in between.
   keepPages = !!options.pictureEdit && source.kind === 'svg' && pages.length > 0;
@@ -912,12 +913,12 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   const start = performance.now();
   // A changed picture or drawing (or one watched, saved by whoever holds it) opened in place of itself keeps its room rather than
   // leaving and joining again (when nothing is edited together in it).
-  const keptRoom = (options.pictureEdit || options.keepRoom) && current.room?.mode === 'solo' ? current.room : null;
+  const keptRoom = (options.pictureEdit || options.keepRoom) && session.doc.room?.mode === 'solo' ? session.doc.room : null;
   let { name, opening } = beginOpen(source, options);
   let firstPage = 0;
   const requestedRoom = keptRoom ? undefined : networkRoom(options.cloudId ?? options.shared?.id);
-  current.roomRequested = keptRoom !== null || requestedRoom !== undefined;
-  current.room = keptRoom;
+  session.doc.roomRequested = keptRoom !== null || requestedRoom !== undefined;
+  session.doc.room = keptRoom;
   showWatch();
   // Flow view: the worker lays the document out at the window's width from the start, not after a re-layout once the first frame asks,
   // and at the zoom it was left at, which placeCamera puts back once the first pages arrive: laid out at another, the text would
@@ -932,10 +933,10 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       screenReader.layer.setName(docName);
       annotating = fixedPages;
       // A document saved by an older version as plain text (a .wdoc of the text lens): the text editor takes it from here.
-      if (format === 'txt' && !options.asDocument && !options.pictureEdit) void migrateText(current, docName, options);
+      if (format === 'txt' && !options.asDocument && !options.pictureEdit) void migrateText(session.doc, docName, options);
       if (outdated) opening.notice = outdatedPages();
       spellDialog.sendLive();
-      startIgnored(current);
+      startIgnored(session.doc);
       docWorker.command({ kind: 'autoFormat', on: autoFormatOn() });
       docWorker.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() });
       docWorker.command({ kind: 'liveOwner', owner: liveOwner() });
@@ -988,12 +989,12 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
         setStatus(opening.notice);
         opening.notice = undefined;
       }
-      if (current.localId) {
-        backfillThumbnail(current.localId);
-        checkLive(current.localId);
+      if (session.doc.localId) {
+        backfillThumbnail(session.doc.localId);
+        checkLive(session.doc.localId);
       }
       // A file the person added is kept in the document store as soon as it is open, edited or not.
-      else if (options.store && opening === current) documentEdited();
+      else if (options.store && opening === session.doc) documentEdited();
     },
     journal(seq, ops) {
       const journal = opening.journal;
@@ -1001,19 +1002,19 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       const blocked = journal.blocked;
       const kept = ops ? journal.add(seq, ops) : (journal.barrier(seq), false);
       // What can't be kept is only safe once saved. Later edits count on the usual autosave.
-      if (!kept && !blocked && opening === current) void saveInBrowser();
+      if (!kept && !blocked && opening === session.doc) void saveInBrowser();
     },
     selection(update) {
       applySelection(update);
     },
     book(key) {
-      if (opening === current) startBook(key);
+      if (opening === session.doc) startBook(key);
     },
     selectionHtml(text, html) {
       selectionHtml = { text, html };
     },
     roomReplace() {
-      const doc = current;
+      const doc = session.doc;
       if (doc.localId && doc.unsavedSince === 0) void openLocal(doc.localId);
       else if (doc.shared && !doc.shared.dirty) void openShared(doc.shared.id);
     },
@@ -1031,7 +1032,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       void releaseRoom(opening);
     },
     roomFlush() {
-      if (opening === current) void saveAndSend();
+      if (opening === session.doc) void saveAndSend();
     },
     pointers(list) {
       pointerLayer.update(list);
@@ -1069,7 +1070,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
 
 /** Saves the open document and sends it to the account now, rather than after the usual pause. */
 async function saveAndSend(): Promise<void> {
-  const doc = current;
+  const doc = session.doc;
   saveIfEdited();
   await saving;
   if (doc.shared) await uploadShared();
@@ -1078,12 +1079,12 @@ async function saveAndSend(): Promise<void> {
 
 /** Someone takes over the document this person holds: what they have is saved and sent first, then it is theirs. */
 async function releaseRoom(doc: OpenDocument): Promise<void> {
-  if (current !== doc) return;
+  if (session.doc !== doc) return;
   try {
     await saveAndSend();
   } finally {
-    if (current === doc && sheetRoomHandle) sheetRoomHandle.client.released();
-    else if (current === doc) docWorker.roomReleased();
+    if (session.doc === doc && sheetRoomHandle) sheetRoomHandle.client.released();
+    else if (session.doc === doc) docWorker.roomReleased();
   }
 }
 
@@ -1098,7 +1099,7 @@ let watchedOpening = false;
  * where it was scrolled to. Saves that arrive while it is being opened are taken together, once it is.
  */
 async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<void> {
-  if (current !== doc || !(doc.room?.watching || doc.room?.catchingUp)) return;
+  if (session.doc !== doc || !(doc.room?.watching || doc.room?.catchingUp)) return;
   if (watchedOpening) {
     watchedNext = Math.max(watchedNext ?? 0, updatedAt ?? 0);
     return;
@@ -1108,13 +1109,13 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     const shared = doc.shared ? sharedDocs.get(doc.shared.id) : undefined;
     // Not from the library's list alone: a save heard just after the document opened (someone taking it over) would be dropped.
     const cloudId = !shared && doc.localId ? await library.cloudIdOf(doc.localId) : undefined;
-    if (current !== doc) return;
+    if (session.doc !== doc) return;
     if (!doc.shared && !cloudId) throw new Error('not in the account yet'); // tried again in a moment
     const ask: OpenAsk = { key: viewDocKey }; // back where it was
     if (shared) open({ kind: 'docx-url', name: shared.name, url: documentUrl(shared.id) }, { shared, keepRoom: true, version: updatedAt, ask });
     else if (cloudId) {
       const { info, bytes } = await openFromCloud({ id: cloudId, name: doc.name, updatedAt }, account?.id);
-      if (current !== doc) return;
+      if (session.doc !== doc) return;
       const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
       open(source, { localId: info.id, cloudId, keepRoom: true, version: updatedAt, ask });
     }
@@ -1126,7 +1127,7 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     watchedOpening = false;
     const next = watchedNext;
     watchedNext = null;
-    if (next !== null) void refreshWatched(current, next || undefined);
+    if (next !== null) void refreshWatched(session.doc, next || undefined);
   }
 }
 
@@ -1136,21 +1137,21 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
  * than making a "(conflicted copy)". Edits here that the account hasn't got are left alone: their upload keeps both, as before.
  */
 async function accountSaved(doc: OpenDocument, updatedAt: number): Promise<void> {
-  if (current !== doc || !doc.localId || doc.shared || !account) return;
+  if (session.doc !== doc || !doc.localId || doc.shared || !account) return;
   // This browser's own save is announced too, before its answer is back: let it finish, then see whose save it was.
   await flushUploads().catch(() => {});
   const info = (await getSaved(doc.localId).catch(() => null))?.info;
-  if (current !== doc || doc.unsavedSince !== 0 || doc.room?.mode === 'shared' || !info?.cloudId) return;
+  if (session.doc !== doc || doc.unsavedSince !== 0 || doc.room?.mode === 'shared' || !info?.cloudId) return;
   if ((info.cloudUpdatedAt ?? 0) >= updatedAt || info.updatedAt > (info.cloudSyncedAt ?? 0)) return;
   await refreshLibrary();
   const cloud = library.entries.find((e) => e.local?.id === doc.localId)?.cloud ?? { id: info.cloudId, name: info.name, updatedAt };
   await openFromCloud(cloud, account.id).catch(() => {});
-  if (current === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openLocal(doc.localId);
+  if (session.doc === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openLocal(doc.localId);
 }
 
 /** Someone else holds the open document (one edited by one person at a time): says so, and is true. Also true, saying nothing, for a moment while its newest save is being opened. */
 function refuseWhileWatching(): boolean {
-  const room = current.room;
+  const room = session.doc.room;
   if (!room?.watching) return !!room?.catchingUp;
   reportError(room.holder?.mine ? t('room.watchingMineNoEdit') : t('room.watchingNoEdit', { name: room.holder?.name ?? '' }));
   return true;
@@ -1172,13 +1173,13 @@ async function keepWatchedEdits(doc: OpenDocument): Promise<void> {
   if (!kept) return;
   library.putCloud(kept);
   putDocInCatalogue(kept);
-  if (current === doc) notify(t('room.keptAsCopy', { name: kept.name }));
+  if (session.doc === doc) notify(t('room.keptAsCopy', { name: kept.name }));
   void refreshWatched(doc);
 }
 
 /** Asks to hold the open document someone else is editing (it is theirs to save first). */
 function takeOverEditing(): boolean {
-  if (!current.room?.watching) return false;
+  if (!session.doc.room?.watching) return false;
   if (sheetRoomHandle) sheetRoomHandle.client.takeOver();
   else docWorker.takeOver();
   setStatus(t('room.takingOver'));
@@ -1190,7 +1191,7 @@ function takeOverEditing(): boolean {
  * edited and saved as if it never had one, and the room is joined again once the document is next saved to the account.
  */
 function roomGone(doc: OpenDocument): void {
-  if (current !== doc) return;
+  if (session.doc !== doc) return;
   doc.room = null;
   doc.roomRequested = false;
   lastRoomText = '';
@@ -1207,7 +1208,7 @@ async function migrateText(doc: OpenDocument, name: string, options: { localId?:
     // layout, which may finish while the text is converted, would say it and use it up.
     const ask: OpenAsk = { ...doc.asked, notice: doc.notice };
     const bytes = await docWorker.convert('txt');
-    if (current !== doc) return;
+    if (session.doc !== doc) return;
     await openLarge(name, bytes, { localId: options.localId, shared: options.shared, ask });
   } catch (e) {
     console.error(e);
@@ -1216,7 +1217,7 @@ async function migrateText(doc: OpenDocument, name: string, options: { localId?:
 
 /** Where the document stands in its room changed (from the layout worker for a document, from the text editor's own room for a text file). */
 function roomStateChanged(state: RoomState): void {
-  const doc = current;
+  const doc = session.doc;
   const was = doc.room;
   doc.room = state;
   if (state.mode === 'shared') doc.journal?.clear(); // the room holds the edits now
@@ -1272,17 +1273,17 @@ async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> 
   const deck = slidesView.active;
   const audio = mediaView.active;
   const still = (): boolean => (audio ? mediaView.active : deck ? slidesView.active : sheetView.active);
-  if (!room || doc.roomRequested || current !== doc || !still()) return;
+  if (!room || doc.roomRequested || session.doc !== doc || !still()) return;
   doc.roomRequested = true;
   // The room client is loaded with the first workbook that has a room.
   const { sheetRoom } = await import('./sheet/sheetSync.ts');
-  if (current !== doc || !still()) {
+  if (session.doc !== doc || !still()) {
     doc.roomRequested = false;
     return;
   }
   sheetRoomDoc = doc;
   /** The room's workbook, if it is the one open. */
-  const open = (): OpenDocument | null => (sheetRoomDoc && current === sheetRoomDoc ? sheetRoomDoc : null);
+  const open = (): OpenDocument | null => (sheetRoomDoc && session.doc === sheetRoomDoc ? sheetRoomDoc : null);
   const handle = sheetRoom({
     docId: cloudId,
     client: crypto.randomUUID(),
@@ -1344,7 +1345,7 @@ function leaveTextRoom(): void {
 async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
   const view = textView.editor;
   const room = networkRoom(cloudId);
-  if (!view || !room || doc.roomRequested || current !== doc) return;
+  if (!view || !room || doc.roomRequested || session.doc !== doc) return;
   if (textView.size > MAX_SHARED_TEXT_BYTES) return notify(t('textEditor.tooBigToShare', { max: '16 MB' }));
   doc.roomRequested = true;
   const handle = await textView.room({
@@ -1354,12 +1355,12 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
     color: room.color,
     view: () => (textView.editor === view ? view : null),
     changed: (state) => {
-      if (current !== doc) return;
+      if (session.doc !== doc) return;
       view.readOnly = state.role === 'viewer';
       roomStateChanged(state);
     },
     remoteEdit: () => {
-      if (current === doc) documentEdited();
+      if (session.doc === doc) documentEdited();
     },
     upload: async (bytes) => {
       await saveDocument(cloudId, bytes);
@@ -1372,7 +1373,7 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
   textRoomHandle = handle;
   try {
     const start = await handle.client.join();
-    if (current !== doc || textView.editor !== view) return handle.client.leave();
+    if (session.doc !== doc || textView.editor !== view) return handle.client.leave();
     // Others are editing: the room's file is the one to open (as UTF-8: a room keeps it so whatever the file was).
     if (start.kind === 'room') textView.open(textView.fileName, start.bytes, { encoding: 'utf-8', bom: false, original: null });
     handle.client.ready(start);
@@ -1395,7 +1396,7 @@ const guestName = (): string => t('app.guestName', { number: guestNumber });
 /** The multiplayer server's room for a cloud document, when signed in (else the document is edited on its own). */
 function networkRoom(cloudId: string | undefined): RoomOptions | undefined {
   // An encrypted document never has a room: the server would read the edits it orders (docs/encrypted-folders.md).
-  if (!cloudId || !account || encryptedDocumentKey(cloudId) || current.encrypted) return undefined;
+  if (!cloudId || !account || encryptedDocumentKey(cloudId) || session.doc.encrypted) return undefined;
   return { docId: cloudId, user: account.name ?? account.email ?? guestName(), color: userColor };
 }
 
@@ -1411,7 +1412,7 @@ async function resumeAfterRoom(doc: OpenDocument): Promise<void> {
     await saving;
     const info = library.local.find((d) => d.id === doc.localId);
     const cloud = info?.cloudId ? (await listDocuments()).find((d) => d.id === info.cloudId) : undefined;
-    if (doc === current && info?.cloudId && cloud) {
+    if (doc === session.doc && info?.cloudId && cloud) {
       // Only the version it continues from changes; edits made since still count as unsent.
       await markSynced(info.id, { cloudId: info.cloudId, syncedAt: info.cloudSyncedAt ?? 0, cloudUpdatedAt: cloud.updatedAt });
       library.putCloud(cloud);
@@ -1419,7 +1420,7 @@ async function resumeAfterRoom(doc: OpenDocument): Promise<void> {
   } catch {
     // Offline: the next upload sorts itself out as any other.
   }
-  if (doc === current) documentEdited(); // saves the copy, and so uploads it
+  if (doc === session.doc) documentEdited(); // saves the copy, and so uploads it
 }
 
 /** What the status line says about the room. */
@@ -1433,13 +1434,13 @@ function describeRoom(state: RoomState): string {
 }
 
 /**
- * Every document open here: one today (`current`), each pane's once there are several (docs/panes-stage-2.md). What the app checks
- * about all of them (unsaved edits before an update, the vault's copies, live blocks) asks this rather than `current`.
+ * Every document open here: one today (`session.doc`), each pane's once there are several (docs/panes-stage-2.md). What the app checks
+ * about all of them (unsaved edits before an update, the vault's copies, live blocks) asks this rather than `session.doc`.
  */
-const openDocuments = (): OpenDocument[] => [current];
+const openDocuments = (): OpenDocument[] => [session.doc];
 
 /** Others may be editing the open document with this person now (a room). */
-const sharedLive = (): boolean => current.room?.mode === 'shared';
+const sharedLive = (): boolean => session.doc.room?.mode === 'shared';
 
 
 window.addEventListener('pagehide', () => {
@@ -1674,7 +1675,7 @@ const nothingOpenScreen = new NothingOpenScreen(document.getElementById('viewpor
 
 /** File › Close: the open document is put away (saved first, as any document left is) and nothing is open in its place. */
 function closeDocument(): void {
-  if (current.none) return;
+  if (session.doc.none) return;
   openSource('none');
 }
 
@@ -1746,55 +1747,24 @@ const AUTOSAVE_DELAY_MS = 1000;
 /** Typing without a pause still saves this often. */
 const AUTOSAVE_MAX_WAIT_MS = 10_000;
 
-interface OpenDocument {
-  /** Its id among the documents saved in this browser (null until first saved). */
-  localId: string | null;
-  /** When its oldest unsaved edit was made (performance.now()), or 0 when everything is saved. */
-  unsavedSince: number;
-  /** The welcome, legal or fonts document: only worth saving once the user has changed it. */
-  builtIn: boolean;
-  /** Where it stands in the multiplayer server's room (cloud documents), once joined. */
-  room: RoomState | null;
-  /** A multiplayer room has been asked for (at open, or once the document was first uploaded). */
-  roomRequested: boolean;
-  /** What the person chose to ignore in it (Ignore All, Ignore Rule): kept with it, see `ignoredKeys`. */
-  ignored: Ignored;
-  /**
-   * A document someone else owns, opened straight from the cloud: it has no copy in this browser
-   * and edits go to the cloud directly (or through the room), never to a copy of it here.
-   */
-  shared: { id: string; role: 'editor' | 'viewer'; dirty: boolean; uploading: boolean; error: string | null; known?: Set<string> } | null;
-  /** The folder a new document goes in when it is first saved (null: the top level). */
-  newFolder: string | null;
-  /** Its name, as the title shows it and it is saved under. */
-  name: string;
-  /** What it is edited as: Word, PDF, Markdown, text… It decides which tools are on offer. */
-  kind: DocumentKind;
-  /** A picture taken from a document to be edited, and put back when done: never saved on its own (see `editPicture`). */
-  detour?: boolean;
-  /** What it was opened with (`OpenOptions.ask`): each part is used once. */
-  asked: OpenAsk;
-  /** Said once it has finished loading, which would otherwise replace it. */
-  notice?: string;
-  /** Audio or video too big to keep (media/mediaFiles.ts), or a vault file kept nowhere else: it plays from where it is and is never saved. */
-  inPlace?: boolean;
-  /** Nothing is open (File › Close): an empty document the No Document screen covers, which nothing can change. */
-  none?: boolean;
-  /** The edits since its last save, kept where the page going away can't lose them (see storage/editJournal.ts). */
-  journal: EditJournal | null;
-  /** Earlier sessions' journals put back into it: done with once a save holds them. */
-  absorbing?: string[];
-  /** A merge with the account's copy is being put into it (see `mergeHost`): its saves wait for it, or they would save over the merge. */
-  merging?: Promise<void>;
-  /**
-   * In an encrypted folder (docs/encrypted-folders.md): saved sealed, never in a room, with no edit journal (it would keep the edits
-   * readable in this browser), and closed when the session locks.
-   */
-  encrypted?: boolean;
-}
 
-/** A new one per open(), so a save finishing for the previous document can't touch this one. */
-let current: OpenDocument = { localId: null, journal: null, unsavedSince: 0, builtIn: false, room: null, roomRequested: false, ignored: { words: [], rules: [] }, shared: null, newFolder: null, name: '', kind: 'docx', asked: { key: null } };
+
+/**
+ * The one document session (docs/panes-stage-2.md): what the app holds about the document open in it. Its `doc` is a new one per
+ * open(), so a save finishing for the previous document can't touch this one.
+ */
+const session = new DocumentSession(
+  {
+    id: 'main',
+    el: document.getElementById('document')!,
+    focus: () => {
+      focusByTap();
+      return true;
+    },
+    regions: () => documentRegions(),
+  },
+  noDocument(),
+);
 /** Screen Reader Mode: the textarea mirroring the caret's text, the reading layer over the pages, and what is announced (screenReaderSupport.ts). */
 const screenReader = new ScreenReaderSupport(input, worker, {
   request: (ids, headings) => docWorker.a11yPages(ids, headings),
@@ -1806,7 +1776,7 @@ const screenReader = new ScreenReaderSupport(input, worker, {
     goToPage(pages.findIndex((page) => page.id === id));
     readTurnedPage();
   },
-  documentName: () => current.name,
+  documentName: () => session.doc.name,
 });
 /**
  * The folder the next document to open goes in once first saved (null: the top level): set just
@@ -1827,17 +1797,17 @@ let thumbnailDrawing: Promise<void> = Promise.resolve();
 
 /** Schedules a save for once editing pauses. */
 function documentEdited(): void {
-  if (current.inPlace) return;
+  if (session.doc.inPlace) return;
   thumbnailQuiet.touch();
-  if (current.detour) {
+  if (session.doc.detour) {
     if (pictureDetour) pictureDetour.edited = true;
     return;
   }
-  if (current.shared) return sharedEdited();
+  if (session.doc.shared) return sharedEdited();
   const now = performance.now();
-  if (!current.unsavedSince) current.unsavedSince = now;
+  if (!session.doc.unsavedSince) session.doc.unsavedSince = now;
   clearTimeout(autosaveTimer);
-  const wait = appInstalling ? 0 : Math.min(AUTOSAVE_DELAY_MS, current.unsavedSince + AUTOSAVE_MAX_WAIT_MS - now);
+  const wait = appInstalling ? 0 : Math.min(AUTOSAVE_DELAY_MS, session.doc.unsavedSince + AUTOSAVE_MAX_WAIT_MS - now);
   autosaveTimer = window.setTimeout(() => {
     pageTask('autosave');
     void saveInBrowser();
@@ -1849,12 +1819,12 @@ function saveIfEdited(): void {
   thumbnailQuiet.flush(); // the document may be about to go: its last save's thumbnail is drawn from what is on screen
   // What is being recorded is part of the document (shared or not: it marks it edited now), and a lossy file's edits are kept here.
   if (audioEditor?.recording) void audioEditor.finishRecording();
-  if (current.shared) {
-    if (current.shared.dirty) void uploadShared();
+  if (session.doc.shared) {
+    if (session.doc.shared.dirty) void uploadShared();
     return;
   }
   audioEditor?.flushDraft();
-  if (current.unsavedSince) void saveInBrowser();
+  if (session.doc.unsavedSince) void saveInBrowser();
 }
 
 // A shared document has no copy in this browser. When this user is the only one editing it, the
@@ -1862,8 +1832,8 @@ function saveIfEdited(): void {
 let sharedTimer = 0;
 
 function sharedEdited(): void {
-  const shared = current.shared!;
-  if (shared.role === 'viewer' || current.room?.mode === 'shared' || current.room?.mode === 'offline') return;
+  const shared = session.doc.shared!;
+  if (shared.role === 'viewer' || session.doc.room?.mode === 'shared' || session.doc.room?.mode === 'offline') return;
   shared.dirty = true;
   clearTimeout(sharedTimer);
   sharedTimer = window.setTimeout(() => void uploadShared(), UPLOAD_DELAY_MS);
@@ -1872,7 +1842,7 @@ function sharedEdited(): void {
 }
 
 async function uploadShared(): Promise<void> {
-  const doc = current;
+  const doc = session.doc;
   const shared = doc.shared;
   // A new document in a shared folder has no id until it is made there (`newInSharedFolder`): its edits wait for that.
   if (!shared || !shared.dirty || shared.uploading || !shared.id) return;
@@ -1908,7 +1878,7 @@ async function uploadShared(): Promise<void> {
     }
   } finally {
     shared.uploading = false;
-    if (doc === current) showSync();
+    if (doc === session.doc) showSync();
   }
 }
 
@@ -1923,7 +1893,7 @@ document.addEventListener('visibilitychange', () => {
 
 /** The open document's id in this browser, saving it first if it has unsaved edits or was never saved. */
 function saveNow(): Promise<string | null> {
-  const doc = current;
+  const doc = session.doc;
   if (doc.shared) return Promise.resolve(null); // no copy in this browser
   return doc.unsavedSince || (!doc.localId && !doc.builtIn) ? saveInBrowser() : saving.then(() => doc.localId);
 }
@@ -1937,18 +1907,18 @@ async function keptEdits(info: SavedInfo): Promise<RecoveryPlan | null> {
 
 /** A saved copy has just been opened: its journal starts from it, and what was kept from before goes back in. */
 function bringBackEdits(info: SavedInfo, source: DocumentSource, plan: RecoveryPlan | null, undo: string | null = null): void {
-  const doc = current;
+  const doc = session.doc;
   if (doc.localId !== info.id) return;
   doc.journal?.attach(info.id, info.updatedAt);
   // The undo steps kept with this copy go back first: kept edits are replayed on top of them, as one more step.
   if (undo && !textView.active && !sheetView.active && !slidesView.active && source.kind !== 'audio' && source.kind !== 'video') docWorker.restoreUndo(undo);
   if (!plan) return;
-  for (const session of plan.discard) removeJournal(localStorage, info.id, session);
+  for (const journalSession of plan.discard) removeJournal(localStorage, info.id, journalSession);
   // A kept journal is of a document, and those open in the worker: not one that has since become something else (a workbook, a big text file).
   const inWorker = !textView.active && !sheetView.active && !slidesView.active && source.kind !== 'audio' && source.kind !== 'video' && source.kind !== 'pptx' && source.kind !== 'xlsx' && source.kind !== 'csv' && source.kind !== 'tsv' && source.kind !== 'txt' && !/\.(csv|tsv|tab)$/i.test(info.name);
   // A book takes no edits (one may have been kept from before books were read-only): they are let go.
   if (source.kind === 'epub') {
-    for (const session of [...plan.absorb, ...plan.conflicted]) removeJournal(localStorage, info.id, session);
+    for (const journalSession of [...plan.absorb, ...plan.conflicted]) removeJournal(localStorage, info.id, journalSession);
     return;
   }
   if (plan.replay.length && inWorker) {
@@ -1971,7 +1941,7 @@ async function keepKeptEdits(info: SavedInfo, plan: RecoveryPlan): Promise<void>
     const copy = await saveSaved({ name: conflictCopyName(info.name), bytes, owner: account?.id });
     library.putLocal(copy);
     if (account) uploads.add(copy.id);
-    for (const session of plan.conflicted) removeJournal(localStorage, info.id, session);
+    for (const journalSession of plan.conflicted) removeJournal(localStorage, info.id, journalSession);
     notify(t('app.conflictNotice', { before: info.name, name: copy.name }));
   } catch (e) {
     console.error(e); // the journal stays, to try again next time
@@ -1986,32 +1956,10 @@ async function sweepJournals(): Promise<void> {
   const saved = new Set((await listSaved()).map((info) => info.id));
   for (const id of documents) {
     if (saved.has(id)) continue;
-    for (const { session } of readJournals(localStorage, id)) removeJournal(localStorage, id, session);
+    for (const { session: journalSession } of readJournals(localStorage, id)) removeJournal(localStorage, id, journalSession);
   }
 }
 
-/** Where to go once a document opens: a search hit's paragraph, or a place a link names (see `openVaultLink`). */
-type Jump = { source: string; paragraph?: number; find: string; place?: { text?: string; headings?: string[]; line?: number } };
-/** A picture edited away from its document (see `editPicture`), put in place of the old one once the document is open again. */
-type EditedPicture = { source: string; at: { paragraph: number; offset: number }; bytes: Uint8Array; ext: string; aspect: number };
-/**
- * What an open is for, besides the document: the source it was asked for by (taken as `viewDocKey`), and where to go or what to say
- * once it is open. Handed to `openSource` or in `OpenOptions.ask`, and taken by `beginOpen` into the document (`OpenDocument.asked`).
- */
-type OpenAsk = {
-  /** The source (`local:<id>`, ...), or null for an open that names none. */
-  key: string | null;
-  /** Where to go once it is open. */
-  jump?: Jump;
-  /** The moment of audio or video to play from. */
-  moment?: MediaMoment;
-  /** An edited picture to put back. */
-  picture?: EditedPicture;
-  /** The view View › HTML as … picked, for an HTML file (a page shown as a document is not remembered: openingView). */
-  htmlView?: { key: string; view: 'page' | 'document' | 'source' };
-  /** Said once it has loaded (what a conversion that made it left out, say), in place of Ready. */
-  notice?: string;
-};
 
 /** Who is signed in; null signed out. Offline, whoever was last time (see auth.ts). */
 let signedIn: User | null = null;
@@ -2163,7 +2111,7 @@ function rereadSpelling(): void {
 
 /** What is ignored in the open document, with what came from the account: saving it later without that would take it out of the account too. */
 function rereadIgnored(): void {
-  startIgnored(current);
+  startIgnored(session.doc);
   textView.spellReset();
 }
 
@@ -2228,14 +2176,14 @@ async function refreshLibrary(): Promise<void> {
 const readyWaiters: { before: OpenDocument | null; resolve: () => void }[] = [];
 
 function documentReady(): void {
-  for (const waiter of readyWaiters.filter((w) => w.before !== current)) {
+  for (const waiter of readyWaiters.filter((w) => w.before !== session.doc)) {
     readyWaiters.splice(readyWaiters.indexOf(waiter), 1);
     waiter.resolve();
   }
 }
 
 /** Resolves once a document other than `before` (the one open now) has opened, or with `before` null the next to finish (or `ms` have passed, for one that never does). */
-function nextDocumentReady(ms = 30_000, before: OpenDocument | null = current): Promise<void> {
+function nextDocumentReady(ms = 30_000, before: OpenDocument | null = session.doc): Promise<void> {
   return new Promise((resolve) => {
     const waiter = { before, resolve };
     readyWaiters.push(waiter);
@@ -2277,29 +2225,29 @@ const uploads = new UploadQueue({
 
 function syncStatus(): SyncStatus {
   if (!account) {
-    const info = library.local.find((d) => d.id === current.localId);
-    const local = { error: null, savedAt: info?.updatedAt ?? null, localSaved: current.unsavedSince === 0 && info !== undefined };
+    const info = library.local.find((d) => d.id === session.doc.localId);
+    const local = { error: null, savedAt: info?.updatedAt ?? null, localSaved: session.doc.unsavedSince === 0 && info !== undefined };
     // Before the server answers, whoever was signed in last time, so a signed-in person doesn't first see "Sign in".
     const who = userKnown ? signedIn : remembered();
     const checking = userKnown ? {} : { checking: true };
     return who ? { user: who.email ?? who.name ?? null, picture: who.picture, document: 'unsubscribed', ...local, ...checking } : { user: null, document: 'guest', ...local, ...checking };
   }
   const user = account.email ?? account.name ?? null;
-  const id = current.localId;
+  const id = session.doc.localId;
   const info = library.local.find((d) => d.id === id);
-  const unsent = current.unsavedSince > 0 || (id !== null && uploads.uploading === id) || (info !== undefined && hasUnsentChanges(info));
+  const unsent = session.doc.unsavedSince > 0 || (id !== null && uploads.uploading === id) || (info !== undefined && hasUnsentChanges(info));
   let document: DocumentSync;
-  const shared = current.shared;
+  const shared = session.doc.shared;
   if (shared) {
     let state: DocumentSync;
-    if (shared.role === 'viewer' || (current.room?.mode === 'shared' && !current.room.unconfirmed)) state = 'saved';
-    else if (current.room?.mode === 'shared') state = 'saving';
+    if (shared.role === 'viewer' || (session.doc.room?.mode === 'shared' && !session.doc.room.unconfirmed)) state = 'saved';
+    else if (session.doc.room?.mode === 'shared') state = 'saving';
     else if (shared.error) state = 'failed';
     else state = shared.uploading || shared.dirty ? 'saving' : 'saved';
     return { user, picture: account.picture, document: state, error: state === 'failed' ? shared.error : null };
   }
   if (id && uploads.failures.has(id)) document = 'failed';
-  else if (current.room?.mode === 'shared') document = current.room.unconfirmed ? 'saving' : 'saved';
+  else if (session.doc.room?.mode === 'shared') document = session.doc.room.unconfirmed ? 'saving' : 'saved';
   else if (!unsent) document = 'saved';
   else if (uploads.signedOut) document = 'signedOut';
   else if (uploads.offline) document = 'offline';
@@ -2327,7 +2275,7 @@ function flushUploads(): Promise<void> {
 
 /** Joins the open document's room, unless it is in one or has asked: a text file's is its own (see joinTextRoom), a document's the layout worker's. */
 function joinRoomOf(doc: OpenDocument, cloudId: string): void {
-  if (current !== doc || doc.roomRequested) return;
+  if (session.doc !== doc || doc.roomRequested) return;
   // Audio that can be edited has a watched room; the rest is only played, so there is nothing to share a room for (see docs/media.md).
   if (mediaView.active) return editableAudio() ? void joinSheetRoom(doc, cloudId) : undefined;
   if (textView.active && !markdownSource) return void joinTextRoom(doc, cloudId);
@@ -2341,16 +2289,16 @@ function joinRoomOf(doc: OpenDocument, cloudId: string): void {
 /** One upload: the queue says when (and handles what failing means); here is what it changes on screen. */
 async function upload(id: string): Promise<void> {
   // Someone else holds the open document: this copy is never sent over theirs (what it had is kept as a copy instead).
-  if (id === current.localId && (current.room?.watching || current.room?.catchingUp)) return keepWatchedEdits(current);
+  if (id === session.doc.localId && (session.doc.room?.watching || session.doc.room?.catchingUp)) return keepWatchedEdits(session.doc);
   const before = library.local.find((d) => d.id === id)?.name;
   const { doc, conflictCopy, merged } = await uploadToCloud(id, true, mergeHost);
   // A document made in this session gets its room once it is in the account (and one without a room, as it could not be reached, tries again).
-  if (id === current.localId && !conflictCopy) joinRoomOf(current, doc.id);
+  if (id === session.doc.localId && !conflictCopy) joinRoomOf(session.doc, doc.id);
   library.putCloud(doc);
   putDocInCatalogue(doc);
   if (conflictCopy) {
-    if (id === current.localId) {
-      current.name = doc.name;
+    if (id === session.doc.localId) {
+      session.doc.name = doc.name;
       chrome.update({ documentName: doc.name });
     }
     notify(t('app.conflictNotice', { before: before ?? t('app.thisDocument'), name: doc.name }));
@@ -2366,7 +2314,7 @@ async function upload(id: string): Promise<void> {
  */
 const mergeHost: MergeHost = {
   async replace({ localId, mine, merged, write }) {
-    const doc = current;
+    const doc = session.doc;
     if (doc.localId !== localId) return write();
     if (doc.unsavedSince !== 0 || doc.merging || doc.shared) return false;
     let done!: () => void;
@@ -2375,14 +2323,14 @@ const mergeHost: MergeHost = {
       if (!(await write())) return false;
       let before = mine;
       let next = merged;
-      for (let attempt = 0; attempt < 3 && current === doc; attempt++) {
+      for (let attempt = 0; attempt < 3 && session.doc === doc; attempt++) {
         if (doc.unsavedSince === 0) {
           const put = await refreshFromStore(doc);
           // In, in place: anything typed from now on is on top of the merge.
           if (put === true) return true;
           // It can't be put in place (a text file in its own editor, say): opened again, nothing being unsaved.
           if (put === false && doc.unsavedSince === 0) {
-            if (current === doc) await openLocal(localId);
+            if (session.doc === doc) await openLocal(localId);
             return true;
           }
         }
@@ -2396,7 +2344,7 @@ const mergeHost: MergeHost = {
         before = onScreen;
         next = again;
       }
-      return current !== doc || keepTyping(doc, await docWorker.save());
+      return session.doc !== doc || keepTyping(doc, await docWorker.save());
     } finally {
       doc.merging = undefined;
       done();
@@ -2410,7 +2358,7 @@ async function keepTyping(doc: OpenDocument, onScreen: Uint8Array): Promise<bool
   library.putLocal(copy);
   if (account) uploads.add(copy.id);
   doc.unsavedSince = 0;
-  if (current === doc && doc.localId) await openLocal(doc.localId);
+  if (session.doc === doc && doc.localId) await openLocal(doc.localId);
   notify(t('app.conflictNotice', { before: doc.name, name: copy.name }));
   return true;
 }
@@ -2448,7 +2396,7 @@ function sayReady(doc: OpenDocument, name: string): void {
 /** Tells the user something now, or once the document being loaded has finished. */
 function notify(message: string): void {
   if (loaded) setStatus(message);
-  else current.notice = message;
+  else session.doc.notice = message;
 }
 
 /** How often a document whose room was lost tries to open again (as well as when the browser is back online). */
@@ -2465,7 +2413,7 @@ function rejoinWhenBack(doc: OpenDocument): void {
     window.removeEventListener('online', retry);
   };
   const retry = (): void => {
-    if (current !== doc || doc.room?.mode !== 'offline' || !doc.localId) return stop();
+    if (session.doc !== doc || doc.room?.mode !== 'offline' || !doc.localId) return stop();
     if (!navigator.onLine) return;
     stop();
     rememberView();
@@ -2486,19 +2434,19 @@ function rememberInUrl(doc: string): void {
 
 /** Whether the open document can be renamed: not one of the built-in pages, nor one shared by someone else. */
 const NO_PEOPLE: ChromeState['people'] = [];
-const renamable = () => !current.builtIn && !current.shared;
+const renamable = () => !session.doc.builtIn && !session.doc.shared;
 
 /** Gives the open document a new name (cleaned for a file name) and saves it under that name. Returns the name kept, or null. */
 function renameDocument(input: string): string | null {
   let name = cleanDocumentName(input);
   // Audio and video keep the extension they came with (a .mov is no .mp4), unless a new one is given.
-  if (name && isMediaName(current.name) && !isMediaName(name)) name += current.name.slice(current.name.lastIndexOf('.'));
+  if (name && isMediaName(session.doc.name) && !isMediaName(name)) name += session.doc.name.slice(session.doc.name.lastIndexOf('.'));
   if (!name || !renamable()) return null;
-  if (name === current.name) return name;
-  current.name = name;
+  if (name === session.doc.name) return name;
+  session.doc.name = name;
   chrome.update({ documentName: name });
   documentEdited(); // saved under the new name, which goes on to the account too
-  return current.name;
+  return session.doc.name;
 }
 
 /** The name a download or save gets: the format's extension, except that a text file keeps the one it came with ("config.json", "main.py"). */
@@ -2508,7 +2456,7 @@ async function copyDocumentLiveLink(): Promise<void> {
   const field = annotating ? formLayer.currentFieldName() : null;
   let part: string | null;
   if (field !== null) part = `field:${field}`;
-  else if (annotating || current.kind === 'pdf') {
+  else if (annotating || session.doc.kind === 'pdf') {
     const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
     const page = nearestPage(pages, center.x, center.y);
     part = page ? `page:${pages.indexOf(page) + 1}` : null;
@@ -2520,7 +2468,7 @@ async function copyDocumentLiveLink(): Promise<void> {
   await writeClipboardRich(`![[${source}]]`, `<div data-golem-live="${attr}"><p></p></div>`);
 }
 
-const fileName = () => (textView.active ? textFileNameOf(textView.fileName) : current.kind === 'txt' && hasExtension(current.name) ? current.name : current.kind === 'xlsx' && /\.(xlsx|xlsm|xltx|xltm)$/i.test(current.name) ? current.name : current.kind === 'pptx' && /\.(pptx|pptm|potx|potm|ppsx|ppsm)$/i.test(current.name) ? current.name : isMediaName(current.name) || current.kind === 'page' ? current.name : stem(current.name) + FORMATS[current.kind].extensions[0]);
+const fileName = () => (textView.active ? textFileNameOf(textView.fileName) : session.doc.kind === 'txt' && hasExtension(session.doc.name) ? session.doc.name : session.doc.kind === 'xlsx' && /\.(xlsx|xlsm|xltx|xltm)$/i.test(session.doc.name) ? session.doc.name : session.doc.kind === 'pptx' && /\.(pptx|pptm|potx|potm|ppsx|ppsm)$/i.test(session.doc.name) ? session.doc.name : isMediaName(session.doc.name) || session.doc.kind === 'page' ? session.doc.name : stem(session.doc.name) + FORMATS[session.doc.kind].extensions[0]);
 const returnTo = (params: Record<string, string>) => `${location.pathname}?${new URLSearchParams(params)}`;
 
 /** File ▸ Download All: every document saved in this browser (or the account's copies), as one ZIP. */
@@ -2743,15 +2691,15 @@ async function makeThumbnail(info: SavedInfo): Promise<void> {
 
 /** Documents saved before thumbnails existed get one when first opened again (once their images have arrived). */
 function backfillThumbnail(id: string): void {
-  const doc = current;
+  const doc = session.doc;
   window.setTimeout(async () => {
-    if (current !== doc || doc.localId !== id) return; // another document was opened meanwhile
+    if (session.doc !== doc || doc.localId !== id) return; // another document was opened meanwhile
     const info = (await listSaved().catch(() => [])).find((d) => d.id === id);
     if (!info) return;
     const existing = await getThumbnail(id).catch(() => null);
     if (existing?.forUpdatedAt === info.updatedAt) return;
     // The thumbnail is drawn from what is on screen: still this document?
-    if (current !== doc) return;
+    if (session.doc !== doc) return;
     await makeThumbnail(info);
   }, 1500);
 }
@@ -2762,10 +2710,10 @@ let cleared = false;
 /** Saves the open document in this browser. Returns its id, or null if that failed. */
 function saveInBrowser(): Promise<string | null> {
   clearTimeout(autosaveTimer);
-  if (cleared || current.detour || current.inPlace) return Promise.resolve(null);
+  if (cleared || session.doc.detour || session.doc.inPlace) return Promise.resolve(null);
   // What is on screen doesn't have the merge yet: saved now, it would go over it.
-  if (current.merging) return current.merging.then(() => saveInBrowser());
-  const doc = current;
+  if (session.doc.merging) return session.doc.merging.then(() => saveInBrowser());
+  const doc = session.doc;
   doc.unsavedSince = 0;
   const name = fileName();
   // Asked for now, while the worker (or the large-text editor) still has this document.
@@ -2791,7 +2739,7 @@ function saveInBrowser(): Promise<string | null> {
       const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: await bytes, owner, folderId, journal, undo });
       if (journal) {
         doc.journal!.saved(info.id, info.updatedAt, seq);
-        for (const session of absorbed ?? []) removeJournal(localStorage, info.id, session);
+        for (const journalSession of absorbed ?? []) removeJournal(localStorage, info.id, journalSession);
         doc.absorbing = undefined;
       }
       linksAfter?.();
@@ -2806,12 +2754,12 @@ function saveInBrowser(): Promise<string | null> {
           .catch(() => undefined);
       doc.localId = info.id;
       // A page opened from the computer and kept here: what is known of it (it came from outside) goes with its new key.
-      if (doc === current && pageView.active) pageView.keyed(info.id);
+      if (doc === session.doc && pageView.active) pageView.keyed(info.id);
       rememberIgnored(doc);
-      if (doc === current) {
+      if (doc === session.doc) {
         // Drawing it stalls the GPU, so it waits for a pause in typing. If the document is gone by then, opening it again draws it (backfillThumbnail).
         thumbnailQuiet.run(() => {
-          if (current === doc) thumbnailDrawing = traced('thumbnail', () => makeThumbnail(info));
+          if (session.doc === doc) thumbnailDrawing = traced('thumbnail', () => makeThumbnail(info));
         });
         rememberInUrl(`local:${info.id}`);
         // Signed in, the button at the top right says how saving is going.
@@ -2844,7 +2792,7 @@ function saveInBrowser(): Promise<string | null> {
       return info.id;
     } catch (e) {
       if (!doc.unsavedSince) doc.unsavedSince = performance.now(); // still unsaved: the next edit tries again
-      if (doc === current) reportError((e as DOMException).name === 'QuotaExceededError' ? t('textEditor.quota') : t('app.saveFailed', { message: (e as Error).message }));
+      if (doc === session.doc) reportError((e as DOMException).name === 'QuotaExceededError' ? t('textEditor.quota') : t('app.saveFailed', { message: (e as Error).message }));
       return null;
     }
   });
@@ -2983,8 +2931,8 @@ const DELETE_PROGRESS_FROM = 200;
 
 /** Deletes documents (from the dashboard): from the account in one request, and this browser's copies. */
 async function deleteEverywhere(entries: readonly LibraryEntry[], folderIds: readonly string[] = []): Promise<void> {
-  const deletingOpen = entries.some((entry) => entry.local && entry.local.id === current.localId);
-  const open = current;
+  const deletingOpen = entries.some((entry) => entry.local && entry.local.id === session.doc.localId);
+  const open = session.doc;
   const openId = open.localId;
   if (deletingOpen) {
     // The open document: its next autosave (or one under way) would write it back, and upload it
@@ -2998,7 +2946,7 @@ async function deleteEverywhere(entries: readonly LibraryEntry[], folderIds: rea
   // Not deleted after all (offline, or refused): it stays open as it was, rather than carrying on
   // unsaved and being saved again later as a second copy of itself.
   const keepOpen = (): void => {
-    if (!deletingOpen || current !== open || open.localId !== null) return;
+    if (!deletingOpen || session.doc !== open || open.localId !== null) return;
     open.localId = openId;
     open.builtIn = false;
     showSync();
@@ -3144,10 +3092,10 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
   if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask });
   open(source, { localId: id, cloudId, ask });
   bringBackEdits(saved.info, source, kept ?? null, undo);
-  const doc = current;
+  const doc = session.doc;
   if (cloudId && !doc.roomRequested) {
     void accountKnown.then(() => {
-      const room = current === doc && !doc.roomRequested ? networkRoom(cloudId) : undefined;
+      const room = session.doc === doc && !doc.roomRequested ? networkRoom(cloudId) : undefined;
       if (!room) return;
       doc.roomRequested = true;
       docWorker.joinRoom(room);
@@ -3158,7 +3106,7 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
 /** Where documents are, so a link can name a folder (`[[Notes/Plan]]`), and the open document's folder, for plain titles and `../`. */
 function linkPlaces(): LinkPlaces<LibraryEntry> {
   const names = (e: LibraryEntry) => folderPath(library.folders, folderOf(e, library.folders)).map((f) => f.name);
-  const here = library.entries.find((e) => e.key === current.localId);
+  const here = library.entries.find((e) => e.key === session.doc.localId);
   return { folderNames: names, from: here ? names(here) : [] };
 }
 
@@ -3206,18 +3154,18 @@ async function updateLinks(before: LibrarySnapshot, after: LibrarySnapshot): Pro
 
 /** Writes `renames` into one stored document; whether it was changed, left as it was, or could not be changed now. */
 async function updateLinksIn(entry: LibraryEntry, renames: ReadonlyMap<string, string>): Promise<'updated' | 'unchanged' | 'skipped'> {
-  const isOpen = entry.local !== null && entry.local.id === current.localId;
+  const isOpen = entry.local !== null && entry.local.id === session.doc.localId;
   if (isOpen) {
     await saveNow();
     // Others are editing it: the server keeps its copy.
-    if (current.room && current.room.mode !== 'solo') return 'skipped';
+    if (session.doc.room && session.doc.room.mode !== 'solo') return 'skipped';
   }
   const found = entry.cloud && opensFromCloud(entry) ? await openFromCloud(entry.cloud, account?.id) : await getSaved(entry.local!.id);
   if (!found) return 'skipped';
   const { bytes } = await rewriteDocumentLinks(found.bytes, renames);
   if (!bytes) return 'unchanged';
   // Edited while this was being worked out: the next save would put the old links back.
-  if (isOpen && current.unsavedSince > 0) return 'skipped';
+  if (isOpen && session.doc.unsavedSince > 0) return 'skipped';
   const info = await saveSaved({ id: found.info.id, name: found.info.name, bytes, owner: account?.id });
   library.putLocal(info);
   if (account) scheduleUpload(info.id);
@@ -3231,7 +3179,7 @@ setLinkKeeper(keepLinks);
 // The session's keys live in encryption/session.ts. Locking (Lock, or the idle timer) saves the open encrypted document while the keys
 // are still here, then closes it; the library is listed again either way, to hide or show what is inside.
 onBeforeLock(async () => {
-  if (current.encrypted) await saveNow();
+  if (session.doc.encrypted) await saveNow();
 });
 /**
  * Ends encrypted folders' time in the vault folder (Stop decrypting in vault folder, Lock, the idle timer): the vault syncs while they are
@@ -3258,7 +3206,7 @@ onVaultChange(() => {
   if (!ending) void vaultService?.syncAfterCurrent();
 });
 onSessionChange((open) => {
-  if (!open && current.encrypted && !current.none) openSource('none', 'replace');
+  if (!open && session.doc.encrypted && !session.doc.none) openSource('none', 'replace');
   // File › Unlock and Lock show by the session's state; the library lists again to hide or show what is inside.
   chrome.refresh();
   void library.refresh().then(() => chrome.refresh());
@@ -3440,7 +3388,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
       return storedBytes(entry);
     }
     const snapshot = await docWorker.snapshot().catch(() => null);
-    if (!snapshot || current !== open) return null;
+    if (!snapshot || session.doc !== open) return null;
     roomSnapshots.set(entry.key, snapshot.changes);
     return snapshot.bytes.slice().buffer;
   },
@@ -3604,11 +3552,11 @@ const liveCard = new LiveCard({
     if (path) void scriptsApp.act(path, 'button').catch((e: unknown) => reportError((e as Error).message));
   },
   // Someone else's document: their devices keep its blocks up to date, as only they have what the blocks read.
-  problem: (source) => liveProblems.get(source) ?? (current.shared ? t('live.card.keptBy', { owner: sharedOwner(current.shared.id) }) : null),
-  canUpdate: () => !current.shared,
+  problem: (source) => liveProblems.get(source) ?? (session.doc.shared ? t('live.card.keptBy', { owner: sharedOwner(session.doc.shared.id) }) : null),
+  canUpdate: () => !session.doc.shared,
   // Anyone who can edit the document may turn a block into what it shows (the worker refuses where it is read-only).
   stop: (source) => docWorker.command({ kind: 'stopLive', source }),
-  canStop: () => FORMATS[current.kind].editable && current.shared?.role !== 'viewer' && current.room?.role !== 'viewer',
+  canStop: () => FORMATS[session.doc.kind].editable && session.doc.shared?.role !== 'viewer' && session.doc.room?.role !== 'viewer',
   isForeign: (source) => liveForeign.has(source),
   makeMine: (source) => void makeLiveMine(source),
 });
@@ -3621,7 +3569,7 @@ const foreignAsked = new Set<string>();
 /** Make It Mine: the open document's blocks showing `source` (all of them: undefined) are updated from this person's files. */
 async function makeLiveMine(source?: string): Promise<void> {
   await saveNow();
-  const entry = current.localId ? library.entries.find((e) => e.local?.id === current.localId) : undefined;
+  const entry = session.doc.localId ? library.entries.find((e) => e.local?.id === session.doc.localId) : undefined;
   if (!entry) return;
   liveProblemTold = false;
   const updated = await liveKeeper.check(entry.key, { force: true, adopt: source ?? true });
@@ -3631,10 +3579,10 @@ async function makeLiveMine(source?: string): Promise<void> {
 
 /** A document just opened has blocks someone else made: asked once whether they should be the person's. */
 async function askToMakeMine(entry: LibraryEntry, sources: readonly string[]): Promise<void> {
-  if (foreignAsked.has(entry.key) || current.shared || !FORMATS[current.kind].editable) return;
+  if (foreignAsked.has(entry.key) || session.doc.shared || !FORMATS[session.doc.kind].editable) return;
   foreignAsked.add(entry.key);
   const body = h('p', { text: t('live.foreign.body', { name: entry.name, sources: sources.join(', ') }) });
-  if ((await showChoice(t('live.foreign.title'), body, [{ label: t('live.card.makeMine'), value: true, primary: true }])) && entry.local?.id === current.localId) await makeLiveMine();
+  if ((await showChoice(t('live.foreign.title'), body, [{ label: t('live.card.makeMine'), value: true, primary: true }])) && entry.local?.id === session.doc.localId) await makeLiveMine();
 }
 
 /** Who owns a document shared with this person, as the library lists them. */
@@ -3653,7 +3601,7 @@ let liveProblemTold = false;
  */
 async function makeLivePdf(): Promise<void> {
   await saveNow();
-  const entry = current.localId ? library.entries.find((e) => e.local?.id === current.localId) : undefined;
+  const entry = session.doc.localId ? library.entries.find((e) => e.local?.id === session.doc.localId) : undefined;
   if (!entry) return;
   const folderId = folderOf(entry, library.folders);
   const here = library.entries.filter((e) => e.local && folderOf(e, library.folders) === folderId);
@@ -3689,7 +3637,7 @@ async function makeLivePdf(): Promise<void> {
 async function updateLiveNow(source: string): Promise<void> {
   setStatus(t('live.card.updating', { source }));
   await saveNow();
-  const entry = current.localId ? library.entries.find((e) => e.local?.id === current.localId) : undefined;
+  const entry = session.doc.localId ? library.entries.find((e) => e.local?.id === session.doc.localId) : undefined;
   if (!entry) return;
   liveProblemTold = false;
   const updated = await liveKeeper.check(entry.key, { force: true });
@@ -3707,7 +3655,7 @@ function checkLive(localId: string, opened = true): void {
       if (!library.entries.some((e) => e.local?.id === localId)) return;
       stop();
       window.clearTimeout(giveUp);
-      if (current.localId === localId) checkLive(localId, opened);
+      if (session.doc.localId === localId) checkLive(localId, opened);
     });
     const giveUp = window.setTimeout(stop, 30_000);
     return;
@@ -3745,14 +3693,14 @@ async function storeVaultDocument(path: string, bytes: Uint8Array, key: string |
     entry = { ...entry, local: info };
   }
   if (entry && !entry.local) entry = undefined;
-  const isOpen = !!entry && entry.local!.id === current.localId;
+  const isOpen = !!entry && entry.local!.id === session.doc.localId;
   const parts = path.split('/');
   const name = parts.pop()!;
   const info = await saveSaved(entry ? { id: entry.local!.id, name: entry.name, bytes, owner: account?.id } : { name, bytes, owner: account?.id, folderId: (await vaultFolder(parts)) ?? undefined });
   library.putLocal(info);
   if (!entry) void refreshLibrary();
   if (account) scheduleUpload(info.id);
-  if (isOpen && current.localId === info.id && current.unsavedSince === 0 && !(await refreshFromStore(current))) await openLocal(info.id);
+  if (isOpen && session.doc.localId === info.id && session.doc.unsavedSince === 0 && !(await refreshFromStore(session.doc))) await openLocal(info.id);
   sourceSaved(info.id);
   return info.id;
 }
@@ -3827,13 +3775,13 @@ function showScripts(): void {
     run: async (path) => void (await scriptsApp.act(path, 'hand')),
     undo: (run) => scriptsApp.undo(run),
     canUndo: (run) => scriptsApp.canUndo(run),
-    ...(!current.none && formatAllows(FORMATS[current.kind], { kind: 'insertLiveBlock' }) && { insert: (source: string) => insertLiveSource(source) }),
+    ...(!session.doc.none && formatAllows(FORMATS[session.doc.kind], { kind: 'insertLiveBlock' }) && { insert: (source: string) => insertLiveSource(source) }),
   }).catch((e: unknown) => reportError((e as Error).message));
 }
 
 // A Markdown document that embeds a picture or a note (`![[map.png]]`) has the layout worker ask for it by title: this browser's copy or the account's.
 worker.embeds = async (title) => {
-    const found = findByTitle(title, library.entries.filter((e) => e.key !== current.localId && !(current.shared && e.cloud?.id === current.shared.id)), linkPlaces());
+    const found = findByTitle(title, library.entries.filter((e) => e.key !== session.doc.localId && !(session.doc.shared && e.cloud?.id === session.doc.shared.id)), linkPlaces());
   if (!found) return null;
   try {
     const bytes = (found.local && !opensFromCloud(found) ? (await getSaved(found.local.id))?.bytes : null) ?? (found.cloud ? await downloadDocument(found.cloud.id) : null);
@@ -3903,25 +3851,25 @@ async function newInSharedFolder(share: SharedFolder, folderId: string, docKind?
   const { source, converted } = blankSource(docKind ?? lastNewKind(), t('app.newDocumentName'));
   const ready = nextDocumentReady();
   open(source, { shared: { id: '', name: t('app.newDocumentName'), size: 0, createdAt: 0, updatedAt: 0, thumbAt: null, role: 'editor', owner: share.owner } });
-  const doc = current;
+  const doc = session.doc;
   try {
     await ready;
     if (converted) await convertTo(docKind ?? lastNewKind());
-    if (current !== doc || !doc.shared) return;
+    if (session.doc !== doc || !doc.shared) return;
     const bytes = (await editorBytes('stored')) ?? (await docWorker.save());
     const made = await createInSharedFolder(share.ownerId, folderId, fileName(), bytes);
     sharedDocs.set(made.id, sharedFolderDoc(share, made));
-    if (current !== doc || !doc.shared) return;
+    if (session.doc !== doc || !doc.shared) return;
     doc.shared.id = made.id;
     rememberInUrl(`shared:${made.id}`);
     joinRoomOf(doc, made.id);
     if (doc.shared.dirty) void uploadShared();
     library.refreshSoon();
   } catch (e) {
-    if (current === doc && doc.shared) doc.shared.error = (e as Error).message;
+    if (session.doc === doc && doc.shared) doc.shared.error = (e as Error).message;
     void reportOpenFailure((e as Error).message, (message) => t('app.sharedFolderAddFailed', { message }));
   }
-  if (current === doc) showSync();
+  if (session.doc === doc) showSync();
 }
 
 /** Import, inside a folder shared with this user as an editor: files from this computer, each added there as it is. */
@@ -3957,21 +3905,21 @@ async function share(): Promise<void> {
   await accountKnown;
   // Sharing needs the document in the account: one just opened and not saved yet, or still waiting for its first upload, goes now,
   // rather than asking to edit it or to try again later. What can't be done (offline, say) is said below.
-  if (account && !current.shared && !current.builtIn) await saveNow().catch(() => null);
-  if (current.localId && !library.local.some((d) => d.id === current.localId)) await library.reloadLocal();
-  let info = library.local.find((d) => d.id === current.localId);
-  if (account && !current.shared && info && !info.cloudId) {
+  if (account && !session.doc.shared && !session.doc.builtIn) await saveNow().catch(() => null);
+  if (session.doc.localId && !library.local.some((d) => d.id === session.doc.localId)) await library.reloadLocal();
+  let info = library.local.find((d) => d.id === session.doc.localId);
+  if (account && !session.doc.shared && info && !info.cloudId) {
     uploads.failures.delete(info.id);
     uploads.backOnline();
     uploads.add(info.id);
     showSync();
     // A slow connection or a long queue of other documents mustn't keep the dialog from opening: it then says to try again.
     await Promise.race([flushUploads().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, SHARE_UPLOAD_WAIT_MS))]);
-    info = library.local.find((d) => d.id === current.localId);
+    info = library.local.find((d) => d.id === session.doc.localId);
   }
   const people = !account
     ? { unavailable: !signedIn ? t('app.signInToShare') : sellsSubscriptions() ? t('app.subscribeToShare') : t('app.shareNotIncluded') }
-    : current.shared
+    : session.doc.shared
       ? { unavailable: t('app.ownerOnlyShare') }
       : !info
         ? { unavailable: t('app.notSavedYet') } // e.g. the welcome document, until it is edited
@@ -3979,7 +3927,7 @@ async function share(): Promise<void> {
           ? { unavailable: t('app.notInAccountYet') }
           : { id: info.cloudId };
   const liveEntry = info ? library.entries.find((e) => e.local?.id === info.id) : undefined;
-  showShareDialog({ name: info?.name ?? current.name, people, ...(liveEntry && { liveSources: liveKeeper.tableSources(liveEntry.key).catch(() => []), pageReads: pageReadsOf(liveEntry) }) });
+  showShareDialog({ name: info?.name ?? session.doc.name, people, ...(liveEntry && { liveSources: liveKeeper.tableSources(liveEntry.key).catch(() => []), pageReads: pageReadsOf(liveEntry) }) });
 }
 
 async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Promise<void> {
@@ -4042,8 +3990,8 @@ async function download(): Promise<void> {
     const large = textView.active ? textView.snapshot() : null;
     // Named now: another document may be open by the time the bytes come back.
     const name = large ? textView.fileName : fileName();
-    const type = large ? 'text/plain' : FORMATS[current.kind].mime;
-    const kind = current.kind as Format;
+    const type = large ? 'text/plain' : FORMATS[session.doc.kind].mime;
+    const kind = session.doc.kind as Format;
     const bytes = large ?? (await editorBytes('file')) ?? (await docWorker.convert(kind));
     if (await saveFile(name, bytes, type)) setStatus(t('app.downloaded', { name }));
   } catch (e) {
@@ -4105,7 +4053,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   // A deck as PDF is its slides, a page each (not its outline), downloaded: the deck stays as it is.
   const deckPdf = slidesView.active && to === 'pdf' ? slidesView.printPdf() : null;
   if (deckPdf) {
-    const name = `${stem(current.name)}.pdf`;
+    const name = `${stem(session.doc.name)}.pdf`;
     try {
       if (await saveFile(name, await deckPdf, FORMATS.pdf.mime)) setStatus(t('app.downloaded', { name }));
     } catch (e) {
@@ -4114,14 +4062,14 @@ async function convertTo(to: DocumentKind): Promise<void> {
     return;
   }
   if (!inGrid && !(await openAsDocument())) return;
-  const from = current.kind;
+  const from = session.doc.kind;
   if (to === from) return;
   // A drawing's pictures are made from the drawing itself (at full resolution), as a document's pages are drawn into one.
   if (PICTURE_KINDS.includes(to) && !PICTURE_KINDS.includes(from) && !VECTOR_KINDS.includes(from)) return convertToPicture(to as 'png' | 'jpeg' | 'webp');
   if (VECTOR_KINDS.includes(to) && !VECTOR_KINDS.includes(from)) return convertToDrawing(to as 'svg' | 'svgz');
   if (!isFormat(to) || !isFormat(from)) throw new Error(t('app.unsupportedFormat', { label: FORMATS[isFormat(to) ? from : to].label }));
   // What a room's people edit the document as is the room's, so it stays while others are in it.
-  if (current.room && current.room.mode !== 'solo') {
+  if (session.doc.room && session.doc.room.mode !== 'solo') {
     reportError(t('app.leaveRoomToSwitch'));
     return;
   }
@@ -4129,19 +4077,19 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const latest = openTicket();
   // A book is kept as it is: what is made from it to edit is a new document, next to it in its folder. One just added is kept first.
   const keepBook = from === 'epub';
-  if (keepBook && (!current.localId || current.unsavedSince)) {
+  if (keepBook && (!session.doc.localId || session.doc.unsavedSince)) {
     await saveNow();
     // Another document opened while the book was saved: it is not the one to convert.
     if (!latest()) return;
   }
   // Saved now, as the format to edit it as, in place of the document's last save.
   clearTimeout(autosaveTimer);
-  const doc = current;
+  const doc = session.doc;
   doc.unsavedSince = 0;
   // Live blocks stay live in the document; a file of a format with no way to mark them holds only their results (docs/live-blocks.md §3).
   const liveEntry = doc.localId ? library.entries.find((e) => e.local?.id === doc.localId) : undefined;
   const liveLost = !KEEPS_LIVE.has(to) && liveEntry ? liveKeeper.mayHaveLive(liveEntry.key).catch(() => false) : Promise.resolve(false);
-  const name = stem(current.name) + FORMATS[to].extensions[0];
+  const name = stem(session.doc.name) + FORMATS[to].extensions[0];
   // A document becomes a workbook proper (its first table, a sheet), to edit in the grid; other formats keep the document in the app's own file.
   const toWorkbook = !inGrid && (to === 'xlsx' || to === 'pptx');
   const bytes = inGrid ?? (toWorkbook ? docWorker.convert(to) : docWorker.save(to));
@@ -4172,7 +4120,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   setUrl(new URLSearchParams());
   open(source, { grid, localId: info.id, ask: { key: `local:${info.id}`, notice } });
   rememberInUrl(`local:${info.id}`);
-  chrome.update({ documentName: current.name, kind: current.kind });
+  chrome.update({ documentName: session.doc.name, kind: session.doc.kind });
 }
 
 /**
@@ -4187,7 +4135,7 @@ async function convertToPicture(to: 'png' | 'jpeg' | 'webp'): Promise<void> {
     await Promise.all(pages.slice(0, layout.count).map((page) => shelf.bring(page)));
     const canvas = drawPages(gl, renderer, pages, layout);
     if (!canvas) throw new Error(t('app.imageTooBig'));
-    const name = stem(current.name) + FORMATS[to].extensions[0];
+    const name = stem(session.doc.name) + FORMATS[to].extensions[0];
     const latest = openTicket();
     const bytes = await encodeCanvas(canvas, to);
     if (!latest()) return;
@@ -4207,7 +4155,7 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
   if (!loaded) return reportError(t('app.notReadyToConvert'));
   setStatus(t('app.switching', { label: FORMATS[to].label }));
   try {
-    const name = stem(current.name) + FORMATS[to].extensions[0];
+    const name = stem(session.doc.name) + FORMATS[to].extensions[0];
     const latest = openTicket();
     const bytes = await docWorker.convert(to);
     if (!latest()) return;
@@ -4230,9 +4178,9 @@ let layerSteps = { canUndo: false, canRedo: false };
 /** A drawing edited together: whether the person's own changes to it can be stepped back over or forward again, and the drawing as the room last had it (with the ids its nodes have there). */
 let vectorSteps = { canUndo: false, canRedo: false };
 let latestVectorScene: Scene | null = null;
-const isPicture = (): boolean => PICTURE_KINDS.includes(current.kind);
+const isPicture = (): boolean => PICTURE_KINDS.includes(session.doc.kind);
 /** A vector drawing is open: a page showing it, looked at as a whole like a picture. */
-const isDrawing = (): boolean => VECTOR_KINDS.includes(current.kind);
+const isDrawing = (): boolean => VECTOR_KINDS.includes(session.doc.kind);
 
 // --- A picture of the text, edited in the image editor -------------------------------------------------------------
 // The document is saved and put away, the picture opens as a picture of its own (which is never saved), and Done opens the
@@ -4248,17 +4196,17 @@ const pictureDetourBar = new PictureDetourBar(
 );
 
 async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Promise<void> {
-  if (!picture.at || pictureDetour || current.detour || refuseWhileWatching() || current.room?.role === 'viewer') return;
+  if (!picture.at || pictureDetour || session.doc.detour || refuseWhileWatching() || session.doc.room?.role === 'viewer') return;
   // The document is opened again afterwards, which would take it out of a room.
-  if (sharedLive() || current.shared) return reportError(t('picture.detour.unavailable'));
-  const doc = current;
+  if (sharedLive() || session.doc.shared) return reportError(t('picture.detour.unavailable'));
+  const doc = session.doc;
   try {
     const bytes = await docWorker.media(picture.part);
     const type = sniffImage(bytes)?.type;
     if (!type) return reportError(t('app.notImage'));
     const id = await saveNow();
     if (!id) return reportError(t('picture.detour.unavailable'));
-    if (doc !== current) return;
+    if (doc !== session.doc) return;
     const source = `local:${id}`;
     pictureDetour = { source, name: doc.name, at: picture.at, edited: false };
     pictureDetourBar.update(doc.name);
@@ -4273,7 +4221,7 @@ async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Pr
 /** Back to the document: with the edited picture in place of the old one (`apply`), or as it was. */
 async function finishPictureDetour(apply: boolean): Promise<void> {
   const back = pictureDetour;
-  if (!back || !current.detour) return;
+  if (!back || !session.doc.detour) return;
   let picture: EditedPicture | undefined;
   try {
     if (apply && back.edited) {
@@ -4302,7 +4250,7 @@ let baseFor: object | null = null;
 
 /** Gives the Draw layer the open picture's own pixels, without the shapes over it, once per picture. */
 async function loadPictureBase(): Promise<void> {
-  const doc = current;
+  const doc = session.doc;
   if (baseFor === doc) return;
   baseFor = doc;
   try {
@@ -4311,7 +4259,7 @@ async function loadPictureBase(): Promise<void> {
     context.drawImage(bitmap, 0, 0);
     const data = context.getImageData(0, 0, bitmap.width, bitmap.height);
     bitmap.close();
-    if (doc === current) drawLayer.setBase({ width: data.width, height: data.height, data: data.data });
+    if (doc === session.doc) drawLayer.setBase({ width: data.width, height: data.height, data: data.data });
   } catch {
     // Without them a fill is not shown, and the next change of the picture tries again.
     if (baseFor === doc) baseFor = null;
@@ -4319,21 +4267,21 @@ async function loadPictureBase(): Promise<void> {
 }
 
 /** The open picture as a file, of the type it is edited as. */
-const pictureBytes = (): Promise<Uint8Array> => docWorker.convert(current.kind as Format);
+const pictureBytes = (): Promise<Uint8Array> => docWorker.convert(session.doc.kind as Format);
 
 /** Opens a picture in place of the open one, and saves it soon. */
 function showPicture(bytes: Uint8Array): void {
-  open({ kind: 'image', name: current.name, bytes: bytes.slice().buffer }, { grid, localId: current.localId ?? undefined, pictureEdit: true, detour: current.detour });
+  open({ kind: 'image', name: session.doc.name, bytes: bytes.slice().buffer }, { grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
   documentEdited();
 }
 
 async function changePicture(edit: ImageEdit): Promise<void> {
   if (refuseWhileWatching()) return;
-  const doc = current;
+  const doc = session.doc;
   try {
     const before = await pictureBytes();
     const after = await applyImageEdit(before, edit);
-    if (doc !== current) return; // another document was opened meanwhile
+    if (doc !== session.doc) return; // another document was opened meanwhile
     pictureHistory.undo.push(before);
     if (pictureHistory.undo.length > PICTURE_HISTORY) pictureHistory.undo.shift();
     pictureHistory.redo = [];
@@ -4352,10 +4300,10 @@ async function stepPicture(direction: 'undo' | 'redo'): Promise<void> {
   const to = direction === 'undo' ? pictureHistory.redo : pictureHistory.undo;
   const target = from.pop();
   if (!target) return;
-  const doc = current;
+  const doc = session.doc;
   try {
     const now = await pictureBytes();
-    if (doc !== current) {
+    if (doc !== session.doc) {
       from.push(target);
       return;
     }
@@ -4420,10 +4368,10 @@ async function pictureAction(op: ImageOp): Promise<void> {
   }
   if (op === 'background' || op === 'canvasSize') {
     drawLayer.apply();
-    const doc = current;
+    const doc = session.doc;
     try {
       const size = sniffImage(await pictureBytes());
-      if (!size || doc !== current) return;
+      if (!size || doc !== session.doc) return;
       if (op === 'background') {
         const paint = await showBackgroundDialog(paintOf(drawStyle));
         if (paint) await changePicture({ op: 'background', paint });
@@ -4452,11 +4400,11 @@ async function pictureAction(op: ImageOp): Promise<void> {
   if (op === 'grayscale' || op === 'sepia' || op === 'invert' || op === 'blur' || op === 'sharpen' || op === 'autoLevels') return changePicture({ op: 'effect', effect: op });
   if (op === 'flipHorizontal') return changePicture({ op: 'flip', axis: 'horizontal' });
   if (op === 'flipVertical') return changePicture({ op: 'flip', axis: 'vertical' });
-  const doc = current;
+  const doc = session.doc;
   try {
     const bytes = await pictureBytes();
     const size = sniffImage(bytes);
-    if (!size || doc !== current) return;
+    if (!size || doc !== session.doc) return;
     if (op === 'crop') {
       if (!page) return;
       cropLayer.start(size.width, size.height, (box) => {
@@ -4549,14 +4497,14 @@ async function sourceMerged(source: NonNullable<typeof markdownSource>, text: Ui
 }
 
 async function showMarkdownSource(): Promise<void> {
-  const doc = current;
-  if (sourceSwitching || markdownSource || textView.active || doc.kind !== 'md' || !loaded || current.none) return;
+  const doc = session.doc;
+  if (sourceSwitching || markdownSource || textView.active || doc.kind !== 'md' || !loaded || session.doc.none) return;
   // Others' edits would arrive in the document under the text and be lost when it comes back.
   if (doc.shared || doc.room?.mode === 'shared' || doc.room?.watching) return reportError(t('app.sourceWhileShared'));
   sourceSwitching = true;
   try {
     const [, snapshot, file] = await Promise.all([textView.load(), docWorker.snapshot(), docWorker.convert('md')]);
-    if (current !== doc || textView.active || sharedLive()) return; // someone joined meanwhile
+    if (session.doc !== doc || textView.active || sharedLive()) return; // someone joined meanwhile
     const name = fileName();
     markdownSource = { doc, base: snapshot.bytes, changes: snapshot.changes, text: new TextDecoder().decode(file), view: { x: camera.x, y: camera.y, zoom: camera.zoom } };
     textView.open(name, file, { encoding: 'utf-8', bom: false, original: null });
@@ -4586,7 +4534,7 @@ async function leaveMarkdownSource(): Promise<void> {
       if (now === text) break;
       text = now;
       merged = now === source.text ? null : await sourceMerged(source, bytes);
-      if (current !== doc || markdownSource !== source) return;
+      if (session.doc !== doc || markdownSource !== source) return;
     }
     // Put in as edits where it can be (one step for Undo, the view kept), from the document as it was when the source opened.
     // Something else changed it since (another person's edit, a change from outside): merged into it as it is now instead.
@@ -4600,7 +4548,7 @@ async function leaveMarkdownSource(): Promise<void> {
         if (!opened) break;
       }
       done = await docWorker.refresh(opened, null, base.changes, true).catch(() => false);
-      if (current !== doc || markdownSource !== source) return;
+      if (session.doc !== doc || markdownSource !== source) return;
       if (done === false) break;
     }
     // Edited together, the document can't be opened again in its place: the text stays, and a second ask goes back without it.
@@ -4654,7 +4602,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   if (!latest()) return;
   openRequests++;
   // Opened again in place of itself (watching, it was saved): it keeps its room.
-  const keptRoom = options.keepRoom && sheetRoomHandle ? current.room : null;
+  const keptRoom = options.keepRoom && sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: options.delimited ?? 'xlsx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
   docWorker.close();
   sheetImageFor = opening;
@@ -4696,12 +4644,12 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   if (!latest()) return;
   openRequests++;
   // Opened again in place of itself (watching, it was saved): it keeps its room.
-  const keptRoom = options.keepRoom && sheetRoomHandle ? current.room : null;
+  const keptRoom = options.keepRoom && sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: 'pptx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
   docWorker.close();
   await slidesView.open(name, bytes);
   // Another document was opened while the deck was read.
-  if (current !== opening || !slidesView.active) return;
+  if (session.doc !== opening || !slidesView.active) return;
   slidesView.readOnly = options.shared?.role === 'viewer';
   // A deck opens with its first slide fitted to the window.
   slidesView.fitFirst(canvas.clientWidth, canvas.clientHeight);
@@ -4740,7 +4688,7 @@ async function openAsDocument(): Promise<boolean> {
   if (slidesView.active) {
     const saved = await slidesView.save();
     if (!saved) return false;
-    const before = current;
+    const before = session.doc;
     await saveNow();
     const ready = nextDocumentReady();
     open({ kind: 'pptx', name: before.name, bytes: saved.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined });
@@ -4750,7 +4698,7 @@ async function openAsDocument(): Promise<boolean> {
   if (sheetView.active) {
     const saved = await sheetView.save();
     if (!saved) return false;
-    const before = current;
+    const before = session.doc;
     await saveNow();
     const ready = nextDocumentReady();
     const kind = before.kind === 'csv' || before.kind === 'tsv' ? before.kind : 'xlsx';
@@ -4764,7 +4712,7 @@ async function openAsDocument(): Promise<boolean> {
     notify(t('textEditor.fileTooBig', { max: '5 MB' }));
     return false;
   }
-  const before = current;
+  const before = session.doc;
   await saveNow();
   const ready = nextDocumentReady();
   open({ kind: 'txt', name: textView.fileName, bytes: bytes.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined });
@@ -4852,8 +4800,8 @@ async function openDocumentLink(title: string, section = ''): Promise<void> {
   if (!target.name) return;
   // `[[Notes/Plan]]` makes the folder Notes (and any inside it) as well as the document, unless they are there already.
   newDocumentFolder = await vaultFolder(target.folders, target.folders.length ? null : newDocumentFolder);
-  const extension = FORMATS[current.kind].extensions[0] ?? '.docx';
-  const text = EMPTY_TEXT.has(current.kind) ? sourceFromFile(`${target.name}${extension}`, new ArrayBuffer(0)) : null;
+  const extension = FORMATS[session.doc.kind].extensions[0] ?? '.docx';
+  const text = EMPTY_TEXT.has(session.doc.kind) ? sourceFromFile(`${target.name}${extension}`, new ArrayBuffer(0)) : null;
   open(text ?? { kind: 'blank', name: `${target.name}.docx` });
   // Saved at once, so that the link finds it next time.
   documentEdited();
@@ -4870,9 +4818,9 @@ const isPictureFile = (file: File): boolean => PICTURE_FILE.test(file.name) || (
 type PictureTarget = 'text' | 'embed' | 'pdf';
 function pictureTarget(): PictureTarget | null {
   if (!loaded || isPicture() || isDrawing() || dashboard.visible) return null;
-  if (annotating) return current.kind === 'pdf' ? 'pdf' : null;
-  if (FORMATS[current.kind].images) return 'text';
-  return current.kind === 'md' && !current.builtIn && !sharedLive() ? 'embed' : null;
+  if (annotating) return session.doc.kind === 'pdf' ? 'pdf' : null;
+  if (FORMATS[session.doc.kind].images) return 'text';
+  return session.doc.kind === 'md' && !session.doc.builtIn && !sharedLive() ? 'embed' : null;
 }
 
 /** Whether the point of the screen is on a page of the open document. */
@@ -4905,7 +4853,7 @@ function dropFile(drop: Dropped, folderId: string | null): void {
 
 /** Whether a link can be dropped on the document at this point of the screen: it is on a page, of a document that holds links. */
 function canLinkDropAt(x: number, y: number): boolean {
-  if (!loaded || current.builtIn || isPicture() || annotating || dashboard.visible || !FORMATS[current.kind].links) return false;
+  if (!loaded || session.doc.builtIn || isPicture() || annotating || dashboard.visible || !FORMATS[session.doc.kind].links) return false;
   return onPageAt(x, y);
 }
 
@@ -4936,7 +4884,7 @@ async function insertLibraryPicture(entry: LibraryEntry, x: number, y: number): 
   try {
     if (pictureTarget() === 'embed') {
       await embedInNote(entry.name, { x, y });
-      if (current.localId) openSource(`local:${current.localId}`, 'replace');
+      if (session.doc.localId) openSource(`local:${session.doc.localId}`, 'replace');
       return;
     }
     const bytes = (entry.local && !opensFromCloud(entry) ? (await getSaved(entry.local.id))?.bytes : null) ?? (entry.cloud ? await downloadDocument(entry.cloud.id) : null);
@@ -4993,7 +4941,7 @@ async function insertPicture(file: File, at?: { x: number; y: number }): Promise
     let bytes: Uint8Array = new Uint8Array(await file.arrayBuffer());
     let name = file.name;
     // An SVG goes into a Word document as a drawing that can be edited there; in other documents it is drawn to a PNG (they hold pictures), and the other types go in as they are.
-    if (target === 'text' && current.kind === 'docx' && !sniffImage(bytes) && /\.svg$/i.test(name)) {
+    if (target === 'text' && session.doc.kind === 'docx' && !sniffImage(bytes) && /\.svg$/i.test(name)) {
       const svg = new TextDecoder().decode(bytes).replace(/^\uFEFF/, '');
       try {
         return await putDrawing(svg, name.replace(/\.[^.]*$/, ''), at);
@@ -5023,8 +4971,8 @@ async function insertPicture(file: File, at?: { x: number; y: number }): Promise
 
 /** Puts a vector drawing (SVG text) in the text at the caret or `at`; with `edit`, starts editing it once it is there. */
 async function putDrawing(svg: string, description: string, at?: { x: number; y: number }, edit = false): Promise<void> {
-  const session = await loadVector();
-  const picture = await session.picture(svg);
+  const vectorSession = await loadVector();
+  const picture = await vectorSession.picture(svg);
   if (at) {
     const rect = canvas.getBoundingClientRect();
     const hit = pageAt(at.x - rect.left, at.y - rect.top);
@@ -5047,9 +4995,9 @@ let newDrawingSince: Set<string> | null = null;
 
 /** Insert ▸ Drawing: a blank drawing at the caret, open for drawing. */
 function insertDrawing(size: { width?: number; height?: number } = {}): void {
-  if (current.kind === 'md') return void insertStoredDrawing(size);
+  if (session.doc.kind === 'md') return void insertStoredDrawing(size);
   void loadVector()
-    .then((session) => putDrawing(session.blank(size.width ?? 480, size.height ?? 320), t('chrome.insert.drawing').replace('&', ''), undefined, true))
+    .then((vectorSession) => putDrawing(vectorSession.blank(size.width ?? 480, size.height ?? 320), t('chrome.insert.drawing').replace('&', ''), undefined, true))
     .catch((e: Error) => reportError(t('picture.insertFailed', { message: e.message })));
 }
 
@@ -5058,20 +5006,20 @@ async function insertStoredDrawing(size: { width?: number; height?: number } = {
   // The note is opened again to show the drawing, which would take it out of the room.
   if (sharedLive()) return reportError(t('picture.embedNotInRoom'));
   try {
-    const session = await loadVector();
+    const vectorSession = await loadVector();
     const { newStoredDrawing } = await import('./formats/vectorDoc.ts');
     const taken = new Set(library.entries.map((e) => e.name.toLowerCase()));
     let name = 'Drawing.svg';
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `Drawing ${n}.svg`;
-    const info = await saveSaved({ name, bytes: await newStoredDrawing(session.blank(size.width ?? 480, size.height ?? 320)), owner: account?.id });
+    const info = await saveSaved({ name, bytes: await newStoredDrawing(vectorSession.blank(size.width ?? 480, size.height ?? 320)), owner: account?.id });
     library.putLocal(info);
     if (account) scheduleUpload(info.id);
     await embedInNote(name);
-    if (!current.localId) return;
+    if (!session.doc.localId) return;
     const known = new Set<string>();
     newDrawingSince = known;
     setTimeout(() => newDrawingSince === known && (newDrawingSince = null), 15000);
-    openSource(`local:${current.localId}`, 'replace');
+    openSource(`local:${session.doc.localId}`, 'replace');
   } catch (e) {
     reportError(t('picture.insertFailed', { message: (e as Error).message }));
   }
@@ -5110,7 +5058,7 @@ async function embedPicture(bytes: Uint8Array, fileName: string, at?: { x: numbe
   library.putLocal(info);
   if (account) scheduleUpload(info.id);
   await embedInNote(name, at);
-  if (current.localId) openSource(`local:${current.localId}`, 'replace');
+  if (session.doc.localId) openSource(`local:${session.doc.localId}`, 'replace');
 }
 
 /** Insert ▸ Picture: choose a file, then put it in the document. */
@@ -5136,7 +5084,7 @@ const formatDialogs = () => import('./ui/formatDialogs/index.ts');
 const askDocumentInfo = (): Promise<DocumentInfo | undefined> =>
   new Promise((resolve) => {
     documentInfoWaiting.push(resolve);
-    send({ kind: 'getDocumentInfo', builtIn: FORMATS[current.kind].styles });
+    send({ kind: 'getDocumentInfo', builtIn: FORMATS[session.doc.kind].styles });
   });
 /** The Format Painter is waiting for a selection to paint. */
 let painting = false;
@@ -5208,7 +5156,7 @@ async function pictureMenu(hit: { page: GpuPage; x: number; y: number }, at: { x
       { label: label('chrome.edit.copy'), run: () => copySelectedPicture(false) },
       { label: label('chrome.pdfEdit.delete'), run: () => send({ kind: 'delete', direction: 'backward' }) },
       'separator',
-      { label: t('picture.frame.edit'), run: () => void editPicture(picture), disabled: !!picture.svg || sharedLive() || !!current.shared },
+      { label: t('picture.frame.edit'), run: () => void editPicture(picture), disabled: !!picture.svg || sharedLive() || !!session.doc.shared },
       { label: stripMnemonic(t('a11y.alt.menu')), run: () => void editAltText({ clientX: at.x, clientY: at.y }) },
     ],
     at.x,
@@ -5458,7 +5406,7 @@ function send(command: WireCommand): void {
   if (!BACKGROUND_COMMANDS.has(command.kind)) commandsSent++;
   if (command.kind !== 'move' && command.kind !== 'pointer' && command.kind !== 'select' && command.kind !== 'selectAll' && command.kind !== 'find' && command.kind !== 'spellNext' && command.kind !== 'spellWords' && command.kind !== 'spellIgnored' && command.kind !== 'spellCheck' && command.kind !== 'autoFormat' && command.kind !== 'autoCorrect' && command.kind !== 'spellAt' && command.kind !== 'countWords' && command.kind !== 'getProperties' && command.kind !== 'selectWord') {
     editSent ||= performance.now();
-    if (FORMATS[current.kind].editable || (annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited();
+    if (FORMATS[session.doc.kind].editable || (annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited();
   }
   docWorker.command(command);
 }
@@ -5480,7 +5428,7 @@ function focusByTap(): void {
 }
 
 function focusInput(): void {
-  if (!focusAllowed || current.none) return;
+  if (!focusAllowed || session.doc.none) return;
   if (textView.active) return textEngine.focus();
   if (sheetView.active) return sheetEngine.focus();
   if (mediaView.active) return mediaEngine.focus();
@@ -5708,11 +5656,11 @@ function render(): void {
     if (debugFlags().fps) flashRenderLight();
   }
   chrome.update({
-    documentName: current.name,
-    nothingOpen: !!current.none,
-    people: current.room?.people.some((p) => !p.me) ? current.room.people.filter((p) => !p.me) : NO_PEOPLE,
+    documentName: session.doc.name,
+    nothingOpen: !!session.doc.none,
+    people: session.doc.room?.people.some((p) => !p.me) ? session.doc.room.people.filter((p) => !p.me) : NO_PEOPLE,
     renamable: renamable(),
-    kind: textView.active ? 'largetext' : embeddedDrawing ? 'svg' : current.kind,
+    kind: textView.active ? 'largetext' : embeddedDrawing ? 'svg' : session.doc.kind,
     pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!selectedPicture,
     zoom: camera.zoom,
     pagesPanel: paneOpen('pages'),
@@ -5914,7 +5862,7 @@ function press(e: Press): void {
   // The link is read where the pointer is, before the click moves the caret: with Markdown at the caret on, the caret's paragraph turns into its source and the link is no longer there to find.
   if (e.metaKey || e.ctrlKey) void docWorker.linkAt(hit.page.id, hit.x, hit.y).then((found) => found.url && followLink(found.url));
   // A press on a task item's check box only toggles it: no selection, drag or double click (the worker toggles it on a plain click).
-  if (overCheckbox && FORMATS[current.kind].editable) {
+  if (overCheckbox && FORMATS[session.doc.kind].editable) {
     lastClick.count = 0;
     send({ kind: 'pointer', page: hit.page.id, x: hit.x, y: hit.y });
     selecting = false;
@@ -5925,13 +5873,13 @@ function press(e: Press): void {
   }
   const clicks = e.word ? 1 : (counted ?? clickCount(e));
   // A double click on a vector drawing in the text edits the drawing.
-  if (clicks === 2 && !embeddedDrawing && FORMATS[current.kind].editable && !isDrawing()) {
+  if (clicks === 2 && !embeddedDrawing && FORMATS[session.doc.kind].editable && !isDrawing()) {
     const image = hit.page.images.find((i) => i.svg && hit.x >= i.x && hit.x <= i.x + i.width && hit.y >= i.y && hit.y <= i.y + i.height);
     // A drawing embedded from another document is saved into that document, and this one reopened: that takes it out of a room.
     if (image?.svg && !(image.embed !== undefined && sharedLive())) return void editEmbeddedDrawing(hit.page.id, image.svg, image.embed);
   }
   // ...and on a picture, in the image editor: the click before it selected the picture.
-  if (clicks === 2 && FORMATS[current.kind].editable) {
+  if (clicks === 2 && FORMATS[session.doc.kind].editable) {
     if (selectedPicture && !selectedPicture.svg && onSelectedPicture(hit.page.id, hit.x, hit.y)) return void editPicture(selectedPicture);
     if (awaitingSelection) pendingPictureEdit = { page: hit.page.id, x: hit.x, y: hit.y };
   }
@@ -6293,7 +6241,7 @@ let pointerTimer = 0;
 let pointerAt: { x: number; y: number } | null = null;
 
 function shareEnabled(): boolean {
-  return (current.room?.people.length ?? 0) > 1;
+  return (session.doc.room?.people.length ?? 0) > 1;
 }
 
 function sendPointer(): void {
@@ -6356,7 +6304,7 @@ window.addEventListener('keyup', linkKeyChanged, true);
 window.addEventListener('blur', () => linkKeyChanged({ metaKey: false, ctrlKey: false }));
 /** The form that opens over a link: its text and address to change, or to take the link off. */
 const linkPopover = new LinkPopover({
-  editable: () => (FORMATS[current.kind].editable || (!!FORMATS[current.kind].sheetEditor && !sheetView.readOnly)) && current.shared?.role !== 'viewer' && !annotating,
+  editable: () => (FORMATS[session.doc.kind].editable || (!!FORMATS[session.doc.kind].sheetEditor && !sheetView.readOnly)) && session.doc.shared?.role !== 'viewer' && !annotating,
   // A sheet's link to a place in the workbook (#Sheet2!A1) is followed by the sheet.
   open: (url) => (sheetView.active && url.startsWith('#') ? sheetView.followCellLink(url) : followLink(url)),
   focusEditor: focusInput,
@@ -6740,8 +6688,8 @@ function viewKey(e: KeyboardEvent): boolean {
 
 /** Ctrl/Cmd+S: documents save themselves; the habit just saves a little sooner. */
 function saveKey(): void {
-  if (current.shared) void uploadShared();
-  else if (current.unsavedSince || (!current.localId && !current.builtIn)) void saveInBrowser();
+  if (session.doc.shared) void uploadShared();
+  else if (session.doc.unsavedSince || (!session.doc.localId && !session.doc.builtIn)) void saveInBrowser();
   else if (account) void flushUploads();
   else setStatus(t('app.allSaved'));
 }
@@ -6753,7 +6701,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (dashboard.visible) return; // the dashboard has the keyboard; the document is behind it
-  if (current.none) return; // nothing open: no keys for a document
+  if (session.doc.none) return; // nothing open: no keys for a document
   // Other text boxes (comments, Clip, dialogs) keep their keys; `#input` is the document's own.
   if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return;
   if (e.target instanceof HTMLTextAreaElement && e.target.id !== 'input') return;
@@ -6833,7 +6781,7 @@ function pasteClipboard(clip: Clipboard, form: 'auto' | 'html' | 'text' = 'auto'
 
 /** Pastes the clipboard as formatted text, or plain text where formatting can't go. */
 function pasteFormatted(clip: Clipboard, form: 'auto' | 'html' | 'text'): void {
-  const formatted = FORMATS[current.kind].marks.length > 0;
+  const formatted = FORMATS[session.doc.kind].marks.length > 0;
   if (clip.html && form !== 'text' && formatted && clip.html.length <= MAX_PASTED_HTML) send({ kind: 'pasteHtml', html: clip.html, text: clip.text ?? '' });
   else if (clip.text) send({ kind: 'insertText', text: clip.text });
 }
@@ -6851,16 +6799,16 @@ function fontFamilies(withFile = false): Promise<string[]> {
 const chromeHost = createChromeHost({
   dashboard: () => dashboard.toggle(),
   closeDocument,
-  nothingOpen: () => !!current.none,
+  nothingOpen: () => !!session.doc.none,
   prepareNew: async (folderId) => {
     if (folderId !== undefined) {
       newDocumentFolder = folderId;
       return;
     }
     // A document not saved yet: the new one goes where it was going to be filed.
-    const localId = current.localId;
+    const localId = session.doc.localId;
     if (!localId) {
-      newDocumentFolder = current.newFolder;
+      newDocumentFolder = session.doc.newFolder;
       return;
     }
     const { entries, folders } = await loadLocalLibrary(accountForFiles());
@@ -7138,8 +7086,8 @@ function editingState(): Pick<ChromeState, 'canUndo' | 'canRedo' | 'hasSelection
     // Whether audio is being edited, so Select All and Paste work at once.
     media: mediaState(),
     hasSelection: engine ? engine.hasSelection : selection.text.length > 0,
-    canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(current.kind as Format) ? vectorSteps.canUndo : isDrawing() || embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? layerSteps.canUndo || pictureHistory.undo.length > 0 : canUndo,
-    canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(current.kind as Format) ? vectorSteps.canRedo : isDrawing() || embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? layerSteps.canRedo || pictureHistory.redo.length > 0 : canRedo,
+    canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? vectorSteps.canUndo : isDrawing() || embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? layerSteps.canUndo || pictureHistory.undo.length > 0 : canUndo,
+    canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? vectorSteps.canRedo : isDrawing() || embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? layerSteps.canRedo || pictureHistory.redo.length > 0 : canRedo,
   };
 }
 
@@ -7182,17 +7130,17 @@ function say(text: string): void {
 
 /** The open document as history knows it, or null if it has never been saved (the welcome document, say). */
 function historyTarget(): HistoryTarget | null {
-  if (current.shared) return { localId: null, cloudId: current.shared.id };
-  if (!current.localId) return null;
-  const local = library.entries.find((e) => e.local?.id === current.localId)?.local;
-  return { localId: current.localId, cloudId: account ? (local?.cloudId ?? null) : null };
+  if (session.doc.shared) return { localId: null, cloudId: session.doc.shared.id };
+  if (!session.doc.localId) return null;
+  const local = library.entries.find((e) => e.local?.id === session.doc.localId)?.local;
+  return { localId: session.doc.localId, cloudId: account ? (local?.cloudId ?? null) : null };
 }
 
 /** Makes a new document from a kept version and opens it; the document the version is of stays as it is. */
 async function openVersion(entry: HistoryEntry): Promise<string> {
   const target = historyTarget();
   if (!target) throw new Error(t('history.gone'));
-  const name = restoredName(current.name || t('app.newDocumentName'), entry.version, getLocale());
+  const name = restoredName(session.doc.name || t('app.newDocumentName'), entry.version, getLocale());
   if (entry.source === 'account') {
     const made = await restoreFromAccount(target, entry, name);
     await refreshLibrary();
@@ -7210,7 +7158,7 @@ async function openVersion(entry: HistoryEntry): Promise<string> {
 
 const versionHistoryDialog = new VersionHistoryDialog({
   target: historyTarget,
-  canEdit: () => current.shared?.role !== 'viewer',
+  canEdit: () => session.doc.shared?.role !== 'viewer',
   openVersion,
   tell: say,
   focusEditor: focusInput,
@@ -7357,7 +7305,7 @@ async function refreshIfTouched(doc: OpenDocument, touched: string[]): Promise<v
   if (!touched.includes(doc.localId) && !(cloudId && touched.includes(cloudId))) return;
   // The account's copy has the file's text now: make this browser's copy that, unless it has edits the account hasn't got.
   if (account && entry?.cloud) await openFromCloud(entry.cloud, account.id).catch(() => {});
-  if (current === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openLocal(doc.localId);
+  if (session.doc === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openLocal(doc.localId);
 }
 
 /**
@@ -7367,15 +7315,15 @@ async function refreshIfTouched(doc: OpenDocument, touched: string[]): Promise<v
  */
 async function refreshFromStore(doc: OpenDocument): Promise<boolean | 'typed'> {
   // Still opening (a vault sync or the account's save arriving at launch): waited for, or the document would be opened all over again.
-  if (!loaded && doc === current) await nextDocumentReady(30_000, null);
-  if (current !== doc) return true;
+  if (!loaded && doc === session.doc) await nextDocumentReady(30_000, null);
+  if (session.doc !== doc) return true;
   if (!doc.localId || !loaded || textView.active || annotating || isPicture() || isDrawing() || embeddedDrawing || grid) return false;
   const saved = await getSaved(doc.localId).catch(() => null);
   // Renamed too: opened again, so everything that shows its name has the new one.
-  if (!saved || current !== doc || saved.info.name !== doc.name) return false;
+  if (!saved || session.doc !== doc || saved.info.name !== doc.name) return false;
   const source = sourceFromFile(saved.info.name, saved.bytes) ?? { kind: 'docx', name: saved.info.name, bytes: saved.bytes };
   if (usesTextEngine(source.kind, saved.bytes.byteLength)) return false;
-  return (await refreshWith(source)) || current !== doc;
+  return (await refreshWith(source)) || session.doc !== doc;
 }
 
 /** Puts `source` (the open document's new content) into it in place, keeping the view on the text at its top; false if it can't be. */
@@ -7471,9 +7419,9 @@ function rememberIgnored(doc: OpenDocument): void {
 
 /** Ignore All and Ignore Rule: in the open document from now on, and the next time it is opened. */
 function ignoreInDocument(words: string[], rules: string[]): void {
-  current.ignored = withIgnored(current.ignored, words, rules);
-  rememberIgnored(current);
-  send({ kind: 'spellIgnored', ...current.ignored });
+  session.doc.ignored = withIgnored(session.doc.ignored, words, rules);
+  rememberIgnored(session.doc);
+  send({ kind: 'spellIgnored', ...session.doc.ignored });
   // What counts as a mistake changed: a plain text file in the text editor is checked again.
   textView.spellReset();
 }
@@ -7627,7 +7575,7 @@ canvas.addEventListener('contextmenu', (e) => {
   const hit = pageAt(e.offsetX, e.offsetY);
   if (!hit) return;
   // A picture of the text has its own menu (a mistake under a picture is not shown, so it is the picture's).
-  if (FORMATS[current.kind].editable && !isPicture() && !isDrawing() && hit.page.images.some((i) => hit.x >= i.x && hit.x <= i.x + i.width && hit.y >= i.y && hit.y <= i.y + i.height)) {
+  if (FORMATS[session.doc.kind].editable && !isPicture() && !isDrawing() && hit.page.images.some((i) => hit.x >= i.x && hit.x <= i.x + i.width && hit.y >= i.y && hit.y <= i.y + i.height)) {
     e.preventDefault();
     focusInput();
     const at = { x: e.clientX, y: e.clientY };
@@ -7640,7 +7588,7 @@ canvas.addEventListener('contextmenu', (e) => {
     return;
   }
   // A mistake under the pointer has its menu; otherwise a table has its own (the worker says which).
-  if (!spellDialog.checkingLive && !FORMATS[current.kind].editable) return;
+  if (!spellDialog.checkingLive && !FORMATS[session.doc.kind].editable) return;
   e.preventDefault();
   focusInput();
   spellMenuAt = { x: e.clientX, y: e.clientY };
@@ -7651,7 +7599,7 @@ canvas.addEventListener('contextmenu', (e) => {
 // with the keyboard in the menu (its synonyms, the Thesaurus, a mistake's suggestions, a table's commands).
 function caretMenu(): boolean {
   if (!selection.caret || textView.active || sheetView.active || slidesView.active || annotating || isPicture() || isDrawing()) return false;
-  if (!spellDialog.checkingLive && !FORMATS[current.kind].editable) return false;
+  if (!spellDialog.checkingLive && !FORMATS[session.doc.kind].editable) return false;
   // The worker answers about its own caret, which keys typed just before may have moved beyond the one shown here.
   spellMenuAt = { ...caretPoint(), caret: true };
   send({ kind: 'spellAt', page: selection.caret.page, x: 0, y: 0, caret: true, check: spellDialog.checkingLive });
@@ -7735,8 +7683,8 @@ async function renameListed(entry: LibraryEntry, name: string): Promise<void> {
 
 /** The open document's ids: in this browser, and in the account (its own copy's, or one shared with this user). */
 const openDocumentIds = (): { localId: string | null; cloudId: string | null } => ({
-  localId: current.localId,
-  cloudId: current.shared?.id ?? library.local.find((d) => d.id === current.localId)?.cloudId ?? null,
+  localId: session.doc.localId,
+  cloudId: session.doc.shared?.id ?? library.local.find((d) => d.id === session.doc.localId)?.cloudId ?? null,
 });
 
 const dashboard = new Dashboard(document.body, {
@@ -7852,7 +7800,7 @@ function listedDocuments(): ListedDocument[] {
     openSource(source);
   };
   return [
-    ...library.entries.map((e) => ({ name: e.name, folder: place(e), open: opening(sourceOf(e), e.name, !!e.local && e.local.id === current.localId) })),
+    ...library.entries.map((e) => ({ name: e.name, folder: place(e), open: opening(sourceOf(e), e.name, !!e.local && e.local.id === session.doc.localId) })),
     ...(signedIn ? library.shared : []).filter((d) => !own.has(d.id)).map((d) => ({ name: d.name, folder: '', open: opening(`shared:${d.id}`, d.name, false) })),
   ];
 }
@@ -8052,7 +8000,7 @@ const watchBanner = new WatchBanner(document.getElementById('viewport')!, () => 
 
 /** Shows who holds the open document, if someone else does (see WatchBanner). */
 function showWatch(): void {
-  const room = current.room;
+  const room = session.doc.room;
   watchBanner.update({ watching: room?.watching ?? false, holder: room?.holder ?? null, canTakeOver: room?.role !== 'viewer' && room?.mode !== 'offline' });
 }
 // Cropping a picture (see ui/cropLayer.ts).
@@ -8182,7 +8130,7 @@ sheetView.onState = () => requestRender();
 sheetView.onImage = (image) => {
   // The image of the file just read is kept with the saved copy it came from, so the next open maps it.
   const doc = sheetImageFor;
-  if (doc && doc === current && doc.localId) void saveImage(doc.localId, image).catch(() => undefined);
+  if (doc && doc === session.doc && doc.localId) void saveImage(doc.localId, image).catch(() => undefined);
 };
 // --- Audio and video (media/, docs/media.md) -------------------------------------------------------------------------
 // Played in the media viewer over the document area, never edited. A file small enough is kept like any other (saved here and
@@ -8244,7 +8192,7 @@ let audioReadOnly = false;
 
 /** Whether the open file is audio that can be edited: one kept here. */
 function editableAudio(): boolean {
-  return mediaView.active && current.kind === 'audio' && !!mediaInput?.blob && !current.inPlace;
+  return mediaView.active && session.doc.kind === 'audio' && !!mediaInput?.blob && !session.doc.inPlace;
 }
 
 function setAudioReadOnly(on: boolean): void {
@@ -8319,10 +8267,10 @@ async function audioOp(op: AudioOp): Promise<void> {
 /** Edits the open audio. `selectAll`: a new recording, to be recorded over. */
 async function editAudio(selectAll = false): Promise<void> {
   if (audioEditor || audioOpening || !editableAudio() || audioReadOnly) return;
-  const doc = (audioOpening = current);
+  const doc = (audioOpening = session.doc);
   const input = mediaInput!;
   const name = mediaView.name;
-  const still = (): boolean => current === doc && mediaInput === input && !audioReadOnly;
+  const still = (): boolean => session.doc === doc && mediaInput === input && !audioReadOnly;
   try {
     const { AudioEditor, CantEdit } = await import('./media/edit/audioEditor.ts');
     const bytes = new Uint8Array(await (input.edited ?? input.blob!).arrayBuffer());
@@ -8337,7 +8285,7 @@ async function editAudio(selectAll = false): Promise<void> {
         { encrypted: !!doc.encrypted, owner: account?.id, labels, selectAll },
         {
           edited: () => {
-            if (current === doc) documentEdited();
+            if (session.doc === doc) documentEdited();
           },
           labelsEdited: (text) => writeLabelFile(doc, name, text),
           changed: () => requestRender(),
@@ -8375,7 +8323,7 @@ function showEditedAudio(at: number): void {
   input.captions = [];
   mediaView.open({ name, kind: 'audio', url: input.url, size: input.blob.size, resumeAt: at });
   for (const url of captions) URL.revokeObjectURL(url);
-  watchCaptions(current, name, { localId: current.localId ?? undefined });
+  watchCaptions(session.doc, name, { localId: session.doc.localId ?? undefined });
 }
 
 /** Back to the player, with the sound as edited. */
@@ -8402,7 +8350,7 @@ async function finishAudioEditing(): Promise<void> {
     const bytes = await editor.save().catch((e: unknown) => void reportError((e as Error).message));
     if (!bytes || audioEditor !== editor || mediaInput !== input) return;
     input.edited = new Blob([bytes], { type });
-    if (current.unsavedSince) void saveInBrowser();
+    if (session.doc.unsavedSince) void saveInBrowser();
   }
   audioEditor = null;
   editor.close();
@@ -8417,7 +8365,7 @@ async function saveLossyAudio(): Promise<boolean> {
   const editor = audioEditor;
   const input = mediaInput;
   if (!editor?.unsaved || !input?.blob) return false;
-  const doc = current;
+  const doc = session.doc;
   const name = mediaView.name;
   try {
     const bytes = await editor.save();
@@ -8425,7 +8373,7 @@ async function saveLossyAudio(): Promise<boolean> {
     if (!editor.savesCopy) {
       input.edited = new Blob([bytes], { type: mediaMime(name) });
       await editor.keptInFile(bytes);
-      if (current === doc) documentEdited();
+      if (session.doc === doc) documentEdited();
       setStatus(t('media.audio.saved', { name }));
       return true;
     }
@@ -8442,7 +8390,7 @@ async function saveLossyAudio(): Promise<boolean> {
     editor.discardDraft();
     if (labels !== null) writeLabelFile(doc, info.name, labels);
     setStatus(t('media.audio.savedCopy', { name: info.name }));
-    if (current === doc) openSource(`local:${info.id}`);
+    if (session.doc === doc) openSource(`local:${info.id}`);
     return false; // another document is open now
   } catch (e) {
     reportError((e as Error).message);
@@ -8585,7 +8533,7 @@ function rememberMediaPosition(seconds: number, duration: number): void {
 function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } | { url: string; size: number }, options: OpenOptions & { vaultPath?: string } = {}): void {
   openRequests++;
   // Opened again in place of itself (watching, it was saved): it keeps its room.
-  const keptRoom = options.keepRoom && sheetRoomHandle ? current.room : null;
+  const keptRoom = options.keepRoom && sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind, name, bytes: new ArrayBuffer(0) }, { ...options, keepRoom: keptRoom !== null });
   docWorker.close();
   const blob = 'blob' in input ? input.blob : null;
@@ -8655,7 +8603,7 @@ function watchCaptions(doc: OpenDocument, name: string, options: OpenOptions & {
   const known = !!(options.vaultPath || options.localId || options.cloudId);
   let seen = '';
   const look = () => {
-    if (current !== doc) return void stop();
+    if (session.doc !== doc) return void stop();
     const self = find();
     // The library is still being read (the page has just loaded): wait until it lists this file.
     if (known && !self) return;
@@ -8693,7 +8641,7 @@ async function loadCaptions(doc: OpenDocument, files: ReturnType<typeof captionF
   } finally {
     converter?.stop();
   }
-  if (current !== doc || !mediaInput) {
+  if (session.doc !== doc || !mediaInput) {
     for (const track of tracks) URL.revokeObjectURL(track.url);
     return;
   }
@@ -8890,7 +8838,7 @@ const pageEngine: DocumentEngine = {
 function openPage(source: DocumentSource & { name: string }, options: OpenOptions, stored: Uint8Array): void {
   const latest = openTicket();
   const { name, opening } = beginOpen(source, { ...options, pageChecked: true });
-  current.kind = 'page';
+  session.doc.kind = 'page';
   docWorker.close();
   // Nothing in it is edited here, so no room is ever asked for (see joinRoomOf).
   opening.roomRequested = true;
@@ -8906,7 +8854,7 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
     const downloaded = inVault ? await bridge!.downloaded(path).catch(() => null) : false;
     if (!latest()) return;
     await pageView.open({ key, name, path, stored, origin: { role: options.shared?.role ?? entry?.cloud?.role, byOther: entry?.cloud?.byOther === true, imported: imported || (key ? pageView.memory.imported(key) : false), downloaded } });
-    if (!latest() || current !== opening) return;
+    if (!latest() || session.doc !== opening) return;
     loaded = true;
     documentReady();
     loadingScreen.hide();
@@ -8924,7 +8872,7 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
 /** How the open HTML file is shown: as a page, a document or its source; null when it isn't one. */
 function htmlViewNow(): 'page' | 'document' | 'source' | null {
   if (pageView.active) return 'page';
-  if (current.none || current.builtIn || markdownSource || !/\.(html?|xhtml)$/i.test(current.name)) return null;
+  if (session.doc.none || session.doc.builtIn || markdownSource || !/\.(html?|xhtml)$/i.test(session.doc.name)) return null;
   return textView.active ? 'source' : 'document';
 }
 
@@ -8933,7 +8881,7 @@ let sourceBar: HTMLElement | null = null;
 
 /** Puts the Page / Source bar over the text editor once an HTML file shows there as its source. */
 function showSourceBar(name: string): void {
-  if (!textView.active || htmlViewNow() !== 'source' || current.name !== name) return;
+  if (!textView.active || htmlViewNow() !== 'source' || session.doc.name !== name) return;
   const bar = pageBar((view) => void setHtmlView(view));
   bar.setName(name);
   bar.setView('source');
@@ -8945,7 +8893,7 @@ function showSourceBar(name: string): void {
 async function setHtmlView(view: 'page' | 'document' | 'source'): Promise<void> {
   if (htmlViewNow() === view) return;
   await saveNow();
-  const id = current.localId;
+  const id = session.doc.localId;
   if (!id) return;
   const key = library.entries.find((e) => e.local?.id === id)?.key ?? id;
   pageView.memory.setView(key, view);
@@ -8972,12 +8920,12 @@ Object.assign(window, {
     state: () => ({
       active: mediaView.active,
       name: mediaView.name,
-      kind: mediaView.active ? current.kind : null,
+      kind: mediaView.active ? session.doc.kind : null,
       currentTime: mediaView.currentTime,
       duration: mediaView.duration,
       video: mediaView.showsVideo,
       failed: mediaView.failed,
-      inPlace: !!current.inPlace,
+      inPlace: !!session.doc.inPlace,
       ...mediaState(),
       canUndo: mediaEngine.canUndo,
     }),
@@ -9069,19 +9017,19 @@ async function loadVector(): Promise<VectorSession> {
       // A drawing edited together sends each change to the room as changes to its nodes, and undoes through the room.
       sceneCommitted: (scene, base) => {
         pagesPanel.refresh(); // the thumbnail shows the drawing as it is now (see thumbnailPixels), whichever way it is saved
-        if (!isDrawing() || !isVectorFormat(current.kind as Format) || !sharedLive()) return false;
+        if (!isDrawing() || !isVectorFormat(session.doc.kind as Format) || !sharedLive()) return false;
         ensureUids(scene);
         docWorker.setVectorScene(scene, base);
         documentEdited();
         return true;
       },
       step: (direction) => {
-        if (!isDrawing() || !isVectorFormat(current.kind as Format) || !sharedLive()) return false;
+        if (!isDrawing() || !isVectorFormat(session.doc.kind as Format) || !sharedLive()) return false;
         docWorker.stepVector(direction);
         return true;
       },
       reopen(bytes) {
-        const doc = current;
+        const doc = session.doc;
         open({ kind: 'svg', name: doc.name, bytes: bytes.slice().buffer }, { grid, localId: doc.localId ?? undefined, pictureEdit: true });
         documentEdited();
       },
@@ -9117,14 +9065,14 @@ function embeddedRect(): { x: number; y: number; width: number; height: number }
 }
 
 async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string): Promise<void> {
-  const doc = current;
+  const doc = session.doc;
   try {
-    const session = await loadVector();
+    const vectorSession = await loadVector();
     const bytes = await docWorker.media(svg);
-    if (doc !== current || embeddedDrawing) return;
+    if (doc !== session.doc || embeddedDrawing) return;
     const width = pagesById.get(pageId)?.images.find((i) => i.svg === svg)?.width ?? 0;
     embeddedDrawing = { svg, page: pageId, latest: null, width, ...(embed !== undefined && { embed }) };
-    await session.openEmbedded(bytes, {
+    await vectorSession.openEmbedded(bytes, {
       changed: (text) => {
         if (embeddedDrawing) embeddedDrawing.latest = text;
         requestRender();
@@ -9141,7 +9089,7 @@ async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string):
 
 /** Puts a new version of the stored drawing an embed (`![[body]]`) names in its document, in the library. Whether it did. */
 async function saveEmbeddedDrawing(body: string, svg: string): Promise<boolean> {
-  const entry = findByTitle(embedTitle(body), library.entries.filter((e) => e.key !== current.localId && !(current.shared && e.cloud?.id === current.shared.id)), linkPlaces());
+  const entry = findByTitle(embedTitle(body), library.entries.filter((e) => e.key !== session.doc.localId && !(session.doc.shared && e.cloud?.id === session.doc.shared.id)), linkPlaces());
   if (!entry || entry.state === 'conflict') return false;
   try {
     const found = entry.cloud && opensFromCloud(entry) ? await openFromCloud(entry.cloud, account?.id) : entry.local ? await getSaved(entry.local.id) : null;
@@ -9168,20 +9116,20 @@ function leaveEmbeddedDrawing(reopen = true): Promise<void> {
 
 async function putBackDrawing(reopen: boolean): Promise<void> {
   const e = embeddedDrawing;
-  const session = vector;
-  if (!e || !session) return;
+  const vectorSession = vector;
+  if (!e || !vectorSession) return;
   try {
     if (e.latest !== null) {
-      const picture = await session.picture(e.latest);
+      const picture = await vectorSession.picture(e.latest);
       // Sizes in EMUs: the drawing keeps its width in the text and its shape follows the drawing's.
       const width = Math.round((e.width || picture.width) * 12700);
       const height = Math.round((width * picture.height) / Math.max(picture.width, 1));
       // A drawing embedded from another document (`![[...]]`) is that document's: the change goes into it, and this one is opened again to show it.
       if (e.embed !== undefined && (await saveEmbeddedDrawing(e.embed, e.latest))) {
         if (!reopen) return;
-        if (current.localId) {
+        if (session.doc.localId) {
           await saveNow();
-          openSource(`local:${current.localId}`, 'replace');
+          openSource(`local:${session.doc.localId}`, 'replace');
           return;
         }
         docWorker.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
@@ -9194,7 +9142,7 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
     reportError((error as Error).message);
   } finally {
     embeddedDrawing = null;
-    session.closeEmbedded();
+    vectorSession.closeEmbedded();
     focusInput();
     requestRender();
   }
@@ -9206,13 +9154,13 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
 
 /** Starts editing the open drawing: reads its SVG from the document. A drawing that comes back after a change is the editor's already. */
 async function showDrawing(): Promise<void> {
-  const doc = current;
+  const doc = session.doc;
   try {
-    const session = await loadVector();
-    if (session.editor.active || doc !== current) return;
-    await session.open(await docWorker.convert(doc.kind as Format));
+    const vectorSession = await loadVector();
+    if (vectorSession.editor.active || doc !== session.doc) return;
+    await vectorSession.open(await docWorker.convert(doc.kind as Format));
     // A drawing edited together: the editor is given the drawing with the ids its nodes have in the room.
-    if (latestVectorScene) session.syncScene(latestVectorScene);
+    if (latestVectorScene) vectorSession.syncScene(latestVectorScene);
   } catch {
     // The page's own picture of the drawing stays.
   }
@@ -9302,7 +9250,7 @@ let outlineAsked: number | null = null;
 
 /** The outline panel applies to this document: one of paragraphs, shown as text (not a PDF's own pages, a picture, a workbook...). */
 const outlineApplies = (): boolean =>
-  !current.none && !annotating && !isPicture() && !isDrawing() && !textView.active && !sheetView.active && !slidesView.active && !mediaView.active && !pageView.active;
+  !session.doc.none && !annotating && !isPicture() && !isDrawing() && !textView.active && !sheetView.active && !slidesView.active && !mediaView.active && !pageView.active;
 
 /** The outline has something to show: it is turned on (View › Outline, a Flow option) and the document has paragraphs. */
 const outlineAvailable = (): boolean => flowOptions().outline && outlineApplies() && loaded;
@@ -9421,8 +9369,8 @@ const WORD_HISTORY_KINDS: ReadonlySet<DocumentKind> = new Set<DocumentKind>(['do
 
 /** Where the open document's history is kept: by its account id once it has one, else by this browser's id. */
 function wordPlace(): WordPlace {
-  const cloudId = current.shared?.id ?? (current.localId ? library.local.find((d) => d.id === current.localId)?.cloudId : undefined) ?? docWordsCloudId;
-  return { key: cloudId ? `cloud:${cloudId}` : current.localId ? `local:${current.localId}` : null, cloudId: cloudId ?? null };
+  const cloudId = session.doc.shared?.id ?? (session.doc.localId ? library.local.find((d) => d.id === session.doc.localId)?.cloudId : undefined) ?? docWordsCloudId;
+  return { key: cloudId ? `cloud:${cloudId}` : session.doc.localId ? `local:${session.doc.localId}` : null, cloudId: cloudId ?? null };
 }
 
 /** A document opened: its word history, when its writing is kept (not one only read here, or the app's own documents). */
@@ -9430,7 +9378,7 @@ function startWordHistory(options: OpenOptions): void {
   docWords?.close();
   docWords = null;
   docWordsCloudId = options.cloudId ?? options.shared?.id ?? null;
-  const doc = current;
+  const doc = session.doc;
   if (doc.builtIn || doc.none || doc.detour || doc.inPlace || doc.shared?.role === 'viewer' || !WORD_HISTORY_KINDS.has(doc.kind)) return;
   const words = new DocumentWords(wordPlace(), browserWordStore, () => account !== null && !doc.encrypted);
   words.onChange(requestRender);
@@ -9508,7 +9456,7 @@ function rulerIndents(): { left: number; right: number; firstLine: number } {
 /** The rulers measure the page in view, so they are shown for pages that print: not in Flow, the page grid, a PDF or a picture. */
 function updateRuler(): void {
   const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
-  const page = rulerOn && !current.none && !textView.active && !reflowing() && !grid && !annotating && !isPicture() ? nearestPage(pages, center.x, center.y) : null;
+  const page = rulerOn && !session.doc.none && !textView.active && !reflowing() && !grid && !annotating && !isPicture() ? nearestPage(pages, center.x, center.y) : null;
   ruler.setVisible(page !== null);
   verticalRuler.setVisible(page !== null);
   if (!page) return;
@@ -9547,30 +9495,30 @@ function updateFooter(): void {
   const visible = footerOn;
   footer.setVisible(visible);
   if (!visible) return;
-  if (current.none) {
+  if (session.doc.none) {
     // Nothing open: no page, words or zoom to tell, and no views to switch between.
-    footer.update({ kind: current.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: null, none: true });
+    footer.update({ kind: session.doc.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: null, none: true });
     return;
   }
   if (textView.active) {
-    footer.update({ kind: current.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: textView.footerInfo() });
+    footer.update({ kind: session.doc.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: textView.footerInfo() });
     return;
   }
   if (mediaView.active) {
-    footer.update({ kind: current.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: null });
+    footer.update({ kind: session.doc.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: null });
     return;
   }
   if (slidesView.active) {
     // The slide in hand, of how many.
     const info = slidesView.footerInfo();
-    footer.update({ kind: current.kind, page: info && { current: info.slide, count: info.count }, zoom: camera.zoom, words: null, selection: null, picture: null, view: slidesView.sorter ? 'grid' : 'print', canFlow: false, text: null });
+    footer.update({ kind: session.doc.kind, page: info && { current: info.slide, count: info.count }, zoom: camera.zoom, words: null, selection: null, picture: null, view: slidesView.sorter ? 'grid' : 'print', canFlow: false, text: null });
     return;
   }
   if (sheetView.active) {
     // The sheet's size, as a CSV document's was shown.
     const size = sheetView.size;
     const words = size && { pages: 0, words: 0, charactersWithSpaces: 0, charactersWithoutSpaces: 0, paragraphs: 0, lines: 0, selection: false, table: size };
-    footer.update({ kind: current.kind, page: null, zoom: camera.zoom, words, selection: null, picture: null, view: 'print', canFlow: false, text: null });
+    footer.update({ kind: session.doc.kind, page: null, zoom: camera.zoom, words, selection: null, picture: null, view: 'print', canFlow: false, text: null });
     return;
   }
   let picture = null;
@@ -9578,9 +9526,9 @@ function updateFooter(): void {
     // The page is the drawing's size at 96 dpi.
     picture = { width: Math.round((pages[0].width * 96) / 72), height: Math.round((pages[0].height * 96) / 72) };
   } else if (isPicture()) {
-    picture = pictureSizes.get(current) ?? null;
-    if (!picture && !pictureSizing.has(current)) {
-      const doc = current;
+    picture = pictureSizes.get(session.doc) ?? null;
+    if (!picture && !pictureSizing.has(session.doc)) {
+      const doc = session.doc;
       pictureSizing.add(doc);
       void pictureBytes().then((bytes) => {
         const size = sniffImage(bytes);
@@ -9593,7 +9541,7 @@ function updateFooter(): void {
   const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
   const here = reflowing() ? null : nearestPage(pages, center.x, center.y);
   footer.update({
-    kind: current.kind,
+    kind: session.doc.kind,
     page: here ? { current: pages.indexOf(here) + 1, count: pages.length } : null,
     zoom: camera.zoom,
     // A book says how far through it the reader is, not how many words it has.
@@ -9614,7 +9562,7 @@ function updateFooter(): void {
  * opening again.
  */
 function pagesAvailable(): boolean {
-  if (current.none) return false;
+  if (session.doc.none) return false;
   if (slidesView.active) return true;
   return !textView.active && (pages.length > 0 || (loadingScreen.visible && !pagesPanel.el.hidden));
 }
@@ -9774,18 +9722,8 @@ function focusRegions(): Region[] {
 
 // --- Panes (see docs/panes.md) -------------------------------------------------------------------------------
 
-// The one document session (stage 1: one document at a time), as the document pane sees it.
-const documentSession: DocumentSession = {
-  id: 'main',
-  el: document.getElementById('document')!,
-  title: () => (current.none || !current.name ? t('panes.kind.document') : current.name),
-  focus: () => {
-    focusByTap();
-    return true;
-  },
-  regions: documentRegions,
-};
-registerDocumentPane({ get: () => documentSession });
+// The document pane shows the one document session.
+registerDocumentPane({ get: () => session });
 
 const sidePane = (spec: Omit<PaneKind, 'create'> & { view: (host: PaneHost) => PaneView }): void => registerPaneKind({ ...spec, single: true, create: (host) => spec.view(host) });
 sidePane({
@@ -9971,7 +9909,7 @@ installAutomation({
     return new TextDecoder().decode(await docWorker.convert('txt'));
   },
   markdown: async () => {
-    if (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active) throw new Error(`golem.doc.markdown: a ${current.kind} file can't be written as Markdown`);
+    if (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active) throw new Error(`golem.doc.markdown: a ${session.doc.kind} file can't be written as Markdown`);
     return new TextDecoder().decode(await docWorker.convert('md'));
   },
   select: (paragraph, from, to) => send({ kind: 'select', paragraph, from, to }),
@@ -9988,7 +9926,7 @@ Object.defineProperties(window, {
   pages: { get: () => pages },
   loaded: { get: () => loaded },
   status: { get: () => status },
-  room: { get: () => current.room },
+  room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
   selectionState: { get: () => ({ caret: selection.caret, text: selection.text, others: selection.others, squiggles: selection.squiggleCount, at: selection.at, fading: selection.fading }) },
 });

@@ -126,6 +126,12 @@ every step the app behaves exactly as before; the full e2e suite runs before the
 
 6. **`DocumentSession` class in `client/src/session/`, holding the `OpenDocument`.** `current` becomes `session.doc` (a mechanical
    rename, done and merged in one go to keep the conflict window short). A `let session` global points at the one session.
+   Done: `session/documentSession.ts` holds `OpenDocument`, `OpenAsk` (with `Jump` and `EditedPicture`) and `noDocument()`, and the
+   class `DocumentSession` holds `doc`. It is also the pane system's session (it implements `panes/documentPane.ts`'s
+   `DocumentSession`: id, element, title, focus, F6 regions), so the document pane is given it directly rather than a stand-in
+   object. `session` is a `const` (one session, whose `doc` changes on each open). The rename went through the TypeScript language
+   service (about 360 references), after renaming the locals that were called `session` (journal sessions, the vector editor's)
+   to `journalSession` and `vectorSession` so nothing reads a local in its place.
 7. **Pages and layout:** `pages`, `pagesById`, `expectedPages`, `keepPages`, `annotating`, `formMode`, `loaded`, the shelf's pages,
    the renderer's images, and `applyLayout`, move in; the worker callbacks object becomes the session's `fromWorker`.
 8. **Selection:** `selection`, the selection facts, `comments`, undo flags and `applySelection`'s document part move in. The rest of

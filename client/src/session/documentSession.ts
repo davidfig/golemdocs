@@ -1,0 +1,125 @@
+// The document session (docs/panes-stage-2.md): what the app holds about one open document. Stage 2 moves main.ts's per-document
+// state in here step by step; for now it holds the `OpenDocument` and the types an open is asked with.
+
+import { t } from '../i18n/index.ts';
+import type { RoomState } from '../layout/protocol.ts';
+import type { MediaMoment } from '../media/timecode.ts';
+import type { Ignored } from '../spelling/ignored.ts';
+import type { EditJournal } from '../storage/editJournal.ts';
+import type { DocumentSession as PaneSession } from '../panes/documentPane.ts';
+import type { Region } from '../ui/focusRegions.ts';
+import type { DocumentKind } from '../ui/index.ts';
+
+/** Where to go once a document opens: a search hit's paragraph, or a place a link names (see `openVaultLink`). */
+export type Jump = { source: string; paragraph?: number; find: string; place?: { text?: string; headings?: string[]; line?: number } };
+/** A picture edited away from its document (see `editPicture`), put in place of the old one once the document is open again. */
+export type EditedPicture = { source: string; at: { paragraph: number; offset: number }; bytes: Uint8Array; ext: string; aspect: number };
+/**
+ * What an open is for, besides the document: the source it was asked for by (taken as `viewDocKey`), and where to go or what to say
+ * once it is open. Handed to `openSource` or in `OpenOptions.ask`, and taken by `beginOpen` into the document (`OpenDocument.asked`).
+ */
+export type OpenAsk = {
+  /** The source (`local:<id>`, ...), or null for an open that names none. */
+  key: string | null;
+  /** Where to go once it is open. */
+  jump?: Jump;
+  /** The moment of audio or video to play from. */
+  moment?: MediaMoment;
+  /** An edited picture to put back. */
+  picture?: EditedPicture;
+  /** The view View › HTML as … picked, for an HTML file (a page shown as a document is not remembered: openingView). */
+  htmlView?: { key: string; view: 'page' | 'document' | 'source' };
+  /** Said once it has loaded (what a conversion that made it left out, say), in place of Ready. */
+  notice?: string;
+};
+
+export interface OpenDocument {
+  /** Its id among the documents saved in this browser (null until first saved). */
+  localId: string | null;
+  /** When its oldest unsaved edit was made (performance.now()), or 0 when everything is saved. */
+  unsavedSince: number;
+  /** The welcome, legal or fonts document: only worth saving once the user has changed it. */
+  builtIn: boolean;
+  /** Where it stands in the multiplayer server's room (cloud documents), once joined. */
+  room: RoomState | null;
+  /** A multiplayer room has been asked for (at open, or once the document was first uploaded). */
+  roomRequested: boolean;
+  /** What the person chose to ignore in it (Ignore All, Ignore Rule): kept with it, see `ignoredKeys`. */
+  ignored: Ignored;
+  /**
+   * A document someone else owns, opened straight from the cloud: it has no copy in this browser
+   * and edits go to the cloud directly (or through the room), never to a copy of it here.
+   */
+  shared: { id: string; role: 'editor' | 'viewer'; dirty: boolean; uploading: boolean; error: string | null; known?: Set<string> } | null;
+  /** The folder a new document goes in when it is first saved (null: the top level). */
+  newFolder: string | null;
+  /** Its name, as the title shows it and it is saved under. */
+  name: string;
+  /** What it is edited as: Word, PDF, Markdown, text… It decides which tools are on offer. */
+  kind: DocumentKind;
+  /** A picture taken from a document to be edited, and put back when done: never saved on its own (see `editPicture`). */
+  detour?: boolean;
+  /** What it was opened with (`OpenOptions.ask`): each part is used once. */
+  asked: OpenAsk;
+  /** Said once it has finished loading, which would otherwise replace it. */
+  notice?: string;
+  /** Audio or video too big to keep (media/mediaFiles.ts), or a vault file kept nowhere else: it plays from where it is and is never saved. */
+  inPlace?: boolean;
+  /** Nothing is open (File › Close): an empty document the No Document screen covers, which nothing can change. */
+  none?: boolean;
+  /** The edits since its last save, kept where the page going away can't lose them (see storage/editJournal.ts). */
+  journal: EditJournal | null;
+  /** Earlier sessions' journals put back into it: done with once a save holds them. */
+  absorbing?: string[];
+  /** A merge with the account's copy is being put into it (see `mergeHost`): its saves wait for it, or they would save over the merge. */
+  merging?: Promise<void>;
+  /**
+   * In an encrypted folder (docs/encrypted-folders.md): saved sealed, never in a room, with no edit journal (it would keep the edits
+   * readable in this browser), and closed when the session locks.
+   */
+  encrypted?: boolean;
+}
+
+/** The document before anything is opened: nothing in it, saved nowhere. */
+export function noDocument(): OpenDocument {
+  return { localId: null, journal: null, unsavedSince: 0, builtIn: false, room: null, roomRequested: false, ignored: { words: [], rules: [] }, shared: null, newFolder: null, name: '', kind: 'docx', asked: { key: null } };
+}
+
+/** What the page gives a session for showing it in a document pane: where it is drawn, and how it takes the keyboard. */
+export interface SessionView {
+  readonly id: string;
+  readonly el: HTMLElement;
+  focus(): boolean;
+  regions(): Region[];
+}
+
+/**
+ * One open document and what the app holds about it, which is also what a document pane shows (panes/documentPane.ts). There is
+ * one session today (`session` in main.ts); several, one per document pane, from stage 3. `doc` is replaced on each open, so work
+ * that captured the old one can tell it is no longer open.
+ */
+export class DocumentSession implements PaneSession {
+  readonly id: string;
+  readonly el: HTMLElement;
+
+  constructor(
+    private readonly view: SessionView,
+    public doc: OpenDocument,
+  ) {
+    this.id = view.id;
+    this.el = view.el;
+  }
+
+  /** The document's name, or what the pane is called with none open. */
+  title(): string {
+    return this.doc.none || !this.doc.name ? t('panes.kind.document') : this.doc.name;
+  }
+
+  focus(): boolean {
+    return this.view.focus();
+  }
+
+  regions(): Region[] {
+    return this.view.regions();
+  }
+}

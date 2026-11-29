@@ -68,7 +68,12 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    (Files and the dashboard) and `openDocuments()` go through them. `kindEngine` and `editingState` ask the singleton editors, so
    they follow the active session with the editors (step 8).
 3. **The document pane's DOM from a template.** Its ids (`#document`, `#viewport`, `#ruler`, `#vruler`) become classes on a
-   pane's own copy; `s.viewport` replaces the 22 lookups by id. The canvas and the textarea stay where they are.
+   pane's own copy; `s.viewport` replaces the 22 lookups by id. The canvas and the textarea stay where they are. Done, keeping
+   the first pane's ids (the page, its e2e specs and the desktop shell find it by them): the elements also carry classes
+   (`wm-document`, `wm-document-row`, `wm-ruler`, `wm-vruler`, `wm-viewport`), and the styles match both as `:is(#viewport,
+   .wm-viewport)`, which weighs as the id, so a pane matched by its class looks exactly the same. `session.viewport` (the pane's)
+   replaces the 21 lookups by id in `main.ts`; `makeDocumentPane()` (`session/documentPaneDom.ts`) makes another pane's elements,
+   with no canvas or textarea, first used in step 7.
 
 **B. Drawing and pointing per pane ★**
 

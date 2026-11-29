@@ -1607,9 +1607,9 @@ function placeCamera(s: DocumentSession = session): void {
   }
 }
 
-const loadingScreen = new LoadingScreen(document.getElementById('viewport')!);
+const loadingScreen = new LoadingScreen(session.viewport);
 
-const nothingOpenScreen = new NothingOpenScreen(document.getElementById('viewport')!, {
+const nothingOpenScreen = new NothingOpenScreen(session.viewport, {
   newDocument: () => void Promise.resolve(chromeHost.perform({ kind: 'new' })).then(focusInput),
   open: () => void dashboard.show(),
 });
@@ -4096,7 +4096,7 @@ const isDrawing = (): boolean => VECTOR_KINDS.includes(session.doc.kind);
 let pictureDetour: { source: string; name: string; at: { paragraph: number; offset: number }; edited: boolean } | null = null;
 /** An edited picture waiting for its document to open again, to be put in place of the old one. */
 const pictureDetourBar = new PictureDetourBar(
-  document.getElementById('viewport')!,
+  session.viewport,
   () => void finishPictureDetour(true),
   () => void finishPictureDetour(false),
 );
@@ -7837,16 +7837,16 @@ const searchPanel = new SearchPanel({
 });
 
 // The handles at the ends of a selection made with a finger (see ui/selectionHandles.ts).
-const selectionHandles = new SelectionHandles(document.getElementById('viewport')!, { camera: session.view.camera, page: (id) => session.pagesById.get(id), order: (id) => session.pages.indexOf(session.pagesById.get(id)!) });
+const selectionHandles = new SelectionHandles(session.viewport, { camera: session.view.camera, page: (id) => session.pagesById.get(id), order: (id) => session.pages.indexOf(session.pagesById.get(id)!) });
 // Other people's mouse pointers (see ui/pointerLayer.ts).
-const pointerLayer = new PointerLayer(document.getElementById('viewport')!, { camera: session.view.camera, page: (index) => session.pages[index] });
+const pointerLayer = new PointerLayer(session.viewport, { camera: session.view.camera, page: (index) => session.pages[index] });
 // The frame around the picture selected in the text (see ui/pictureFrame.ts).
-const pictureFrame = new PictureFrame(document.getElementById('viewport')!, {
+const pictureFrame = new PictureFrame(session.viewport, {
   camera: session.view.camera,
   page: (id) => session.pagesById.get(id),
   resized: (box, framed) => send({ kind: 'resizeDrawing', width: box.width, height: box.height, ...(framed.floating && { page: framed.page, x: box.x, y: box.y }) }),
 });
-const watchBanner = new WatchBanner(document.getElementById('viewport')!, () => void takeOverEditing());
+const watchBanner = new WatchBanner(session.viewport, () => void takeOverEditing());
 
 /** Shows who holds the open document, if someone else does (see WatchBanner). */
 function showWatch(): void {
@@ -7854,9 +7854,9 @@ function showWatch(): void {
   watchBanner.update({ watching: room?.watching ?? false, holder: room?.holder ?? null, canTakeOver: room?.role !== 'viewer' && room?.mode !== 'offline' });
 }
 // Cropping a picture (see ui/cropLayer.ts).
-const cropLayer = new CropLayer(document.getElementById('viewport')!, { camera: session.view.camera, page: () => session.pages[0] });
+const cropLayer = new CropLayer(session.viewport, { camera: session.view.camera, page: () => session.pages[0] });
 // Text files too big to be documents (see textEditor/view.ts).
-const textView: TextEditor = new TextEditor(document.getElementById('viewport')!, {
+const textView: TextEditor = new TextEditor(session.viewport, {
   camera: session.view.camera,
   gl,
   atlases,
@@ -7922,7 +7922,7 @@ function pickImageFile(): Promise<File | null> {
     picker.click();
   });
 }
-const sheetView: SheetEditor = new SheetEditor(document.getElementById('viewport')!, {
+const sheetView: SheetEditor = new SheetEditor(session.viewport, {
   camera: session.view.camera,
   gl: gl!,
   atlases,
@@ -7990,7 +7990,7 @@ const MEDIA_CAPTIONS_KEY = 'golem.mediaCaptions';
 const MEDIA_POSITIONS_KEY = 'golem.mediaPositions';
 const MAX_MEDIA_POSITIONS = 200;
 
-const mediaView = new MediaViewer(document.getElementById('viewport')!, {
+const mediaView = new MediaViewer(session.viewport, {
   changed: () => requestRender(),
   position: (seconds, duration) => rememberMediaPosition(seconds, duration),
   captionsOn: () => {
@@ -8127,7 +8127,7 @@ async function editAudio(selectAll = false): Promise<void> {
     if (!still()) return;
     try {
       const editor = await AudioEditor.open(
-        document.getElementById('viewport')!,
+        session.viewport,
         name,
         bytes,
         mediaView.currentTime,
@@ -8548,7 +8548,7 @@ let pageControllerLoading: Promise<PageController> | null = null;
 
 function loadPageView(): Promise<PageController> {
   return (pageControllerLoading ??= import('./pages/entry.ts').then(({ PageController, askReads, confirmLink, confirmMine }) => {
-    pageController = new PageController(document.getElementById('viewport')!, pageHost({ askReads, confirmLink, confirmMine }), pageMemory);
+    pageController = new PageController(session.viewport, pageHost({ askReads, confirmLink, confirmMine }), pageMemory);
     return pageController;
   }));
 }
@@ -8789,7 +8789,7 @@ Object.assign(window, {
     columnEdge: (col: number) => sheetView.columnEdge(col),
   },
 });
-const slidesView: SlidesEditor = new SlidesEditor(document.getElementById('viewport')!, {
+const slidesView: SlidesEditor = new SlidesEditor(session.viewport, {
   camera: session.view.camera,
   fontBase: FONT_BASE,
   render: () => requestRender(),
@@ -8856,7 +8856,7 @@ async function loadVector(): Promise<VectorSession> {
     vector = createVectorSession({
       camera: session.view.camera,
       canvas,
-      viewport: document.getElementById('viewport')!,
+      viewport: session.viewport,
       layersParent: layersBody,
       page: () => (session.embeddedDrawing ? embeddedRect() : session.pages[0]),
       changed: () => requestRender(),
@@ -9016,7 +9016,7 @@ function toggleLayers(): void {
 }
 
 // Drawing on a picture (see ui/drawLayer.ts).
-const drawLayer: DrawLayer = new DrawLayer(document.getElementById('viewport')!, {
+const drawLayer: DrawLayer = new DrawLayer(session.viewport, {
   camera: session.view.camera,
   canvas,
   page: () => session.pages[0],
@@ -9461,7 +9461,7 @@ function setFormMode(mode: FormMode): void {
   if (mode === 'fill') focusInput();
 }
 
-const formLayer = new FormLayer(document.getElementById('viewport')!, {
+const formLayer = new FormLayer(session.viewport, {
   camera: session.view.camera,
   canvas,
   page: (id) => session.pagesById.get(id),
@@ -9477,7 +9477,7 @@ const formLayer = new FormLayer(document.getElementById('viewport')!, {
 });
 
 // A PDF page's own text, edited in place (see ui/pdfTextLayer.ts).
-const pdfTextLayer = new PdfTextLayer(document.getElementById('viewport')!, {
+const pdfTextLayer = new PdfTextLayer(session.viewport, {
   camera: session.view.camera,
   canvas,
   page: (id) => session.pagesById.get(id),
@@ -9487,7 +9487,7 @@ const pdfTextLayer = new PdfTextLayer(document.getElementById('viewport')!, {
 });
 
 // Tools for a PDF page's content: add text, pictures and shapes, and move, restyle or delete them (see ui/pdfEditTools.ts).
-const pdfTools = new PdfEditTools(document.getElementById('viewport')!, {
+const pdfTools = new PdfEditTools(session.viewport, {
   camera: session.view.camera,
   canvas,
   page: (id) => session.pagesById.get(id),
@@ -9509,7 +9509,7 @@ function commentAuthor(): string {
 
 // Comments in their pane, beside the document by default, each level with its text; edits to them are ordinary (undoable) edits.
 /** How far the viewport's top is below the comments pane's: a place in the view, in the pane. */
-const commentsShift = (): number => document.getElementById('viewport')!.getBoundingClientRect().top - commentsPanel.el.getBoundingClientRect().top;
+const commentsShift = (): number => session.viewport.getBoundingClientRect().top - commentsPanel.el.getBoundingClientRect().top;
 const commentsPanel = new CommentsPanel({
   select: (id) => {
     send({ kind: 'selectComment', id });
@@ -9537,7 +9537,7 @@ const commentsPanel = new CommentsPanel({
 /** The document's own F6 stops: a workbook's formula bar, cells and sheet tabs, a deck's, a player, an HTML page, or the text. */
 function documentRegions(): Region[] {
   const documentRegion: Region = {
-    el: document.getElementById('viewport')!,
+    el: session.viewport,
     focus: () => {
       focusByTap();
       return document.activeElement === input || (textView.active && document.activeElement !== document.body);

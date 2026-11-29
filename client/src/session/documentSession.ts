@@ -311,6 +311,11 @@ export class DocumentSession implements PaneSession {
     return next;
   }
 
+  /** The element the document is drawn in (its pane's viewport), where its overlays and editors go. */
+  get viewport(): HTMLElement {
+    return this.host.viewport;
+  }
+
   /** The document's name, or what the pane is called with none open. */
   title(): string {
     return this.doc.none || !this.doc.name ? t('panes.kind.document') : this.doc.name;

@@ -3652,7 +3652,7 @@ html.wm-titlebar .wm-corner {
 }
 
 /* The ruler (View > Ruler, see ui/ruler.ts): a strip above the document. */
-#ruler {
+:is(#ruler, .wm-ruler) {
   flex: none;
   border-bottom: 1px solid var(--wm-border);
   background: var(--wm-face);
@@ -3660,7 +3660,7 @@ html.wm-titlebar .wm-corner {
   user-select: none;
 }
 
-#vruler {
+:is(#vruler, .wm-vruler) {
   flex: none;
   border-right: 1px solid var(--wm-border);
   background: var(--wm-face);
@@ -3668,20 +3668,20 @@ html.wm-titlebar .wm-corner {
   user-select: none;
 }
 
-#ruler[hidden],
-#vruler[hidden] {
+:is(#ruler, .wm-ruler)[hidden],
+:is(#vruler, .wm-vruler)[hidden] {
   display: none;
 }
 
-#ruler canvas,
-#vruler canvas {
+:is(#ruler, .wm-ruler) canvas,
+:is(#vruler, .wm-vruler) canvas {
   display: block;
 }
 
 /* The status bar (View > Status Bar, see ui/footer.ts): a strip under the document. */
 /* View ▸ Full Screen: only the document stays (Esc brings the rest back). The menu bar stays if Options says so. */
-body.wm-fullscreen #ruler,
-body.wm-fullscreen #vruler,
+body.wm-fullscreen :is(#ruler, .wm-ruler),
+body.wm-fullscreen :is(#vruler, .wm-vruler),
 body.wm-fullscreen #footer {
   display: none !important;
 }

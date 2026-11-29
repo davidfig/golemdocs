@@ -42,7 +42,7 @@ textarea {
 }
 
 /* The document pane: the ruler above, the vertical ruler and the view below it. */
-#document {
+:is(#document, .wm-document) {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -50,13 +50,13 @@ textarea {
   background: var(--wm-desk, #e5e5e5);
 }
 
-#documentRow {
+:is(#documentRow, .wm-document-row) {
   display: flex;
   flex: 1;
   min-height: 0;
 }
 
-#viewport {
+:is(#viewport, .wm-viewport) {
   position: relative;
   flex: 1;
   min-width: 0;

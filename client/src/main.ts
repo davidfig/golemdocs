@@ -9878,8 +9878,10 @@ function initialPanes(): Layout {
   const parts: [string, number][] = [];
   if (on('word.filesPanel', '(min-width: 1100px)')) parts.push(['files', width('word.filesWidth', 200)]);
   parts.push(['outline', width('word.outlineWidth', 220)]);
+  parts.push(['document', 800]);
+  // The Overview (the 'pages' pane) sits to the right of the document, next to its scrollbar.
   if (on('word.pagesPanel', '(min-width: 900px)')) parts.push(['pages', width('word.pagesWidth', 168)]);
-  parts.push(['document', 800], ['comments', 280]);
+  parts.push(['comments', 280]);
   if (stored('word.layersPanel') !== 'off') parts.push(['layers', 220]);
   return {
     type: 'split',

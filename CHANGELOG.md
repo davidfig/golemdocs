@@ -14,6 +14,7 @@
 
 ### Changed
 
+- The Overview pane now starts on the right of the document, instead of the left, on a computer that has not arranged its panes yet.
 - Files Sidebar, Overview (the page sidebar) and Outline have moved from the View menu to the Window menu.
 - Edit › Search All Documents opens in a pane beside the document instead of a dialog, so its results stay in view while you work.
 - Comments, the Overview and the Layers panel can be moved and resized like any other pane.
@@ -21,6 +22,7 @@
 
 ### Fixed
 
+- The headings in File › Convert To (Documents, Pictures and so on) are lined up with the items below them instead of straddling the gray strip at the left of the menu.
 - Spelling no longer marks possessives of correctly spelled English words, such as “yesterday's” and “tomorrow's”.
 - Clicking the document's name in the menu bar to rename it no longer moves the name or shows a box much wider than it: the box fits the name and stays centred as you type, growing on both sides, so the name is already where it will be once renamed. Erasing the whole name leaves an empty box to type the new one in.
 - Converting a document to an Excel workbook or a PowerPoint deck now says what changed once it has opened, as other conversions do, rather than only that it is ready.

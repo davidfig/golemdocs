@@ -9,6 +9,8 @@ import type { BookReading } from '../reading.ts';
 import type { SheetRoom } from '../sheet/sheetSync.ts';
 import type { TextRoom } from '../textEditor/view.ts';
 import type { TextEditor } from '../textEditor/handle.ts';
+import type { SheetEditor } from '../sheet/handle.ts';
+import type { SlidesEditor } from '../slides/handle.ts';
 import type { Scene } from '../vector/model.ts';
 import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
@@ -111,6 +113,10 @@ export function noDocument(): OpenDocument {
 export interface PaneEditors {
   /** The large-text editor (plain text files, a Markdown document's source). */
   text?: TextEditor;
+  /** The spreadsheet editor (workbooks, CSV and TSV files). */
+  sheet?: SheetEditor;
+  /** The slides editor (decks). */
+  slides?: SlidesEditor;
 }
 
 /** What the page gives a session for showing it in a document pane: where it is drawn, and how it takes the keyboard. */

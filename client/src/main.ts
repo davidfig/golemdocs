@@ -364,10 +364,12 @@ onSurfaces(
 function activate(s: DocumentSession): void {
   if (s === session || !paneSessions.has(s.id)) return;
   const usesEditors = (x: DocumentSession): boolean =>
-    x.annotating || x.embeddedDrawing !== null || PICTURE_KINDS.includes(x.doc.kind) || VECTOR_KINDS.includes(x.doc.kind) || (x === firstSession() && (sheetView.active || slidesView.active || mediaView.active || pageView.active));
+    x.annotating || x.embeddedDrawing !== null || PICTURE_KINDS.includes(x.doc.kind) || VECTOR_KINDS.includes(x.doc.kind) || (x === firstSession() && (mediaView.active || pageView.active));
   if (usesEditors(session) || usesEditors(s)) return;
   session = s;
   if (s.editors.text) textView = s.editors.text;
+  if (s.editors.sheet) sheetView = s.editors.sheet;
+  if (s.editors.slides) slidesView = s.editors.slides;
   s.viewport.append(input);
   if (s.lastSelection) showSelection(s.lastSelection);
   pagesPanel.setPages(s.pages);
@@ -1609,7 +1611,7 @@ function readingPoint(): { page: number; x: number; y: number; screen: number } 
 
 /** Focus mode is on and applies here (Flow view on a document of text). */
 /** A pane's document is held by an editor of its own (a text file, a workbook, a deck), not laid out as pages. */
-const editorHolds = (s: DocumentSession): boolean => !!s.editors.text?.active || (s === firstSession() && (sheetView.active || slidesView.active));
+const editorHolds = (s: DocumentSession): boolean => !!(s.editors.text?.active || s.editors.sheet?.active || s.editors.slides?.active);
 const focusing = (s: DocumentSession = session): boolean => reflowing(s) && !editorHolds(s) && flowOptions().focus;
 /** Typewriter scrolling is on and applies here. */
 const typewriting = (s: DocumentSession = session): boolean => reflowing(s) && !editorHolds(s) && flowOptions().typewriter;
@@ -1635,7 +1637,7 @@ let keepCamera = false;
 function placeCamera(s: DocumentSession = session): void {
   s.view.cameraPlaced = true;
   // A workbook places its own camera when it opens (openSheet): pages left from the last document, or a resize, must not move it.
-  if (sheetView.active || slidesView.active) return;
+  if ((s.editors.sheet ?? sheetView).active || (s.editors.slides ?? slidesView).active) return;
   if (keepCamera) {
     keepCamera = false;
     s.view.viewRestored = true;
@@ -5366,8 +5368,8 @@ function clampView(s: DocumentSession = session): void {
   // A big text file and a workbook run from their top-left corner however short or narrow they are.
   if ((s.editors.text ?? textView).active) s.view.camera.clampToStart((s.editors.text ?? textView).bounds(), width, height);
   else if (mediaView.active) return;
-  else if (sheetView.active) s.view.camera.clampToStart(sheetView.bounds(), width, height);
-  else if (slidesView.active) s.view.camera.clamp(slidesView.bounds(), width, height, 48);
+  else if ((s.editors.sheet ?? sheetView).active) s.view.camera.clampToStart((s.editors.sheet ?? sheetView).bounds(), width, height);
+  else if ((s.editors.slides ?? slidesView).active) s.view.camera.clamp((s.editors.slides ?? slidesView).bounds(), width, height, 48);
   else {
     // Flow view: the column is centred and never scrolls sideways (a zoom only scales it until the window is narrower than the column),
     // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the middle; Camera.clampFlow).
@@ -5620,17 +5622,18 @@ function drawView(session: DocumentSession): FrameStats {
   } else if (editors && mediaView.active) {
     // Audio or video: the viewer covers the document area with its own elements; nothing is drawn under it.
     stats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
-  } else if (editors && sheetView.active) {
+  } else if (session.editors.sheet?.active) {
     // A workbook: drawn by the spreadsheet editor, from the top-left of its cells.
     clampView(session);
-    sheetView.draw(pagesDark(), forcedColors(), at);
+    session.editors.sheet.draw(pagesDark(), forcedColors(), at);
     stats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
-  } else if (editors && slidesView.active) {
+  } else if (session.editors.slides?.active) {
     // A deck: the desk is cleared, and the slides editor paints its slides over it on a canvas of its own.
+    const slides = session.editors.slides;
     clampView(session);
     renderer.render(session.view.camera, [], undefined, false, pagesDark(), at);
-    slidesView.draw(pagesDark());
-    stats = { pages: slidesView.slideCount(), visiblePages: 0, glyphs: 0, drawCalls: 0 };
+    slides.draw(pagesDark());
+    stats = { pages: slides.slideCount(), visiblePages: 0, glyphs: 0, drawCalls: 0 };
   } else {
     clampView(session);
     renderer.forced = forcedColors();
@@ -8029,30 +8032,36 @@ function pickImageFile(): Promise<File | null> {
     picker.click();
   });
 }
-const sheetView: SheetEditor = new SheetEditor(session.viewport, {
-  camera: session.view.camera,
-  gl: gl!,
-  atlases,
-  fontBase: FONT_BASE,
-  locale: getLocale,
-  render: () => requestRender(),
-  viewKey: (e) => viewKey(e),
-  notify: (message) => reportError(message),
-  openFailed: (message) => void reportOpenFailure(message),
-  appKey: () => false,
-  author: () => commentAuthor(),
-  pickImage: () => pickImageFile(),
-  // Insert › Hyperlink and the card over a linked cell: the same form as a document's links.
-  links: {
-    edit: (draft, at) => linkPopover.edit(draft, at),
-    show: (target) => linkPopover.show(target),
-    leave: () => linkPopover.leave(),
-    open: (url) => followLink(url),
-  },
-  // A live link pasted into the sheet: saved, then filled from its source at once.
-  liveAdded: (source) => void updateLiveNow(source),
-  blockBy: newBlockBy,
-});
+/** A document pane's spreadsheet editor (workbooks, CSV and TSV files), on its viewport and camera. */
+function makeSheetEditor(viewport: HTMLElement, camera: Camera): SheetEditor {
+  return new SheetEditor(viewport, {
+    camera,
+    gl: gl!,
+    atlases,
+    fontBase: FONT_BASE,
+    locale: getLocale,
+    render: () => requestRender(),
+    viewKey: (e) => viewKey(e),
+    notify: (message) => reportError(message),
+    openFailed: (message) => void reportOpenFailure(message),
+    appKey: () => false,
+    author: () => commentAuthor(),
+    pickImage: () => pickImageFile(),
+    // Insert › Hyperlink and the card over a linked cell: the same form as a document's links.
+    links: {
+      edit: (draft, at) => linkPopover.edit(draft, at),
+      show: (target) => linkPopover.show(target),
+      leave: () => linkPopover.leave(),
+      open: (url) => followLink(url),
+    },
+    // A live link pasted into the sheet: saved, then filled from its source at once.
+    liveAdded: (source) => void updateLiveNow(source),
+    blockBy: newBlockBy,
+  });
+}
+/** The active pane's spreadsheet editor: each document pane has its own (`DocumentSession.editors.sheet`); `activate` switches it. */
+let sheetView: SheetEditor = makeSheetEditor(session.viewport, session.view.camera);
+firstSession().editors.sheet = sheetView;
 /** The spreadsheet editor as the chrome sees it (see documentEngine.ts). */
 const sheetEngine: DocumentEngine = {
   get canUndo() {
@@ -8896,23 +8905,29 @@ Object.assign(window, {
     columnEdge: (col: number) => sheetView.columnEdge(col),
   },
 });
-const slidesView: SlidesEditor = new SlidesEditor(session.viewport, {
-  camera: session.view.camera,
-  fontBase: FONT_BASE,
-  render: () => requestRender(),
-  viewKey: (e) => viewKey(e),
-  appKey: () => false,
-  notify: (message) => reportError(message),
-  openFailed: (message) => void reportOpenFailure(message),
-  pickImage: () => pickImageFile(),
-  pickDeck: () =>
-    new Promise((resolve) => {
-      const picker = Object.assign(document.createElement('input'), { type: 'file', accept: '.pptx,.potx,.pptm,.potm,.thmx' });
-      picker.addEventListener('change', () => resolve(picker.files?.[0] ?? null));
-      picker.addEventListener('cancel', () => resolve(null));
-      picker.click();
-    }),
-});
+/** A document pane's slides editor (decks), on its viewport and camera. */
+function makeSlidesEditor(viewport: HTMLElement, camera: Camera): SlidesEditor {
+  return new SlidesEditor(viewport, {
+    camera,
+    fontBase: FONT_BASE,
+    render: () => requestRender(),
+    viewKey: (e) => viewKey(e),
+    appKey: () => false,
+    notify: (message) => reportError(message),
+    openFailed: (message) => void reportOpenFailure(message),
+    pickImage: () => pickImageFile(),
+    pickDeck: () =>
+      new Promise((resolve) => {
+        const picker = Object.assign(document.createElement('input'), { type: 'file', accept: '.pptx,.potx,.pptm,.potm,.thmx' });
+        picker.addEventListener('change', () => resolve(picker.files?.[0] ?? null));
+        picker.addEventListener('cancel', () => resolve(null));
+        picker.click();
+      }),
+  });
+}
+/** The active pane's slides editor: each document pane has its own (`DocumentSession.editors.slides`); `activate` switches it. */
+let slidesView: SlidesEditor = makeSlidesEditor(session.viewport, session.view.camera);
+firstSession().editors.slides = slidesView;
 /** The slides editor as the chrome sees it (see documentEngine.ts). */
 const slidesEngine: DocumentEngine = {
   get canUndo() {
@@ -9682,6 +9697,8 @@ registerDocumentPane({
       const first = firstSession();
       session = first;
       textView = first.editors.text!;
+      sheetView = first.editors.sheet!;
+      slidesView = first.editors.slides!;
       first.viewport.append(input);
       if (first.lastSelection) showSelection(first.lastSelection);
       pagesPanel.setPages(first.pages);
@@ -9706,6 +9723,8 @@ function makePaneSession(): DocumentSession {
   );
   s.images = new ImageRenderer(gl!, { bytes: (part) => s.channel.media(part) }, assetLoaded, requestRender);
   s.editors.text = makeTextEditor(dom.viewport, s.view.camera);
+  s.editors.sheet = makeSheetEditor(dom.viewport, s.view.camera);
+  s.editors.slides = makeSlidesEditor(dom.viewport, s.view.camera);
   s.view.camera.scrollPastEnd = scrollPastEndOn();
   listenToView(surface, () => s);
   listenOnSurface(surface);

@@ -137,7 +137,10 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    `clampView`, `arrange`) asks the pane's own. The helpers that decide how a pane draws (`reflowing`, `reflowTarget`, `wordView`,
    `pagesJoined`, `focusing`, `typewriting`, `isPicture`, `isDrawing`) take the session: the first pane was being told the active
    one's Flow width. Checked: a 150,000-line text file opens in the second pane with its own editor and takes typing there, while
-   the first pane keeps its document, each flowing at its own width.
+   the first pane keeps its document, each flowing at its own width. Then the spreadsheet and slides editors, the same way
+   (`makeSheetEditor`, `makeSlidesEditor`; `sheetView` and `slidesView` are the active pane's; `drawView`, `clampView` and
+   `placeCamera` ask the pane's own): a workbook opens in the second pane with its own grid, formula bar and sheet tabs, and the
+   menus follow it.
 
 **D. Opening and saving per pane ★**
 

@@ -18,6 +18,7 @@ import type { DocumentKind, FormatState, FormMode } from '../ui/index.ts';
 import { GpuPage } from '../webgl/gpuPage.ts';
 import { PageShelf } from '../webgl/pageShelf.ts';
 import { SelectionLayer } from '../webgl/selectionLayer.ts';
+import { DocumentView } from './documentView.ts';
 import type { ImageRenderer } from '../webgl/shapes/imageRenderer.ts';
 import type { AtlasLibrary } from '../webgl/text/gpuFace.ts';
 
@@ -121,6 +122,8 @@ export interface SessionView {
 export class DocumentSession implements PaneSession {
   readonly id: string;
   readonly el: HTMLElement;
+  /** How it is looked at: the camera, the arrangement of its pages and the place being read (one view today; one per pane later). */
+  readonly view = new DocumentView();
 
   /** Its pages in display order. */
   pages: GpuPage[] = [];
@@ -239,13 +242,13 @@ export class DocumentSession implements PaneSession {
   docWordsCloudId: string | null = null;
 
   constructor(
-    private readonly view: SessionView,
+    private readonly host: SessionView,
     public doc: OpenDocument,
   ) {
-    this.id = view.id;
-    this.el = view.el;
-    this.shelf = new PageShelf(() => view.redraw());
-    this.selection = new SelectionLayer(view.gl);
+    this.id = host.id;
+    this.el = host.el;
+    this.shelf = new PageShelf(() => host.redraw());
+    this.selection = new SelectionLayer(host.gl);
   }
 
   /** The document's name, or what the pane is called with none open. */
@@ -254,11 +257,11 @@ export class DocumentSession implements PaneSession {
   }
 
   focus(): boolean {
-    return this.view.focus();
+    return this.host.focus();
   }
 
   regions(): Region[] {
-    return this.view.regions();
+    return this.host.regions();
   }
 
   /**
@@ -294,7 +297,7 @@ export class DocumentSession implements PaneSession {
    * `pages` is put in the order given. The first layout of a document replaces the last document's pages, kept until then.
    */
   applyPages(update: LayoutUpdate): void {
-    const { gl, atlases } = this.view;
+    const { gl, atlases } = this.host;
     if (this.keepPages) {
       this.keepPages = false;
       for (const page of this.pagesById.values()) page.dispose(gl);

@@ -107,14 +107,14 @@ import { savedViewMode, VIEW_KEY } from './ui/viewMode.ts';
 import { NothingOpenScreen } from './ui/nothingOpen.ts';
 import { AltTextPopover } from './ui/altTextPopover.ts';
 import { showToast } from './ui/toast.ts';
-import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop, type Bounds, type GridState } from './document/arrange.ts';
+import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop } from './document/arrange.ts';
 import { LayoutClient } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
 import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
 import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
-import { Camera, CSS_PX_PER_POINT } from './view/camera.ts';
+import { CSS_PX_PER_POINT } from './view/camera.ts';
 import { onScrollPastEndChange, rereadScrollPastEnd, scrollPastEndOn } from './ui/scrollOptions.ts';
 import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption } from './ui/flowOptions.ts';
 import { GpuPage } from './webgl/gpuPage.ts';
@@ -264,12 +264,6 @@ if (!gl) {
   gl.clear(gl.COLOR_BUFFER_BIT);
 }
 
-const camera = new Camera();
-camera.scrollPastEnd = scrollPastEndOn();
-onScrollPastEndChange(() => {
-  camera.scrollPastEnd = scrollPastEndOn();
-  requestRender();
-});
 // Flow's options: the next frame sends the worker what changed (syncReflow, syncFocus), and the outline panel follows its choice.
 onFlowOptionsChange(() => {
   syncOutlinePanel();
@@ -301,6 +295,11 @@ const session = new DocumentSession(
 );
 // What shows a selection, and what waits for one, hears of each the session takes.
 session.onSelectionChanged((update) => showSelection(update));
+session.view.camera.scrollPastEnd = scrollPastEndOn();
+onScrollPastEndChange(() => {
+  session.view.camera.scrollPastEnd = scrollPastEndOn();
+  requestRender();
+});
 session.selection.setCaretWidth(caretPoints());
 // The document, layout and editing live in a worker; it streams pages here as GPU-ready
 // buffers and answers input with page updates and selection geometry. This thread draws.
@@ -402,10 +401,6 @@ if (import.meta.env.DEV) {
 
 // --- Current document ------------------------------------------------------------------
 
-let bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 };
-let grid = false;
-/** The page grid's columns, and its blank sheets for pages still being laid out. */
-const gridState: GridState = { columns: 0, blanks: [] };
 let status = '';
 /** Edit round trips (command sent to its result on screen), for View › Debug › Edit times. */
 const editTimes = new EditTimes();
@@ -413,14 +408,6 @@ const editTimes = new EditTimes();
 let editSent = 0;
 /** How long the current document took to open, ms. */
 let loadTimes: { pages: number; glyphs: number; firstPage: number; total: number; read: number; fonts: number; body: number; headers: number } | null = null;
-/** The camera has been placed for the current document. */
-let cameraPlaced = false;
-/** The user has scrolled or zoomed since opening (streaming then stops moving the camera). */
-let userMoved = false;
-/** Where the last kept place (`keep` in a layout update) put the view, or 'let go' once the view moved away from it. */
-let keepHeldAt: number | 'let go' | null = null;
-/** The paragraph of the heading chosen in the outline: the selection that reaches it is placed near the top of the window, not just into view. */
-let outlineJump: number | null = null;
 /** The source of the open document (`local:<id>`, ...); its view is remembered under `viewMemoryKey`. */
 let viewDocKey: string | null = null;
 /**
@@ -428,10 +415,6 @@ let viewDocKey: string | null = null;
  * open or about to be. What the open is for travels with it, as `OpenOptions.ask`.
  */
 let openingKey: string | null = null;
-/** Where this browser last left the document being opened, applied as its pages arrive. */
-let pendingView: SavedView | null = null;
-/** `pendingView` was used to place the camera. */
-let viewRestored = false;
 
 /**
  * What a document's view is remembered under: its copy in this browser when it has one, so it is the same
@@ -440,14 +423,14 @@ let viewRestored = false;
 const viewMemoryKey = (localId: string | null | undefined, source: string | null): string | null => (localId ? `local:${localId}` : source);
 
 /** The caret is in text that a click can put it back in (not a picture, a grid or a PDF's own pages). */
-const textCaret = (): boolean => !grid && !session.annotating && !isPicture() && !isDrawing();
+const textCaret = (): boolean => !session.view.grid && !session.annotating && !isPicture() && !isDrawing();
 
 /** Remembers where the open document is scrolled to, its zoom, caret and selection, so opening it again returns there. */
 function rememberView(): void {
   const key = viewMemoryKey(session.doc.localId, viewDocKey);
-  if (!key || !session.loaded || !cameraPlaced) return;
+  if (!key || !session.loaded || !session.view.cameraPlaced) return;
   const view: SavedView = {};
-  if (!grid) view.camera = { x: camera.x, y: camera.y, zoom: camera.zoom, reflow: reflowing() };
+  if (!session.view.grid) view.camera = { x: session.view.camera.x, y: session.view.camera.y, zoom: session.view.camera.zoom, reflow: reflowing() };
   const at = session.selection.at;
   if (at && textCaret()) view.selection = { anchor: at.anchor, focus: at.focus };
   if (view.camera || view.selection) saveView(key, view);
@@ -458,12 +441,8 @@ function rememberView(): void {
 // kept as the person reads. A place is the text at the top of the view, which means the same on every screen.
 
 let readingTimer: number | undefined;
-/** A place is being brought to the top of the view (the layout updates' `keep`), and where the view was put for it: the person moving it lets it go. */
-let readingHold: { y: number | null } | null = null;
 /** The view when the place was last looked up: the same view is the same place. */
 let readingView = '';
-/** Where the view was put for the place kept (`camera` x/y/zoom), until the place there is looked up: the view not moved since is that reading. */
-let readingLanded = '';
 /** The account has answered (or the wait for it is over): until then the place isn't tracked, so a slow answer isn't lost to a reading taken here first. */
 let readingAsked = false;
 /** How long the account may take to answer before the place is tracked anyway. */
@@ -474,7 +453,7 @@ const READING_TOP_PX = 24;
 const isBook = (): boolean => session.reading !== null && session.doc.kind === 'epub';
 
 /** A book is being opened at its place, which isn't laid out yet. */
-const restoringBook = (): boolean => readingHold !== null && readingHold.y === null && !session.loaded;
+const restoringBook = (): boolean => session.view.readingHold !== null && session.view.readingHold.y === null && !session.loaded;
 
 /** How long a book may take to reach its place, its pages hidden, before the loading screen says it is still coming. */
 const RESTORE_COVER_MS = 600;
@@ -531,8 +510,8 @@ function closeBook(): void {
   session.reading?.close();
   session.reading = null;
   input.removeAttribute('inputmode');
-  readingHold = null;
-  readingLanded = '';
+  session.view.readingHold = null;
+  session.view.readingLanded = '';
   hidePagesForPlace(false);
   readingView = '';
 }
@@ -541,15 +520,15 @@ const readingPercent = (place: ReadingPlace): number => (place.pages ? Math.roun
 
 /** Brings a reading place to the top of the view, page by page in Print layout (the worker answers through `keep` as the pages up to it are laid out). */
 function goToReading(place: ReadingPlace): void {
-  readingHold = { y: null };
+  session.view.readingHold = { y: null };
   if (!session.loaded) hidePagesForPlace(true);
   docWorker.goTo(place.place);
   // In case the place is never laid out (another edition of the book): reading carries on from wherever the view is.
-  const hold = readingHold;
+  const hold = session.view.readingHold;
   const letGo = (): void => {
-    if (readingHold !== hold) return;
+    if (session.view.readingHold !== hold) return;
     if (session.loaded) {
-      readingHold = null;
+      session.view.readingHold = null;
       hidePagesForPlace(false);
     }
     else window.setTimeout(letGo, 1000); // a long book still being laid out: the place may yet come
@@ -560,61 +539,61 @@ function goToReading(place: ReadingPlace): void {
 /** The worker says where the text being brought into view is: a page, and a point on it. */
 /** `screen`: how far below the top of the view the place goes, in points (a Flow re-layout keeps it where it was); else near the top. */
 function showReadingPlace(page: GpuPage, y: number, screen?: number): void {
-  const hold = readingHold;
+  const hold = session.view.readingHold;
   if (!hold) return;
   // Moved since the view was last put there: the person is reading somewhere else now.
-  if (hold.y !== null && Math.abs(camera.y - hold.y) > 1) {
-    readingHold = null;
+  if (hold.y !== null && Math.abs(session.view.camera.y - hold.y) > 1) {
+    session.view.readingHold = null;
     return;
   }
   if (wordView()) goToPage(session.pages.indexOf(page));
-  else camera.y = page.y + y - (screen ?? READING_TOP_PX / (camera.zoom * CSS_PX_PER_POINT));
-  hold.y = camera.y;
-  readingLanded = `${camera.x}/${camera.y}/${camera.zoom}`;
+  else session.view.camera.y = page.y + y - (screen ?? READING_TOP_PX / (session.view.camera.zoom * CSS_PX_PER_POINT));
+  hold.y = session.view.camera.y;
+  session.view.readingLanded = `${session.view.camera.x}/${session.view.camera.y}/${session.view.camera.zoom}`;
   hidePagesForPlace(false);
   // Laid out: it stays where it is now.
-  if (session.loaded) readingHold = null;
+  if (session.loaded) session.view.readingHold = null;
   requestRender();
 }
 
 /** Keeps the place being read: the text at the top of the view, once the view has moved and settled. */
 function trackReading(): void {
   const book = session.reading;
-  if (!book || !session.loaded || readingHold || !readingAsked || document.hidden || !session.pages.length || grid) return;
-  const view = `${camera.x}/${camera.y}/${camera.zoom}/${session.pages.length}/${reflowing()}`;
+  if (!book || !session.loaded || session.view.readingHold || !readingAsked || document.hidden || !session.pages.length || session.view.grid) return;
+  const view = `${session.view.camera.x}/${session.view.camera.y}/${session.view.camera.zoom}/${session.pages.length}/${reflowing()}`;
   if (view === readingView) return;
   const top = pageAt(canvas.clientWidth / 2, READING_TOP_PX);
   if (!top) return;
   readingView = view;
-  const landed = readingLanded === `${camera.x}/${camera.y}/${camera.zoom}`;
-  readingLanded = '';
+  const landed = session.view.readingLanded === `${session.view.camera.x}/${session.view.camera.y}/${session.view.camera.zoom}`;
+  session.view.readingLanded = '';
   const page = session.pages.indexOf(top.page) + 1;
   const count = session.pages.length;
   void docWorker.textAt(top.page.id, top.x, top.y).then((place) => {
-    if (place && session.reading === book && !readingHold) book.read({ place, page, pages: count }, Date.now(), landed);
+    if (place && session.reading === book && !session.view.readingHold) book.read({ place, page, pages: count }, Date.now(), landed);
   });
 }
 
 /** How much of the book has been read: down to the bottom of the view, as a share of all of it. */
 function bookProgress(): number {
-  if (!bounds.height) return 0;
-  const bottom = camera.y + canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT);
-  return Math.round(Math.min(Math.max((bottom - bounds.y) / bounds.height, 0), 1) * 100);
+  if (!session.view.bounds.height) return 0;
+  const bottom = session.view.camera.y + canvas.clientHeight / (session.view.camera.zoom * CSS_PX_PER_POINT);
+  return Math.round(Math.min(Math.max((bottom - session.view.bounds.y) / session.view.bounds.height, 0), 1) * 100);
 }
 
 /** Turning a page of a book: the next or previous page in Print layout, a screen less a line in Flow. */
 function turnPage(by: 1 | -1): void {
   if (wordView() && session.pages.length) {
-    const center = camera.toDocument(canvas.clientWidth / 2, READING_TOP_PX);
+    const center = session.view.camera.toDocument(canvas.clientWidth / 2, READING_TOP_PX);
     const here = nearestPage(session.pages, center.x, center.y);
     const index = here ? session.pages.indexOf(here) : 0;
     goToPage(Math.min(Math.max(index + by, 0), session.pages.length - 1));
     readTurnedPage();
     return;
   }
-  const viewHeight = canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT);
-  camera.y += by * (viewHeight - 2 * READING_TOP_PX / (camera.zoom * CSS_PX_PER_POINT));
-  userMoved = true;
+  const viewHeight = canvas.clientHeight / (session.view.camera.zoom * CSS_PX_PER_POINT);
+  session.view.camera.y += by * (viewHeight - 2 * READING_TOP_PX / (session.view.camera.zoom * CSS_PX_PER_POINT));
+  session.view.userMoved = true;
   requestRender();
   readTurnedPage();
 }
@@ -733,9 +712,9 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   openingKey = null;
   viewDocKey = ask.key;
   const key = viewMemoryKey(options.localId, viewDocKey);
-  pendingView = (key && loadView(key)) || (viewDocKey && loadView(viewDocKey)) || null;
+  session.view.pendingView = (key && loadView(key)) || (viewDocKey && loadView(viewDocKey)) || null;
   commandsAtOpen = commandsSent;
-  viewRestored = false;
+  session.view.viewRestored = false;
   cropLayer.cancel();
   leaveTextRoom();
   if (!options.keepRoom) leaveSheetRoom();
@@ -811,8 +790,8 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   session.images ??= new ImageRenderer(gl!, { bytes: (part) => docWorker.media(part) }, assetLoaded, requestRender);
   renderer.images = session.images;
   renderer.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
-  keepHeldAt = null;
-  outlineJump = null;
+  session.view.keepHeldAt = null;
+  session.view.outlineJump = null;
   // What was asked of the document before, or shown for it, isn't this one's: a heading still awaited is none, the outline's
   // headings and the slide strip are asked for again, and a spelling menu waiting for its answer doesn't open.
   for (const answer of headingWaiting.splice(0)) answer(null);
@@ -821,11 +800,11 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   panelCamera = '';
   spellMenuAt = null;
   sourceBar = null;
-  grid = options.grid ?? false;
-  gridState.columns = session.expectedPages = 0;
+  session.view.grid = options.grid ?? false;
+  session.view.gridState.columns = session.expectedPages = 0;
   session.loaded = false;
-  cameraPlaced = false;
-  userMoved = false;
+  session.view.cameraPlaced = false;
+  session.view.userMoved = false;
   editTimes.clear();
   editSent = 0; // an edit of the document being left will never be answered
   loadTimes = null;
@@ -919,8 +898,8 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   // Flow view: the worker lays the document out at the window's width from the start, not after a re-layout once the first frame asks,
   // and at the zoom it was left at, which placeCamera puts back once the first pages arrive: laid out at another, the text would
   // flow again just after it appears.
-  const savedCamera = pendingView?.camera;
-  if (savedCamera?.reflow && viewMode === 'flow') camera.zoom = Math.min(Math.max(savedCamera.zoom, camera.minZoom), camera.maxZoom);
+  const savedCamera = session.view.pendingView?.camera;
+  if (savedCamera?.reflow && viewMode === 'flow') session.view.camera.zoom = Math.min(Math.max(savedCamera.zoom, session.view.camera.minZoom), session.view.camera.maxZoom);
   syncReflow(true);
   docWorker.open(source, {
     opened(docName, format, fixedPages, outdated) {
@@ -952,27 +931,27 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       // The words it opened with, before anything is typed: where today's writing starts (wordHistory.ts).
       if (session.docWords) send({ kind: 'countWords', whole: true, footer: true });
       // A book's place should have come with the last pages (or just after, when it was asked for late): if it hasn't, there is none to show.
-      const hold = readingHold;
+      const hold = session.view.readingHold;
       if (hold?.y === null)
         window.setTimeout(() => {
-          if (readingHold !== hold || hold.y !== null) return;
-          readingHold = null;
+          if (session.view.readingHold !== hold || hold.y !== null) return;
+          session.view.readingHold = null;
           hidePagesForPlace(false);
         }, 500);
       if (isDrawing()) void showDrawing();
       documentReady();
       loadingScreen.hide();
       arrange();
-      if (pendingView) {
+      if (session.view.pendingView) {
         // Streaming is over, so the restored position can be held to the real page bounds now.
-        if (viewRestored) userMoved = true;
-        const saved = pendingView.selection;
+        if (session.view.viewRestored) session.view.userMoved = true;
+        const saved = session.view.pendingView.selection;
         // Not in a document with comments: a caret put back inside commented text would open that thread (even a resolved one).
         if (saved && textCaret() && commandsSent === commandsAtOpen && session.comments.length === 0) {
           // Where the view was put back too, it stays; otherwise the caret is scrolled into view.
-          send({ kind: 'select', paragraph: saved.anchor[0], from: saved.anchor[1], toParagraph: saved.focus[0], to: saved.focus[1], quiet: viewRestored });
+          send({ kind: 'select', paragraph: saved.anchor[0], from: saved.anchor[1], toParagraph: saved.focus[0], to: saved.focus[1], quiet: session.view.viewRestored });
         }
-        pendingView = null;
+        session.view.pendingView = null;
       }
       const glyphs = session.pages.reduce((n, p) => n + p.glyphCount, 0);
       loadTimes = { pages: count, glyphs, firstPage, total: performance.now() - start, read: times.read, fonts: times.fonts, body: times.body, headers: times.headers };
@@ -1457,14 +1436,14 @@ function applyLayout(update: LayoutUpdate): void {
   arrange();
   // The file changed outside the app: the text that was at the top of the view stays there. In a book, the place being read is brought there.
   // A long layout sends that place with every slice; once the person scrolls (or the caret is brought into view), they lead.
-  if (!update.keep) keepHeldAt = null;
-  else if (keepHeldAt === 'let go' || (keepHeldAt !== null && Math.abs(camera.y - keepHeldAt) > 1)) keepHeldAt = 'let go';
-  const kept = keepHeldAt !== 'let go' && update.keep && session.pagesById.get(update.keep.page);
-  if (kept && isBook() && readingHold) showReadingPlace(kept, update.keep!.y, update.keep!.screen);
-  else if (kept) camera.y = kept.y + update.keep!.y - (update.keep!.screen ?? 0);
+  if (!update.keep) session.view.keepHeldAt = null;
+  else if (session.view.keepHeldAt === 'let go' || (session.view.keepHeldAt !== null && Math.abs(session.view.camera.y - session.view.keepHeldAt) > 1)) session.view.keepHeldAt = 'let go';
+  const kept = session.view.keepHeldAt !== 'let go' && update.keep && session.pagesById.get(update.keep.page);
+  if (kept && isBook() && session.view.readingHold) showReadingPlace(kept, update.keep!.y, update.keep!.screen);
+  else if (kept) session.view.camera.y = kept.y + update.keep!.y - (update.keep!.screen ?? 0);
   if (kept) {
     clampView();
-    keepHeldAt = camera.y;
+    session.view.keepHeldAt = session.view.camera.y;
   }
   session.shelf.keep(pagesInReach());
   refreshOutlineSoon(); // headings change only as the text is laid out again
@@ -1482,7 +1461,7 @@ function applyLayout(update: LayoutUpdate): void {
 
 /** Where the pages in view and a screen either side are in `pages`. */
 function reach(): { from: number; to: number } {
-  return nearRange(session.pages, { top: camera.y, bottom: camera.y + camera.height / camera.scale }, 1);
+  return nearRange(session.pages, { top: session.view.camera.y, bottom: session.view.camera.y + session.view.camera.height / session.view.camera.scale }, 1);
 }
 
 function pagesInReach(): GpuPage[] {
@@ -1499,13 +1478,13 @@ function arrange(): void {
   const gap = reflowing() || joined ? 0 : PAGE_GAP;
   // Hiding the space between pages hides the margins at each seam too, as Word does; the document's own top and bottom keep theirs.
   for (let i = 0; i < session.pages.length; i++) session.pages[i].shown = joined ? joinedBand(i, session.pages.length, session.pages[i].bodyBand, session.pages[i].height) : null;
-  if (grid) bounds = arrangeGrid(session.pages, session.expectedPages, aspect, gap, gridState);
+  if (session.view.grid) session.view.bounds = arrangeGrid(session.pages, session.expectedPages, aspect, gap, session.view.gridState);
   else {
-    gridState.blanks.length = 0;
-    bounds = arrangePages(session.pages, 1, gap);
+    session.view.gridState.blanks.length = 0;
+    session.view.bounds = arrangePages(session.pages, 1, gap);
   }
-  renderer.blanks = gridState.blanks;
-  if (session.pages.length && (!cameraPlaced || (grid && !userMoved))) placeCamera();
+  renderer.blanks = session.view.gridState.blanks;
+  if (session.pages.length && (!session.view.cameraPlaced || (session.view.grid && !session.view.userMoved))) placeCamera();
   requestRender();
 }
 
@@ -1516,36 +1495,32 @@ function pagesJoined(): boolean {
 
 /** Flow view is on, and applies to this document (not a PDF's own pages, a picture or the page grid). */
 function reflowing(): boolean {
-  return viewMode === 'flow' && !session.annotating && !isPicture() && !isDrawing() && !grid;
+  return viewMode === 'flow' && !session.annotating && !isPicture() && !isDrawing() && !session.view.grid;
 }
 
 /** Flow view: the width in points the text should fill at the current zoom. */
 function reflowTarget(): number | null {
-  return reflowing() ? Math.round(canvas.clientWidth / (camera.zoom * CSS_PX_PER_POINT)) : null;
+  return reflowing() ? Math.round(canvas.clientWidth / (session.view.camera.zoom * CSS_PX_PER_POINT)) : null;
 }
 
-let reflowSent: number | null = null;
-let reflowTimer = 0;
-/** Flow's line length and break rules as last told to the worker (sent with the width, so one layout follows a change of both). */
-let flowSent = '';
 
 /** Tells the worker the width to lay out at when it has changed (a resize or zoom), once things settle, and Flow's options when they change. */
 function syncReflow(immediate = false): void {
   const target = reflowTarget();
   const { lineLength, pageBreaks } = flowOptions();
   const flow = `${lineLength}/${pageBreaks}`;
-  if (target === reflowSent && (flow === flowSent || target === null)) return;
+  if (target === session.view.reflowSent && (flow === session.view.flowSent || target === null)) return;
   const send = (): void => {
-    const was = reflowSent;
-    reflowSent = reflowTarget();
-    flowSent = flow;
+    const was = session.view.reflowSent;
+    session.view.reflowSent = reflowTarget();
+    session.view.flowSent = flow;
     // Flow's width changes under a document already laid out in Flow: the reader's place is kept where it is on screen.
-    const view = was !== null && reflowSent !== null && session.loaded && !session.keepPages ? readingPoint() : undefined;
-    docWorker.setReflow(reflowSent, lineCharacters(lineLength), pageBreaks, view);
+    const view = was !== null && session.view.reflowSent !== null && session.loaded && !session.keepPages ? readingPoint() : undefined;
+    docWorker.setReflow(session.view.reflowSent, lineCharacters(lineLength), pageBreaks, view);
   };
-  clearTimeout(reflowTimer);
-  if (immediate || target === null || target === reflowSent) send();
-  else reflowTimer = window.setTimeout(send, 150);
+  clearTimeout(session.view.reflowTimer);
+  if (immediate || target === null || target === session.view.reflowSent) send();
+  else session.view.reflowTimer = window.setTimeout(send, 150);
 }
 
 /**
@@ -1553,12 +1528,12 @@ function syncReflow(immediate = false): void {
  * else the middle of the window. A point of a page as laid out now, and how far below the top of the view it is, in points.
  */
 function readingPoint(): { page: number; x: number; y: number; screen: number } | undefined {
-  const viewHeight = canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT);
+  const viewHeight = canvas.clientHeight / (session.view.camera.zoom * CSS_PX_PER_POINT);
   const caret = session.selection.focus ?? session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   if (caret && page) {
     const top = page.y + caret.y;
-    if (top >= camera.y && top + caret.height <= camera.y + viewHeight) return { page: caret.page, x: caret.x, y: caret.y + caret.height / 2, screen: top + caret.height / 2 - camera.y };
+    if (top >= session.view.camera.y && top + caret.height <= session.view.camera.y + viewHeight) return { page: caret.page, x: caret.x, y: caret.y + caret.height / 2, screen: top + caret.height / 2 - session.view.camera.y };
   }
   const middle = pageAt(canvas.clientWidth / 2, canvas.clientHeight / 2);
   if (!middle) return undefined;
@@ -1569,19 +1544,18 @@ function readingPoint(): { page: number; x: number; y: number; screen: number } 
 const focusing = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().focus;
 /** Typewriter scrolling is on and applies here. */
 const typewriting = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().typewriter;
-let focusSent = false;
 
 /** Tells the worker whether selections should carry the paragraph's band (focus mode), and stops fading when it is off. */
 function syncFocus(): void {
   const on = focusing();
   if (!on) renderer.focusBand = null;
-  if (on === focusSent) return;
-  focusSent = on;
+  if (on === session.view.focusSent) return;
+  session.view.focusSent = on;
   docWorker.setFocusBand(on);
 }
 
 /** Word's page view (not reflowed text, a grid or a picture). */
-const wordView = (): boolean => !reflowing() && !grid && !isPicture() && !isDrawing();
+const wordView = (): boolean => !reflowing() && !session.view.grid && !isPicture() && !isDrawing();
 
 /** Gray kept beside a page that was zoomed to fit the screen's width. */
 const PAGE_FIT_MARGIN_PX = 16;
@@ -1590,38 +1564,38 @@ const PAGE_FIT_MARGIN_PX = 16;
 let keepCamera = false;
 
 function placeCamera(): void {
-  cameraPlaced = true;
+  session.view.cameraPlaced = true;
   // A workbook places its own camera when it opens (openSheet): pages left from the last document, or a resize, must not move it.
   if (sheetView.active || slidesView.active) return;
   if (keepCamera) {
     keepCamera = false;
-    viewRestored = true;
+    session.view.viewRestored = true;
     return;
   }
-  const saved = pendingView?.camera;
-  if (saved && saved.reflow === reflowing() && !grid) {
-    camera.zoom = Math.min(Math.max(saved.zoom, camera.minZoom), camera.maxZoom);
-    camera.x = saved.x;
-    camera.y = saved.y;
-    viewRestored = true;
+  const saved = session.view.pendingView?.camera;
+  if (saved && saved.reflow === reflowing() && !session.view.grid) {
+    session.view.camera.zoom = Math.min(Math.max(saved.zoom, session.view.camera.minZoom), session.view.camera.maxZoom);
+    session.view.camera.x = saved.x;
+    session.view.camera.y = saved.y;
+    session.view.viewRestored = true;
     return;
   }
   if (reflowing()) {
     // Flow view: the text fills the window from the top, at the zoom the user has (clampView centres it).
-    camera.x = bounds.x;
-    camera.y = bounds.y;
-  } else if (grid) {
-    camera.fit(bounds, canvas.clientWidth, canvas.clientHeight);
+    session.view.camera.x = session.view.bounds.x;
+    session.view.camera.y = session.view.bounds.y;
+  } else if (session.view.grid) {
+    session.view.camera.fit(session.view.bounds, canvas.clientWidth, canvas.clientHeight);
   } else if (isPicture() || isDrawing()) {
     // A picture or drawing: the whole page in view.
-    camera.fit(bounds, canvas.clientWidth, canvas.clientHeight, 32);
+    session.view.camera.fit(session.view.bounds, canvas.clientWidth, canvas.clientHeight, 32);
   } else {
     // Word's view: first page at 100%, centered, with a little gray above it. On a screen narrower
     // than the page, zoomed out until the page's width fits.
-    camera.zoom = Math.min(1, Math.max(0.1, (canvas.clientWidth - PAGE_FIT_MARGIN_PX) / (bounds.width * CSS_PX_PER_POINT)));
-    const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
-    camera.x = bounds.x + bounds.width / 2 - (canvas.clientWidth / 2) * pointsPerCss;
-    camera.y = bounds.y - 24 * pointsPerCss;
+    session.view.camera.zoom = Math.min(1, Math.max(0.1, (canvas.clientWidth - PAGE_FIT_MARGIN_PX) / (session.view.bounds.width * CSS_PX_PER_POINT)));
+    const pointsPerCss = 1 / (session.view.camera.zoom * CSS_PX_PER_POINT);
+    session.view.camera.x = session.view.bounds.x + session.view.bounds.width / 2 - (canvas.clientWidth / 2) * pointsPerCss;
+    session.view.camera.y = session.view.bounds.y - 24 * pointsPerCss;
   }
 }
 
@@ -2083,8 +2057,8 @@ function rereadViewMode(): void {
   const was = reflowing();
   viewMode = savedViewMode();
   if (reflowing() === was) return requestRender();
-  cameraPlaced = false;
-  userMoved = false;
+  session.view.cameraPlaced = false;
+  session.view.userMoved = false;
   syncReflow(true);
   arrange();
 }
@@ -2393,7 +2367,7 @@ async function copyDocumentLiveLink(): Promise<void> {
   let part: string | null;
   if (field !== null) part = `field:${field}`;
   else if (session.annotating || session.doc.kind === 'pdf') {
-    const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
+    const center = session.view.camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
     const page = nearestPage(session.pages, center.x, center.y);
     part = page ? `page:${session.pages.indexOf(page) + 1}` : null;
   } else part = await docWorker.livePart();
@@ -4048,7 +4022,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const source = sourceFromFile(name, (await bytes).slice().buffer);
   if (!source) throw new Error(t('app.cannotOpenFormat', { label: FORMATS[to].label }));
   setUrl(new URLSearchParams());
-  open(source, { grid, localId: info.id, ask: { key: `local:${info.id}`, notice } });
+  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice } });
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: session.doc.name, kind: session.doc.kind });
 }
@@ -4193,7 +4167,7 @@ const pictureBytes = (): Promise<Uint8Array> => docWorker.convert(session.doc.ki
 
 /** Opens a picture in place of the open one, and saves it soon. */
 function showPicture(bytes: Uint8Array): void {
-  open({ kind: 'image', name: session.doc.name, bytes: bytes.slice().buffer }, { grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
+  open({ kind: 'image', name: session.doc.name, bytes: bytes.slice().buffer }, { grid: session.view.grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
   documentEdited();
 }
 
@@ -4420,7 +4394,7 @@ async function showMarkdownSource(): Promise<void> {
     const [, snapshot, file] = await Promise.all([textView.load(), docWorker.snapshot(), docWorker.convert('md')]);
     if (session.doc !== doc || textView.active || sharedLive()) return; // someone joined meanwhile
     const name = fileName();
-    session.markdownSource = { doc, base: snapshot.bytes, changes: snapshot.changes, text: new TextDecoder().decode(file), view: { x: camera.x, y: camera.y, zoom: camera.zoom } };
+    session.markdownSource = { doc, base: snapshot.bytes, changes: snapshot.changes, text: new TextDecoder().decode(file), view: { x: session.view.camera.x, y: session.view.camera.y, zoom: session.view.camera.zoom } };
     textView.open(name, file, { encoding: 'utf-8', bom: false, original: null });
     if (screenReaderOn()) announce(t('app.sourceShown'));
   } catch (e) {
@@ -4472,9 +4446,9 @@ async function leaveMarkdownSource(): Promise<void> {
     }
     session.markdownSource = null;
     textView.close();
-    camera.x = source.view.x;
-    camera.y = source.view.y;
-    camera.zoom = source.view.zoom;
+    session.view.camera.x = source.view.x;
+    session.view.camera.y = source.view.y;
+    session.view.camera.zoom = source.view.zoom;
     arrange();
     if (screenReaderOn()) announce(t('app.sourceHidden'));
     if (done === true) {
@@ -4521,9 +4495,9 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   docWorker.close();
   sheetImageFor = opening;
   // A workbook opens at its first cell, at 100%: not where the last document was.
-  camera.zoom = Math.min(Math.max(1, camera.minZoom), camera.maxZoom);
-  camera.x = 0;
-  camera.y = 0;
+  session.view.camera.zoom = Math.min(Math.max(1, session.view.camera.minZoom), session.view.camera.maxZoom);
+  session.view.camera.x = 0;
+  session.view.camera.y = 0;
   sheetView.open(name, bytes, image, options.delimited, options.sheetLayout);
   sheetView.readOnly = options.shared?.role === 'viewer';
   if (keptRoom) {
@@ -5198,11 +5172,11 @@ function showSelection(update: SelectionUpdate): void {
   }
   renderer.focusBand = focusing() ? (update.band ?? null) : null;
   outlinePanel.setCaret(update.at ? update.at.focus[0] : null);
-  if (outlineJump !== null && update.focus && update.at?.focus[0] === outlineJump) {
+  if (session.view.outlineJump !== null && update.focus && update.at?.focus[0] === session.view.outlineJump) {
     // A heading chosen in the outline: it goes near the top of the window, with what follows it below.
-    outlineJump = null;
+    session.view.outlineJump = null;
     const page = session.pagesById.get(update.focus.page);
-    if (page) camera.y = page.y + update.focus.y - (canvas.clientHeight / 6) / (camera.zoom * CSS_PX_PER_POINT);
+    if (page) session.view.camera.y = page.y + update.focus.y - (canvas.clientHeight / 6) / (session.view.camera.zoom * CSS_PX_PER_POINT);
   } else if (update.reveal && update.focus) reveal(update.focus);
   requestRender();
 }
@@ -5213,8 +5187,8 @@ function caretOnScreen(): { clientX: number; clientY: number } | null {
   const page = caret && session.pagesById.get(caret.page);
   if (!caret || !page) return null;
   const rect = canvas.getBoundingClientRect();
-  const scale = camera.zoom * CSS_PX_PER_POINT;
-  return { clientX: rect.left + (page.x + caret.x - camera.x) * scale, clientY: rect.top + (page.y + caret.y + caret.height - camera.y) * scale - 14 };
+  const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+  return { clientX: rect.left + (page.x + caret.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + caret.y + caret.height - session.view.camera.y) * scale - 14 };
 }
 
 /** The caret's line in the window: its left, top and bottom (null when there is no caret). */
@@ -5223,9 +5197,9 @@ function caretLineOnScreen(): { clientX: number; top: number; bottom: number } |
   const page = caret && session.pagesById.get(caret.page);
   if (!caret || !page) return null;
   const rect = canvas.getBoundingClientRect();
-  const scale = camera.zoom * CSS_PX_PER_POINT;
-  const top = rect.top + (page.y + caret.y - camera.y) * scale;
-  return { clientX: rect.left + (page.x + caret.x - camera.x) * scale, top, bottom: top + caret.height * scale };
+  const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+  const top = rect.top + (page.y + caret.y - session.view.camera.y) * scale;
+  return { clientX: rect.left + (page.x + caret.x - session.view.camera.x) * scale, top, bottom: top + caret.height * scale };
 }
 
 // Tools › Options › Accessibility, or the system's colors or motion preference, changed: the caret and pages are drawn again,
@@ -5249,7 +5223,7 @@ onAccessibilityChange(() => {
 function reveal(caret: NonNullable<SelectionUpdate['focus']>): void {
   const page = session.pagesById.get(caret.page);
   if (!page) return;
-  const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
+  const pointsPerCss = 1 / (session.view.camera.zoom * CSS_PX_PER_POINT);
   const viewWidth = canvas.clientWidth * pointsPerCss;
   const viewHeight = canvas.clientHeight * pointsPerCss;
   const margin = 24 * pointsPerCss;
@@ -5257,11 +5231,11 @@ function reveal(caret: NonNullable<SelectionUpdate['focus']>): void {
   const top = page.y + caret.y;
   const bottom = top + caret.height;
   // Typewriter scrolling: the line being written stays at the middle of the window, and the text moves past it.
-  if (typewriting()) camera.y = (top + bottom) / 2 - viewHeight / 2;
-  else if (top < camera.y + margin) camera.y = top - margin;
-  else if (bottom > camera.y + viewHeight - margin) camera.y = bottom + margin - viewHeight;
-  if (x < camera.x + margin) camera.x = x - margin;
-  else if (x > camera.x + viewWidth - margin) camera.x = x + margin - viewWidth;
+  if (typewriting()) session.view.camera.y = (top + bottom) / 2 - viewHeight / 2;
+  else if (top < session.view.camera.y + margin) session.view.camera.y = top - margin;
+  else if (bottom > session.view.camera.y + viewHeight - margin) session.view.camera.y = bottom + margin - viewHeight;
+  if (x < session.view.camera.x + margin) session.view.camera.x = x - margin;
+  else if (x > session.view.camera.x + viewWidth - margin) session.view.camera.x = x + margin - viewWidth;
 }
 
 /** Commands that change a PDF's annotations (on its own pages, nothing else changes). */
@@ -5334,29 +5308,29 @@ function clampView(): void {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   // A big text file and a workbook run from their top-left corner however short or narrow they are.
-  if (textView.active) camera.clampToStart(textView.bounds(), width, height);
+  if (textView.active) session.view.camera.clampToStart(textView.bounds(), width, height);
   else if (mediaView.active) return;
-  else if (sheetView.active) camera.clampToStart(sheetView.bounds(), width, height);
-  else if (slidesView.active) camera.clamp(slidesView.bounds(), width, height, 48);
+  else if (sheetView.active) session.view.camera.clampToStart(sheetView.bounds(), width, height);
+  else if (slidesView.active) session.view.camera.clamp(slidesView.bounds(), width, height, 48);
   else {
     // Flow view: the column is centred and never scrolls sideways (a zoom only scales it until the window is narrower than the column),
     // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the middle; Camera.clampFlow).
     if (renderer.flat) {
-      if (pendingView) camera.x = bounds.x + bounds.width / 2 - width / (camera.zoom * CSS_PX_PER_POINT) / 2;
-      else camera.clampFlow(bounds, width, height, camera.scrollPastEnd || typewriting(), typewriting()); // typewriter scrolling centres the first and last lines too
-    } else if (!pendingView) camera.clamp(bounds, width, height); // a restored position may lie past the pages that have arrived so far
+      if (session.view.pendingView) session.view.camera.x = session.view.bounds.x + session.view.bounds.width / 2 - width / (session.view.camera.zoom * CSS_PX_PER_POINT) / 2;
+      else session.view.camera.clampFlow(session.view.bounds, width, height, session.view.camera.scrollPastEnd || typewriting(), typewriting()); // typewriter scrolling centres the first and last lines too
+    } else if (!session.view.pendingView) session.view.camera.clamp(session.view.bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }
 
 // A selecting drag that reaches an edge of the view scrolls it, in every editor (see ui/edgeScroll.ts).
 scrollDragsAtEdges(canvas, {
   scroll(dx, dy) {
-    const x = camera.x;
-    const y = camera.y;
-    camera.panBy(dx, dy);
+    const x = session.view.camera.x;
+    const y = session.view.camera.y;
+    session.view.camera.panBy(dx, dy);
     clampView();
-    if (camera.x !== x || camera.y !== y) {
-      userMoved = true;
+    if (session.view.camera.x !== x || session.view.camera.y !== y) {
+      session.view.userMoved = true;
       requestRender();
     }
   },
@@ -5513,7 +5487,7 @@ function render(): void {
   } else if (slidesView.active) {
     // A deck: the desk is cleared, and the slides editor paints its slides over it on a canvas of its own.
     clampView();
-    renderer.render(camera, [], undefined, false, pagesDark());
+    renderer.render(session.view.camera, [], undefined, false, pagesDark());
     slidesView.draw(pagesDark());
     lastStats = { pages: slidesView.slideCount(), visiblePages: 0, glyphs: 0, drawCalls: 0 };
   } else {
@@ -5523,7 +5497,7 @@ function render(): void {
     const range = reach();
     session.shelf.keep(session.pages.slice(range.from, range.to));
     docWorker.view(range.from, range.to);
-    lastStats = renderer.render(camera, session.pages, session.selection, caretVisible, pagesDark());
+    lastStats = renderer.render(session.view.camera, session.pages, session.selection, caretVisible, pagesDark());
     if (session.selection.fading) requestRender();
   }
   const end = performance.now();
@@ -5539,7 +5513,7 @@ function render(): void {
     renamable: renamable(),
     kind: textView.active ? 'largetext' : session.embeddedDrawing ? 'svg' : session.doc.kind,
     pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!session.selectedPicture,
-    zoom: camera.zoom,
+    zoom: session.view.camera.zoom,
     pagesPanel: paneOpen('pages'),
     filesPanel: paneOpen('files'),
     footer: footerOn,
@@ -5558,7 +5532,7 @@ function render(): void {
     formattingMarks,
     markdownSource: session.markdownSource !== null,
     htmlView: htmlViewNow(),
-    viewMode: grid ? 'grid' : viewMode,
+    viewMode: session.view.grid ? 'grid' : viewMode,
   });
   formLayer.position();
   pdfTextLayer.position();
@@ -5569,7 +5543,7 @@ function render(): void {
   // A pane's having something to show may have changed (Pages for a document with pages, Layers for a picture).
   paneSystem?.refresh();
   commentsPanel.position();
-  screenReader.render({ x: camera.x, y: camera.y, scale: camera.zoom * CSS_PX_PER_POINT, width: canvas.clientWidth, height: canvas.clientHeight }, textView.active ? [] : session.pages);
+  screenReader.render({ x: session.view.camera.x, y: session.view.camera.y, scale: session.view.camera.zoom * CSS_PX_PER_POINT, width: canvas.clientWidth, height: canvas.clientHeight }, textView.active ? [] : session.pages);
   syncPagesPanel();
   syncOutlinePanel();
   updateFooter();
@@ -5582,16 +5556,16 @@ function render(): void {
   // The layers panel takes room from the view: a drawing still fitted to the window is fitted again.
   if (layersShown !== layersWereShown) {
     layersWereShown = layersShown;
-    if ((isDrawing() || isPicture()) && session.loaded && !userMoved) placeCamera();
+    if ((isDrawing() || isPicture()) && session.loaded && !session.view.userMoved) placeCamera();
   }
   updateDebug();
   // Keep the (invisible) input at the caret, so IME candidate windows appear next to it.
   const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   if (caret && page) {
-    const scale = camera.zoom * CSS_PX_PER_POINT;
-    input.style.left = `${(page.x + caret.x - camera.x) * scale}px`;
-    input.style.top = `${(page.y + caret.y - camera.y) * scale}px`;
+    const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+    input.style.left = `${(page.x + caret.x - session.view.camera.x) * scale}px`;
+    input.style.top = `${(page.y + caret.y - session.view.camera.y) * scale}px`;
     input.style.height = `${caret.height * scale}px`;
   }
 }
@@ -5621,16 +5595,16 @@ if (visual) {
 new ResizeObserver(([entry]) => {
   const box = entry.devicePixelContentBoxSize?.[0];
   const cssWidth = entry.contentRect.width || 1;
-  camera.width = box ? box.inlineSize : Math.round(cssWidth * (window.devicePixelRatio || 1));
-  camera.height = box ? box.blockSize : Math.round(entry.contentRect.height * (window.devicePixelRatio || 1));
+  session.view.camera.width = box ? box.inlineSize : Math.round(cssWidth * (window.devicePixelRatio || 1));
+  session.view.camera.height = box ? box.blockSize : Math.round(entry.contentRect.height * (window.devicePixelRatio || 1));
   // Derive the ratio from the backing store we actually got, so document scale always matches it.
-  camera.dpr = camera.width / cssWidth;
-  canvas.width = camera.width;
-  canvas.height = camera.height;
-  if ((grid || wordView()) && !userMoved && session.pages.length) placeCamera();
+  session.view.camera.dpr = session.view.camera.width / cssWidth;
+  canvas.width = session.view.camera.width;
+  canvas.height = session.view.camera.height;
+  if ((session.view.grid || wordView()) && !session.view.userMoved && session.pages.length) placeCamera();
   // The on-screen keyboard came up over the caret: scroll it back into view.
-  if (camera.height < lastCanvasHeight && document.activeElement === input && session.selection.caret) reveal(session.selection.caret);
-  lastCanvasHeight = camera.height;
+  if (session.view.camera.height < lastCanvasHeight && document.activeElement === input && session.selection.caret) reveal(session.selection.caret);
+  lastCanvasHeight = session.view.camera.height;
   // Resizing clears the canvas to (opaque) black: draw now, before this frame is painted, or
   // that black shows for a frame.
   frameCaretOnly = false;
@@ -5645,7 +5619,7 @@ input.addEventListener('blur', requestRender);
 
 /** The page under (or nearest to) a CSS point, and the point in its coordinates. */
 function pageAt(cssX: number, cssY: number): { page: GpuPage; x: number; y: number } | null {
-  const point = camera.toDocument(cssX, cssY);
+  const point = session.view.camera.toDocument(cssX, cssY);
   let best: GpuPage | null = null;
   let bestDistance = Infinity;
   for (const page of session.pages) {
@@ -5674,8 +5648,8 @@ let lastClick = { time: 0, x: 0, y: 0, count: 0 };
 /** Whether a canvas point is between two pages (Print layout), where a double click hides or shows the space between them. */
 function seamAt(cssX: number, cssY: number): boolean {
   if (!wordView()) return false;
-  const point = camera.toDocument(cssX, cssY);
-  return onSeam(session.pages, point.x, point.y, SEAM_PX / (camera.zoom * CSS_PX_PER_POINT));
+  const point = session.view.camera.toDocument(cssX, cssY);
+  return onSeam(session.pages, point.x, point.y, SEAM_PX / (session.view.camera.zoom * CSS_PX_PER_POINT));
 }
 
 /** Whether a press would be the next click of the clicks before it. */
@@ -5867,7 +5841,7 @@ let bookSwipe: { x: number; y: number; sideways: boolean | null } | null = null;
 const SWIPE_PX = 40;
 
 /** The page fits across the window: a sideways swipe can only mean turning it. */
-const pageFitsWidth = (): boolean => !!session.pages.length && session.pages[0].width * camera.zoom * CSS_PX_PER_POINT <= canvas.clientWidth + 1;
+const pageFitsWidth = (): boolean => !!session.pages.length && session.pages[0].width * session.view.camera.zoom * CSS_PX_PER_POINT <= canvas.clientWidth + 1;
 
 /** A tap at the left or right third of a book turns its page back or forward (the middle is an ordinary tap: a link, a selection). */
 function bookTapTurn(x: number): 1 | -1 | null {
@@ -5895,7 +5869,7 @@ function startFling(): void {
   const step = (now: number): void => {
     const dt = Math.min(now - last, 50);
     last = now;
-    camera.panBy(-flingVelocity.x * dt, -flingVelocity.y * dt);
+    session.view.camera.panBy(-flingVelocity.x * dt, -flingVelocity.y * dt);
     const decay = Math.exp(-FLING_DECAY_PER_MS * dt);
     flingVelocity = { x: flingVelocity.x * decay, y: flingVelocity.y * decay };
     requestRender();
@@ -5978,8 +5952,8 @@ function edgeScroll(): void {
   if (!touchPoint || grip?.anchor) return;
   const speed = edgeSpeed(touchPoint.y, 0, canvas.clientHeight, EDGE_PX);
   if (!speed) return;
-  userMoved = true;
-  camera.panBy(0, speed);
+  session.view.userMoved = true;
+  session.view.camera.panBy(0, speed);
   requestRender();
   dragTouchSelection();
 }
@@ -6012,15 +5986,15 @@ function touchMove(e: PointerEvent): void {
     }
   } else bookSwipe = null;
   if (touchTap) return;
-  userMoved = true;
+  session.view.userMoved = true;
   const rect = canvas.getBoundingClientRect();
   if (pinch && touches.size === 2) {
     const now = pinchState();
-    camera.panBy(pinch.x - now.x, pinch.y - now.y);
-    camera.zoomAt(now.x - rect.left, now.y - rect.top, now.distance / pinch.distance);
+    session.view.camera.panBy(pinch.x - now.x, pinch.y - now.y);
+    session.view.camera.zoomAt(now.x - rect.left, now.y - rect.top, now.distance / pinch.distance);
     pinch = now;
   } else if (touches.size === 1) {
-    camera.panBy(-dx, -dy);
+    session.view.camera.panBy(-dx, -dy);
     // Smoothed, so one jittery sample at release doesn't decide the fling.
     const dt = Math.max(e.timeStamp - lastMoveAt, 1);
     flingVelocity = { x: flingVelocity.x * 0.6 + (dx / dt) * 0.4, y: flingVelocity.y * 0.6 + (dy / dt) * 0.4 };
@@ -6208,8 +6182,8 @@ function editAltText(at?: { clientX: number; clientY: number }): void {
   if (!picture) return reportError(t('a11y.alt.none'));
   const page = session.pagesById.get(picture.page);
   const rect = canvas.getBoundingClientRect();
-  const scale = camera.zoom * CSS_PX_PER_POINT;
-  const place = at ?? (page ? { clientX: rect.left + (page.x + picture.x - camera.x) * scale, clientY: rect.top + (page.y + picture.y + picture.height - camera.y) * scale - 14 } : { clientX: rect.left + 40, clientY: rect.top + 40 });
+  const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+  const place = at ?? (page ? { clientX: rect.left + (page.x + picture.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + picture.y + picture.height - session.view.camera.y) * scale - 14 } : { clientX: rect.left + 40, clientY: rect.top + 40 });
   void altTextPopover.edit(picture.description ?? '', place).then((text) => {
     if (text !== undefined && text !== (picture.description ?? '')) send({ kind: 'describePicture', text });
     focusInput();
@@ -6263,8 +6237,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (sheetView.active) {
     // A workbook: a drag selects or resizes (or pans, with the middle button); the pointer shows what a press would do.
     if (pan) {
-      userMoved = true;
-      camera.panBy(pan.x - e.clientX, pan.y - e.clientY);
+      session.view.userMoved = true;
+      session.view.camera.panBy(pan.x - e.clientX, pan.y - e.clientY);
       pan = { x: e.clientX, y: e.clientY };
       requestRender();
     } else if (e.buttons) sheetView.drag(e.offsetX, e.offsetY);
@@ -6274,8 +6248,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (slidesView.active) {
     // A deck: a drag moves, sizes or turns shapes, or selects text (the middle button pans); the pointer shows what a press would do.
     if (pan) {
-      userMoved = true;
-      camera.panBy(pan.x - e.clientX, pan.y - e.clientY);
+      session.view.userMoved = true;
+      session.view.camera.panBy(pan.x - e.clientX, pan.y - e.clientY);
       pan = { x: e.clientX, y: e.clientY };
       requestRender();
     } else if (e.buttons) slidesView.drag(e.offsetX, e.offsetY, e.shiftKey);
@@ -6285,8 +6259,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (textView.active) {
     // A big text file: a drag selects (or pans, with the middle button), and there are no links to hover.
     if (pan) {
-      userMoved = true;
-      camera.panBy(pan.x - e.clientX, pan.y - e.clientY);
+      session.view.userMoved = true;
+      session.view.camera.panBy(pan.x - e.clientX, pan.y - e.clientY);
       pan = { x: e.clientX, y: e.clientY };
       requestRender();
     } else textView.drag(e.offsetX, e.offsetY);
@@ -6294,8 +6268,8 @@ canvas.addEventListener('pointermove', (e) => {
   }
   if (!pan && !selecting) hoverLink({ x: e.offsetX, y: e.offsetY, clientX: e.clientX, clientY: e.clientY });
   if (pan) {
-    userMoved = true;
-    camera.panBy(pan.x - e.clientX, pan.y - e.clientY);
+    session.view.userMoved = true;
+    session.view.camera.panBy(pan.x - e.clientX, pan.y - e.clientY);
     pan = { x: e.clientX, y: e.clientY };
     requestRender();
     return;
@@ -6359,7 +6333,7 @@ canvas.addEventListener(
   (e) => {
     e.preventDefault();
     const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientHeight : 1;
-    userMoved = true;
+    session.view.userMoved = true;
     const zoomKey = e.ctrlKey || e.metaKey;
     const magnitude = Math.hypot(e.deltaX, e.deltaY) * unit;
     const coasting = e.timeStamp - lastWheelTime <= WHEEL_GESTURE_GAP_MS && magnitude <= lastWheelMagnitude * 2 + 8;
@@ -6367,8 +6341,8 @@ canvas.addEventListener(
     else if (wheelZooming || !coasting) wheelZooming = true;
     lastWheelTime = e.timeStamp;
     lastWheelMagnitude = magnitude;
-    if (wheelZooming) camera.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * unit * 0.01));
-    else camera.panBy(e.deltaX * unit, e.deltaY * unit);
+    if (wheelZooming) session.view.camera.zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * unit * 0.01));
+    else session.view.camera.panBy(e.deltaX * unit, e.deltaY * unit);
     requestRender();
   },
   { passive: false },
@@ -6384,8 +6358,8 @@ canvas.addEventListener('gesturestart', (ev) => {
 canvas.addEventListener('gesturechange', (ev) => {
   const g = ev as GestureEvent;
   const rect = canvas.getBoundingClientRect();
-  userMoved = true;
-  camera.zoomAt(g.clientX - rect.left, g.clientY - rect.top, g.scale / gestureScale);
+  session.view.userMoved = true;
+  session.view.camera.zoomAt(g.clientX - rect.left, g.clientY - rect.top, g.scale / gestureScale);
   gestureScale = g.scale;
   requestRender();
 });
@@ -6428,10 +6402,10 @@ function editingCommand(key: EditKey | null): WireCommand[] | null {
 function goToPage(index: number): void {
   const page = session.pages[index];
   if (!page) return;
-  const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
-  camera.x = page.x + page.width / 2 - (canvas.clientWidth / 2) * pointsPerCss;
-  camera.y = page.y - 16 * pointsPerCss;
-  userMoved = true;
+  const pointsPerCss = 1 / (session.view.camera.zoom * CSS_PX_PER_POINT);
+  session.view.camera.x = page.x + page.width / 2 - (canvas.clientWidth / 2) * pointsPerCss;
+  session.view.camera.y = page.y - 16 * pointsPerCss;
+  session.view.userMoved = true;
   requestRender();
 }
 
@@ -6480,9 +6454,9 @@ function toggleCollapsePages(): void {
 function rearrangeKeepingPlace(): void {
   const anchor = pageAt(canvas.clientWidth / 2, canvas.clientHeight / 2)?.page;
   const was = anchor?.y ?? 0;
-  const gap = anchor ? camera.y - was : 0;
+  const gap = anchor ? session.view.camera.y - was : 0;
   arrange();
-  if (anchor && !textView.active) camera.y = anchor.y + gap;
+  if (anchor && !textView.active) session.view.camera.y = anchor.y + gap;
   requestRender();
 }
 
@@ -6500,12 +6474,12 @@ function toggleRuler(): void {
 /** Print, Flow or the page grid. Print and Flow are remembered; the grid lasts until another document opens. */
 function setViewMode(mode: ViewMode): void {
   if (mode === 'grid') {
-    if (grid) return;
-    grid = true;
-    gridState.columns = 0;
+    if (session.view.grid) return;
+    session.view.grid = true;
+    session.view.gridState.columns = 0;
   } else {
-    if (!grid && mode === viewMode) return;
-    grid = false;
+    if (!session.view.grid && mode === viewMode) return;
+    session.view.grid = false;
     viewMode = mode;
     try {
       localStorage.setItem(VIEW_KEY, mode);
@@ -6513,16 +6487,16 @@ function setViewMode(mode: ViewMode): void {
       // Storage unavailable: the choice lasts for this session only.
     }
   }
-  cameraPlaced = false;
-  userMoved = false;
-  pendingView = null;
+  session.view.cameraPlaced = false;
+  session.view.userMoved = false;
+  session.view.pendingView = null;
   syncReflow(true);
   arrange();
 }
 
 /** The page grid, or back to the view before it. */
 function toggleGrid(): void {
-  setViewMode(grid ? viewMode : 'grid');
+  setViewMode(session.view.grid ? viewMode : 'grid');
 }
 
 /** View keys: zoom, grid, fit, page scrolling. */
@@ -6530,7 +6504,7 @@ function viewKey(e: KeyboardEvent): boolean {
   const mod = e.metaKey || e.ctrlKey;
   const cx = canvas.clientWidth / 2;
   const cy = canvas.clientHeight / 2;
-  const viewHeight = canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT);
+  const viewHeight = canvas.clientHeight / (session.view.camera.zoom * CSS_PX_PER_POINT);
   // A book's pages are turned: Page Down, Space, the right and down arrows go on; Page Up, Shift+Space, left and up go back.
   // Only with the keyboard on the document itself: a focused button, menu or list keeps its keys.
   const onDocument = e.target === input || e.target === canvas || e.target === document.body;
@@ -6545,12 +6519,12 @@ function viewKey(e: KeyboardEvent): boolean {
       return true;
     }
   }
-  if (mod && (e.key === '=' || e.key === '+')) camera.zoomAt(cx, cy, 1.25);
-  else if (mod && e.key === '-') camera.zoomAt(cx, cy, 0.8);
-  else if (mod && e.key === '0') camera.zoomAt(cx, cy, 1 / camera.zoom);
-  else if (e.key === 'PageDown') camera.y += viewHeight * 0.9;
-  else if (e.key === 'PageUp') camera.y -= viewHeight * 0.9;
-  else if (e.altKey && e.code === 'KeyF') camera.fit(bounds, canvas.clientWidth, canvas.clientHeight);
+  if (mod && (e.key === '=' || e.key === '+')) session.view.camera.zoomAt(cx, cy, 1.25);
+  else if (mod && e.key === '-') session.view.camera.zoomAt(cx, cy, 0.8);
+  else if (mod && e.key === '0') session.view.camera.zoomAt(cx, cy, 1 / session.view.camera.zoom);
+  else if (e.key === 'PageDown') session.view.camera.y += viewHeight * 0.9;
+  else if (e.key === 'PageUp') session.view.camera.y -= viewHeight * 0.9;
+  else if (e.altKey && e.code === 'KeyF') session.view.camera.fit(session.view.bounds, canvas.clientWidth, canvas.clientHeight);
   else if (e.altKey && e.code === 'KeyG') {
     toggleGrid();
     return true;
@@ -6558,7 +6532,7 @@ function viewKey(e: KeyboardEvent): boolean {
     togglePagesPanel();
     return true;
   } else return false;
-  userMoved = true;
+  session.view.userMoved = true;
   requestRender();
   return true;
 }
@@ -6694,9 +6668,9 @@ const chromeHost = createChromeHost({
   },
   loading: (name) => (name === null ? loadingScreen.hide() : showLoading(name)),
   canvas,
-  camera,
+  camera: session.view.camera,
   pages: () => session.pages,
-  bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : bounds),
+  bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
   open: (source) => {
     setUrl(new URLSearchParams(), true);
     open(source, { store: true });
@@ -6942,7 +6916,7 @@ const chromeHost = createChromeHost({
   markdownSource: () => session.markdownSource !== null,
   leaveMarkdownSource,
   viewChanged: () => {
-    userMoved = true;
+    session.view.userMoved = true;
     requestRender();
   },
   fonts: () => fontFamilies(),
@@ -6982,7 +6956,7 @@ const findDialog = new FindDialog(document.body, {
   selectedText: () => session.selection.text,
   pageCount: () => session.pages.length,
   pageIndex: () => {
-    const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
+    const center = session.view.camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
     const page = nearestPage(session.pages, center.x, center.y);
     return page ? session.pages.indexOf(page) : 0;
   },
@@ -7194,7 +7168,7 @@ async function refreshFromStore(doc: OpenDocument): Promise<boolean | 'typed'> {
   // Still opening (a vault sync or the account's save arriving at launch): waited for, or the document would be opened all over again.
   if (!session.loaded && doc === session.doc) await nextDocumentReady(30_000, null);
   if (session.doc !== doc) return true;
-  if (!doc.localId || !session.loaded || textView.active || session.annotating || isPicture() || isDrawing() || session.embeddedDrawing || grid) return false;
+  if (!doc.localId || !session.loaded || textView.active || session.annotating || isPicture() || isDrawing() || session.embeddedDrawing || session.view.grid) return false;
   const saved = await getSaved(doc.localId).catch(() => null);
   // Renamed too: opened again, so everything that shows its name has the new one.
   if (!saved || session.doc !== doc || saved.info.name !== doc.name) return false;
@@ -7488,8 +7462,8 @@ function caretPoint(): { x: number; y: number } {
   const page = caret && session.pagesById.get(caret.page);
   const rect = canvas.getBoundingClientRect();
   if (!caret || !page) return { x: rect.left + 40, y: rect.top + 40 };
-  const scale = camera.zoom * CSS_PX_PER_POINT;
-  return { x: rect.left + (page.x + caret.x - camera.x) * scale, y: rect.top + (page.y + caret.y + caret.height - camera.y) * scale };
+  const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+  return { x: rect.left + (page.x + caret.x - session.view.camera.x) * scale, y: rect.top + (page.y + caret.y + caret.height - session.view.camera.y) * scale };
 }
 input.addEventListener('keydown', (e) => {
   if (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && caretMenu()) e.preventDefault();
@@ -7864,12 +7838,12 @@ const searchPanel = new SearchPanel({
 });
 
 // The handles at the ends of a selection made with a finger (see ui/selectionHandles.ts).
-const selectionHandles = new SelectionHandles(document.getElementById('viewport')!, { camera, page: (id) => session.pagesById.get(id), order: (id) => session.pages.indexOf(session.pagesById.get(id)!) });
+const selectionHandles = new SelectionHandles(document.getElementById('viewport')!, { camera: session.view.camera, page: (id) => session.pagesById.get(id), order: (id) => session.pages.indexOf(session.pagesById.get(id)!) });
 // Other people's mouse pointers (see ui/pointerLayer.ts).
-const pointerLayer = new PointerLayer(document.getElementById('viewport')!, { camera, page: (index) => session.pages[index] });
+const pointerLayer = new PointerLayer(document.getElementById('viewport')!, { camera: session.view.camera, page: (index) => session.pages[index] });
 // The frame around the picture selected in the text (see ui/pictureFrame.ts).
 const pictureFrame = new PictureFrame(document.getElementById('viewport')!, {
-  camera,
+  camera: session.view.camera,
   page: (id) => session.pagesById.get(id),
   resized: (box, framed) => send({ kind: 'resizeDrawing', width: box.width, height: box.height, ...(framed.floating && { page: framed.page, x: box.x, y: box.y }) }),
 });
@@ -7881,10 +7855,10 @@ function showWatch(): void {
   watchBanner.update({ watching: room?.watching ?? false, holder: room?.holder ?? null, canTakeOver: room?.role !== 'viewer' && room?.mode !== 'offline' });
 }
 // Cropping a picture (see ui/cropLayer.ts).
-const cropLayer = new CropLayer(document.getElementById('viewport')!, { camera, page: () => session.pages[0] });
+const cropLayer = new CropLayer(document.getElementById('viewport')!, { camera: session.view.camera, page: () => session.pages[0] });
 // Text files too big to be documents (see textEditor/view.ts).
 const textView: TextEditor = new TextEditor(document.getElementById('viewport')!, {
-  camera,
+  camera: session.view.camera,
   gl,
   atlases,
   fontBase: FONT_BASE,
@@ -7950,7 +7924,7 @@ function pickImageFile(): Promise<File | null> {
   });
 }
 const sheetView: SheetEditor = new SheetEditor(document.getElementById('viewport')!, {
-  camera,
+  camera: session.view.camera,
   gl: gl!,
   atlases,
   fontBase: FONT_BASE,
@@ -8817,7 +8791,7 @@ Object.assign(window, {
   },
 });
 const slidesView: SlidesEditor = new SlidesEditor(document.getElementById('viewport')!, {
-  camera,
+  camera: session.view.camera,
   fontBase: FONT_BASE,
   render: () => requestRender(),
   viewKey: (e) => viewKey(e),
@@ -8881,7 +8855,7 @@ let vectorLoading: Promise<VectorSession> | null = null;
 async function loadVector(): Promise<VectorSession> {
   vectorLoading ??= import('./ui/vectorSession.ts').then(({ createVectorSession }) => {
     vector = createVectorSession({
-      camera,
+      camera: session.view.camera,
       canvas,
       viewport: document.getElementById('viewport')!,
       layersParent: layersBody,
@@ -8904,7 +8878,7 @@ async function loadVector(): Promise<VectorSession> {
       },
       reopen(bytes) {
         const doc = session.doc;
-        open({ kind: 'svg', name: doc.name, bytes: bytes.slice().buffer }, { grid, localId: doc.localId ?? undefined, pictureEdit: true });
+        open({ kind: 'svg', name: doc.name, bytes: bytes.slice().buffer }, { grid: session.view.grid, localId: doc.localId ?? undefined, pictureEdit: true });
         documentEdited();
       },
       notice: (message) => setStatus(message),
@@ -9044,7 +9018,7 @@ function toggleLayers(): void {
 
 // Drawing on a picture (see ui/drawLayer.ts).
 const drawLayer: DrawLayer = new DrawLayer(document.getElementById('viewport')!, {
-  camera,
+  camera: session.view.camera,
   canvas,
   page: () => session.pages[0],
   style: () => drawStyle,
@@ -9088,15 +9062,15 @@ const pagesPanel = new PagesPanel({
 const flowMap = new FlowMap({
   draw: (piece, width, height) => thumbnailPixels(piece as GpuPage, width, height),
   scrollTo: (top) => {
-    camera.y = top;
+    session.view.camera.y = top;
     clampView();
-    userMoved = true;
+    session.view.userMoved = true;
     requestRender();
   },
   scrollBy: (cssDy) => {
-    camera.panBy(0, cssDy);
+    session.view.camera.panBy(0, cssDy);
     clampView();
-    userMoved = true;
+    session.view.userMoved = true;
     requestRender();
   },
   focusEditor: focusInput,
@@ -9106,7 +9080,7 @@ pagesPanel.attachMap(flowMap.el);
 // The document's headings beside it, to see its shape and move around it (View › Outline; see ui/outlinePanel.ts).
 const outlinePanel = new OutlinePanel({
   go: (paragraph) => {
-    outlineJump = paragraph;
+    session.view.outlineJump = paragraph;
     send({ kind: 'select', paragraph, from: 0, to: 0 });
     focusInput();
   },
@@ -9323,21 +9297,21 @@ function rulerIndents(): { left: number; right: number; firstLine: number } {
 
 /** The rulers measure the page in view, so they are shown for pages that print: not in Flow, the page grid, a PDF or a picture. */
 function updateRuler(): void {
-  const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
-  const page = rulerOn && !session.doc.none && !textView.active && !reflowing() && !grid && !session.annotating && !isPicture() ? nearestPage(session.pages, center.x, center.y) : null;
+  const center = session.view.camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
+  const page = rulerOn && !session.doc.none && !textView.active && !reflowing() && !session.view.grid && !session.annotating && !isPicture() ? nearestPage(session.pages, center.x, center.y) : null;
   ruler.setVisible(page !== null);
   verticalRuler.setVisible(page !== null);
   if (!page) return;
   // The margins are the selection's section's: they apply to the page in view when it has the same size.
   const setup = session.sectionPage;
   const same = setup && [setup.width, setup.height].some((twips) => Math.abs(twips / 20 - page.width) < 1);
-  const pxPerPoint = camera.zoom * CSS_PX_PER_POINT;
+  const pxPerPoint = session.view.camera.zoom * CSS_PX_PER_POINT;
   const box = canvas.getBoundingClientRect();
   ruler.draw(
     {
       length: canvas.clientWidth,
       pxPerPoint,
-      start: camera.x,
+      start: session.view.camera.x,
       page: { start: page.x, length: page.width },
       margins: same ? { near: setup.left / 20, far: setup.right / 20 } : null,
       indents: rulerIndents(),
@@ -9349,7 +9323,7 @@ function updateRuler(): void {
     {
       length: canvas.clientHeight,
       pxPerPoint,
-      start: camera.y,
+      start: session.view.camera.y,
       // With the margins hidden only the body is there to measure.
       page: page.shown ? { start: shownTop(page), length: shownBottom(page) - shownTop(page) } : { start: page.y, length: page.height },
       margins: same && !page.shown ? { near: setup.top / 20, far: setup.bottom / 20 } : null,
@@ -9365,28 +9339,28 @@ function updateFooter(): void {
   if (!visible) return;
   if (session.doc.none) {
     // Nothing open: no page, words or zoom to tell, and no views to switch between.
-    footer.update({ kind: session.doc.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: null, none: true });
+    footer.update({ kind: session.doc.kind, page: null, zoom: session.view.camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: null, none: true });
     return;
   }
   if (textView.active) {
-    footer.update({ kind: session.doc.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: textView.footerInfo() });
+    footer.update({ kind: session.doc.kind, page: null, zoom: session.view.camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: textView.footerInfo() });
     return;
   }
   if (mediaView.active) {
-    footer.update({ kind: session.doc.kind, page: null, zoom: camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: null });
+    footer.update({ kind: session.doc.kind, page: null, zoom: session.view.camera.zoom, words: null, selection: null, picture: null, view: 'print', canFlow: false, text: null });
     return;
   }
   if (slidesView.active) {
     // The slide in hand, of how many.
     const info = slidesView.footerInfo();
-    footer.update({ kind: session.doc.kind, page: info && { current: info.slide, count: info.count }, zoom: camera.zoom, words: null, selection: null, picture: null, view: slidesView.sorter ? 'grid' : 'print', canFlow: false, text: null });
+    footer.update({ kind: session.doc.kind, page: info && { current: info.slide, count: info.count }, zoom: session.view.camera.zoom, words: null, selection: null, picture: null, view: slidesView.sorter ? 'grid' : 'print', canFlow: false, text: null });
     return;
   }
   if (sheetView.active) {
     // The sheet's size, as a CSV document's was shown.
     const size = sheetView.size;
     const words = size && { pages: 0, words: 0, charactersWithSpaces: 0, charactersWithoutSpaces: 0, paragraphs: 0, lines: 0, selection: false, table: size };
-    footer.update({ kind: session.doc.kind, page: null, zoom: camera.zoom, words, selection: null, picture: null, view: 'print', canFlow: false, text: null });
+    footer.update({ kind: session.doc.kind, page: null, zoom: session.view.camera.zoom, words, selection: null, picture: null, view: 'print', canFlow: false, text: null });
     return;
   }
   let picture = null;
@@ -9406,19 +9380,19 @@ function updateFooter(): void {
       });
     }
   }
-  const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
+  const center = session.view.camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
   const here = reflowing() ? null : nearestPage(session.pages, center.x, center.y);
   footer.update({
     kind: session.doc.kind,
     page: here ? { current: session.pages.indexOf(here) + 1, count: session.pages.length } : null,
-    zoom: camera.zoom,
+    zoom: session.view.camera.zoom,
     // A book says how far through it the reader is, not how many words it has.
     words: isBook() ? null : session.footerWords,
     written: writtenForFooter(),
     ...(isBook() && session.loaded && { progress: bookProgress() }),
     selection: session.selection.text.length > 0 ? session.footerSelection : null,
     picture,
-    view: grid ? 'grid' : reflowing() ? 'flow' : 'print',
+    view: session.view.grid ? 'grid' : reflowing() ? 'flow' : 'print',
     canFlow: !session.annotating && !isPicture() && !isDrawing(),
     text: null,
   });
@@ -9464,13 +9438,13 @@ function syncPagesPanel(): void {
     flowMap.setVisible(map);
     if (map) refreshOutlineSoon(0);
   }
-  if (map) flowMap.setView(camera.y, canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT));
+  if (map) flowMap.setView(session.view.camera.y, canvas.clientHeight / (session.view.camera.zoom * CSS_PX_PER_POINT));
   if (!shown || map) return;
   pagesPanel.setEditable(session.annotating);
-  const view = `${camera.x}/${camera.y}/${camera.zoom}/${session.pages.length}`;
+  const view = `${session.view.camera.x}/${session.view.camera.y}/${session.view.camera.zoom}/${session.pages.length}`;
   if (view === panelCamera) return;
   panelCamera = view;
-  const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
+  const center = session.view.camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
   const page = nearestPage(session.pages, center.x, center.y);
   pagesPanel.setCurrent(page ? session.pages.indexOf(page) : -1);
 }
@@ -9489,7 +9463,7 @@ function setFormMode(mode: FormMode): void {
 }
 
 const formLayer = new FormLayer(document.getElementById('viewport')!, {
-  camera,
+  camera: session.view.camera,
   canvas,
   page: (id) => session.pagesById.get(id),
   pageAt: (x, y) => {
@@ -9505,7 +9479,7 @@ const formLayer = new FormLayer(document.getElementById('viewport')!, {
 
 // A PDF page's own text, edited in place (see ui/pdfTextLayer.ts).
 const pdfTextLayer = new PdfTextLayer(document.getElementById('viewport')!, {
-  camera,
+  camera: session.view.camera,
   canvas,
   page: (id) => session.pagesById.get(id),
   setText: (text) => send({ kind: 'pdfText', text }),
@@ -9515,7 +9489,7 @@ const pdfTextLayer = new PdfTextLayer(document.getElementById('viewport')!, {
 
 // Tools for a PDF page's content: add text, pictures and shapes, and move, restyle or delete them (see ui/pdfEditTools.ts).
 const pdfTools = new PdfEditTools(document.getElementById('viewport')!, {
-  camera,
+  camera: session.view.camera,
   canvas,
   page: (id) => session.pagesById.get(id),
   pageAt: (x, y) => {
@@ -9549,12 +9523,12 @@ const commentsPanel = new CommentsPanel({
   add: (text) => send({ kind: 'addComment', text, author: commentAuthor() }),
   place: (pageId, y) => {
     const page = session.pagesById.get(pageId);
-    return page ? (page.y + y - camera.y) * camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
+    return page ? (page.y + y - session.view.camera.y) * session.view.camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
   },
   placeCaret: () => {
     const caret = session.selection.caret;
     const page = caret && session.pagesById.get(caret.page);
-    return caret && page ? (page.y + caret.y - camera.y) * camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
+    return caret && page ? (page.y + caret.y - session.view.camera.y) * session.view.camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
   },
   focusEditor: focusInput,
 });
@@ -9789,7 +9763,7 @@ installAutomation({
 });
 
 // Lower-level hooks the end-to-end tests read (camera, pages, editors' state); agents should prefer `window.golem`.
-Object.assign(window, { camera, requestRender, render, openSource, refreshWith, send, pageAt, library });
+Object.assign(window, { camera: session.view.camera, requestRender, render, openSource, refreshWith, send, pageAt, library });
 Object.defineProperties(window, {
   pages: { get: () => session.pages },
   loaded: { get: () => session.loaded },

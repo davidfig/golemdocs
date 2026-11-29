@@ -172,7 +172,12 @@ looks at which editor is active. When the session exists, build it from `activeS
 
 12. **`DocumentView`** holding the camera, `bounds`, the grid, `cameraPlaced`, `userMoved`, `keepHeldAt`, `pendingView`, the reading
     place and the reflow width last sent, with `clampView`, `reveal`, `pageAt`, `arrange`, `placeCamera` and the reading functions as
-    its methods. Its size comes from its rectangle (the document pane's frame), not from `canvas.clientWidth`.
+    its methods. Its size comes from its rectangle (the document pane's frame), not from `canvas.clientWidth`. Done before step
+    11 (whose editors are to be given the session's camera, which is the view's): `session/documentView.ts`'s `DocumentView` is
+    `session.view`, holding the camera, `bounds`, the grid and its state, `cameraPlaced`, `userMoved`, `keepHeldAt`,
+    `outlineJump`, `pendingView` / `viewRestored`, the reading hold, and what Flow and focus mode last told the worker. Not done
+    yet: the functions as its methods, and its size from its rectangle (the canvas is still the view's size; the two are the
+    same while there is one document pane).
 13. **`render` split** into the app's frame (scheduling, stats, chrome) and `view.draw()` (the document, its overlays, the caret mirror),
     called for the one view.
 

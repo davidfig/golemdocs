@@ -103,7 +103,7 @@ import { searchableDocuments, type SourceDeps } from './search/sources.ts';
 import { SearchPanel } from './ui/searchPanel.ts';
 import { embedTitle, liveTitle, parseTagAddress } from '@golemdocs/docx';
 import { LoadingScreen } from './ui/loadingScreen.ts';
-import { savedViewMode, VIEW_KEY } from './ui/viewMode.ts';
+import { savedViewMode, saveViewMode } from './ui/viewMode.ts';
 import { NothingOpenScreen } from './ui/nothingOpen.ts';
 import { AltTextPopover } from './ui/altTextPopover.ts';
 import { showToast } from './ui/toast.ts';
@@ -375,9 +375,9 @@ let footerTimer = 0;
 const pictureSizes = new WeakMap<object, { width: number; height: number }>();
 const pictureSizing = new WeakSet<object>();
 
-// View: Print layout or Flow, remembered in this browser (ui/viewMode.ts). The third view, the page grid, is `grid`: it is left
-// when another document opens, back to this one.
-let viewMode = savedViewMode();
+// View: Print layout or Flow, remembered in this browser for each kind of file (ui/viewMode.ts) and set again as each document
+// opens. The third view, the page grid, is `grid`: it is left when another document opens, back to this one.
+let viewMode = savedViewMode('docx');
 
 let earlySaved: { id: string; saved: Promise<Awaited<ReturnType<typeof getSaved>>> } | null = null;
 {
@@ -831,6 +831,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   spellMenuAt = null;
   sourceBar = null;
   grid = options.grid ?? false;
+  viewMode = savedViewMode(current.kind);
   gridState.columns = expectedPages = 0;
   loaded = false;
   cameraPlaced = false;
@@ -934,7 +935,11 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   docWorker.open(source, {
     opened(docName, format, fixedPages, outdated) {
       name = opening.name = docName;
-      opening.kind = format;
+      // A .wdoc's kind was guessed from its name: the view of the kind it turns out to be.
+      if (format !== opening.kind && opening === current) {
+        opening.kind = format;
+        rereadViewMode();
+      } else opening.kind = format;
       screenReader.layer.setName(docName);
       annotating = fixedPages;
       // A document saved by an older version as plain text (a .wdoc of the text lens): the text editor takes it from here.
@@ -2139,6 +2144,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'golem.sharedVaultFolders': null, // read by the vault's next sync
   'golem.autoUpdate': null, // read at each look (desktop/autoUpdate.ts)
   'word.viewMode': rereadViewMode,
+  'word.viewModes': rereadViewMode,
   'word.formattingMarks': rereadViewOptions,
   'word.ruler': rereadViewOptions,
   'golem.mediaCaptions': () => mediaView.refreshCaptions(),
@@ -2197,13 +2203,13 @@ function rereadViewOptions(): void {
 }
 
 /**
- * Print or Flow, as saved. Where that changes nothing on screen (the page grid, a PDF's own pages, a picture) the view
+ * Print or Flow, as saved for this kind of file. Where that changes nothing on screen (the page grid, a PDF's own pages, a picture) the view
  * stays where it is. A position still to be put back stays too: placing the camera skips one saved in the other view,
  * and the caret goes back all the same.
  */
 function rereadViewMode(): void {
   const was = reflowing();
-  viewMode = savedViewMode();
+  viewMode = savedViewMode(current.kind);
   if (reflowing() === was) return requestRender();
   cameraPlaced = false;
   userMoved = false;
@@ -6678,7 +6684,7 @@ function toggleRuler(): void {
   requestRender();
 }
 
-/** Print, Flow or the page grid. Print and Flow are remembered; the grid lasts until another document opens. */
+/** Print, Flow or the page grid. Print and Flow are remembered for this kind of file; the grid lasts until another document opens. */
 function setViewMode(mode: ViewMode): void {
   if (mode === 'grid') {
     if (grid) return;
@@ -6688,11 +6694,7 @@ function setViewMode(mode: ViewMode): void {
     if (!grid && mode === viewMode) return;
     grid = false;
     viewMode = mode;
-    try {
-      localStorage.setItem(VIEW_KEY, mode);
-    } catch {
-      // Storage unavailable: the choice lasts for this session only.
-    }
+    saveViewMode(current.kind, mode);
   }
   cameraPlaced = false;
   userMoved = false;

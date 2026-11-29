@@ -18,7 +18,7 @@ test('the settings that follow a person leave out layout and sizes', () => {
   for (const key of ['word.toolbars.v1', 'golemdocs.dashboardIconSize', 'word.pagesPanel', 'word.filesPanel', 'golemdocs.views', 'golemdocs.lastDoc']) {
     assert.ok(!SYNCED_KEYS.includes(key), key);
   }
-  for (const key of ['golem.appearance', 'word.footer', 'word.viewMode', 'wm.locale']) assert.ok(SYNCED_KEYS.includes(key), key);
+  for (const key of ['golem.appearance', 'word.footer', 'word.viewMode', 'word.viewModes', 'wm.locale']) assert.ok(SYNCED_KEYS.includes(key), key);
 });
 
 test('never synced: the account wins where it has a value, and this browser fills in what it lacks', () => {

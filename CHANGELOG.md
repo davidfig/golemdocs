@@ -14,6 +14,7 @@
 
 ### Changed
 
+- Print Layout or Flow is now remembered for each kind of file, so Markdown can open in Flow while Word documents open in Print Layout. Markdown, plain text, web pages, e-books and other files with no pages of their own start in Flow until you choose otherwise.
 - The Overview pane now starts on the right of the document, instead of the left, on a computer that has not arranged its panes yet.
 - Files Sidebar, Overview (the page sidebar) and Outline have moved from the View menu to the Window menu.
 - Edit › Search All Documents opens in a pane beside the document instead of a dialog, so its results stay in view while you work.

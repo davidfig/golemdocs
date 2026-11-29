@@ -175,7 +175,7 @@ test('from nothing installed to a working model: Get Ollama, then download the o
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await app.menu('File', 'New Chat');
-  await expect(page.getByRole('complementary', { name: 'Chat panel' }).getByRole('button', { name: 'Model' })).toContainText('qwen3:8b-16k');
+  await expect(page.getByRole('complementary', { name: /^Chat: / }).getByRole('button', { name: 'Model' })).toContainText('qwen3:8b-16k');
 });
 
 test('Cancel stops the download and says so; the model can be downloaded again', async ({ app, page }) => {

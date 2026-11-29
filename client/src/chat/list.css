@@ -1,0 +1,71 @@
+/* The list of chats (list.ts): the whole of the Chats pane. Loaded with the pane kinds, before any chat panel, so the list looks right
+   in a layout that shows it first. Its items are also the chat's drop-down's (chat.css). */
+
+.wm-chat-recents {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 6px;
+  box-sizing: border-box;
+  background: var(--wm-field-bg);
+}
+
+.wm-chat-side-heading {
+  margin: 4px 8px;
+  color: var(--wm-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wm-chat-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.wm-chat-item {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wm-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.wm-chat-item:hover {
+  background: var(--wm-row-hover);
+}
+
+.wm-chat-item.current {
+  background: var(--wm-checked);
+  font-weight: 600;
+}
+
+.wm-chat-item:focus-visible {
+  outline: 2px solid var(--wm-accent);
+  outline-offset: 1px;
+}
+
+.wm-chat-empty-list {
+  padding: 5px 8px;
+  color: var(--wm-muted);
+  font-size: 13px;
+}
+
+@media (forced-colors: active) {
+  .wm-chat-item.current {
+    outline: 1px solid Highlight;
+  }
+}

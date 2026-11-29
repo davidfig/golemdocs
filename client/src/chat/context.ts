@@ -85,8 +85,12 @@ const REQUEST_MAX = 200;
  * quoted), the newest that fit in `budget` tokens, oldest first.
  */
 export function earlierRequests(turns: readonly Turn[], budget: number): string[] {
+  return personsWords(turns.slice(0, Math.max(0, latestSummary(turns))), budget);
+}
+
+/** What the person wrote in `turns`, each cut to a short paragraph, the newest that fit in `budget` tokens, oldest first. */
+function personsWords(turns: readonly Turn[], budget: number): string[] {
   const said = turns
-    .slice(0, Math.max(0, latestSummary(turns)))
     .filter((t) => t.role === 'user')
     .map((t) => splitSelection(t.text).message.trim())
     .filter(Boolean)
@@ -195,6 +199,48 @@ export function summaryRequest(previous: string | null, chunk: readonly Turn[]):
   const transcript = chunk.map((turn) => `${turn.role === 'user' ? 'Person' : 'Assistant'}:\n${turn.text}`).join('\n\n---\n\n');
   const messages: ChatMessage[] = [{ role: 'user', content: `<conversation>\n${transcript}\n</conversation>\n\n${SUMMARY_REQUEST}` }];
   return previous ? { system: summarySystem([previous]), messages } : { messages };
+}
+
+// --- Continuing in a new chat --------------------------------------------------------------------------------------------------
+
+/**
+ * Asks for the first message of a new chat that carries this one on: in the person's voice, with what is still in force. Laban et al.
+ * (2025) found that a model lost in a long conversation does better starting again with the requirements gathered in one message.
+ */
+export const BRIEF_REQUEST =
+  'This conversation is moving to a new chat, which will start without any of it. Write the first message of that new chat, as the person, in the first person ("I"): ' +
+  'what I am working on and why; every requirement, preference and decision still in force (where a later message changed an earlier one, only the later); ' +
+  'the documents involved, by their paths in the vault; what has been done and what is left to do; and any question still open. ' +
+  'Keep names, numbers, dates and code exactly as they are. Leave out greetings, how we got here, and anything since dropped. ' +
+  'Write only the message, in Markdown, in the language of the conversation, without any preamble.';
+
+/**
+ * The request for a new chat's first message (`BRIEF_REQUEST`): the chat's notes (if any) and what the person wrote in the turns not
+ * shown, as the system prompt; then the newest turns that fit two thirds of the room, as a transcript. Replies should come without
+ * their tool lines (the caller takes them out).
+ */
+export function briefRequest(turns: readonly Turn[], context: number): { system?: string; messages: ChatMessage[] } {
+  const room = context - replyReserve(context) - messageTokens(BRIEF_REQUEST);
+  const at = latestSummary(turns);
+  const after = turns.slice(at + 1).filter((t) => t.role !== 'summary');
+  const budget = Math.max(256, Math.floor((room * 2) / 3));
+  let from = after.length;
+  let used = 0;
+  while (from > 0 && used + messageTokens(after[from - 1].text) <= budget) used += messageTokens(after[--from].text);
+  // The newest turn always goes, cut down to what fits.
+  if (from === after.length && after.length) from = after.length - 1;
+  const shown = after.slice(from).map((turn) => ({ ...turn, text: cutToTokens(turn.text, budget).text }));
+  const notes = at >= 0 ? summaryNotes(turns) : [];
+  const said = personsWords([...turns.slice(0, Math.max(0, at)), ...after.slice(0, from)], Math.floor(room / 6));
+  const system = [
+    notes.length ? `${SUMMARY_PREAMBLE}\n\n${notes.join('\n\n')}` : '',
+    said.length ? `${notes.length ? REQUESTS_PREAMBLE : 'What the person wrote in the earlier messages not shown here, in their own words (oldest first):'}\n\n${said.map((r) => `- ${r.replace(/\s*\n\s*/g, ' ')}`).join('\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const transcript = shown.map((turn) => `${turn.role === 'user' ? 'Person' : 'Assistant'}:\n${turn.text}`).join('\n\n---\n\n');
+  const messages: ChatMessage[] = [{ role: 'user', content: `<conversation>\n${transcript}\n</conversation>\n\n${BRIEF_REQUEST}` }];
+  return system ? { system, messages } : { messages };
 }
 
 // --- The open document -------------------------------------------------------------------------------------------------------

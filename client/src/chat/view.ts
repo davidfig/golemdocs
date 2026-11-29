@@ -1,7 +1,8 @@
-// The AI chat (docs/ai-chat.md): a panel docked on the right of the window, beside whatever is open (a document, a workbook, a PDF,
-// a page, nothing), as claude.ai's chat sits beside an artifact. Its header picks the chat (the conversations in AI/Conversations),
-// starts a new one and closes the panel; under it, the conversation and the composer. Each chat is a conversation file written back
-// whole after each turn, apart from the open document; the model is reached through the shell (llmBridge), never from the page.
+// The AI chat (docs/ai-chat.md): a panel in a chat pane beside whatever is open (a document, a workbook, a PDF, a page, nothing), as
+// claude.ai's chat sits beside an artifact. There may be several chat panes, each showing one chat, and a chat is shown in one at most.
+// Its header names the chat (renamed there, or continued in a new one) and starts a new one; under it, the conversation and the
+// composer. Each chat is a conversation file written back whole after each turn, apart from the open document; the model is reached
+// through the shell (llmBridge), never from the page.
 
 import { h, iconButton, smallIcon } from '../ui/dom.ts';
 import { choiceButton } from '../ui/dropdown.ts';
@@ -9,7 +10,7 @@ import { announce } from '../ui/announce.ts';
 import { t, type MessageKey } from '../i18n/index.ts';
 import { LlmError, ShellTooOldError, type LlmBridge, type LlmProvider } from '../desktop/bridge.ts';
 import { addUsage, nestHeadings, newConversation, NOTES_SPEAKER, parseConversation, SUMMARY_SPEAKER, TITLE_REQUEST, titleFrom, titleFromReply, writeConversation, type Conversation, type Role } from './conversation.ts';
-import { chatRequest, DEFAULT_CONTEXT, documentBudget, documentSystem, estimateTokens, foldRequest, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from './context.ts';
+import { briefRequest, chatRequest, DEFAULT_CONTEXT, documentBudget, documentSystem, estimateTokens, foldRequest, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from './context.ts';
 import { contextSize } from './contextSetting.ts';
 import { failureDetail, failureKind, modelIds, requestBody, StreamReader, type ChatMessage, type ChatRequest, type StepMessage, type StreamEvent, type ToolCall, type ToolResult, type WireMessage } from './providers.ts';
 import { CHAT_TOOLS, changes, chatTitle, declined, delegated, HELPER_TOOLS, MAX_STEPS, previewChange, projectSystem, modelProse, replyMessages, replyPieces, runTool, toolLine, toolsSystem, withoutToolLines, type ChangePreview, type ReplyPiece, type ToolHost, type ToolOutcome } from './tools.ts';
@@ -18,10 +19,20 @@ import { AUTO_CHANGES_CHANGED, autoChanges, setAutoChanges } from './changeSetti
 import { PROVIDERS_CHANGED } from '../ui/aiOptions.ts';
 import './chat.css';
 
-import { ChatList, type ChatListing } from './list.ts';
+import { NEW_ICON, type ChatListing } from './list.ts';
 import { CHOSEN_MODEL_KEY } from './localModels.ts';
 
 export type { ChatListing };
+
+/** What a chat panel is given of its pane. */
+export interface ChatPaneHooks {
+  /** Brings its pane forward, with the keyboard. */
+  reveal(): void;
+  /** The chat it shows changed, or its name did: the pane keeps it and retitles its tab. */
+  changed(): void;
+  /** Shows the list of chats (the Chats pane). */
+  showChats(): void;
+}
 
 /** What the chat panel is given of the app. */
 export interface ChatHost {
@@ -84,7 +95,6 @@ const SEP = '\n';
 
 const SEND_ICON = 'M6 10V2M2.5 5.5L6 2l3.5 3.5';
 const STOP_ICON = 'M3.5 3.5h5v5h-5z';
-const NEW_ICON = 'M2 10h2l5.5-5.5-2-2L2 8zM6.5 3.5l2 2';
 const COPY_ICON = 'M4 4V2h6v6H8M2 4h6v6H2z';
 const RETRY_ICON = 'M9.5 4A4 4 0 1 0 10 7M9.5 1.5V4H7';
 
@@ -171,20 +181,105 @@ interface Session {
   project?: ChatProject | null;
   /** Allow for This Chat was chosen: the model's changes in this chat are made without asking, until it is closed. */
   allowChanges?: boolean;
+  /** Its first message being written from another chat (Continue in New Chat): the request's id, and whether Stop was pressed. */
+  briefing?: { id: string; stopped: boolean } | null;
+  /** The chat it continues, told of this one's name once it has settled (after its first reply names it). */
+  continues?: Session;
 }
+
+/**
+ * The models every chat pane offers: the providers set up in Options › AI and each one's models, read once for all the panes (and
+ * again when Options › AI changes them). Panes hear when they have been read.
+ */
+class Models {
+  providers: LlmProvider[] = [];
+  readonly models = new Map<string, { id: string; name: string }[]>();
+  loading: Promise<void> | null = null;
+  loaded = false;
+  /** Why they couldn't be read, shown in each pane's note. */
+  error: string | null = null;
+  private noToolsSet: Set<string> | null = null;
+  private readonly listeners = new Set<() => void>();
+  private listening = false;
+
+  /** Models whose server refused a request with tools, on this computer. */
+  get noTools(): Set<string> {
+    return (this.noToolsSet ??= new Set(JSON.parse(localStorage.getItem(NO_TOOLS_KEY) ?? '[]') as string[]));
+  }
+
+  refuseTools(modelKey: string): void {
+    this.noTools.add(modelKey);
+    localStorage.setItem(NO_TOOLS_KEY, JSON.stringify([...this.noTools]));
+  }
+
+  /** Hears when the models have been read (or read again); gives back a way to stop. */
+  listen(listener: () => void): () => void {
+    if (!this.listening) {
+      this.listening = true;
+      window.addEventListener(PROVIDERS_CHANGED, () => this.reload());
+    }
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  load(): Promise<void> {
+    const llm = chatLlm?.() ?? null;
+    if (!llm) return Promise.resolve();
+    return (this.loading ??= (async () => {
+      this.error = null;
+      try {
+        this.providers = await llm.providers();
+      } catch (error) {
+        this.providers = [];
+        this.models.clear();
+        this.error = error instanceof ShellTooOldError ? t('chat.shellTooOld') : t('chat.failed.other', { detail: String((error as Error).message ?? error) });
+      }
+      await Promise.all(
+        this.providers.map(async (p) => {
+          this.models.set(p.id, modelIds(await llm.models(p.id).catch(() => null)));
+        }),
+      );
+    })().finally(() => {
+      this.loading = null;
+      this.loaded = true;
+      for (const listener of this.listeners) listener();
+    }));
+  }
+
+  /** Providers changed in Options › AI: the models are read again. */
+  reload(): void {
+    this.models.clear();
+    this.loading = null;
+    this.loaded = false;
+    for (const listener of this.listeners) listener();
+    void this.load();
+  }
+}
+
+const shared = new Models();
+/** The shell's model calls, as the first chat panel was given them (the same for every panel). */
+let chatLlm: (() => LlmBridge | null) | null = null;
+/** Every chat panel there is, so a chat is shown in one at most, and a reply drawn wherever its chat is shown. */
+const panels = new Set<ChatController>();
+/** Chats with a reply still coming, whichever panel began it, so opening one again shows it arriving. */
+const live = new Set<Session>();
 
 export class ChatController {
   readonly el: HTMLElement;
   private readonly pick: HTMLButtonElement;
   private readonly title: HTMLElement;
-  private readonly recents: ChatList;
+  /** The chat's drop-down: Rename, Continue in New Chat, All Chats. */
+  private readonly menu: HTMLElement;
   private readonly renameButton: HTMLButtonElement;
+  private readonly continueButton: HTMLButtonElement;
   private readonly log: HTMLElement;
   /** Whether the log keeps to its end as the reply grows: off as soon as the person scrolls up, on again at the end. */
   private follow = true;
   private lastTop = 0;
   private readonly thread: HTMLElement;
   private readonly greeting: HTMLElement;
+  /** Over the greeting of a chat with nothing in it yet: the chat it continues (the log, where it goes otherwise, is hidden). */
+  private readonly emptyChain: HTMLElement;
   private readonly note: HTMLElement;
   private readonly input: HTMLTextAreaElement;
   private readonly chips: HTMLElement;
@@ -198,30 +293,52 @@ export class ChatController {
   private readonly modelButton: ReturnType<typeof choiceButton>;
 
   private session: Session;
-  /** Chats with a reply still coming, by key, so opening one again shows it arriving. */
-  private readonly live = new Set<Session>();
-  private providers: LlmProvider[] = [];
-  private models = new Map<string, { id: string; name: string }[]>();
-  private modelsLoading: Promise<void> | null = null;
-  private modelsLoaded = false;
-  private noTools: Set<string>;
   private approvals = 0;
+  /** What it set up outside itself, undone when its pane closes. */
+  private readonly cleanups: (() => void)[] = [];
 
-  constructor(private readonly host: ChatHost) {
+  /** The panel showing a chat, if one is. */
+  private static viewer(s: Session): ChatController | null {
+    for (const panel of panels) if (panel.session === s) return panel;
+    return null;
+  }
+
+  constructor(
+    private readonly host: ChatHost,
+    private readonly pane: ChatPaneHooks | null = null,
+  ) {
+    chatLlm ??= () => host.llm();
+    panels.add(this);
     this.session = this.blank();
-    this.noTools = new Set(JSON.parse(localStorage.getItem(NO_TOOLS_KEY) ?? '[]') as string[]);
     this.title = h('span', { class: 'wm-chat-title' });
-    this.pick = h('button', { class: 'wm-chat-pick', attrs: { type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-label': t('chat.chats') } }, this.title, h('span', { class: 'wm-dropdown-caret' }));
-    this.pick.addEventListener('click', () => this.showRecents(this.recents.el.hidden));
+    this.pick = h('button', { class: 'wm-chat-pick', attrs: { type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false' } }, this.title, h('span', { class: 'wm-dropdown-caret' }));
+    this.pick.addEventListener('click', () => this.showMenu(this.menu.hidden));
     const newChat = iconButton('wm-chat-icon', NEW_ICON, t('chat.new'));
     newChat.classList.add('wm-chat-new');
     newChat.addEventListener('click', () => this.newChat());
-    this.recents = new ChatList((key) => void this.open(key));
-    this.recents.el.hidden = true;
     // Rename, at the top of the drop-down (as claude.ai has it under a chat's name); double-click or F2 on the name does it too.
     this.renameButton = h('button', { class: 'wm-chat-item wm-chat-rename', text: t('chat.rename'), attrs: { type: 'button' } });
     this.renameButton.addEventListener('click', () => this.startRename());
-    this.recents.el.prepend(this.renameButton);
+    // Continue in New Chat: under Rename, for a chat with something in it.
+    this.continueButton = h('button', { class: 'wm-chat-item wm-chat-continue', text: t('chat.continue'), attrs: { type: 'button' } });
+    this.continueButton.addEventListener('click', () => void this.continueChat());
+    // All Chats: the list of chats, in a pane of its own.
+    const allChats = h('button', { class: 'wm-chat-item wm-chat-all', text: t('chat.allChats'), attrs: { type: 'button' } });
+    allChats.addEventListener('click', () => {
+      this.showMenu(false);
+      this.pane?.showChats();
+    });
+    allChats.hidden = !this.pane;
+    this.menu = h('div', { class: 'wm-chat-menu', attrs: { role: 'group', 'aria-label': t('chat.actions') } }, this.renameButton, this.continueButton, allChats);
+    this.menu.hidden = true;
+    // Up and Down go through the drop-down's items.
+    this.menu.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const items = [...this.menu.querySelectorAll<HTMLButtonElement>('button')].filter((b) => !b.hidden);
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+    });
     this.pick.addEventListener('dblclick', () => this.startRename());
     this.pick.addEventListener('keydown', (e) => {
       if (e.key === 'F2') {
@@ -233,6 +350,7 @@ export class ChatController {
     this.thread = h('div', { class: 'wm-chat-thread' });
     this.log = h('div', { class: 'wm-chat-log', attrs: { role: 'log', 'aria-label': t('chat.conversation'), tabindex: '-1' } }, this.thread);
     this.greeting = h('p', { class: 'wm-chat-greeting' });
+    this.emptyChain = h('div', { class: 'wm-chat-empty-chain' });
     // Scrolling up lets go of the end at once (the wheel before its scroll lands, so a reply's next frame can't pull back);
     // reaching the end again takes it up. A scroll up from content getting shorter is not the person's.
     this.log.addEventListener('wheel', (e) => {
@@ -261,7 +379,7 @@ export class ChatController {
     this.modelButton = choiceButton(
       {
         label: t('chat.model'),
-        groups: () => this.providers.map((p) => ({ heading: p.label, values: (this.models.get(p.id) ?? []).map((m) => p.id + SEP + m.id) })),
+        groups: () => shared.providers.map((p) => ({ heading: p.label, values: (shared.models.get(p.id) ?? []).map((m) => p.id + SEP + m.id) })),
         name: (value) => this.modelName(value),
       },
       (value) => {
@@ -281,37 +399,62 @@ export class ChatController {
     const composer = h('div', { class: 'wm-chat-composer' }, this.input, h('div', { class: 'wm-chat-composer-bar' }, this.modelButton.el, this.chips, h('span', { class: 'wm-chat-spacer' }), this.send, this.stop));
     this.el = h(
       'aside',
-      { class: 'wm-chat-panel', attrs: { 'aria-label': t('chat.panel') } },
+      // An aside named for its chat (render): with several chat panes, each landmark says which chat it is.
+      { class: 'wm-chat-panel' },
       h('header', { class: 'wm-chat-head' }, this.pick, newChat),
-      this.recents.el,
+      this.menu,
       this.log,
-      h('div', { class: 'wm-chat-bottom' }, this.greeting, composer, this.note),
+      h('div', { class: 'wm-chat-bottom' }, this.emptyChain, this.greeting, composer, this.note),
     );
     // The list is a drop-down: Escape anywhere in the panel closes it (with no chats yet, the keyboard stays on the name), and so
     // does a press anywhere else.
     this.el.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || this.recents.el.hidden) return;
+      if (e.key !== 'Escape' || this.menu.hidden) return;
       e.stopPropagation();
-      this.showRecents(false);
+      this.showMenu(false);
       this.pick.focus();
     });
-    document.addEventListener(
-      'pointerdown',
-      (e) => {
-        const at = e.target as Node;
-        if (!this.recents.el.hidden && !this.recents.el.contains(at) && !this.pick.contains(at)) this.showRecents(false);
-      },
-      true,
+    const pressed = (e: PointerEvent) => {
+      const at = e.target as Node;
+      if (!this.menu.hidden && !this.menu.contains(at) && !this.pick.contains(at)) this.showMenu(false);
+    };
+    document.addEventListener('pointerdown', pressed, true);
+    this.cleanups.push(() => document.removeEventListener('pointerdown', pressed, true));
+    this.cleanups.push(
+      shared.listen(() => {
+        if (shared.error) this.setNote(shared.error);
+        if (shared.loaded) this.pickModel();
+        this.updateControls();
+      }),
     );
-    window.addEventListener(PROVIDERS_CHANGED, () => this.reloadModels());
     // The chips follow the open document and its selection: checked when the panel is used, and every second while it shows.
     this.el.addEventListener('focusin', () => this.showAttached());
     this.el.addEventListener('pointerenter', () => this.showAttached());
-    window.addEventListener(AUTO_CHANGES_CHANGED, () => this.showAttached());
-    setInterval(() => {
+    const autoChanged = () => this.showAttached();
+    window.addEventListener(AUTO_CHANGES_CHANGED, autoChanged);
+    this.cleanups.push(() => window.removeEventListener(AUTO_CHANGES_CHANGED, autoChanged));
+    const timer = setInterval(() => {
       if (this.el.isConnected && this.el.offsetParent) this.showAttached();
     }, 1000);
+    this.cleanups.push(() => clearInterval(timer));
     this.render();
+  }
+
+  /** Its pane closed: a reply still coming goes on, and is saved, without it. */
+  dispose(): void {
+    this.showMenu(false);
+    panels.delete(this);
+    for (const cleanup of this.cleanups.splice(0)) cleanup();
+  }
+
+  /** The chat shown, by its key (null for one not saved yet). */
+  get key(): string | null {
+    return this.session.key;
+  }
+
+  /** The chat's name, as its header and its pane's tab show it. */
+  get name(): string {
+    return this.displayName();
   }
 
   // --- The open document ------------------------------------------------------------------------------------------------------
@@ -390,22 +533,26 @@ export class ChatController {
   /** The context window of the model the chat is sent to. */
   private contextFor(s: Session): number {
     const choice = this.chosen(s);
-    const provider = choice && this.providers.find((p) => p.id === choice.provider);
+    const provider = choice && shared.providers.find((p) => p.id === choice.provider);
     return provider ? contextSize(provider) : DEFAULT_CONTEXT.openai;
   }
 
   /** The panel was shown: the models are read the first time, and the chat is drawn. */
   shown(): void {
-    if (!this.modelsLoaded) void this.loadModels();
-    this.renderList();
+    // Read once for every panel; a panel made after that picks from them at once.
+    if (shared.loaded) this.pickModel();
+    else void shared.load();
     this.render();
   }
 
   /** Shows a chat by its key (from the list, or a conversation file opened from the vault). `text`: its file, when already read. */
   async open(key: string, text?: string): Promise<void> {
-    this.showRecents(false);
-    const live = [...this.live].find((s) => s.key === key);
-    if (live) return this.show(live);
+    this.showMenu(false);
+    // A chat is shown in one panel at most: one shown elsewhere is brought forward there.
+    const elsewhere = [...panels].find((p) => p !== this && p.session.key === key);
+    if (elsewhere) return elsewhere.pane?.reveal();
+    const running = [...live].find((s) => s.key === key);
+    if (running) return this.show(running);
     const file = text ?? (await this.host.read(key));
     if (file === null) return;
     const entry = this.host.chats().find((c) => c.key === key);
@@ -414,18 +561,17 @@ export class ChatController {
 
   /** New Chat: an empty chat, made a file when its first message is sent. */
   newChat(): void {
-    this.showRecents(false);
-    if (!this.session.conversation.turns.length && !this.session.streaming) return this.focus();
+    this.showMenu(false);
+    if (!this.session.conversation.turns.length && !this.session.streaming && !this.session.briefing && !this.session.continues) return this.focus();
     this.show(this.blank());
   }
 
   /** The library changed: the list of chats is drawn again (a chat's new name, another device's chat). */
   refresh(): void {
-    this.renderList();
     const name = this.session.key ? this.host.chats().find((c) => c.key === this.session.key)?.name : undefined;
     if (name && name !== this.session.name) {
       this.session.name = name;
-      this.title.textContent = this.displayName();
+      this.retitle();
     }
   }
 
@@ -445,7 +591,7 @@ export class ChatController {
       streaming: s.streaming?.text ?? null,
       error: s.failure,
       note: this.note.textContent || null,
-      models: [...this.models].flatMap(([provider, list]) => list.map((m) => `${provider}/${m.id}`)),
+      models: [...shared.models].flatMap(([provider, list]) => list.map((m) => `${provider}/${m.id}`)),
       chats: this.host.chats().map((c) => c.name),
       attached: this.attached(),
     };
@@ -459,54 +605,20 @@ export class ChatController {
     this.session = session;
     this.follow = true;
     this.input.value = '';
-    if (this.modelsLoaded) this.pickModel();
+    if (shared.loaded) this.pickModel();
     this.fit();
-    this.renderList();
     this.render();
+    this.pane?.changed();
   }
 
   // --- Models ---------------------------------------------------------------------------------------------------------------
-
-  private loadModels(): Promise<void> {
-    const llm = this.host.llm();
-    if (!llm) {
-      this.updateControls();
-      return Promise.resolve();
-    }
-    return (this.modelsLoading ??= (async () => {
-      try {
-        this.providers = await llm.providers();
-      } catch (error) {
-        this.providers = [];
-        this.models.clear();
-        this.setNote(error instanceof ShellTooOldError ? t('chat.shellTooOld') : t('chat.failed.other', { detail: String((error as Error).message ?? error) }));
-      }
-      await Promise.all(
-        this.providers.map(async (p) => {
-          this.models.set(p.id, modelIds(await llm.models(p.id).catch(() => null)));
-        }),
-      );
-    })().finally(() => {
-      this.modelsLoading = null;
-      this.modelsLoaded = true;
-      this.pickModel();
-      this.updateControls();
-    }));
-  }
-
-  /** Providers changed in Options › AI: the list of models is read again. */
-  reloadModels(): void {
-    this.models.clear();
-    this.modelsLoading = null;
-    void this.loadModels();
-  }
 
   private pickModel(): void {
     const meta = this.session.conversation.meta;
     const has = (value: string | null) => {
       if (!value) return false;
       const [provider, model] = value.split(SEP);
-      return (this.models.get(provider) ?? []).some((m) => m.id === model);
+      return (shared.models.get(provider) ?? []).some((m) => m.id === model);
     };
     const own = this.chosen();
     let value = own ? own.provider + SEP + own.model : '';
@@ -517,8 +629,8 @@ export class ChatController {
         return;
       }
       const remembered = localStorage.getItem(MODEL_KEY);
-      const first = this.providers.find((p) => this.models.get(p.id)?.length);
-      value = has(remembered) ? remembered! : first ? first.id + SEP + this.models.get(first.id)![0].id : '';
+      const first = shared.providers.find((p) => shared.models.get(p.id)?.length);
+      value = has(remembered) ? remembered! : first ? first.id + SEP + shared.models.get(first.id)![0].id : '';
       if (value) {
         const [provider, model] = value.split(SEP);
         meta.set('provider', provider);
@@ -537,7 +649,7 @@ export class ChatController {
   private modelName(value: string): string {
     if (!value) return t('chat.noModel');
     const [provider, model] = value.split(SEP);
-    return this.models.get(provider)?.find((m) => m.id === model)?.name ?? model;
+    return shared.models.get(provider)?.find((m) => m.id === model)?.name ?? model;
   }
 
   // --- Drawing ---------------------------------------------------------------------------------------------------------------
@@ -546,18 +658,19 @@ export class ChatController {
     return this.session.key ? this.session.name.replace(/\.md$/i, '') : t('chat.newTitle');
   }
 
-  private showRecents(open: boolean): void {
-    this.recents.el.hidden = !open;
-    this.renameButton.hidden = !this.session.key;
-    this.pick.setAttribute('aria-expanded', String(open));
-    if (open) {
-      this.renderList();
-      this.recents.focus();
-    }
+  /** The chat's name changed: its header, its landmark and its pane's tab say so. */
+  private retitle(): void {
+    this.title.textContent = this.displayName();
+    this.el.setAttribute('aria-label', t('chat.panelOf', { name: this.displayName() }));
+    this.pane?.changed();
   }
 
-  private renderList(): void {
-    this.recents.render(this.host.chats(), this.session.key);
+  private showMenu(open: boolean): void {
+    this.menu.hidden = !open;
+    this.renameButton.hidden = !this.session.key;
+    this.continueButton.hidden = !this.session.key || !this.session.conversation.turns.length || !!this.session.streaming;
+    this.pick.setAttribute('aria-expanded', String(open));
+    if (open) [...this.menu.querySelectorAll<HTMLButtonElement>('button')].find((b) => !b.hidden)?.focus();
   }
 
   private render(): void {
@@ -565,11 +678,19 @@ export class ChatController {
     const empty = !s.conversation.turns.length && !s.streaming;
     this.el.classList.toggle('wm-chat-empty', empty);
     this.title.textContent = this.displayName();
+    this.el.setAttribute('aria-label', t('chat.panelOf', { name: this.displayName() }));
     this.greeting.textContent = empty ? t('chat.greeting') : '';
     const turns = s.conversation.turns;
     const lastIsReply = turns[turns.length - 1]?.role === 'assistant' && !s.streaming;
-    this.thread.replaceChildren(...turns.map((turn, i) => this.turnEl(turn.role, turn.text, lastIsReply && i === turns.length - 1)));
+    const latest = latestSummaryAt(turns);
+    const from = this.chainLink(s, 'continues', 'chat.continuedFrom');
+    this.emptyChain.replaceChildren(...(empty ? from : []));
+    this.thread.replaceChildren(
+      ...(empty ? [] : from),
+      ...turns.flatMap((turn, i) => [this.turnEl(turn.role, turn.text, lastIsReply && i === turns.length - 1), ...(i === latest && s.key && !s.conversation.meta.get('continued') ? [this.continueOffer()] : [])]),
+    );
     if (s.streaming) this.thread.append(s.streaming.el);
+    this.thread.append(...this.chainLink(s, 'continued', 'chat.continuedIn'));
     if (s.failure) {
       const retry = h('button', { class: 'wm-button', text: t('chat.retry'), attrs: { type: 'button' } });
       retry.addEventListener('click', () => void this.reply(s));
@@ -605,6 +726,25 @@ export class ChatController {
       actions.append(retry);
     }
     return h('div', { class: 'wm-chat-turn wm-chat-assistant' }, body, actions);
+  }
+
+  /** A line linking to the chat this one continues, or is continued in (`continues` / `continued` in its front matter). */
+  private chainLink(s: Session, field: 'continues' | 'continued', label: 'chat.continuedFrom' | 'chat.continuedIn'): HTMLElement[] {
+    const name = linkTarget(s.conversation.meta.get(field));
+    if (!name) return [];
+    const link = h('button', { class: 'wm-chat-link-button', text: t(label, { name }), attrs: { type: 'button' } });
+    link.addEventListener('click', () => {
+      const chat = this.host.chats().find((c) => c.name.replace(/\.md$/i, '') === name);
+      if (chat) void this.open(chat.key);
+    });
+    return [h('p', { class: 'wm-chat-chain' }, link)];
+  }
+
+  /** Under the latest summary: the chat is long, and a new one with what matters may serve better. */
+  private continueOffer(): HTMLElement {
+    const link = h('button', { class: 'wm-chat-link-button', text: t('chat.continueLink'), attrs: { type: 'button' } });
+    link.addEventListener('click', () => void this.continueChat());
+    return h('p', { class: 'wm-chat-chain' }, link);
   }
 
   /** A reply's text, with each tool step it took drawn as a line of its own between its paragraphs. */
@@ -699,15 +839,17 @@ export class ChatController {
 
   private updateControls(): void {
     const llm = this.host.llm();
-    const busy = !!this.session.streaming;
+    const busy = !!this.session.streaming || !!this.session.briefing;
     const ready = !!llm && !!this.chosen();
+    this.input.readOnly = !!this.session.briefing;
+    this.input.placeholder = this.session.briefing ? t('chat.briefing') : t('chat.placeholder');
     this.send.hidden = busy;
     this.stop.hidden = !busy;
     this.send.disabled = !ready || !this.input.value.trim();
-    this.modelButton.el.disabled = !llm || busy || !this.providers.length;
+    this.modelButton.el.disabled = !llm || busy || !shared.providers.length;
     if (!llm) this.setNote(t('chat.inBrowser'));
-    else if (this.modelsLoading || !this.modelsLoaded) this.setNote('');
-    else if (!this.providers.length) this.setNote(t('chat.noProviders'), { label: t('chat.setUp'), run: () => this.host.options() });
+    else if (shared.loading || !shared.loaded) this.setNote(shared.error ?? '');
+    else if (!shared.providers.length) this.setNote(t('chat.noProviders'), { label: t('chat.setUp'), run: () => this.host.options() });
     else if (!this.chosen()) this.setNote(t('chat.noModels'), { label: t('chat.setUp'), run: () => this.host.options() });
     else if (this.note.textContent && !this.note.querySelector('button')) {
       // a message from loading stays until the next one
@@ -719,7 +861,7 @@ export class ChatController {
   private async submit(): Promise<void> {
     const s = this.session;
     const message = this.input.value.trim();
-    if (!message || s.streaming || !this.host.llm() || !this.chosen()) return;
+    if (!message || s.streaming || s.briefing || !this.host.llm() || !this.chosen()) return;
     // A selection goes with this message only, quoted at its start (and kept so in the file); it is not offered again.
     const { selection } = this.attached();
     const text = selection ? withSelection(message, selection, Math.floor(documentBudget(this.contextFor(s)) / 2)) : message;
@@ -754,10 +896,10 @@ export class ChatController {
     const llm = this.host.llm();
     const choice = this.chosen(s);
     if (!llm || !choice || s.streaming) return;
-    const provider = this.providers.find((p) => p.id === choice.provider);
+    const provider = shared.providers.find((p) => p.id === choice.provider);
     if (!provider) {
       s.failure = t('chat.failed.noProvider');
-      if (s === this.session) this.render();
+      ChatController.viewer(s)?.render();
       return;
     }
     s.failure = null;
@@ -765,11 +907,11 @@ export class ChatController {
     const el = h('div', { class: 'wm-chat-turn wm-chat-assistant wm-chat-streaming' }, h('div', { class: 'wm-chat-reply wm-chat-md' }, h('span', { class: 'wm-chat-thinking', attrs: { 'aria-label': t('chat.thinking') } })));
     const streaming: Streaming = { id: crypto.randomUUID(), text: '', usage: { input: 0, output: 0 }, el, stopped: false };
     s.streaming = streaming;
-    this.live.add(s);
-    if (s === this.session) this.render();
+    live.add(s);
+    ChatController.viewer(s)?.render();
     const end = () => {
       s.streaming = null;
-      this.live.delete(s);
+      live.delete(s);
     };
     // What goes with every request, first what changes least (so a server can reuse its work on the start of the request): what
     // the model can do and the project's instructions in the system prompt, then the conversation, and the open document, as it
@@ -777,7 +919,7 @@ export class ChatController {
     const tools = this.host.tools();
     const modelKey = provider.id + SEP + choice.model;
     // Tools take about a thousand tokens of every request: a model with a small window (under about 4k) goes without them.
-    const useTools = !this.noTools.has(modelKey) && TOOLS_TOKENS * 4 <= context;
+    const useTools = !shared.noTools.has(modelKey) && TOOLS_TOKENS * 4 <= context;
     const project = this.projectOf(s);
     const instructions = project ? await tools.read(project.path).catch(() => null) : null;
     const fixed = [useTools ? toolsSystem() : '', project && instructions?.trim() ? projectSystem({ ...project, instructions }, Math.floor(documentBudget(context) / 2)) : ''].filter(Boolean).join('\n\n');
@@ -788,14 +930,14 @@ export class ChatController {
     if (compacted !== 'ok') {
       end();
       if (compacted !== 'stopped') s.failure = compacted.error;
-      if (s === this.session) this.render();
+      ChatController.viewer(s)?.render();
       return;
     }
     let frame = 0;
     const draw = () => {
       frame = 0;
       this.drawStreaming(streaming, el.querySelector<HTMLElement>('.wm-chat-reply')!);
-      if (s === this.session) this.scrollToEnd();
+      ChatController.viewer(s)?.scrollToEnd();
     };
     const sent = chatRequest(s.conversation.turns, context);
     const system = joined(fixed, sent.system ?? '');
@@ -818,8 +960,7 @@ export class ChatController {
       });
       // A server (or model) that can't take tools: asked again without them, now and from then on.
       if (answer.toolsRefused && step === 0 && !streaming.stopped) {
-        this.noTools.add(modelKey);
-        localStorage.setItem(NO_TOOLS_KEY, JSON.stringify([...this.noTools]));
+        shared.refuseTools(modelKey);
         if (frame) cancelAnimationFrame(frame);
         end();
         return this.reply(s, tight);
@@ -848,11 +989,11 @@ export class ChatController {
       addUsage(s.conversation.meta, streaming.usage);
       this.write(s);
       announce(t('chat.replied'));
-      if (s.conversation.turns.length === 2 && !streaming.stopped) void this.nameChat(s, provider, choice.model);
+      if (s.conversation.turns.length === 2 && !streaming.stopped) void this.nameChat(s, provider, choice.model).then(() => s.saving).then(() => this.linkBack(s));
     }
     if (answer?.tooLong && !text && !tight && !streaming.stopped) return this.reply(s, true);
     if (error && !streaming.stopped) s.failure = error;
-    if (s === this.session) this.render();
+    ChatController.viewer(s)?.render();
   }
 
   /** Sends one request and reads its answer: its text (told to `onText` as it grows), the tools it called, and any failure. */
@@ -919,8 +1060,7 @@ export class ChatController {
     const name = await this.host.rename(s.key, title);
     if (!name) return { content: 'It could not be renamed.', error: true, line: toolLine('rename_chat', title, 'failed') };
     s.name = name;
-    if (s === this.session) this.title.textContent = this.displayName();
-    this.renderList();
+    ChatController.viewer(s)?.retitle();
     return { content: `The chat is now named "${name.replace(/\.md$/i, '')}".`, line: toolLine('rename_chat', title, 'renamed') };
   }
 
@@ -973,7 +1113,7 @@ export class ChatController {
         streaming.answer = undefined;
         const refocus = card.contains(document.activeElement);
         card.remove();
-        if (refocus && s === this.session) this.input.focus();
+        if (refocus) ChatController.viewer(s)?.input.focus();
         resolve(ok);
       };
       streaming.answer = finish;
@@ -992,8 +1132,9 @@ export class ChatController {
         finish(false);
       });
       streaming.el.append(card);
-      if (s === this.session) {
-        this.scrollToEnd();
+      const shown = ChatController.viewer(s);
+      if (shown) {
+        shown.scrollToEnd();
         announce(heading);
         allow.focus();
       }
@@ -1011,7 +1152,7 @@ export class ChatController {
     if (!plan) return 'ok';
     const status = h('p', { class: 'wm-chat-status', text: t('chat.summarising') });
     streaming.el.prepend(status);
-    if (s === this.session) announce(t('chat.summarising'));
+    if (ChatController.viewer(s)) announce(t('chat.summarising'));
     const usage = { input: 0, output: 0 };
     /** One request for notes or a summary: what the model wrote, or why there is none. */
     const write = async (request: { system?: string; messages: ChatMessage[] }): Promise<string | 'stopped' | { error: string }> => {
@@ -1020,7 +1161,8 @@ export class ChatController {
       let error: string | null = null;
       streaming.id = crypto.randomUUID();
       try {
-        const body = requestBody(provider.kind, { model, ...request, maxTokens: Math.min(2048, replyReserve(context)) });
+        // The reply's own allowance: a model that thinks first spends much of it on its reasoning (Inkling 2 Mini up to 2k tokens).
+        const body = requestBody(provider.kind, { model, ...request, maxTokens: replyReserve(context), thinkLess: onThisComputer(provider) });
         const code = await llm.stream(provider.id, body, streaming.id, (line) => {
           for (const event of reader.read(line)) {
             if (event.kind === 'text') text += event.text;
@@ -1065,7 +1207,7 @@ export class ChatController {
     status.remove();
     addUsage(s.conversation.meta, usage);
     this.write(s);
-    if (s === this.session) this.render();
+    ChatController.viewer(s)?.render();
     return 'ok';
   }
 
@@ -1091,6 +1233,11 @@ export class ChatController {
 
   /** Stop: the reply ends where it is and is kept. */
   private halt(s: Session): void {
+    if (s.briefing) {
+      s.briefing.stopped = true;
+      void this.host.llm()?.cancel(s.briefing.id).catch(() => undefined);
+      return;
+    }
     const streaming = s.streaming;
     if (!streaming) return;
     streaming.stopped = true;
@@ -1108,10 +1255,7 @@ export class ChatController {
           s.key = key;
           s.name = this.host.chats().find((c) => c.key === key)?.name ?? `${title}.md`;
           s.autoName = s.name;
-          if (s === this.session) {
-            this.title.textContent = this.displayName();
-            this.renderList();
-          }
+          ChatController.viewer(s)?.retitle();
         }
       })
       .catch(() => undefined);
@@ -1156,17 +1300,89 @@ export class ChatController {
         const name = await this.host.rename(s.key, title);
         if (!name) return;
         s.name = name;
-        if (s === this.session) this.title.textContent = this.displayName();
-        this.renderList();
+        ChatController.viewer(s)?.retitle();
       })
       .catch(() => undefined);
+  }
+
+  // --- Continuing in a new chat -------------------------------------------------------------------------------------------------
+
+  /**
+   * Continue in New Chat: the model writes the first message of a new chat from this one (what the person wants and has decided, what is
+   * done and left), streamed into the new chat's message box for the person to change and send. The new chat names the one it continues
+   * (`continues` in its front matter); that one is given the new chat's name once its first reply has named it (`continued`).
+   */
+  async continueChat(): Promise<void> {
+    const from = this.session;
+    const llm = this.host.llm();
+    const choice = this.chosen(from);
+    this.showMenu(false);
+    if (!from.key || !from.conversation.turns.length || from.streaming || from.briefing || !llm || !choice) return;
+    const provider = shared.providers.find((p) => p.id === choice.provider);
+    if (!provider) return;
+    await from.saving;
+    const next = this.blank();
+    next.conversation.meta.set('provider', choice.provider);
+    next.conversation.meta.set('model', choice.model);
+    next.conversation.meta.set('continues', `[[${from.name.replace(/\.md$/i, '')}]]`);
+    next.continues = from;
+    // It goes where the chat it continues would put a new one: its project's Conversations folder, or AI/Conversations.
+    next.project = this.projectOf(from);
+    const briefing = { id: crypto.randomUUID(), stopped: false };
+    next.briefing = briefing;
+    this.show(next);
+    announce(t('chat.briefing'));
+    const turns = from.conversation.turns.map((turn) => (turn.role === 'assistant' ? { ...turn, text: withoutToolLines(turn.text) } : turn));
+    const context = contextSize(provider);
+    const reader = new StreamReader(provider.kind);
+    let text = '';
+    let error: string | null = null;
+    const shown = () => {
+      if (this.session !== next) return;
+      this.input.value = summaryFromReply(text);
+      this.fit();
+    };
+    try {
+      const body = requestBody(provider.kind, { model: choice.model, ...briefRequest(turns, context), maxTokens: replyReserve(context), thinkLess: onThisComputer(provider) });
+      const code = await llm.stream(provider.id, body, briefing.id, (line) => {
+        for (const event of reader.read(line)) {
+          if (event.kind === 'text') {
+            text += event.text;
+            shown();
+          } else if (event.kind === 'error') error = event.message;
+        }
+      });
+      if (code >= 400) error ??= `HTTP ${code}`;
+    } catch (e) {
+      if (!(e instanceof LlmError && e.cancelled)) error = e instanceof LlmError ? this.failureMessage(e) : e instanceof ShellTooOldError ? t('chat.shellTooOld') : String((e as Error)?.message ?? e);
+    }
+    next.briefing = null;
+    if (this.session !== next) return;
+    shown();
+    this.updateControls();
+    // Nothing written (a model that spent its allowance thinking) is a failure too, not an empty box.
+    if (!error && !briefing.stopped && !this.input.value.trim()) error = '';
+    if (error !== null && !briefing.stopped) this.setNote(t('chat.failed.brief', { detail: error }).trim());
+    else if (!briefing.stopped) announce(t('chat.briefReady'));
+    this.focus();
+    this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+  }
+
+  /** A continuing chat has its name: the chat it continues says where it went on. */
+  private linkBack(s: Session): void {
+    const from = s.continues;
+    if (!from || !s.key) return;
+    s.continues = undefined;
+    from.conversation.meta.set('continued', `[[${s.name.replace(/\.md$/i, '')}]]`);
+    this.write(from);
+    ChatController.viewer(from)?.render();
   }
 
   /** The chat's name becomes a field in the header: Enter or leaving it renames the chat, Escape puts it back. */
   private startRename(): void {
     const s = this.session;
     if (!s.key || this.pick.hidden) return;
-    this.showRecents(false);
+    this.showMenu(false);
     const before = this.displayName();
     const field = h('input', { class: 'wm-input wm-chat-name-input', attrs: { type: 'text', 'aria-label': t('chat.renameLabel'), value: before } });
     this.pick.hidden = true;
@@ -1211,4 +1427,29 @@ function withDocument(messages: readonly WireMessage[], documentText: string): W
     break;
   }
   return out;
+}
+
+/** Where the latest summary is (the one the offer to continue goes under), or -1. */
+function latestSummaryAt(turns: readonly { role: Role }[]): number {
+  for (let i = turns.length - 1; i >= 0; i--) if (turns[i].role === 'summary') return i;
+  return -1;
+}
+
+/** The chat a `continues` or `continued` field names (`[[name]]`, or a bare name), or null. */
+function linkTarget(value: string | undefined): string | null {
+  const name = value?.trim().replace(/^\[\[|\]\]$/g, '').replace(/\|.*$/, '').trim();
+  return name || null;
+}
+
+/**
+ * A runtime on this computer (Ollama, LM Studio, llama-server), which takes `reasoning_effort` or ignores it. Summaries and briefs ask
+ * it to think briefly: Inkling 2 Mini otherwise reasons for half a minute first, and qwen3 can spend the whole allowance on it. A cloud
+ * model that doesn't think may refuse the field, so it isn't sent there.
+ */
+function onThisComputer(provider: LlmProvider): boolean {
+  try {
+    return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(provider.baseUrl).hostname);
+  } catch {
+    return false;
+  }
 }

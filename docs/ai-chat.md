@@ -74,39 +74,50 @@ The file is the record; the prompt is rebuilt from it each turn.
 | Tools | `client/src/chat/tools.ts` | The model's tools, run against a `ToolHost` (the vault as `chat/host.ts` gives it), the approval preview, projects' system prompt, the tool lines in the file; pure, tested |
 | Conversation | `client/src/chat/conversation.ts` | Parses and writes the file; pure, tested |
 | Markdown in replies | `client/src/chat/markdown.ts` | A small, escaping Markdown-to-DOM renderer for replies (paragraphs, headings, lists, quotes, code, emphasis, links); pure, tested |
-| Chat panel | `client/src/chat/view.ts`, `entry.ts` | The claude.ai-style panel (`ChatController`), its own lazily loaded chunk with `chat.css` |
-| Chat list | `client/src/chat/list.ts` | The chats, newest first, the one shown marked; the panel's drop-down today, the Chats pane later |
-| Pane | `client/src/chat/mount.ts` | The Chat pane kind (`chat`): registers it with the pane system, makes the one `ChatController` when a pane first needs it, and shows the pane for Window › Chat, File › New Chat and a conversation opened from the vault |
+| Chat panel | `client/src/chat/view.ts`, `entry.ts` | The claude.ai-style panel (`ChatController`, one per chat pane), its own lazily loaded chunk with `chat.css`. What the panels share is module-level there: the models (`Models`, read once for all), the panels (`panels`) and the chats with a reply still coming (`live`) |
+| Chat list | `client/src/chat/list.ts`, `list.css` | The chats, newest first, the one in the chat pane last used marked: the Chats pane. Small and loaded with the pane kinds, styles included |
+| Panes | `client/src/chat/mount.ts` | The Chat pane kind (`chat`, any number) and the Chats pane (`chats`, one): makes a `ChatController` for each chat pane, keeps which chat each shows in the layout, knows the chat pane last used, and opens chats for Window › Chat, Chats and New Chat Pane, File › New Chat, the Chats pane and a conversation opened from the vault |
 | Options › AI | `client/src/ui/aiOptions.ts` (a tab of `optionsDialog.ts`, desktop only) | Adding a model: on this computer (the local setup), Anthropic with a key, or another server's OpenAI-compatible address with an optional key |
 | Host | `client/src/chat/host.ts` (`chatHost`, `ChatDocument`) | What the panel is given of the app: reads and saves chats in the vault, gives the tools the vault (`vaultText`, `editVaultText`), finds a chat's project, and reaches the open document only through `ChatDocument` (its kind, text, selection, and for a formatted document its outline, select, paste and delete; for a text file, Replace), so nothing else of the chat knows which editor shows it |
-| Wiring | `client/src/main.ts` (`openChatDocument`, `chatHost`, `chatPane`, `openConversation`) | Builds the `ChatDocument` from the editor that is showing, hands `chatHost` the library, opens a conversation file in the panel (leaving the document open), File › New Chat and Window › Chat (`newChat`, `toggleChat` in `chromeHost.ts`), `window.chatView.state()` and `.file()` |
+| Wiring | `client/src/main.ts` (`openChatDocument`, `chatHost`, `chatPane`, `openConversation`) | Builds the `ChatDocument` from the editor that is showing, hands `chatHost` the library, opens a conversation file in the panel (leaving the document open), File › New Chat, Window › Chat, Chats and New Chat Pane (`newChat`, `toggleChat`, `toggleChats`, `newChatPane` in `chromeHost.ts`), `window.chatView.state()` (the chat pane last used), `.states()` (every chat pane) and `.file()` |
 
 ## The panel
 
-The chat is a pane ([panes.md](panes.md)), the Chat kind, first shown on the right of the document, so a chat and a document are
+A chat is a pane ([panes.md](panes.md)), the Chat kind, first shown on the right of the document, so a chat and a document are
 read side by side. Like any pane it can be moved, stacked as a tab, sized by its divider (pointer or arrow keys) and reached with F6,
-and the layout keeps it from one start to the next. Window › Chat (⌘⇧K) shows and hides it, and its header's close button closes
-it; File › New Chat shows it with an empty chat. Opening a conversation file from the vault shows it in the pane and leaves the
-document where it was. It is a single pane holding one `ChatController`, kept while the pane is closed, so a reply still coming
-goes on. In a browser, where the app can't reach a model, a kept chat pane is dormant and takes no room.
+and the layout keeps it from one start to the next. In a browser, where the app can't reach a model, a kept chat pane is dormant and
+takes no room.
 
-**Still to come:** several chat panes at once (one conversation each) and a Chats pane for the list, built from the same
-`ChatController` and `ChatList`.
+- **Several chat panes**, each showing one chat, and **a chat in one pane at most**: opening a chat already shown brings its pane
+  forward instead (two panes writing one file would undo each other). Each pane's tab is its chat's name, and the layout keeps which
+  chat each pane shows (its state, `{ key }`), so a restart shows them again.
+- **The chat pane last used** (pressed or typed in, or opened last) is where chats open: File › New Chat starts one there, and the
+  Chats pane and a conversation opened from the vault show theirs there. Window › New Chat Pane starts a chat in a new pane beside it.
+- **Window › Chat** (⌘⇧K) shows and hides the chat pane last used; with none, it makes one showing the chat the last one closed on.
+  Its header's close button closes a pane. A pane closed while a reply is still coming lets it go on and be saved; showing its chat
+  again, in any pane, picks it up.
+- **The Chats pane** (Window › Chats, or All Chats in a chat's drop-down) lists every chat, wherever it is in the vault, newest first,
+  the one in the chat pane last used marked, with New Chat in its header. Picking a chat opens it where chats open; with ⌥ (Alt),
+  Alt+Enter, or Open in New Pane from its menu (a right-click, or the menu key), in a new pane beside it. It is first placed left of
+  the chat pane.
+- **The models are read once** for all the panes (`Models` in `view.ts`), and again when Options › AI changes them.
 
 Laid out like claude.ai:
 
-- **Header:** the chat's name, which drops down the list of chats, wherever they are in the vault (newest first, the one shown marked), then
-  New Chat and Close.
+- **Header:** the chat's name, which drops down the chat's actions (Rename, Continue in New Chat, All Chats), then New Chat.
 - **The conversation:** the person's turns in rounded bubbles, the model's replies as plain text set in the app's fonts, rendered from
   Markdown. Each reply has Copy, and the last one has Retry.
 - **Bottom, the composer:** a box that grows with its text, Enter to send and Shift+Enter for a new line, the model to use, and Send
   (Stop while a reply streams). An empty chat shows the composer in the middle of the panel under a greeting, as claude.ai does.
-- **Several at once:** a reply keeps streaming, and is saved, when another chat is shown; showing its chat again picks it up.
+- **Several at once:** a reply keeps streaming, and is saved, when another chat is shown in its pane or the pane is closed; showing
+  its chat again, in any pane, picks it up.
 - **Without a model** it says so and offers Options › AI. **In a browser** the chat isn't offered.
 
-Keyboard and screen readers: the panel (`complementary`, "Chat panel") is one F6 stop, landing in the composer; the conversation is a
-`log` region, and a finished reply is announced. The list closes with Escape or a press elsewhere. Every control is one of the shared
-ones (`wm-button`, `iconButton`, `choiceButton`, `wm-input`).
+Keyboard and screen readers: each panel (`complementary`, named for its chat: "Chat: {name}") is one F6 stop, landing in the
+composer; the conversation is a `log` region, and a finished reply is announced. The drop-down (a group, "Chat actions") takes the
+keyboard when it opens, Up and Down go through it, and it closes with Escape or a press elsewhere. The Chats pane is an F6 stop of its
+own (a `navigation`, "Chats"), with Up and Down through the chats. Every control is one of the shared ones (`wm-button`,
+`iconButton`, `choiceButton`, `wm-input`, `showPopupMenu`).
 
 ## Sending a turn
 
@@ -272,6 +283,31 @@ A model reads only so much at once (its context window), so a long chat is short
 - While it is written, the reply's place says "Summarising earlier messages…"; Stop ends it and keeps nothing. If the model still
   answers that the request is too long (the estimate was off), the chat is summarised once more against half the window and asked
   again; after that, the failure is shown.
+
+### Continue in New Chat
+
+A model that has gone wrong in a long chat does better starting again with what matters gathered in one message than carrying on
+(Laban et al. 2025). Continue in New Chat (the chat's drop-down, under Rename; also offered under the latest summary divider) does
+that: `continueChat` in `chat/view.ts`.
+
+- **The brief.** The model is asked for the new chat's first message, in the person's voice (`briefRequest`, `BRIEF_REQUEST` in
+  `context.ts`): what they are working on, every requirement and decision still in force (later ones win), the documents by their
+  paths, what is done and left, and open questions. It is given the chat as compaction would send it: the notes and what the person
+  wrote in the turns not shown as the system prompt, then the newest turns that fit two thirds of the room as one transcript message
+  (replies without their tool lines). The current model writes it, with the reply's whole allowance (`replyReserve`) as compaction
+  has, since a model that thinks first spends much of it reasoning; a brief that comes back empty shows the failure note.
+- **Thinking briefly.** For the brief and for compaction, a model on this computer (`onThisComputer`: a localhost base URL) is sent
+  `reasoning_effort: "low"` (`thinkLess` in `providers.ts`). Tried on Ollama: Inkling 2 Mini reasoned 1k characters instead of 7k
+  and wrote the brief in 10 s instead of 39 s, every detail kept; qwen3 ignores it. `"none"` is worse: qwen3 then writes its
+  reasoning as the reply. Cloud models don't get it, since one that doesn't think may refuse the field.
+- **Left unsent.** A new chat opens with the brief streaming into its message box (read-only meanwhile, "Writing the first message of
+  the new chat…" as its placeholder; Stop keeps what has come). The person reads it, changes it and sends it. Nothing is saved until
+  then, so leaving it costs nothing. The new chat goes where a new chat from the old one would (its project's Conversations folder,
+  or AI/Conversations).
+- **Linked both ways.** The new chat's front matter names the old one, `continues: "[[name]]"`, from the start. Once the new chat's
+  first reply has named it, the old chat gets `continued: "[[name]]"`. Each shows its link as a line ("Continued from …" at the top,
+  or over the greeting while the new chat is empty; "Continued in …" at the end) that opens the other chat. The links are wikilinks so
+  Obsidian and an agent read them too; renaming a chat afterwards does not update them yet.
 
 ## Milestones
 

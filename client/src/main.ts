@@ -176,7 +176,7 @@ import type { AudioEditor } from './media/edit/audioEditor.ts';
 import { MediaViewer, spokenTime, type CaptionTrack } from './media/viewer.ts';
 import type { PageController, PageHost, PageResults } from './pages/controller.ts';
 import { isConversation, isConversationFile } from './chat/conversation.ts';
-import { CHAT_PANE, chatPane } from './chat/mount.ts';
+import { CHAT_PANE, CHATS_PANE, chatPane } from './chat/mount.ts';
 import { chatHost, isChatEntry, type ChatDocument } from './chat/host.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
@@ -5730,6 +5730,7 @@ function render(): void {
     pagesPanel: paneOpen('pages'),
     filesPanel: paneOpen('files'),
     chatPanel: paneOpen(CHAT_PANE),
+    chatsPanel: paneOpen(CHATS_PANE),
     footer: footerOn,
     toolbars: toolbarsOn,
     rulerVisible: rulerOn,
@@ -7068,6 +7069,8 @@ const chromeHost = createChromeHost({
   newRecording: () => newRecording(),
   newChat: () => chats.newChat(),
   toggleChat: () => chats.toggle(),
+  toggleChats: () => chats.toggleList(),
+  newChatPane: () => chats.newPane(),
   chatsAvailable: () => llmBridge() !== null,
   newFolder,
   slidesAction: (op) => slidesView.slidesOp(op),
@@ -9102,6 +9105,7 @@ function openConversation(options: OpenOptions, text: string): void {
 Object.assign(window, {
   chatView: {
     state: () => chats.state(),
+    states: () => chats.states(),
     file: async () => {
       const key = chats.state()?.key;
       return key ? readChat(key) : null;
@@ -10037,7 +10041,7 @@ paneSystem = new PaneSystem({
   storageKey: 'word.panes',
   initial: initialPanes,
   changed: () => {
-    chrome.update({ filesPanel: paneOpen('files'), pagesPanel: paneOpen('pages'), chatPanel: paneOpen(CHAT_PANE) });
+    chrome.update({ filesPanel: paneOpen('files'), pagesPanel: paneOpen('pages'), chatPanel: paneOpen(CHAT_PANE), chatsPanel: paneOpen(CHATS_PANE) });
     requestRender();
   },
 });

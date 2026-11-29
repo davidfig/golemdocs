@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addUsage, isConversation, isConversationFile, nestHeadings, NOTES_SPEAKER, titleFromReply, newConversation, parseConversation, SUMMARY_SPEAKER, titleFrom, writeConversation } from '../src/chat/conversation.ts';
-import { chatRequest, cutToTokens, documentBudget, documentSystem, earlierRequests, estimateTokens, foldRequest, latestSummary, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from '../src/chat/context.ts';
+import { BRIEF_REQUEST, briefRequest, chatRequest, cutToTokens, documentBudget, documentSystem, earlierRequests, estimateTokens, foldRequest, latestSummary, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from '../src/chat/context.ts';
 import { failureDetail, failureKind, modelIds, requestBody, StreamReader } from '../src/chat/providers.ts';
 import { inline, parseMarkdown, settledLength } from '../src/chat/markdown.ts';
 
@@ -363,6 +363,46 @@ test('long chats: a long history is summarised in pieces that each fit', () => {
   assert.match(asked.system!, /so far/);
   assert.equal(asked.messages.length, 1);
   assert.match(asked.messages[0].content, /^<conversation>\n(Person|Assistant):/);
+});
+
+// --- Continuing in a new chat ----------------------------------------------------------------------------------------------------
+
+test('continue in a new chat: a short chat goes whole as a transcript, followed by the request for the first message', () => {
+  const turns = [turn('user', 'Plan the launch for Friday.'), turn('assistant', 'Friday it is.')];
+  const asked = briefRequest(turns, 8192);
+  assert.equal(asked.system, undefined);
+  assert.equal(asked.messages.length, 1);
+  assert.equal(asked.messages[0].role, 'user');
+  assert.equal(asked.messages[0].content, `<conversation>\nPerson:\nPlan the launch for Friday.\n\n---\n\nAssistant:\nFriday it is.\n</conversation>\n\n${BRIEF_REQUEST}`);
+});
+
+test('continue in a new chat: after a summary, its notes and what the person wrote before it go first, then only the turns after it', () => {
+  const turns = [turn('user', 'Use British spelling.'), turn('assistant', 'Will do.'), { role: 'summary' as const, speaker: NOTES_SPEAKER, text: 'They want British spelling.' }, turn('user', 'Now the title.'), turn('assistant', 'A colour study.')];
+  const asked = briefRequest(turns, 8192);
+  assert.match(asked.system!, /They want British spelling\./);
+  assert.match(asked.system!, /in their own words \(oldest first\):\n\n- Use British spelling\.$/);
+  assert.match(asked.messages[0].content, /^<conversation>\nPerson:\nNow the title\.\n\n---\n\nAssistant:\nA colour study\.\n<\/conversation>/);
+  assert.ok(!asked.messages[0].content.includes('Will do.'), 'turns the summary stands for are not repeated');
+});
+
+test('continue in a new chat: a long chat sends its newest turns that fit, and the person\'s words from the rest', () => {
+  const turns = longChat(10, 300);
+  const context = 4096;
+  const asked = briefRequest(turns, context);
+  assert.ok(requestTokens(asked) <= context - replyReserve(context), 'the request fits the window with room for the reply');
+  // The newest turn is always in the transcript; the oldest of the person's messages is in the system prompt instead.
+  assert.ok(asked.messages[0].content.includes(turns[turns.length - 1].text));
+  assert.ok(!asked.messages[0].content.includes(`Person:\n${turns[0].text}`));
+  assert.match(asked.system!, /earlier messages not shown here, in their own words/);
+  assert.ok(asked.system!.includes(turns[0].text.trim().slice(0, 40)));
+});
+
+test('a continued chat names the one it continues in its front matter, read back as written', () => {
+  const conversation = newConversation({ user: 'David', provider: 'p1', model: 'qwen3-4b', created: new Date(2026, 10, 29, 9, 0) });
+  conversation.meta.set('continues', '[[Launch planning]]');
+  const file = writeConversation(conversation);
+  assert.match(file, /^continues: "\[\[Launch planning\]\]"$/m);
+  assert.equal(parseConversation(file).meta.get('continues'), '[[Launch planning]]');
 });
 
 test('long chats: the summary turn is kept in the file under its own heading', () => {

@@ -22,6 +22,7 @@ declare global {
     __llm: { bodies: string[]; cancelled: string[] };
     chatView: {
       state(): { name: string | null; turns: { role: string; text: string }[]; error: string | null; note: string | null; streaming: string | null; model: string; attached: { document: string | null; selection: string | null } } | null;
+      states(): { key: string | null; name: string | null; turns: { role: string; text: string }[] }[];
       file(): Promise<string | null>;
     };
   }
@@ -84,7 +85,7 @@ test('File › New Chat opens the chat beside the document: the reply streams in
   await shell(page, { providers: [LOCAL], replies: [[delta('Hello '), delta('**there**.'), 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}', usage, 'data: [DONE]']] });
   await app.goto('?doc=welcome');
   const before = await page.evaluate(() => window.golem.doc.markdown());  await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByText('How can I help you today?')).toBeVisible();
   // The document stays open beside it.
   await expect(page.locator('#viewport')).toBeVisible();
@@ -115,11 +116,11 @@ test('File › New Chat opens the chat beside the document: the reply streams in
   expect(markdown).toContain('tokens_in: 11');
   // The document was left as it was.
   expect(await page.evaluate(() => window.golem.doc.markdown())).toBe(before);
-  // It is listed with the chats, under the chat's name, marked as the one shown.
-  await panel.getByRole('button', { name: 'Chats' }).click();
-  await expect(panel.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'Say hi to the team' })).toHaveAttribute('aria-current', 'true');
+  // It is listed with the chats (Window › Chats), under the chat's name, marked as the one shown.
+  await app.menu('Window', 'Chats');
+  const chats = page.getByRole('navigation', { name: 'Chats' });
+  await expect(chats.getByRole('button', { name: 'Say hi to the team' })).toHaveAttribute('aria-current', 'true');
   // In the Files sidebar it shows as a chat, and its menu can open it as a document instead.
-  await page.keyboard.press('Escape');
   await app.menu('Window', 'Files Sidebar');
   const row = page.getByRole('treeitem', { name: /^Say hi to the team( \d+)? \(chat\)$/ }).first();
   // Tests running at once each make AI/Conversations for their first chat, so there may be several: each is opened.
@@ -137,9 +138,7 @@ test('File › New Chat opens the chat beside the document: the reply streams in
   await move.getByRole('button', { name: 'Move', exact: true }).click();
   await expect(row).toHaveAttribute('aria-level', '1');
   await expect(row.locator('.wm-file-icon')).toHaveAttribute('data-kind', 'chat');
-  await panel.getByRole('button', { name: 'Chats' }).click();
-  await expect(panel.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: /^Say hi to the team/ }).first()).toBeVisible();
-  await page.keyboard.press('Escape');
+  await expect(chats.getByRole('button', { name: /^Say hi to the team/ }).first()).toBeVisible();
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Open as Document' }).click();
   await expect.poll(() => page.evaluate(() => window.golem.doc.markdown())).toContain('Say hi to the team');
@@ -149,7 +148,7 @@ test('the model names a new chat after its first reply, and the name can be chan
   await shell(page, { providers: [LOCAL], replies: [[delta('Hello, team.')], [delta('<think>A short title.</think>'), delta('"Greeting the Team."')]] });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('hi team');
@@ -160,7 +159,7 @@ test('the model names a new chat after its first reply, and the name can be chan
   expect(asked.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user']);
   await expect(panel.locator('.wm-chat-title')).toHaveText(/^Greeting the Team/);
   // F2 on the name makes it a field: Escape puts it back, Enter renames the chat's file.
-  const pick = panel.getByRole('button', { name: 'Chats' });
+  const pick = panel.getByRole('button', { name: /^Greeting the Team/ });
   await pick.focus();
   await page.keyboard.press('F2');
   const field = panel.getByRole('textbox', { name: 'Chat name' });
@@ -177,6 +176,52 @@ test('the model names a new chat after its first reply, and the name can be chan
   await expect(panel.locator('.wm-chat-title')).toHaveText(/^Team plans/);
 });
 
+test('Continue in New Chat: the model writes the new chat\'s first message, left unsent to change; the two chats link to each other', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [[delta('Use **Friday** for the launch.')], [delta('Noted: Friday, with the beta list.')]],
+    routes: [
+      { match: 'moving to a new chat', lines: [delta('<think>Gathering it up.</think>'), delta('I am planning the launch. '), delta('It ships on Friday.')] },
+      { match: 'short title', lines: [delta('Launch Planning')] },
+    ],
+  });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('When should we launch?');
+  await box.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.name)).toMatch(/^Launch Planning( \d+)?\.md$/);
+  const first = (await page.evaluate(() => window.chatView.state()!.name))!.replace(/\.md$/, '');
+  // From the chat's drop-down, under Rename.
+  await panel.getByRole('button', { name: /^Launch Planning/ }).click();
+  await panel.getByRole('button', { name: 'Continue in New Chat' }).click();
+  // A new, empty chat, with the brief in its message box (without the model's reasoning), not sent, and the keyboard there.
+  await expect(box).toHaveValue('I am planning the launch. It ships on Friday.');
+  await expect(box).toBeFocused();
+  expect(await page.evaluate(() => window.chatView.state()!.turns)).toEqual([]);
+  // The model was asked with the whole chat as a transcript.
+  const asked = JSON.parse((await page.evaluate(() => window.__llm.bodies)).find((b) => b.includes('moving to a new chat'))!);
+  expect(asked.messages[asked.messages.length - 1].content).toContain('Person:\nWhen should we launch?\n\n---\n\nAssistant:\nUse **Friday** for the launch.');
+  await expect(panel.getByRole('button', { name: `Continued from ${first}` })).toBeVisible();
+  // The person can change it before sending.
+  await box.press('End');
+  await box.pressSequentially(' Keep the beta list.');
+  await box.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.turns.length)).toBe(2);
+  expect((await page.evaluate(() => window.chatView.state()!.turns))[0].text).toBe('I am planning the launch. It ships on Friday. Keep the beta list.');
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain(`continues: "[[${first}]]"`);
+  // Once the new chat has its name, the first one links to it.
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.name)).toMatch(/^Launch Planning \d+\.md$/);
+  const second = (await page.evaluate(() => window.chatView.state()!.name))!.replace(/\.md$/, '');
+  await panel.getByRole('button', { name: `Continued from ${first}` }).click();
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.name)).toBe(`${first}.md`);
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain(`continued: "[[${second}]]"`);
+  await panel.getByRole('button', { name: `Continued in ${second}` }).click();
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.name)).toBe(`${second}.md`);
+});
+
 test('a chat grown too long for its model has its earlier messages summarised: the file keeps them, the model gets the summary', async ({ app, page }) => {
   // A window of 1024 tokens (a little over 700 for the request): two long replies fill it.
   const long = (n: number) => [delta(`Reply ${n}. ${'word '.repeat(270)}`)];
@@ -191,7 +236,7 @@ test('a chat grown too long for its model has its earlier messages summarised: t
   });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   // Only the chat itself is measured here: the open document is left out.
@@ -218,13 +263,15 @@ test('a chat grown too long for its model has its earlier messages summarised: t
   await expect(marker.locator('strong').first()).toBeHidden();
   await marker.getByText('Earlier messages summarised').click();
   await expect(marker.locator('strong').first()).toHaveText('cats');
+  // Under it, the offer to carry on in a new chat instead.
+  await expect(panel.getByRole('button', { name: 'Continue in a new chat' })).toBeVisible();
 });
 
 test('the open document goes with each message, and a selection is quoted in the next one; either can be left out', async ({ app, page }) => {
   await shell(page, { providers: [LOCAL], replies: [[delta('Shorter.')], [delta('Sure.')]], routes: [{ match: 'short title', lines: [delta('Edits')] }] });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const attached = panel.getByRole('group', { name: 'Sent with your message' });
   const name = (await page.evaluate(() => window.chatView.state()!.attached.document))!;
@@ -275,7 +322,7 @@ test('the model reads the vault with tools: each step shows in the reply, and th
   await app.goto('?doc=welcome');
   await page.evaluate(() => window.golem.vault.store('Tools Test/Plan.md', '# Plan\n\nShip the chat on Friday.\n'));
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('When does the chat ship?');
@@ -306,7 +353,7 @@ test('asked to, the model renames the chat: its file and header take the name, a
   });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Rename this chat after the launch plan');
@@ -337,7 +384,7 @@ test('a change the model asks for waits for the person: Don’t Allow sends it b
   await app.goto('?doc=welcome');
   await page.evaluate(() => window.golem.vault.store('Approvals Test/Plan.md', 'Ship on Friday.\n'));
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Note an idea');
@@ -382,7 +429,7 @@ test('Allow for This Chat makes the later changes in the chat without asking, un
   });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Make two notes');
@@ -428,7 +475,7 @@ test('Options › AI can let the AI make changes without asking, in every chat; 
   await setting.check();
   await page.keyboard.press('Escape');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   await expect(panel.getByRole('group', { name: 'Sent with your message' }).getByRole('button', { name: 'Changes: automatic' })).toBeVisible();
   const box = panel.getByRole('textbox', { name: 'Message' });
@@ -448,7 +495,7 @@ test('Escape or Stop says no to a change being asked about', async ({ app, page 
   });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('one');
@@ -486,7 +533,7 @@ test('a second change to the open document lands like the first', async ({ app, 
   await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
   await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Open last');
@@ -519,7 +566,7 @@ test('a model that types a tool line instead of calling the tool is not shown as
   await app.goto('?doc=welcome');
   await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Make a note');
@@ -562,7 +609,7 @@ test('a numbered list replaced by a shorter list and a paragraph leaves nothing 
   await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
   await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Make the last idea a paragraph');
@@ -591,7 +638,7 @@ test('a change whose replacement repeats text just after the passage it quoted i
   const before = await page.evaluate(() => window.golem.doc.markdown());
   await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Put open source last');
@@ -617,7 +664,7 @@ test('a change to the open document replaces a whole numbered list with formatte
   const key = await page.evaluate(() => window.golem.vault.store('List Test/Steps.md', '# Steps\n\n1. Wash the bike\n2. Dry it off\n3. Oil the chain\n\nDone when it shines.\n'));
   await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
   const before = await page.evaluate(() => window.golem.doc.markdown());  await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Put oiling first');
@@ -642,7 +689,7 @@ test('a chat begun beside a project\'s document follows its Project.md, and is k
   });
   await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   await expect(panel.getByRole('group', { name: 'Sent with your message' })).toContainText('Project: Project Test');
   const box = panel.getByRole('textbox', { name: 'Message' });
@@ -664,7 +711,7 @@ test('a model whose server refuses tools is asked again without them, and from t
   });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Hi');
@@ -683,7 +730,7 @@ test('a reply keeps coming while another chat is shown, and is there when its ch
   await shell(page, { providers: [LOCAL], replies: [[...words, 'data: [DONE]']] });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Chat');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill('Tell me a long story');
@@ -691,8 +738,8 @@ test('a reply keeps coming while another chat is shown, and is there when its ch
   await expect(panel.locator('.wm-chat-streaming')).toContainText('w0');
   await panel.getByRole('button', { name: 'New Chat' }).click();
   await expect(panel.getByText('How can I help you today?')).toBeVisible();
-  await panel.getByRole('button', { name: 'Chats' }).click();
-  await panel.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'Tell me a long story' }).click();
+  await app.menu('Window', 'Chats');
+  await page.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'Tell me a long story' }).click();
   await expect.poll(() => page.evaluate(() => window.chatView.state()!.turns.map((t) => t.text).join('|'))).toBe(`Tell me a long story|${Array.from({ length: 30 }, (_, i) => `w${i}`).join(' ')}`);
   await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain('w29');
 });
@@ -787,7 +834,7 @@ test('with no model set up, the chat says so and Set Up opens Options on its AI 
 test('Window › Chat shows and hides the chat pane, ⌘⇧K too; it is named, sized from the keyboard, and an F6 stop', async ({ app, page }) => {
   await shell(page, { providers: [LOCAL], replies: [] });
   await app.goto('?doc=welcome');
-  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
   await app.menu('Window', 'Chat');
   await expect(panel).toBeVisible();
   const box = panel.getByRole('textbox', { name: 'Message' });
@@ -795,7 +842,7 @@ test('Window › Chat shows and hides the chat pane, ⌘⇧K too; it is named, s
   // A pane beside the document: its divider, moved left from the keyboard, widens it.
   expect((await page.evaluate(() => window.golem.panes.list())).find((p) => p.kind === 'chat')).toBeTruthy();
   const width = (await panel.boundingBox())!.width;
-  await page.getByRole('separator', { name: /^Resize .* and Chat$/ }).focus();
+  await page.getByRole('separator', { name: /^Resize .* and New chat$/ }).focus();
   await page.keyboard.press('ArrowLeft');
   await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(width);
   // F6 leaves the chat and comes back to it.
@@ -808,19 +855,69 @@ test('Window › Chat shows and hides the chat pane, ⌘⇧K too; it is named, s
     back = await box.evaluate((el) => el === document.activeElement);
   }
   expect(back).toBe(true);
-  // The chats drop down from the header, and Escape closes them.
-  await panel.getByRole('button', { name: 'Chats' }).click();
-  await expect(panel.getByRole('navigation', { name: 'Chats' })).toBeVisible();
+  // The chat's drop-down opens from its name, and Escape closes it.
+  const pick = panel.getByRole('button', { name: 'New chat', exact: true });
+  await pick.click();
+  const actions = panel.getByRole('group', { name: 'Chat actions' });
+  await expect(actions.getByRole('button', { name: 'All Chats' })).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(panel.getByRole('navigation', { name: 'Chats' })).toBeHidden();
+  await expect(actions).toBeHidden();
+  await expect(pick).toBeFocused();
   await page.keyboard.press('ControlOrMeta+Shift+K');
   await expect(panel).toBeHidden();
   await page.keyboard.press('ControlOrMeta+Shift+K');
   await expect(panel).toBeVisible();
   // The pane's header closes it, and the layout keeps it closed.
-  await page.getByRole('button', { name: 'Close Chat' }).click();
+  await page.getByRole('button', { name: /^Close New chat$/ }).click();
   await expect(panel).toBeHidden();
   expect((await page.evaluate(() => window.golem.panes.list())).find((p) => p.kind === 'chat')).toBeUndefined();
+});
+
+test('several chat panes each show a chat of their own; the Chats pane opens a chat where it is shown, else in the chat pane last used or a new one', async ({ app, page }) => {
+  await shell(page, { providers: [LOCAL], replies: [[delta('First answer.')], [delta('Picnic Plans')], [delta('Second answer.')], [delta('Hall Booking')]] });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const named = (name: string | RegExp) => page.getByRole('complementary', { name });
+  const send = async (pane: ReturnType<typeof named>, text: string, title: RegExp) => {
+    await expect(pane.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+    await pane.getByRole('textbox', { name: 'Message' }).fill(text);
+    await pane.getByRole('textbox', { name: 'Message' }).press('Enter');
+    await expect(named(title)).toBeVisible();
+  };
+  await send(named('Chat: New chat'), 'Plan the picnic', /^Chat: Picnic Plans/);
+  // Window › New Chat Pane: a second chat, beside the first, with the keyboard.
+  await app.menu('Window', 'New Chat Pane');
+  await expect(page.getByRole('complementary', { name: /^Chat: / })).toHaveCount(2);
+  await expect(named('Chat: New chat').getByRole('textbox', { name: 'Message' })).toBeFocused();
+  await send(named('Chat: New chat'), 'Book the hall', /^Chat: Hall Booking/);
+  const picnic = named(/^Chat: Picnic Plans/);
+  const hall = named(/^Chat: Hall Booking/);
+  // Window › Chats: the list, the chat in the pane last used marked.
+  await app.menu('Window', 'Chats');
+  const list = page.getByRole('navigation', { name: 'Chats' });
+  await expect(list.getByRole('button', { name: /^Hall Booking/ }).first()).toHaveAttribute('aria-current', 'true');
+  // A new chat in the first pane; picking the second chat brings its pane forward rather than showing it twice.
+  await picnic.getByRole('button', { name: 'New Chat' }).click();
+  await expect(named('Chat: New chat')).toBeVisible();
+  await list.getByRole('button', { name: /^Hall Booking/ }).first().click();
+  await expect(hall.getByRole('textbox', { name: 'Message' })).toBeFocused();
+  await expect(page.getByRole('complementary', { name: /^Chat: / })).toHaveCount(2);
+  // A chat shown nowhere opens in the pane last used.
+  await list.getByRole('button', { name: /^Picnic Plans/ }).first().click();
+  await expect(picnic).toBeVisible();
+  await expect(hall).toHaveCount(0);
+  await expect(named('Chat: New chat')).toBeVisible();
+  // Its menu opens one in a new pane.
+  await list.getByRole('button', { name: /^Hall Booking/ }).first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open in New Pane' }).click();
+  await expect(page.getByRole('complementary', { name: /^Chat: / })).toHaveCount(3);
+  await expect(hall.getByRole('textbox', { name: 'Message' })).toBeFocused();
+  // The layout keeps which chat each pane shows.
+  await page.reload();
+  await expect(page.getByRole('complementary', { name: /^Chat: / })).toHaveCount(3);
+  await expect(picnic).toBeVisible();
+  await expect(hall).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.chatView.states().map((s) => s.turns.length).sort())).toEqual([0, 2, 2]);
 });
 
 test('in a browser, the chat is not offered', async ({ app }) => {

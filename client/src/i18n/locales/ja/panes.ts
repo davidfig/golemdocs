@@ -7,6 +7,7 @@ export const panes: Partial<Messages> = {
   'panes.kind.search': '検索',
   'panes.kind.layers': 'レイヤー',
   'panes.kind.chat': 'チャット',
+  'panes.kind.chats': 'チャット一覧',
   'panes.tabs': 'このグループのペイン',
   'panes.menu': 'ペインのメニュー',
   'panes.close': 'ペインを閉じる',

@@ -255,6 +255,13 @@ test('OpenAI-compatible requests offer functions, and send calls and their resul
   ]);
 });
 
+test('a request that asks a model to think less sends reasoning_effort to an OpenAI-compatible API only, and only when asked', () => {
+  const messages = [{ role: 'user' as const, content: 'Hi' }];
+  assert.equal(JSON.parse(requestBody('openai', { model: 'q', messages, thinkLess: true })).reasoning_effort, 'low');
+  assert.equal(JSON.parse(requestBody('openai', { model: 'q', messages })).reasoning_effort, undefined);
+  assert.equal(JSON.parse(requestBody('anthropic', { model: 'c', messages, thinkLess: true })).reasoning_effort, undefined);
+});
+
 const calls = (events: StreamEvent[]) => events.flatMap((e) => (e.kind === 'call' ? [e.call] : []));
 
 test('an Anthropic stream\'s tool calls are told once their arguments are whole, and its blocks are kept to send back', () => {

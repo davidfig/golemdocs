@@ -432,6 +432,8 @@ export class Chrome {
       // ⌃⌘S is a Mac's Show Sidebar (Finder, Mail, Notes); Ctrl+Shift+L is free in the app and in every browser.
       a('view.filesPanel', t('chrome.view.filesPanel'), { kind: 'toggleFilesPanel' }, { shortcut: { mac: 'Ctrl+Mod+S', other: 'Mod+Shift+L' }, checked: (s) => s.filesPanel }),
       a('view.chatPanel', t('chat.panelMenu'), { kind: 'toggleChat' }, { shortcut: 'Mod+Shift+K', checked: (s) => s.chatPanel, tooltip: t('chat.panelTip'), visible: () => llmBridge() !== null }),
+      a('window.chats', t('chat.chatsMenu'), { kind: 'toggleChats' }, { checked: (s) => s.chatsPanel, tooltip: t('chat.chatsTip'), visible: () => llmBridge() !== null }),
+      a('window.newChatPane', t('chat.newPaneMenu'), { kind: 'newChatPane' }, { tooltip: t('chat.newPaneTip'), visible: () => llmBridge() !== null }),
       a('view.toolbars', t('chrome.view.showToolbars'), { kind: 'toggleToolbars' }, { checked: (s) => s.toolbars }),
       a('view.footer', t('chrome.view.footer'), { kind: 'toggleFooter' }, { checked: (s) => s.footer }),
       a('view.ruler', t('chrome.view.ruler'), { kind: 'toggleRuler' }, { checked: (s) => s.rulerVisible }),

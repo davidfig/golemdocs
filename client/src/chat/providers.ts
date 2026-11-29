@@ -44,6 +44,8 @@ export interface ChatRequest {
   messages: readonly WireMessage[];
   maxTokens?: number;
   tools?: readonly ToolSpec[];
+  /** Ask a model that thinks first to think briefly (`reasoning_effort`, OpenAI-compatible APIs only; send it only where it is taken). */
+  thinkLess?: boolean;
 }
 
 /** What a streamed answer said, piece by piece. */
@@ -85,6 +87,7 @@ export function requestBody(kind: ProviderKind, request: ChatRequest): string {
     stream: true,
     stream_options: { include_usage: true },
     ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
+    ...(request.thinkLess && { reasoning_effort: 'low' }),
     ...(tools && { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) }),
     messages: [...(request.system ? [{ role: 'system', content: request.system }] : []), ...messages.flatMap(openaiMessages)],
   });

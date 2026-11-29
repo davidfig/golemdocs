@@ -83,8 +83,8 @@ interface Pane<S> {
 | Pane kind | From | Notes |
 | --- | --- | --- |
 | Document | the editor, after the session work below | any format: text, PDF, workbook, deck, picture, drawing, audio and video, HTML page view, large text |
-| Chat | `chat/view.ts`, built as a panel on the M1 branch | any number; each its own conversation |
-| Chats | the chat list from `chat/view.ts` | opens a chat in the chat pane last used, or a new one |
+| Chat | `chat/mount.ts`, `chat/view.ts` | any number; each its own conversation, and a conversation in one at most |
+| Chats | `chat/mount.ts`, `chat/list.ts` | opens a chat where it is shown, else in the chat pane last used, or (⌥, or Open in New Pane) a new one |
 | Files | `ui/filesPanel.ts` | opens a document in the last document pane |
 | Overview (`pages`) | `ui/pagesPanel.ts`, `ui/flowMap.ts` | thumbnails of the active document's pages; in Flow view, a map of the whole document |
 | Comments | `ui/commentsPanel.ts` | of the active document |
@@ -201,7 +201,7 @@ How it differs from the plan above, and the rules it keeps:
 - **A pane closed and shown again** comes back where it was: the system remembers the group it was stacked in, or the pane it was
   beside, the side and its size (`places`). A kind with no remembered place goes to its first `home` that exists.
 - **Pane kinds in stage 1**: document (fixed, cannot be closed), Files, Pages, Outline, Comments, Search (Search All Documents, no
-  longer a dialog), Layers and Chat (`chat/mount.ts`, one chat for now; see [ai-chat.md](ai-chat.md)) (the picture tools' and the vector editor's panels in one pane). Their own close buttons, headers and
+  longer a dialog), Layers, Chat and Chats (`chat/mount.ts`; see [ai-chat.md](ai-chat.md)) (the picture tools' and the vector editor's panels in one pane). Their own close buttons, headers and
   resize handles are gone (`ui/sidebarResize.ts` is removed); a pane's own buttons (Files' Back, New Folder, Collapse) go in its
   header as `actions`.
 - **Kept per device** in `localStorage` under `word.panes` (`{ version: 1, layout, places }`), not in `SYNCED_KEYS`. The first time,

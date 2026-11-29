@@ -88,9 +88,9 @@
   color: var(--wm-text);
 }
 
-/* --- The list of chats: dropped down from the header ------------------------------------------------------------------------- */
+/* --- The chat's drop-down (Rename, Continue in New Chat, All Chats); its items are the list's (list.css) ------------------------ */
 
-.wm-chat-recents {
+.wm-chat-menu {
   position: absolute;
   top: 44px;
   left: 10px;
@@ -98,7 +98,6 @@
   z-index: 2;
   display: flex;
   flex-direction: column;
-  max-height: min(420px, 70%);
   padding: 6px;
   border: 1px solid var(--wm-border);
   border-radius: 10px;
@@ -106,56 +105,9 @@
   box-shadow: 0 4px 16px var(--wm-shadow);
 }
 
-.wm-chat-recents[hidden] {
+.wm-chat-menu[hidden],
+.wm-chat-menu > [hidden] {
   display: none;
-}
-
-.wm-chat-side-heading {
-  margin: 4px 8px;
-  color: var(--wm-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.wm-chat-list {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow-y: auto;
-}
-
-.wm-chat-item {
-  display: block;
-  width: 100%;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--wm-text);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-
-.wm-chat-item:hover {
-  background: var(--wm-row-hover);
-}
-
-.wm-chat-item.current {
-  background: var(--wm-checked);
-  font-weight: 600;
-}
-
-.wm-chat-empty-list {
-  padding: 5px 8px;
-  color: var(--wm-muted);
-  font-size: 13px;
 }
 
 /* --- The conversation ------------------------------------------------------------------------------------------------------ */
@@ -293,6 +245,17 @@
 .wm-chat-summary > .wm-chat-md {
   padding: 4px 0 8px;
   color: var(--wm-text);
+}
+
+/* The links between a chat and the one it continues or is continued in, and the offer to continue under a summary. */
+.wm-chat-chain {
+  margin: 8px 0 16px;
+  font-size: 12px;
+  text-align: center;
+}
+
+.wm-chat-summary + .wm-chat-chain {
+  margin-top: -8px;
 }
 
 .wm-chat-status {
@@ -562,7 +525,6 @@ button.wm-chat-chip:hover {
 
 .wm-chat-pick:focus-visible,
 .wm-chat-icon:focus-visible,
-.wm-chat-item:focus-visible,
 .wm-chat-action:focus-visible,
 .wm-chat-send:focus-visible,
 .wm-chat-link-button:focus-visible {
@@ -611,11 +573,8 @@ button.wm-chat-chip:hover {
   .wm-chat-send {
     border: 1px solid CanvasText;
   }
-  .wm-chat-recents {
+  .wm-chat-menu {
     border-color: CanvasText;
-  }
-  .wm-chat-item.current {
-    outline: 1px solid Highlight;
   }
   .wm-chat-thinking {
     background: CanvasText;

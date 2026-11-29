@@ -299,7 +299,7 @@ let session = new DocumentSession(
       focusByTap();
       return true;
     },
-    regions: () => documentRegions(),
+    regions: () => documentRegions(firstSession()),
     redraw: () => requestRender(),
     gl,
     atlases,
@@ -332,6 +332,8 @@ function listenToSelection(s: DocumentSession): void {
   });
 }
 listenToSelection(session);
+// Focus moving into a pane (F6, Tab into its editor) makes it the active one, as a click does, leaving the focus where it went.
+document.getElementById('document')!.addEventListener('focusin', () => activate(firstSession(), { focus: false }));
 session.view.camera.scrollPastEnd = scrollPastEndOn();
 onScrollPastEndChange(() => {
   for (const s of sessions()) s.view.camera.scrollPastEnd = scrollPastEndOn();
@@ -394,7 +396,7 @@ function useEditorsOf(s: DocumentSession): void {
  * panes show it. Until each pane has its own editors (step 8), only documents the layout worker holds can be active beside another
  * pane: a pane showing a workbook, deck, text file, audio, video, page, picture, drawing or a PDF's own pages keeps the keyboard.
  */
-function activate(s: DocumentSession): void {
+function activate(s: DocumentSession, options: { focus?: boolean } = {}): void {
   if (s === session || !paneSessions.has(s.id)) return;
   const usesEditors = (x: DocumentSession): boolean =>
     x === session && audioEditor !== null;
@@ -407,7 +409,7 @@ function activate(s: DocumentSession): void {
   flowMap.setPages(s.pages);
   refreshOutlineSoon(0);
   paneSystem?.refresh();
-  focusInput();
+  if (options.focus !== false) focusInput();
   requestRender();
 }
 session.selection.setCaretWidth(caretPoints());
@@ -9756,22 +9758,25 @@ const commentsPanel = new CommentsPanel({
 // --- Getting around from the keyboard (ui/focusRegions.ts) -----------------------------------------------------
 
 /** The document's own F6 stops: a workbook's formula bar, cells and sheet tabs, a deck's, a player, an HTML page, or the text. */
-function documentRegions(): Region[] {
+/** A document pane's F6 stops (the active pane's by default): the document, or the parts of the editor holding it. */
+function documentRegions(s: DocumentSession = session): Region[] {
+  const { text, sheet, slides, media, page } = s.editors;
   const documentRegion: Region = {
-    el: session.viewport,
+    el: s.viewport,
     focus: () => {
+      activate(s);
       focusByTap();
-      return document.activeElement === input || (textView.active && document.activeElement !== document.body);
+      return document.activeElement === input || (!!text?.active && document.activeElement !== document.body);
     },
   };
   // A workbook's own parts (formula bar, cells, sheet tabs) stand in for the document.
-  // Audio or video: the player, its controls with it.
-  const mediaRegion: Region = { el: audioEditor?.el ?? mediaView.el, focus: () => (mediaEngine.focus(), true) };
+  // Audio or video: the player, its controls with it (the audio editor while it is open, in the active pane).
+  const mediaRegion: Region | null = media?.active ? { el: (s === session ? audioEditor?.el : undefined) ?? media.el, focus: () => (activate(s), mediaEngine.focus(), true) } : null;
   // An HTML page: its bar and its frame. Only while one shows: its controller is made with the first page.
-  const pageRegion: Region | null = pageView.active ? { el: pageView.view.el, focus: () => (pageView.view.focus(), true) } : null;
+  const pageRegion: Region | null = page?.active ? { el: page.view.el, focus: () => (activate(s), page.view.focus(), true) } : null;
   // HTML Source: its Page / Source bar, then the text.
-  const sourceRegion: Region | null = sourceBar?.isConnected && textView.active ? { el: sourceBar, focus: () => (sourceBar!.querySelector<HTMLElement>('[tabindex="0"]')?.focus(), true) } : null;
-  return sheetView.active ? sheetView.regions() : slidesView.active ? slidesView.regions() : mediaView.active ? [mediaRegion] : pageRegion ? [pageRegion] : sourceRegion ? [sourceRegion, documentRegion] : [documentRegion];
+  const sourceRegion: Region | null = s === session && sourceBar?.isConnected && text?.active ? { el: sourceBar, focus: () => (sourceBar!.querySelector<HTMLElement>('[tabindex="0"]')?.focus(), true) } : null;
+  return sheet?.active ? sheet.regions() : slides?.active ? slides.regions() : mediaRegion ? [mediaRegion] : pageRegion ? [pageRegion] : sourceRegion ? [sourceRegion, documentRegion] : [documentRegion];
 }
 
 /** F6 and Shift+F6: the menu bar, the toolbars, each pane (the document's own stops, the side panes) and the status bar, in turn. */
@@ -9811,11 +9816,16 @@ registerDocumentPane({
 let paneSessionCount = 0;
 function makePaneSession(): DocumentSession {
   const dom = makeDocumentPane();
+  const id = `pane-${++paneSessionCount}`;
+  dom.el.addEventListener('focusin', () => {
+    const shown = paneSessions.get(id);
+    if (shown) activate(shown, { focus: false });
+  });
   const surface = document.createElement('div');
   surface.className = 'wm-surface';
   dom.viewport.append(surface);
   const s = new DocumentSession(
-    { id: `pane-${++paneSessionCount}`, el: dom.el, viewport: dom.viewport, surface, focus: () => false, regions: () => [], redraw: () => requestRender(), gl: gl!, atlases, channel: worker.channel() },
+    { id, el: dom.el, viewport: dom.viewport, surface, focus: () => (documentRegions(paneSessions.get(id))[0]?.focus() ?? false), regions: () => documentRegions(paneSessions.get(id)), redraw: () => requestRender(), gl: gl!, atlases, channel: worker.channel() },
     noDocument(),
   );
   // Each open in the pane makes it a new session: what is built for the pane asks for the one it shows now.

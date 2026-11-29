@@ -163,6 +163,11 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    was loaded for stopped taking arrow keys once a drawing was opened again in place (`accessibility/controls.spec.ts`). Left: the
    address, which still follows any pane's open (step 10).
 
+   Step 9 so far: each pane's F6 stops are its own (`documentRegions(s)`: its viewport, or the parts of its own editors), and focus
+   moving into a pane (F6, Tab into its editor) makes it the active one, as a click does, leaving the focus where it went
+   (`activate(s, { focus: false })` from `focusin` on the pane). Left: Screen Reader Mode per pane (its reading layer and the caret
+   mirror are the first pane's), and the panes' names.
+
 **D. Opening and saving per pane ★**
 
 10. **Opening into a pane.** `OpenOptions.pane`; a ticket per pane in place of `openTicket`; `beginOpen` split into the session's

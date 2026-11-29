@@ -6,6 +6,7 @@ import type { LayoutUpdate, RoomState, SelectionUpdate } from '../layout/protoco
 import { QuietRunner } from '../quietRunner.ts';
 import type { SheetRoom } from '../sheet/sheetSync.ts';
 import type { TextRoom } from '../textEditor/view.ts';
+import type { Scene } from '../vector/model.ts';
 import type { MediaMoment } from '../media/timecode.ts';
 import type { Ignored } from '../spelling/ignored.ts';
 import type { EditJournal } from '../storage/editJournal.ts';
@@ -188,6 +189,26 @@ export class DocumentSession implements PaneSession {
   readonly liveProblems = new Map<string, string>();
   /** Whether a problem with its blocks was just told (Update Now then doesn't say all is well over it). */
   liveProblemTold = false;
+
+  /** A picture's earlier and later versions, for Undo and Redo of what changes its pixels. */
+  pictureHistory: { undo: Uint8Array[]; redo: Uint8Array[] } = { undo: [], redo: [] };
+  /** Whether the picture's layers (the shapes drawn over it) have changes to step back over or forward again. */
+  layerSteps = { canUndo: false, canRedo: false };
+  /** A drawing edited together: whether the person's own changes to it can be stepped back over or forward again. */
+  vectorSteps = { canUndo: false, canRedo: false };
+  /** A drawing edited together: the drawing as the room last had it (with the ids its nodes have there). */
+  latestVectorScene: Scene | null = null;
+  /** The picture whose own pixels the Draw layer has been given (a fill finds its region in them), or null. */
+  baseFor: object | null = null;
+  /** The drawings the text had before a new one was put in: the one that isn't among them, once the pages arrive, is edited. */
+  newDrawingSince: Set<string> | null = null;
+  /** The picture the selection is, with the frame around it. */
+  selectedPicture: SelectionUpdate['picture'] = null;
+  /**
+   * A vector drawing inside the document, being edited in place: the drawing is lit and everything else dimmed, and the whole
+   * vector toolbar is there. Edits are kept in `latest`; leaving puts the result in the document as one change (one undo).
+   */
+  embeddedDrawing: { svg: string; page: number; latest: string | null; width: number; embed?: string } | null = null;
 
   constructor(
     private readonly view: SessionView,

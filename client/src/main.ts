@@ -199,7 +199,6 @@ import { sniffImage } from './formats/images.ts';
 import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
 import { isVectorFormat } from './formats/roomDoc.ts';
 import { ensureUids } from './vector/nodes.ts';
-import type { Scene } from './vector/model.ts';
 import { docAddress, findByTitle, parseDocAddress, splitLink, type LinkPlaces } from './formats/wikiLinks.ts';
 import { rewriteDocumentLinks } from './formats/docLinks.ts';
 import { LiveKeeper } from './live/keeper.ts';
@@ -758,12 +757,12 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   drawLayer.cancel();
   // A drawing that was changed comes back as the same drawing, with the editor's own copy still in front of it.
   if (!options.pictureEdit) {
-    embeddedDrawing = null;
+    session.embeddedDrawing = null;
     vector?.closeEmbedded();
     vector?.editor.close();
   }
   // A picture that was changed comes back as the same document, so its undo history goes on; any other opening starts afresh.
-  if (!options.pictureEdit) pictureHistory = { undo: [], redo: [] };
+  if (!options.pictureEdit) session.pictureHistory = { undo: [], redo: [] };
   const encrypted = isEncryptedFolder(options.localId ? null : newDocumentFolder) || (!!options.localId && isSealedCopy(options.localId));
   session.doc = {
     localId: options.localId ?? null,
@@ -843,12 +842,12 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   sharedDeviceNotice.update({ welcome: source.kind === 'welcome' || source.kind === 'legal' || source.kind === 'changelog' });
   setStatus(options.none ? t('app.nothingOpen') : t('app.loading', { name }));
 
-  layerSteps = { canUndo: false, canRedo: false };
-  vectorSteps = { canUndo: false, canRedo: false };
-  latestVectorScene = null;
+  session.layerSteps = { canUndo: false, canRedo: false };
+  session.vectorSteps = { canUndo: false, canRedo: false };
+  session.latestVectorScene = null;
   drawLayer.unbind();
   drawLayer.setBase(null);
-  baseFor = null;
+  session.baseFor = null;
   return { name, opening };
 }
 
@@ -911,7 +910,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   }
   openRequests++;
   // A changed drawing in the text is put back in its document first, so the change is saved with it; then this opens (unless another was asked for meanwhile).
-  if (embeddedDrawing?.latest != null && !options.pictureEdit) {
+  if (session.embeddedDrawing?.latest != null && !options.pictureEdit) {
     const still = openTicket();
     void leaveEmbeddedDrawing(false).then(() => still() && open(source, options));
     return;
@@ -1054,16 +1053,16 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     },
     notice: (message) => reportError(message),
     vectorScene(state) {
-      vectorSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
+      session.vectorSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
       if (state.scene) {
-        latestVectorScene = state.scene;
+        session.latestVectorScene = state.scene;
         if (vector?.editor.active) vector.syncScene(state.scene);
         pagesPanel.refresh();
       }
       requestRender();
     },
     shapes(state) {
-      layerSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
+      session.layerSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
       drawLayer.bind(state.width, state.height, state.shapes);
       if (isPicture()) void loadPictureBase();
       requestRender();
@@ -1478,11 +1477,11 @@ function applyLayout(update: LayoutUpdate): void {
   }
   session.shelf.keep(pagesInReach());
   refreshOutlineSoon(); // headings change only as the text is laid out again
-  if (newDrawingSince) {
+  if (session.newDrawingSince) {
     for (const page of session.pages) {
-      const added = page.images.find((i) => i.svg && !newDrawingSince!.has(i.svg));
+      const added = page.images.find((i) => i.svg && !session.newDrawingSince!.has(i.svg));
       if (added?.svg) {
-        newDrawingSince = null;
+        session.newDrawingSince = null;
         void editEmbeddedDrawing(page.id, added.svg);
         break;
       }
@@ -4112,12 +4111,6 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
 // name. Undo and redo keep the earlier pictures, since the editor's own history is of text.
 
 const PICTURE_HISTORY = 12;
-let pictureHistory: { undo: Uint8Array[]; redo: Uint8Array[] } = { undo: [], redo: [] };
-/** Whether the picture's layers (the shapes drawn over it) have changes to step back over or forward again. */
-let layerSteps = { canUndo: false, canRedo: false };
-/** A drawing edited together: whether the person's own changes to it can be stepped back over or forward again, and the drawing as the room last had it (with the ids its nodes have there). */
-let vectorSteps = { canUndo: false, canRedo: false };
-let latestVectorScene: Scene | null = null;
 const isPicture = (): boolean => PICTURE_KINDS.includes(session.doc.kind);
 /** A vector drawing is open: a page showing it, looked at as a whole like a picture. */
 const isDrawing = (): boolean => VECTOR_KINDS.includes(session.doc.kind);
@@ -4185,14 +4178,12 @@ function putEditedPicture(back: EditedPicture): void {
   documentEdited();
 }
 
-/** The picture whose own pixels the Draw layer has been given (a fill finds its region in them), or null. */
-let baseFor: object | null = null;
 
 /** Gives the Draw layer the open picture's own pixels, without the shapes over it, once per picture. */
 async function loadPictureBase(): Promise<void> {
   const doc = session.doc;
-  if (baseFor === doc) return;
-  baseFor = doc;
+  if (session.baseFor === doc) return;
+  session.baseFor = doc;
   try {
     const bitmap = await decodeImage(await docWorker.pictureBase());
     const { context } = makeCanvas(bitmap.width, bitmap.height);
@@ -4202,7 +4193,7 @@ async function loadPictureBase(): Promise<void> {
     if (doc === session.doc) drawLayer.setBase({ width: data.width, height: data.height, data: data.data });
   } catch {
     // Without them a fill is not shown, and the next change of the picture tries again.
-    if (baseFor === doc) baseFor = null;
+    if (session.baseFor === doc) session.baseFor = null;
   }
 }
 
@@ -4222,9 +4213,9 @@ async function changePicture(edit: ImageEdit): Promise<void> {
     const before = await pictureBytes();
     const after = await applyImageEdit(before, edit);
     if (doc !== session.doc) return; // another document was opened meanwhile
-    pictureHistory.undo.push(before);
-    if (pictureHistory.undo.length > PICTURE_HISTORY) pictureHistory.undo.shift();
-    pictureHistory.redo = [];
+    session.pictureHistory.undo.push(before);
+    if (session.pictureHistory.undo.length > PICTURE_HISTORY) session.pictureHistory.undo.shift();
+    session.pictureHistory.redo = [];
     showPicture(after.bytes);
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
@@ -4233,11 +4224,11 @@ async function changePicture(edit: ImageEdit): Promise<void> {
 
 async function stepPicture(direction: 'undo' | 'redo'): Promise<void> {
   if (isPicture() && refuseWhileWatching()) return;
-  if (isDrawing() || embeddedDrawing) return direction === 'undo' ? vector?.editor.undo() : vector?.editor.redo();
+  if (isDrawing() || session.embeddedDrawing) return direction === 'undo' ? vector?.editor.undo() : vector?.editor.redo();
   // What was drawn over the picture is stepped back over first; then the picture's own changes.
-  if (isPicture() && (direction === 'undo' ? layerSteps.canUndo : layerSteps.canRedo)) return stepShapes(direction);
-  const from = direction === 'undo' ? pictureHistory.undo : pictureHistory.redo;
-  const to = direction === 'undo' ? pictureHistory.redo : pictureHistory.undo;
+  if (isPicture() && (direction === 'undo' ? session.layerSteps.canUndo : session.layerSteps.canRedo)) return stepShapes(direction);
+  const from = direction === 'undo' ? session.pictureHistory.undo : session.pictureHistory.redo;
+  const to = direction === 'undo' ? session.pictureHistory.redo : session.pictureHistory.undo;
   const target = from.pop();
   if (!target) return;
   const doc = session.doc;
@@ -4373,7 +4364,7 @@ async function pictureAction(op: ImageOp): Promise<void> {
 
 async function openLarge(name: string, bytes: Uint8Array, options: { localId?: string; cloudId?: string; shared?: CloudDocument; store?: boolean; ask?: OpenAsk } = {}): Promise<void> {
   // A changed drawing in the text is put back in its document first, so the change is saved with it; then this opens (unless another was asked for meanwhile).
-  if (embeddedDrawing?.latest != null) {
+  if (session.embeddedDrawing?.latest != null) {
     const still = openTicket();
     void leaveEmbeddedDrawing(false).then(() => void (still() && openLarge(name, bytes, options)));
     return;
@@ -4920,9 +4911,9 @@ async function putDrawing(svg: string, description: string, at?: { x: number; y:
   }
   if (edit) {
     const known = new Set(session.pages.flatMap((p) => p.images.flatMap((i) => (i.svg ? [i.svg] : []))));
-    newDrawingSince = known;
+    session.newDrawingSince = known;
     // If it never arrives (not allowed here), another drawing appearing later is not this one.
-    setTimeout(() => newDrawingSince === known && (newDrawingSince = null), 5000);
+    setTimeout(() => session.newDrawingSince === known && (session.newDrawingSince = null), 5000);
   }
   // At 96 dpi, in EMUs; the document trims it to the page.
   docWorker.putDrawing({ svg, png: picture.png, width: Math.max(picture.width, 1) * 9525, height: Math.max(picture.height, 1) * 9525, description });
@@ -4930,8 +4921,6 @@ async function putDrawing(svg: string, description: string, at?: { x: number; y:
   focusInput();
 }
 
-/** The drawings the text had before a new one was put in: the one that isn't among them, once the pages arrive, is edited. */
-let newDrawingSince: Set<string> | null = null;
 
 /** Insert ▸ Drawing: a blank drawing at the caret, open for drawing. */
 function insertDrawing(size: { width?: number; height?: number } = {}): void {
@@ -4957,8 +4946,8 @@ async function insertStoredDrawing(size: { width?: number; height?: number } = {
     await embedInNote(name);
     if (!session.doc.localId) return;
     const known = new Set<string>();
-    newDrawingSince = known;
-    setTimeout(() => newDrawingSince === known && (newDrawingSince = null), 15000);
+    session.newDrawingSince = known;
+    setTimeout(() => session.newDrawingSince === known && (session.newDrawingSince = null), 15000);
     openSource(`local:${session.doc.localId}`, 'replace');
   } catch (e) {
     reportError(t('picture.insertFailed', { message: (e as Error).message }));
@@ -5024,21 +5013,19 @@ const askDocumentInfo = (): Promise<DocumentInfo | undefined> =>
   });
 /** The last click was a double click: change the equation it lands on, once the selection says which. */
 let editMathUntil = 0;
-/** The picture the selection is, with the frame around it. */
-let selectedPicture: SelectionUpdate['picture'] = null;
 
 function setSelectedPicture(picture: SelectionUpdate['picture']): void {
-  selectedPicture = picture ?? null;
+  session.selectedPicture = picture ?? null;
   awaitingSelection = false;
   const waiting = selectionWaiters;
   selectionWaiters = [];
   for (const resolve of waiting) resolve();
-  pictureFrame.update(selectedPicture);
+  pictureFrame.update(session.selectedPicture);
   if (pressed && !pressed.settled) settlePress();
   // A double click came before the worker said the first click had picked a picture.
   const wanted = pendingPictureEdit;
   pendingPictureEdit = null;
-  if (wanted && selectedPicture && !selectedPicture.svg && onSelectedPicture(wanted.page, wanted.x, wanted.y)) void editPicture(selectedPicture);
+  if (wanted && session.selectedPicture && !session.selectedPicture.svg && onSelectedPicture(wanted.page, wanted.x, wanted.y)) void editPicture(session.selectedPicture);
 }
 
 /** A click was sent and the worker has not yet said what is selected now. */
@@ -5052,7 +5039,7 @@ const nextSelection = (): Promise<void> => new Promise((resolve) => selectionWai
  * Whether a picture was selected. The clipboard is given a promise of the picture, so the write starts while the click still counts.
  */
 function copySelectedPicture(cut: boolean): boolean {
-  const picture = selectedPicture;
+  const picture = session.selectedPicture;
   if (!picture || textView.active) return false;
   const png = docWorker
     .media(picture.part)
@@ -5071,7 +5058,7 @@ async function pictureMenu(hit: { page: GpuPage; x: number; y: number }, at: { x
     const until = performance.now() + 1500;
     while (!onSelectedPicture(hit.page.id, hit.x, hit.y) && performance.now() < until) await Promise.race([nextSelection(), new Promise((resolve) => setTimeout(resolve, 100))]);
   }
-  const picture = selectedPicture;
+  const picture = session.selectedPicture;
   if (!picture || !onSelectedPicture(hit.page.id, hit.x, hit.y)) return false;
   const label = (key: Parameters<typeof t>[0]) => t(key).replace('&', '');
   showPopupMenu(
@@ -5148,7 +5135,7 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
 let pendingPictureEdit: { page: number; x: number; y: number } | null = null;
 
 /** Whether a point of a page is on the selected picture. */
-const onSelectedPicture = (page: number, x: number, y: number): boolean => !!selectedPicture && selectedPicture.page === page && x >= selectedPicture.x && x <= selectedPicture.x + selectedPicture.width && y >= selectedPicture.y && y <= selectedPicture.y + selectedPicture.height;
+const onSelectedPicture = (page: number, x: number, y: number): boolean => !!session.selectedPicture && session.selectedPicture.page === page && x >= session.selectedPicture.x && x <= session.selectedPicture.x + session.selectedPicture.width && y >= session.selectedPicture.y && y <= session.selectedPicture.y + session.selectedPicture.height;
 let blinkTimer = 0;
 
 /** The selection as HTML, once the layout worker has written it (it follows a moment after the selection settles). */
@@ -5309,7 +5296,7 @@ let commandsAtOpen = 0;
 
 function send(command: WireCommand): void {
   // A drawing in the document is being edited: the document waits.
-  if (embeddedDrawing) return;
+  if (session.embeddedDrawing) return;
   if (!BACKGROUND_COMMANDS.has(command.kind)) commandsSent++;
   if (command.kind !== 'move' && command.kind !== 'pointer' && command.kind !== 'select' && command.kind !== 'selectAll' && command.kind !== 'find' && command.kind !== 'spellNext' && command.kind !== 'spellWords' && command.kind !== 'spellIgnored' && command.kind !== 'spellCheck' && command.kind !== 'autoFormat' && command.kind !== 'autoCorrect' && command.kind !== 'spellAt' && command.kind !== 'countWords' && command.kind !== 'getProperties' && command.kind !== 'selectWord') {
     editSent ||= performance.now();
@@ -5567,8 +5554,8 @@ function render(): void {
     nothingOpen: !!session.doc.none,
     people: session.doc.room?.people.some((p) => !p.me) ? session.doc.room.people.filter((p) => !p.me) : NO_PEOPLE,
     renamable: renamable(),
-    kind: textView.active ? 'largetext' : embeddedDrawing ? 'svg' : session.doc.kind,
-    pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!selectedPicture,
+    kind: textView.active ? 'largetext' : session.embeddedDrawing ? 'svg' : session.doc.kind,
+    pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!session.selectedPicture,
     zoom: camera.zoom,
     pagesPanel: paneOpen('pages'),
     filesPanel: paneOpen('files'),
@@ -5780,14 +5767,14 @@ function press(e: Press): void {
   }
   const clicks = e.word ? 1 : (counted ?? clickCount(e));
   // A double click on a vector drawing in the text edits the drawing.
-  if (clicks === 2 && !embeddedDrawing && FORMATS[session.doc.kind].editable && !isDrawing()) {
+  if (clicks === 2 && !session.embeddedDrawing && FORMATS[session.doc.kind].editable && !isDrawing()) {
     const image = hit.page.images.find((i) => i.svg && hit.x >= i.x && hit.x <= i.x + i.width && hit.y >= i.y && hit.y <= i.y + i.height);
     // A drawing embedded from another document is saved into that document, and this one reopened: that takes it out of a room.
     if (image?.svg && !(image.embed !== undefined && sharedLive())) return void editEmbeddedDrawing(hit.page.id, image.svg, image.embed);
   }
   // ...and on a picture, in the image editor: the click before it selected the picture.
   if (clicks === 2 && FORMATS[session.doc.kind].editable) {
-    if (selectedPicture && !selectedPicture.svg && onSelectedPicture(hit.page.id, hit.x, hit.y)) return void editPicture(selectedPicture);
+    if (session.selectedPicture && !session.selectedPicture.svg && onSelectedPicture(hit.page.id, hit.x, hit.y)) return void editPicture(session.selectedPicture);
     if (awaitingSelection) pendingPictureEdit = { page: hit.page.id, x: hit.x, y: hit.y };
   }
   const unit = e.word || clicks === 2 ? 'word' : clicks >= 3 ? 'paragraph' : 'character';
@@ -5842,7 +5829,7 @@ function dragPicture(e: PointerEvent): void {
 /** The button went up: a dragged picture is put where the pointer is. */
 function dropPicture(e: PointerEvent): void {
   const dragged = pictureDrag;
-  const picture = selectedPicture;
+  const picture = session.selectedPicture;
   const down = pressed;
   pictureDrag = null;
   pressed = null;
@@ -6234,7 +6221,7 @@ function editLink(draft: LinkDraft, at: { clientX: number; clientY: number }): v
 /** The form for the selected picture's alt text, opened at a window point (from the keyboard: under the picture). */
 const altTextPopover = new AltTextPopover();
 function editAltText(at?: { clientX: number; clientY: number }): void {
-  const picture = selectedPicture;
+  const picture = session.selectedPicture;
   if (!picture) return reportError(t('a11y.alt.none'));
   const page = session.pagesById.get(picture.page);
   const rect = canvas.getBoundingClientRect();
@@ -6283,7 +6270,7 @@ canvas.addEventListener('pointermove', (e) => {
   else spellHoverStop();
   pointerMoved(e.offsetX, e.offsetY);
   hoverInside = true;
-  const over = selectedPicture ? pageAt(e.offsetX, e.offsetY) : null;
+  const over = session.selectedPicture ? pageAt(e.offsetX, e.offsetY) : null;
   const overBefore = overPicture;
   overPicture = !!over && onSelectedPicture(over.page.id, over.x, over.y) && !pressed?.grab;
   const seamBefore = overSeam;
@@ -6922,10 +6909,10 @@ const chromeHost = createChromeHost({
   vectorAction: (op) => (op === 'layers' ? toggleLayers() : vector?.action(op)),
   vectorStyle: (change) => vector?.style(change),
   vectorGradient: (change) => vector?.gradient(change),
-  isDrawing: () => isDrawing() || !!embeddedDrawing,
+  isDrawing: () => isDrawing() || !!session.embeddedDrawing,
   pickPicture,
   insertDrawing: () => insertDrawing(),
-  isPicture: () => isPicture() || isDrawing() || !!embeddedDrawing,
+  isPicture: () => isPicture() || isDrawing() || !!session.embeddedDrawing,
   stepPicture,
   signIn,
   signOut,
@@ -6993,8 +6980,8 @@ function editingState(): Pick<ChromeState, 'canUndo' | 'canRedo' | 'hasSelection
     // Whether audio is being edited, so Select All and Paste work at once.
     media: mediaState(),
     hasSelection: engine ? engine.hasSelection : session.selection.text.length > 0,
-    canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? vectorSteps.canUndo : isDrawing() || embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? layerSteps.canUndo || pictureHistory.undo.length > 0 : session.canUndo,
-    canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? vectorSteps.canRedo : isDrawing() || embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? layerSteps.canRedo || pictureHistory.redo.length > 0 : session.canRedo,
+    canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? session.vectorSteps.canUndo : isDrawing() || session.embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? session.layerSteps.canUndo || session.pictureHistory.undo.length > 0 : session.canUndo,
+    canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? session.vectorSteps.canRedo : isDrawing() || session.embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? session.layerSteps.canRedo || session.pictureHistory.redo.length > 0 : session.canRedo,
   };
 }
 
@@ -7224,7 +7211,7 @@ async function refreshFromStore(doc: OpenDocument): Promise<boolean | 'typed'> {
   // Still opening (a vault sync or the account's save arriving at launch): waited for, or the document would be opened all over again.
   if (!session.loaded && doc === session.doc) await nextDocumentReady(30_000, null);
   if (session.doc !== doc) return true;
-  if (!doc.localId || !session.loaded || textView.active || session.annotating || isPicture() || isDrawing() || embeddedDrawing || grid) return false;
+  if (!doc.localId || !session.loaded || textView.active || session.annotating || isPicture() || isDrawing() || session.embeddedDrawing || grid) return false;
   const saved = await getSaved(doc.localId).catch(() => null);
   // Renamed too: opened again, so everything that shows its name has the new one.
   if (!saved || session.doc !== doc || saved.info.name !== doc.name) return false;
@@ -8918,7 +8905,7 @@ async function loadVector(): Promise<VectorSession> {
       canvas,
       viewport: document.getElementById('viewport')!,
       layersParent: layersBody,
-      page: () => (embeddedDrawing ? embeddedRect() : session.pages[0]),
+      page: () => (session.embeddedDrawing ? embeddedRect() : session.pages[0]),
       changed: () => requestRender(),
       // The editor changed the drawing: its file is opened in place of the open one (the same saved document, the same name), then saved soon.
       // A drawing edited together sends each change to the room as changes to its nodes, and undoes through the room.
@@ -8949,16 +8936,10 @@ async function loadVector(): Promise<VectorSession> {
   return vectorLoading;
 }
 
-/**
- * A vector drawing inside the document, being edited in place: the drawing is lit and everything
- * else dimmed, and the whole vector toolbar is there. Edits are kept in `latest`; leaving puts the
- * result in the document as one change (one undo).
- */
-let embeddedDrawing: { svg: string; page: number; latest: string | null; width: number; embed?: string } | null = null;
 
 /** Where the embedded drawing is, in points of the view. */
 function embeddedRect(): { x: number; y: number; width: number; height: number } | undefined {
-  const e = embeddedDrawing;
+  const e = session.embeddedDrawing;
   if (!e) return undefined;
   let page = session.pagesById.get(e.page);
   let image = page?.images.find((i) => i.svg === e.svg);
@@ -8976,19 +8957,19 @@ async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string):
   try {
     const vectorSession = await loadVector();
     const bytes = await docWorker.media(svg);
-    if (doc !== session.doc || embeddedDrawing) return;
+    if (doc !== session.doc || session.embeddedDrawing) return;
     const width = session.pagesById.get(pageId)?.images.find((i) => i.svg === svg)?.width ?? 0;
-    embeddedDrawing = { svg, page: pageId, latest: null, width, ...(embed !== undefined && { embed }) };
+    session.embeddedDrawing = { svg, page: pageId, latest: null, width, ...(embed !== undefined && { embed }) };
     await vectorSession.openEmbedded(bytes, {
       changed: (text) => {
-        if (embeddedDrawing) embeddedDrawing.latest = text;
+        if (session.embeddedDrawing) session.embeddedDrawing.latest = text;
         requestRender();
       },
       leave: () => void leaveEmbeddedDrawing(),
     });
     focusInput();
   } catch {
-    embeddedDrawing = null;
+    session.embeddedDrawing = null;
     vector?.closeEmbedded();
   }
   requestRender();
@@ -9022,7 +9003,7 @@ function leaveEmbeddedDrawing(reopen = true): Promise<void> {
 }
 
 async function putBackDrawing(reopen: boolean): Promise<void> {
-  const e = embeddedDrawing;
+  const e = session.embeddedDrawing;
   const vectorSession = vector;
   if (!e || !vectorSession) return;
   try {
@@ -9048,7 +9029,7 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
   } catch (error) {
     reportError((error as Error).message);
   } finally {
-    embeddedDrawing = null;
+    session.embeddedDrawing = null;
     vectorSession.closeEmbedded();
     focusInput();
     requestRender();
@@ -9067,7 +9048,7 @@ async function showDrawing(): Promise<void> {
     if (vectorSession.editor.active || doc !== session.doc) return;
     await vectorSession.open(await docWorker.convert(doc.kind as Format));
     // A drawing edited together: the editor is given the drawing with the ids its nodes have in the room.
-    if (latestVectorScene) vectorSession.syncScene(latestVectorScene);
+    if (session.latestVectorScene) vectorSession.syncScene(session.latestVectorScene);
   } catch {
     // The page's own picture of the drawing stays.
   }

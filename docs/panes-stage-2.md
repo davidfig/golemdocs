@@ -100,9 +100,11 @@ every step the app behaves exactly as before; the full e2e suite runs before the
    `OpenDocument.notice`; the globals `wantedDocKey`, `pendingJump`, `pendingMoment`, `pendingPicture`, `pickedHtmlView` and
    `pendingNotice` are gone. Left as they are: `newDocumentFolder` (where File › New puts a document: the app's, later the pane's),
    `pendingView` (moves to the view in step 12) and `openTicket` (one for the app until there are several panes to open in).
-2. **One "which editor" switch.** A `kindEngine()` that returns the active editor for the document (page, text, sheet, slides, media,
-   page view), and a `bytes(purpose)` on it, replacing the same `textView.active ? … : sheetView.active ? …` chain in `editingState`,
-   `chromeHost.engine`, `bounds`, `showFind`, `saveInBrowser`, `newInSharedFolder`, `download`, `convertTo` and `print`.
+2. **One "which editor" switch.** Done: `kindEngine()` is the editor holding the document (text, sheet, slides, media, page view;
+   null for the layout worker's), used by `chromeHost.engine` and `editingState`, and `editorBytes(purpose)` / `editorSave` give its
+   bytes for `saveInBrowser`, `upload`, `newInSharedFolder` and `download`. Left as they were, since each differs per editor on
+   purpose: `bounds` and `showFind` (media and pages have no bounds; slides use the Find dialog), and the PDF of `print` and
+   `convertTo`.
 3. **Every worker call about the document through one object** (`docWorker`, still the one `LayoutClient`), so stage 3 can add the
    session's channel in one place.
 4. **"Every open document" asked in one place.** `openDocuments()` (one today) used by the updater's `busy()`, the vault,

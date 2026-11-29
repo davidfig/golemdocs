@@ -1869,10 +1869,7 @@ async function uploadShared(): Promise<void> {
   try {
     // No name: only the owner renames it (`fileName()` would also be the next document's, if one is
     // being opened). The whole document goes, so what it is edited as (Markdown...) is kept.
-    const sheetSave = sheetView.save();
-    const deckSave = slidesView.save();
-    const mediaSave = mediaBytes();
-    const bytes = (textView.active ? textEngine.snapshot() : null) ?? (sheetSave ? (await sheetSave).stored : null) ?? (deckSave ? await deckSave : null) ?? (await mediaSave) ?? (await worker.save());
+    const bytes = (await editorBytes('stored')) ?? (await worker.save());
     if (bytes.length >= CHUNK_MIN_FILE) {
       // A big document goes as chunks, and after the first save of this session only those that changed.
       const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
@@ -2744,17 +2741,11 @@ function saveInBrowser(): Promise<string | null> {
   doc.unsavedSince = 0;
   const name = fileName();
   // Asked for now, while the worker (or the large-text editor) still has this document.
-  const large = textView.active;
   // A Markdown document shown as its source is saved as the document with the source merged in, never as the bare text.
   const source = markdownSource?.doc === doc ? markdownSource : null;
-  const sheetSave = sheetView.save();
-  // Audio and video are kept as the files themselves.
-  const mediaSave = mediaBytes();
-  // A page shown as a page is never changed there: it is kept as it came.
-  const pageSave = pageView.active && pageView.stored ? Promise.resolve(pageView.stored) : null;
-  const deckSave = slidesView.save();
-  const marked = large || sheetSave || deckSave || mediaSave || pageSave ? null : worker.saveMarked();
-  const bytes = source ? sourceMerged(source, textView.snapshot()!) : large ? Promise.resolve(traced('snapshot', () => textView.snapshot()!)) : sheetSave ? sheetSave.then((saved) => saved.stored) : deckSave ? deckSave : mediaSave ? mediaSave : pageSave ? pageSave : marked!.then((saved) => saved.bytes);
+  const editor = source ? null : editorSave('stored');
+  const marked = source || editor ? null : worker.saveMarked();
+  const bytes = source ? sourceMerged(source, textView.snapshot()!) : (editor?.bytes ?? marked!.then((saved) => saved.bytes));
   bytes.catch(() => {}); // handled below, once earlier saves are written
   const done = saving.then(async () => {
     const created = !doc.localId;
@@ -2779,10 +2770,10 @@ function saveInBrowser(): Promise<string | null> {
       // What shows this document in a live block is updated once editing pauses (docs/live-blocks.md §6).
       sourceSaved(info.id);
       // The workbook's memory image goes with the file it was made from.
-      if (sheetSave)
-        void sheetSave
-          .then(async (saved) => {
-            if (saved.image.length) await saveImage(info.id, saved.image);
+      if (editor?.image)
+        void editor.image
+          .then(async (image) => {
+            if (image.length) await saveImage(info.id, image);
           })
           .catch(() => undefined);
       doc.localId = info.id;
@@ -3882,10 +3873,7 @@ async function newInSharedFolder(share: SharedFolder, folderId: string, docKind?
     await ready;
     if (converted) await convertTo(docKind ?? lastNewKind());
     if (current !== doc || !doc.shared) return;
-    const sheetSave = sheetView.save();
-    const deckSave = slidesView.save();
-    const mediaSave = mediaBytes();
-    const bytes = (textView.active ? textEngine.snapshot() : null) ?? (sheetSave ? (await sheetSave).stored : null) ?? (deckSave ? await deckSave : null) ?? (await mediaSave) ?? (await worker.save());
+    const bytes = (await editorBytes('stored')) ?? (await worker.save());
     const made = await createInSharedFolder(share.ownerId, folderId, fileName(), bytes);
     sharedDocs.set(made.id, sharedFolderDoc(share, made));
     if (current !== doc || !doc.shared) return;
@@ -4020,9 +4008,8 @@ async function download(): Promise<void> {
     // Named now: another document may be open by the time the bytes come back.
     const name = large ? textView.fileName : fileName();
     const type = large ? 'text/plain' : FORMATS[current.kind].mime;
-    const sheetSave = sheetView.save();
-    const deckSave = slidesView.save();
-    const bytes = large ?? (sheetSave ? (await sheetSave).file : deckSave ? await deckSave : await worker.convert(current.kind as Format));
+    const kind = current.kind as Format;
+    const bytes = large ?? (await editorBytes('file')) ?? (await worker.convert(kind));
     if (await saveFile(name, bytes, type)) setStatus(t('app.downloaded', { name }));
   } catch (e) {
     reportError(t('app.downloadFailed', { message: (e as Error).message }));
@@ -7036,7 +7023,7 @@ const chromeHost = createChromeHost({
   newRecording: () => newRecording(),
   newFolder,
   slidesAction: (op) => slidesView.slidesOp(op),
-  engine: () => (textView.active ? textEngine : sheetView.active ? sheetEngine : slidesView.active ? slidesEngine : mediaView.active ? mediaEngine : pageView.active ? pageEngine : null),
+  engine: kindEngine,
   openSelection,
   openLarge,
   drawStyle: (change) => setDrawStyle(change),
@@ -7109,12 +7096,13 @@ const chromeHost = createChromeHost({
  * (see ChromeOptions.liveState), because a key pressed right after an edit can arrive before the next frame.
  */
 function editingState(): Pick<ChromeState, 'canUndo' | 'canRedo' | 'hasSelection' | 'media'> {
+  const engine = kindEngine();
   return {
     // Whether audio is being edited, so Select All and Paste work at once.
     media: mediaState(),
-    hasSelection: mediaView.active ? mediaEngine.hasSelection : textView.active ? textEngine.hasSelection : sheetView.active ? sheetEngine.hasSelection : slidesView.active ? slidesEngine.hasSelection : selection.text.length > 0,
-    canUndo: mediaView.active ? mediaEngine.canUndo : textView.active ? textEngine.canUndo : sheetView.active ? sheetEngine.canUndo : slidesView.active ? slidesEngine.canUndo : isDrawing() && sharedLive() && isVectorFormat(current.kind as Format) ? vectorSteps.canUndo : isDrawing() || embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? layerSteps.canUndo || pictureHistory.undo.length > 0 : canUndo,
-    canRedo: mediaView.active ? mediaEngine.canRedo : textView.active ? textEngine.canRedo : sheetView.active ? sheetEngine.canRedo : slidesView.active ? slidesEngine.canRedo : isDrawing() && sharedLive() && isVectorFormat(current.kind as Format) ? vectorSteps.canRedo : isDrawing() || embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? layerSteps.canRedo || pictureHistory.redo.length > 0 : canRedo,
+    hasSelection: engine ? engine.hasSelection : selection.text.length > 0,
+    canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(current.kind as Format) ? vectorSteps.canUndo : isDrawing() || embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? layerSteps.canUndo || pictureHistory.undo.length > 0 : canUndo,
+    canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(current.kind as Format) ? vectorSteps.canRedo : isDrawing() || embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? layerSteps.canRedo || pictureHistory.redo.length > 0 : canRedo,
   };
 }
 
@@ -8232,6 +8220,33 @@ function mediaState(): ReturnType<typeof mediaView.state> {
 }
 
 /** The open audio or video's file, as edited (but for a lossy file's edits, which are saved only when asked); null when it is not kept here. Asked for now, so a document opened next doesn't change it. */
+/** The editor that holds the open document when it isn't the layout worker's (see documentEngine.ts), or null when it is. */
+function kindEngine(): DocumentEngine | null {
+  return textView.active ? textEngine : sheetView.active ? sheetEngine : slidesView.active ? slidesEngine : mediaView.active ? mediaEngine : pageView.active ? pageEngine : null;
+}
+
+/**
+ * The open document's bytes when an editor other than the layout worker's holds it, or null when the worker does (it is asked
+ * itself: `worker.save()`, `saveMarked()`, `convert()`). `stored` is as it is kept here (a workbook with its grid's layout, a page
+ * as it came), `file` as it is downloaded. Asked for now, while that editor still has the document.
+ */
+function editorBytes(purpose: 'stored' | 'file'): Promise<Uint8Array> | null {
+  return editorSave(purpose)?.bytes ?? null;
+}
+
+/** `editorBytes`, with the workbook's memory image when it is a workbook (kept with the file it was made from). */
+function editorSave(purpose: 'stored' | 'file'): { bytes: Promise<Uint8Array>; image?: Promise<Uint8Array> } | null {
+  if (textView.active) {
+    const text = traced('snapshot', () => textView.snapshot());
+    return text ? { bytes: Promise.resolve(text) } : null;
+  }
+  const sheet = sheetView.save();
+  if (sheet) return { bytes: sheet.then((saved) => (purpose === 'file' ? saved.file : saved.stored)), image: sheet.then((saved) => saved.image, () => new Uint8Array(0)) };
+  // Audio and video are kept as the files themselves; a page shown as a page is never changed here, so it is kept as it came.
+  const bytes = slidesView.save() ?? mediaBytes() ?? (purpose === 'stored' && pageView.active && pageView.stored ? Promise.resolve(pageView.stored) : null);
+  return bytes ? { bytes } : null;
+}
+
 function mediaBytes(): Promise<Uint8Array<ArrayBuffer>> | null {
   if (!mediaView.active || !mediaInput?.blob) return null;
   const input = mediaInput;

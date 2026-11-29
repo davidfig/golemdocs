@@ -5465,41 +5465,7 @@ function render(): void {
   const caretOnly = frameCaretOnly;
   frameCaretOnly = true;
   const start = performance.now();
-  const caretVisible = caretOn && document.activeElement === input && document.hasFocus();
-  syncReflow();
-  syncFocus();
-  renderer.flat = reflowing();
-  // A lone page has no seam to hide: it keeps its shadow like any page.
-  renderer.joined = pagesJoined() && session.pages.length > 1;
-  if (textView.active) {
-    // A big text file: its own bounds, from the top-left corner however short or narrow it is, and drawn by the large-text editor.
-    clampView();
-    const frame = textView.draw(pagesDark(), caretOn && document.hasFocus(), forcedColors());
-    lastStats = { pages: frame?.chunks ?? 0, visiblePages: frame?.chunks ?? 0, glyphs: frame?.glyphs ?? 0, drawCalls: frame?.drawCalls ?? 0 };
-  } else if (mediaView.active) {
-    // Audio or video: the viewer covers the document area with its own elements; nothing is drawn under it.
-    lastStats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
-  } else if (sheetView.active) {
-    // A workbook: drawn by the spreadsheet editor, from the top-left of its cells.
-    clampView();
-    sheetView.draw(pagesDark(), forcedColors());
-    lastStats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
-  } else if (slidesView.active) {
-    // A deck: the desk is cleared, and the slides editor paints its slides over it on a canvas of its own.
-    clampView();
-    renderer.render(session.view.camera, [], undefined, false, pagesDark());
-    slidesView.draw(pagesDark());
-    lastStats = { pages: slidesView.slideCount(), visiblePages: 0, glyphs: 0, drawCalls: 0 };
-  } else {
-    clampView();
-    renderer.forced = forcedColors();
-    // The pages in view and a screen either side keep their glyphs unpacked, or get them back, and are where squiggles are found.
-    const range = reach();
-    session.shelf.keep(session.pages.slice(range.from, range.to));
-    docWorker.view(range.from, range.to);
-    lastStats = renderer.render(session.view.camera, session.pages, session.selection, caretVisible, pagesDark());
-    if (session.selection.fading) requestRender();
-  }
+  lastStats = drawView(session);
   const end = performance.now();
   // The caret blinks on an idle document; counting that would make idle read as a steady frame rate.
   if (!caretOnly) {
@@ -5534,22 +5500,14 @@ function render(): void {
     htmlView: htmlViewNow(),
     viewMode: session.view.grid ? 'grid' : viewMode,
   });
-  formLayer.position();
-  pdfTextLayer.position();
-  pdfTools.position();
-  pointerLayer.position();
-  selectionHandles.position();
-  pictureFrame.position();
+  placeOverlays(session);
   // A pane's having something to show may have changed (Pages for a document with pages, Layers for a picture).
   paneSystem?.refresh();
   commentsPanel.position();
-  screenReader.render({ x: session.view.camera.x, y: session.view.camera.y, scale: session.view.camera.zoom * CSS_PX_PER_POINT, width: canvas.clientWidth, height: canvas.clientHeight }, textView.active ? [] : session.pages);
   syncPagesPanel();
   syncOutlinePanel();
   updateFooter();
   updateRuler();
-  cropLayer.position();
-  drawLayer.position();
   const layersShown = paneShowing('layers');
   pictureLayers.setVisible(layersShown && isPicture() && session.loaded);
   vector?.position(layersShown);
@@ -5559,6 +5517,63 @@ function render(): void {
     if ((isDrawing() || isPicture()) && session.loaded && !session.view.userMoved) placeCamera();
   }
   updateDebug();
+}
+
+/**
+ * Draws a session's view of its document (the app's frame, `render`, calls it for the session shown): what tells the worker about
+ * the view (Flow's width, focus mode), then the pages, or the editor that holds the document. Says what was drawn.
+ */
+function drawView(session: DocumentSession): FrameStats {
+  const caretVisible = caretOn && document.activeElement === input && document.hasFocus();
+  let stats: FrameStats;
+  syncReflow();
+  syncFocus();
+  renderer.flat = reflowing();
+  // A lone page has no seam to hide: it keeps its shadow like any page.
+  renderer.joined = pagesJoined() && session.pages.length > 1;
+  if (textView.active) {
+    // A big text file: its own bounds, from the top-left corner however short or narrow it is, and drawn by the large-text editor.
+    clampView();
+    const frame = textView.draw(pagesDark(), caretOn && document.hasFocus(), forcedColors());
+    stats = { pages: frame?.chunks ?? 0, visiblePages: frame?.chunks ?? 0, glyphs: frame?.glyphs ?? 0, drawCalls: frame?.drawCalls ?? 0 };
+  } else if (mediaView.active) {
+    // Audio or video: the viewer covers the document area with its own elements; nothing is drawn under it.
+    stats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
+  } else if (sheetView.active) {
+    // A workbook: drawn by the spreadsheet editor, from the top-left of its cells.
+    clampView();
+    sheetView.draw(pagesDark(), forcedColors());
+    stats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
+  } else if (slidesView.active) {
+    // A deck: the desk is cleared, and the slides editor paints its slides over it on a canvas of its own.
+    clampView();
+    renderer.render(session.view.camera, [], undefined, false, pagesDark());
+    slidesView.draw(pagesDark());
+    stats = { pages: slidesView.slideCount(), visiblePages: 0, glyphs: 0, drawCalls: 0 };
+  } else {
+    clampView();
+    renderer.forced = forcedColors();
+    // The pages in view and a screen either side keep their glyphs unpacked, or get them back, and are where squiggles are found.
+    const range = reach();
+    session.shelf.keep(session.pages.slice(range.from, range.to));
+    docWorker.view(range.from, range.to);
+    stats = renderer.render(session.view.camera, session.pages, session.selection, caretVisible, pagesDark());
+    if (session.selection.fading) requestRender();
+  }
+  return stats;
+}
+
+/** Puts what is laid over a session's view where its pages now are (form fields, the PDF tools, handles, frames), and the textarea at its caret. */
+function placeOverlays(session: DocumentSession): void {
+  formLayer.position();
+  pdfTextLayer.position();
+  pdfTools.position();
+  pointerLayer.position();
+  selectionHandles.position();
+  pictureFrame.position();
+  cropLayer.position();
+  drawLayer.position();
+  screenReader.render({ x: session.view.camera.x, y: session.view.camera.y, scale: session.view.camera.zoom * CSS_PX_PER_POINT, width: canvas.clientWidth, height: canvas.clientHeight }, textView.active ? [] : session.pages);
   // Keep the (invisible) input at the caret, so IME candidate windows appear next to it.
   const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);

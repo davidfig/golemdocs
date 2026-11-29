@@ -179,7 +179,11 @@ looks at which editor is active. When the session exists, build it from `activeS
     yet: the functions as its methods, and its size from its rectangle (the canvas is still the view's size; the two are the
     same while there is one document pane).
 13. **`render` split** into the app's frame (scheduling, stats, chrome) and `view.draw()` (the document, its overlays, the caret mirror),
-    called for the one view.
+    called for the one view. Done: `render` is the app's frame (scheduling, frame stats, the chrome, the panes and panels, the
+    layers panel, debug), and calls `drawView(session)` (what Flow and focus mode tell the worker, then the pages or the editor
+    holding the document) before the chrome and `placeOverlays(session)` (the form, PDF, handle, frame, crop and Draw layers, the
+    reading layer and the textarea at the caret) after it, since the chrome can change the viewport's size. Both take the session,
+    so the frame can call them for each pane in stage 3.
 
 **D. Opening and closing ★**
 

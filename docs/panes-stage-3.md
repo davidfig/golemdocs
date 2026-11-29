@@ -78,6 +78,10 @@ with the one document pane there is, and steps 9–10 ship with stage 4.
 
 **B. Drawing in a rectangle ★**
 
+Steps 5–8 move to stage 4 (decided with David, 2026-11-29): with one document pane, moving the canvas and routing every pointer
+event by pane could only be checked by nothing changing; they are done together with opening the second pane, so they are tested on
+two. Stage 3 ships steps 1–4.
+
 4. **Renderers draw in a rectangle.** `PageRenderer.render` takes an optional pane rectangle (viewport, scissor and clear inside
    it; the whole canvas by default, so the viewer and thumbnails are unchanged); `LineRenderer` and `SheetRenderer` take an origin
    and stop turning the scissor test off. The per-session state (`flat`, `joined`, `blanks`, `focusBand`, `images`) is set per draw. Done:

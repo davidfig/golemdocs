@@ -210,6 +210,15 @@ export class DocumentSession implements PaneSession {
    */
   embeddedDrawing: { svg: string; page: number; latest: string | null; width: number; embed?: string } | null = null;
 
+  /**
+   * View › Markdown Source, while it shows: of which document, that document as it was then (what the text is merged into) and
+   * how many changes the layout worker had had then, the text then, where the view was, and whether putting the text in was refused
+   * once (edited together, with a change operations can't make: a second ask goes back without it).
+   */
+  markdownSource: { doc: OpenDocument; base: Uint8Array; changes: number; text: string; view: { x: number; y: number; zoom: number }; refused?: boolean } | null = null;
+  /** Showing or leaving the source, which takes a moment: a second ask meanwhile is let go. */
+  sourceSwitching = false;
+
   constructor(
     private readonly view: SessionView,
     public doc: OpenDocument,

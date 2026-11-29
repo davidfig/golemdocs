@@ -748,7 +748,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   cropLayer.cancel();
   leaveTextRoom();
   if (!options.keepRoom) leaveSheetRoom();
-  markdownSource = null; // its text was saved with the document just now
+  session.markdownSource = null; // its text was saved with the document just now
   textView.close();
   sheetView.close();
   closeMedia();
@@ -1224,7 +1224,7 @@ function roomStateChanged(state: RoomState): void {
   doc.room = state;
   if (state.mode === 'shared') doc.journal?.clear(); // the room holds the edits now
   // Someone joined while the Markdown source shows: it goes back to the document now, before their edits arrive under it.
-  if (state.mode === 'shared' && markdownSource?.doc === doc) void leaveMarkdownSource();
+  if (state.mode === 'shared' && session.markdownSource?.doc === doc) void leaveMarkdownSource();
   screenReader.room(state.people.filter((p) => !p.me).map((p) => p.name));
   const text = describeRoom(state);
   if (text !== lastRoomText) notify(text || t('app.editingAlone'));
@@ -2223,7 +2223,7 @@ function joinRoomOf(doc: OpenDocument, cloudId: string): void {
   if (session.doc !== doc || doc.roomRequested) return;
   // Audio that can be edited has a watched room; the rest is only played, so there is nothing to share a room for (see docs/media.md).
   if (mediaView.active) return editableAudio() ? void joinSheetRoom(doc, cloudId) : undefined;
-  if (textView.active && !markdownSource) return void joinTextRoom(doc, cloudId);
+  if (textView.active && !session.markdownSource) return void joinTextRoom(doc, cloudId);
   if (sheetView.active || slidesView.active) return void joinSheetRoom(doc, cloudId);
   const room = networkRoom(cloudId);
   if (!room) return;
@@ -2620,7 +2620,7 @@ async function makeThumbnail(info: SavedInfo): Promise<void> {
   const page = session.pages[0];
   const text = textView.active;
   // A Markdown document's source is not what it looks like: its thumbnail is made once it is shown formatted again.
-  if (markdownSource) return;
+  if (session.markdownSource) return;
   if (!text && (!page || !gl)) return;
   try {
     // A text file has no page: its first lines are drawn on one.
@@ -2663,7 +2663,7 @@ function saveInBrowser(): Promise<string | null> {
   const name = fileName();
   // Asked for now, while the worker (or the large-text editor) still has this document.
   // A Markdown document shown as its source is saved as the document with the source merged in, never as the bare text.
-  const source = markdownSource?.doc === doc ? markdownSource : null;
+  const source = session.markdownSource?.doc === doc ? session.markdownSource : null;
   const editor = source ? null : editorSave('stored');
   const marked = source || editor ? null : docWorker.saveMarked();
   const bytes = source ? sourceMerged(source, textView.snapshot()!) : (editor?.bytes ?? marked!.then((saved) => saved.bytes));
@@ -4412,38 +4412,30 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
 // pictures) stays wherever the edit didn't reach, and puts the change in as one step that Undo takes back. While the source shows,
 // a save stores the document with the text merged in; the bare text is never saved over it.
 
-/**
- * The source being shown: of which document, that document as it was then (what the text is merged into) and how many changes
- * the layout worker had had then, the text then, where the view was, and whether putting the text in was refused once
- * (edited together, with a change operations can't make: a second ask goes back without it).
- */
-let markdownSource: { doc: OpenDocument; base: Uint8Array; changes: number; text: string; view: { x: number; y: number; zoom: number }; refused?: boolean } | null = null;
-/** Showing or leaving the source, which takes a moment: a second ask meanwhile is let go. */
-let sourceSwitching = false;
 
 /** The document `source` was opened over, with `text` merged in (the document as it was, if it has nothing to merge into). */
-async function sourceMerged(source: NonNullable<typeof markdownSource>, text: Uint8Array): Promise<Uint8Array> {
+async function sourceMerged(source: NonNullable<typeof session.markdownSource>, text: Uint8Array): Promise<Uint8Array> {
   const { mergeMarkdownWdoc } = await import('./formats/markdown.ts');
   return (await mergeMarkdownWdoc(source.base, text)) ?? source.base;
 }
 
 async function showMarkdownSource(): Promise<void> {
   const doc = session.doc;
-  if (sourceSwitching || markdownSource || textView.active || doc.kind !== 'md' || !session.loaded || session.doc.none) return;
+  if (session.sourceSwitching || session.markdownSource || textView.active || doc.kind !== 'md' || !session.loaded || session.doc.none) return;
   // Others' edits would arrive in the document under the text and be lost when it comes back.
   if (doc.shared || doc.room?.mode === 'shared' || doc.room?.watching) return reportError(t('app.sourceWhileShared'));
-  sourceSwitching = true;
+  session.sourceSwitching = true;
   try {
     const [, snapshot, file] = await Promise.all([textView.load(), docWorker.snapshot(), docWorker.convert('md')]);
     if (session.doc !== doc || textView.active || sharedLive()) return; // someone joined meanwhile
     const name = fileName();
-    markdownSource = { doc, base: snapshot.bytes, changes: snapshot.changes, text: new TextDecoder().decode(file), view: { x: camera.x, y: camera.y, zoom: camera.zoom } };
+    session.markdownSource = { doc, base: snapshot.bytes, changes: snapshot.changes, text: new TextDecoder().decode(file), view: { x: camera.x, y: camera.y, zoom: camera.zoom } };
     textView.open(name, file, { encoding: 'utf-8', bom: false, original: null });
     if (screenReaderOn()) announce(t('app.sourceShown'));
   } catch (e) {
     reportError((e as Error).message);
   } finally {
-    sourceSwitching = false;
+    session.sourceSwitching = false;
   }
   requestRender();
   focusInput();
@@ -4451,9 +4443,9 @@ async function showMarkdownSource(): Promise<void> {
 
 /** Back from the source to the document, with what was changed in it merged in. */
 async function leaveMarkdownSource(): Promise<void> {
-  const source = markdownSource;
-  if (!source || sourceSwitching) return;
-  sourceSwitching = true;
+  const source = session.markdownSource;
+  if (!source || session.sourceSwitching) return;
+  session.sourceSwitching = true;
   try {
     const doc = source.doc;
     // The merge takes a moment, and the text can still be typed in meanwhile: merged again until it has stopped changing.
@@ -4465,7 +4457,7 @@ async function leaveMarkdownSource(): Promise<void> {
       if (now === text) break;
       text = now;
       merged = now === source.text ? null : await sourceMerged(source, bytes);
-      if (session.doc !== doc || markdownSource !== source) return;
+      if (session.doc !== doc || session.markdownSource !== source) return;
     }
     // Put in as edits where it can be (one step for Undo, the view kept), from the document as it was when the source opened.
     // Something else changed it since (another person's edit, a change from outside): merged into it as it is now instead.
@@ -4479,7 +4471,7 @@ async function leaveMarkdownSource(): Promise<void> {
         if (!opened) break;
       }
       done = await docWorker.refresh(opened, null, base.changes, true).catch(() => false);
-      if (session.doc !== doc || markdownSource !== source) return;
+      if (session.doc !== doc || session.markdownSource !== source) return;
       if (done === false) break;
     }
     // Edited together, the document can't be opened again in its place: the text stays, and a second ask goes back without it.
@@ -4487,7 +4479,7 @@ async function leaveMarkdownSource(): Promise<void> {
       source.refused = true;
       return reportError(t('app.sourceNotMerged'));
     }
-    markdownSource = null;
+    session.markdownSource = null;
     textView.close();
     camera.x = source.view.x;
     camera.y = source.view.y;
@@ -4508,7 +4500,7 @@ async function leaveMarkdownSource(): Promise<void> {
   } catch (e) {
     reportError((e as Error).message);
   } finally {
-    sourceSwitching = false;
+    session.sourceSwitching = false;
     requestRender();
     focusInput();
   }
@@ -4612,7 +4604,7 @@ const MAX_SELECTION_BYTES = 5 * 1024 * 1024;
  * of the file (it is the same file: the editor shows it again when it is opened next). True when there is a document to go on with.
  */
 async function openAsDocument(): Promise<boolean> {
-  if (markdownSource) {
+  if (session.markdownSource) {
     await leaveMarkdownSource();
     return !textView.active;
   }
@@ -5573,7 +5565,7 @@ function render(): void {
     slidesMaster: slidesView.active && slidesView.masterView,
     inTable: session.inTable,
     formattingMarks,
-    markdownSource: markdownSource !== null,
+    markdownSource: session.markdownSource !== null,
     htmlView: htmlViewNow(),
     viewMode: grid ? 'grid' : viewMode,
   });
@@ -6954,9 +6946,9 @@ const chromeHost = createChromeHost({
     }
     worker.setMarks(formattingMarks);
   },
-  toggleMarkdownSource: () => (markdownSource ? leaveMarkdownSource() : showMarkdownSource()),
+  toggleMarkdownSource: () => (session.markdownSource ? leaveMarkdownSource() : showMarkdownSource()),
   setHtmlView: (view) => setHtmlView(view),
-  markdownSource: () => markdownSource !== null,
+  markdownSource: () => session.markdownSource !== null,
   leaveMarkdownSource,
   viewChanged: () => {
     userMoved = true;
@@ -8766,7 +8758,7 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
 /** How the open HTML file is shown: as a page, a document or its source; null when it isn't one. */
 function htmlViewNow(): 'page' | 'document' | 'source' | null {
   if (pageView.active) return 'page';
-  if (session.doc.none || session.doc.builtIn || markdownSource || !/\.(html?|xhtml)$/i.test(session.doc.name)) return null;
+  if (session.doc.none || session.doc.builtIn || session.markdownSource || !/\.(html?|xhtml)$/i.test(session.doc.name)) return null;
   return textView.active ? 'source' : 'document';
 }
 

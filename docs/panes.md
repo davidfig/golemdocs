@@ -138,7 +138,7 @@ Each stage ships on its own, behind the full e2e suite, with the app working as 
 | | Stage | What changes for people | Size |
 | --- | --- | --- | --- |
 | 1 | **Pane layout, one document.** The layout tree, dividers, groups with tabs, moving, the commands, F6, kept per device. Pane kinds: the document area (as one pane, holding today's single document), Chat, Chats, Files, Pages, Comments, Search. `sidebarResize.ts` and the panels' own toggles go. | Chats beside the document, any number of them; panels moved and sized anywhere | 1–2 weeks |
-| 2 | **`DocumentSession` extracted.** Pure refactor: one session, everything per-document moved into it. No behaviour change. | Nothing | 1–2 weeks; the riskiest |
+| 2 | **`DocumentSession` extracted** ([plan](panes-stage-2.md)). Pure refactor: one session, everything per-document moved into it. No behaviour change. | Nothing | 1–2 weeks; the riskiest |
 | 3 | **Drawing several sessions** on the one canvas, by pane rectangle; the worker's map of documents. A second document pane opens read-only. | Two documents side by side, the second for reading | 1 week |
 | 4 | **Editing in any pane**: the overlay editors per session (text, sheet, slides, media, page), selection, undo, find, rooms and autosave per session. | Edit any document in any pane | 1–2 weeks |
 | 5 | **Memory limits**: textures given back for hidden panes, documents closed past the limit and reopened when shown. | Many documents open without slowing down | days |

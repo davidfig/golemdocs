@@ -140,7 +140,10 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    the first pane keeps its document, each flowing at its own width. Then the spreadsheet and slides editors, the same way
    (`makeSheetEditor`, `makeSlidesEditor`; `sheetView` and `slidesView` are the active pane's; `drawView`, `clampView` and
    `placeCamera` ask the pane's own): a workbook opens in the second pane with its own grid, formula bar and sheet tabs, and the
-   menus follow it.
+   menus follow it. Then the player (`makeMediaViewer`; `mediaView` is the active pane's) and the page view: each pane builds its own
+   the first time it shows a page (`DocumentSession.editors.page`, the chunk loaded once), and the `pageView` facade reads the active
+   pane's. The audio editor stays one at a time: while it is open, the active pane can't change. Not tried in a second pane yet
+   (no audio, video or page in the dev library's top folder); covered for the first pane by the e2e run.
 
 **D. Opening and saving per pane ★**
 

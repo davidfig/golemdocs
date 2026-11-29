@@ -11,6 +11,8 @@ import type { TextRoom } from '../textEditor/view.ts';
 import type { TextEditor } from '../textEditor/handle.ts';
 import type { SheetEditor } from '../sheet/handle.ts';
 import type { SlidesEditor } from '../slides/handle.ts';
+import type { MediaViewer } from '../media/viewer.ts';
+import type { PageController } from '../pages/controller.ts';
 import type { Scene } from '../vector/model.ts';
 import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
@@ -117,6 +119,10 @@ export interface PaneEditors {
   sheet?: SheetEditor;
   /** The slides editor (decks). */
   slides?: SlidesEditor;
+  /** The audio and video player. */
+  media?: MediaViewer;
+  /** The page view (HTML pages shown as pages), built the first time the pane shows one. */
+  page?: PageController;
 }
 
 /** What the page gives a session for showing it in a document pane: where it is drawn, and how it takes the keyboard. */

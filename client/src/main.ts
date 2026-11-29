@@ -364,12 +364,13 @@ onSurfaces(
 function activate(s: DocumentSession): void {
   if (s === session || !paneSessions.has(s.id)) return;
   const usesEditors = (x: DocumentSession): boolean =>
-    x.annotating || x.embeddedDrawing !== null || PICTURE_KINDS.includes(x.doc.kind) || VECTOR_KINDS.includes(x.doc.kind) || (x === firstSession() && (mediaView.active || pageView.active));
+    x.annotating || x.embeddedDrawing !== null || PICTURE_KINDS.includes(x.doc.kind) || VECTOR_KINDS.includes(x.doc.kind) || (x === session && audioEditor !== null);
   if (usesEditors(session) || usesEditors(s)) return;
   session = s;
   if (s.editors.text) textView = s.editors.text;
   if (s.editors.sheet) sheetView = s.editors.sheet;
   if (s.editors.slides) slidesView = s.editors.slides;
+  if (s.editors.media) mediaView = s.editors.media;
   s.viewport.append(input);
   if (s.lastSelection) showSelection(s.lastSelection);
   pagesPanel.setPages(s.pages);
@@ -5604,8 +5605,6 @@ function drawView(session: DocumentSession): FrameStats {
   let stats: FrameStats;
   syncReflow(false, session);
   syncFocus(session);
-  // The editors (text, sheet, slides, media) are the first document pane's until each pane has its own (step 8).
-  const editors = session.id === 'main';
   // The renderer is the app's: what it draws with is the session's, given on each draw (each pane's, once there are several).
   renderer.images = session.images;
   renderer.blanks = session.view.gridState.blanks;
@@ -5619,7 +5618,7 @@ function drawView(session: DocumentSession): FrameStats {
     clampView(session);
     const frame = text.draw(pagesDark(), caretOn && document.hasFocus(), forcedColors(), at);
     stats = { pages: frame?.chunks ?? 0, visiblePages: frame?.chunks ?? 0, glyphs: frame?.glyphs ?? 0, drawCalls: frame?.drawCalls ?? 0 };
-  } else if (editors && mediaView.active) {
+  } else if (session.editors.media?.active) {
     // Audio or video: the viewer covers the document area with its own elements; nothing is drawn under it.
     stats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
   } else if (session.editors.sheet?.active) {
@@ -8106,26 +8105,32 @@ const MEDIA_CAPTIONS_KEY = 'golem.mediaCaptions';
 const MEDIA_POSITIONS_KEY = 'golem.mediaPositions';
 const MAX_MEDIA_POSITIONS = 200;
 
-const mediaView = new MediaViewer(session.viewport, {
-  changed: () => requestRender(),
-  position: (seconds, duration) => rememberMediaPosition(seconds, duration),
-  captionsOn: () => {
-    try {
-      return localStorage.getItem(MEDIA_CAPTIONS_KEY) === 'on';
-    } catch {
-      return false;
-    }
-  },
-  setCaptionsOn: (on) => {
-    try {
-      localStorage.setItem(MEDIA_CAPTIONS_KEY, on ? 'on' : 'off');
-    } catch {
-      /* not remembered: captions start off next time */
-    }
-  },
-  canEdit: () => editableAudio() && !session.audioReadOnly,
-  edit: () => void audioOp('edit'),
-});
+/** A document pane's audio and video player, on its viewport. */
+function makeMediaViewer(viewport: HTMLElement): MediaViewer {
+  return new MediaViewer(viewport, {
+    changed: () => requestRender(),
+    position: (seconds, duration) => rememberMediaPosition(seconds, duration),
+    captionsOn: () => {
+      try {
+        return localStorage.getItem(MEDIA_CAPTIONS_KEY) === 'on';
+      } catch {
+        return false;
+      }
+    },
+    setCaptionsOn: (on) => {
+      try {
+        localStorage.setItem(MEDIA_CAPTIONS_KEY, on ? 'on' : 'off');
+      } catch {
+        /* not remembered: captions start off next time */
+      }
+    },
+    canEdit: () => editableAudio() && !session.audioReadOnly,
+    edit: () => void audioOp('edit'),
+  });
+}
+/** The active pane's player: each document pane has its own (`DocumentSession.editors.media`); `activate` switches it. */
+let mediaView: MediaViewer = makeMediaViewer(session.viewport);
+firstSession().editors.media = mediaView;
 
 /** The media viewer as the chrome sees it (see documentEngine.ts): nothing to select, undo or type into, but for audio being edited. */
 const mediaEngine: DocumentEngine = {
@@ -8658,38 +8663,39 @@ const keptPageResults = new Map<string, string>();
 /** What this device remembers about pages: always here, since it decides how an HTML file opens. */
 const pageMemory = new PageMemory(localStorage);
 
-/** Page view, once its chunk (pages/entry.ts) is loaded: the first time a page is shown as a page. */
-let pageController: PageController | null = null;
-let pageControllerLoading: Promise<PageController> | null = null;
+/** Page view's chunk (pages/entry.ts), loaded the first time a page is shown as a page. */
+let pageChunk: Promise<typeof import('./pages/entry.ts')> | null = null;
+/** The active pane's page view, once one has been needed there (`DocumentSession.editors.page`, one per pane). */
+const pageController = (): PageController | undefined => session.editors.page;
 
-function loadPageView(): Promise<PageController> {
-  return (pageControllerLoading ??= import('./pages/entry.ts').then(({ PageController, askReads, confirmLink, confirmMine }) => {
-    pageController = new PageController(session.viewport, pageHost({ askReads, confirmLink, confirmMine }), pageMemory);
-    return pageController;
-  }));
+/** The active pane's page view, built (on its viewport) the first time that pane shows a page. */
+async function loadPageView(): Promise<PageController> {
+  const s = session;
+  const { PageController, askReads, confirmLink, confirmMine } = await (pageChunk ??= import('./pages/entry.ts'));
+  return (s.editors.page ??= new PageController(s.viewport, pageHost({ askReads, confirmLink, confirmMine }), pageMemory));
 }
 
 /** Page view as the rest of the app sees it, whether or not its chunk is loaded yet. */
 const pageView = {
   get active(): boolean {
-    return pageController?.active ?? false;
+    return pageController()?.active ?? false;
   },
   /** The stored bytes of the page shown (what a save keeps: page view never changes them). */
   get stored(): Uint8Array | null {
-    return pageController?.stored ?? null;
+    return pageController()?.stored ?? null;
   },
   /** Its bar and frame (only while a page is shown). */
   get view(): PageController['view'] {
-    return pageController!.view;
+    return pageController()!.view;
   },
   memory: pageMemory,
   /** How an HTML file opens: as it was last shown on this device, else as a page when it is one. */
   viewFor: (key: string | null, html: string): 'page' | 'document' | 'source' => openingView(html, key ? pageMemory.view(key) : null),
   open: async (spec: { key: string | null; name: string; path: string; stored: Uint8Array; origin: Omit<PageOrigin, 'hash' | 'markedHash'> }): Promise<void> => (await loadPageView()).open(spec),
-  close: (): void => pageController?.close(),
-  saved: (key: string): void => pageController?.saved(key),
-  keyed: (key: string): void => pageController?.keyed(key),
-  state: () => pageController?.state() ?? { active: false, name: null, trust: null, scripts: false, allowed: false, asks: [], path: null, read: [], embeds: {} },
+  close: (): void => pageController()?.close(),
+  saved: (key: string): void => pageController()?.saved(key),
+  keyed: (key: string): void => pageController()?.keyed(key),
+  state: () => pageController()?.state() ?? { active: false, name: null, trust: null, scripts: false, allowed: false, asks: [], path: null, read: [], embeds: {} },
 };
 
 type PageDialogs = Pick<typeof import('./pages/entry.ts'), 'askReads' | 'confirmLink' | 'confirmMine'>;
@@ -9699,6 +9705,7 @@ registerDocumentPane({
       textView = first.editors.text!;
       sheetView = first.editors.sheet!;
       slidesView = first.editors.slides!;
+      mediaView = first.editors.media!;
       first.viewport.append(input);
       if (first.lastSelection) showSelection(first.lastSelection);
       pagesPanel.setPages(first.pages);
@@ -9725,6 +9732,7 @@ function makePaneSession(): DocumentSession {
   s.editors.text = makeTextEditor(dom.viewport, s.view.camera);
   s.editors.sheet = makeSheetEditor(dom.viewport, s.view.camera);
   s.editors.slides = makeSlidesEditor(dom.viewport, s.view.camera);
+  s.editors.media = makeMediaViewer(dom.viewport);
   s.view.camera.scrollPastEnd = scrollPastEndOn();
   listenToView(surface, () => s);
   listenOnSurface(surface);

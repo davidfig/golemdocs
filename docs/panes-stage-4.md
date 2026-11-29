@@ -1,0 +1,100 @@
+# Panes, stage 4: two documents, each editable
+
+Stage 4 of [panes.md](panes.md) opens a second document pane beside the first, and either can be edited. It takes in what earlier
+stages left for it: stage 2's steps 11 and 15 ([panes-stage-2.md](panes-stage-2.md): the session builds its editors, and is made
+after what it uses) and stage 3's steps 5–8 ([panes-stage-3.md](panes-stage-3.md): one canvas for the workspace, pointers finding
+their pane, sessions by pane, the active session). Stage 3 left the ground: the worker keeps documents by number, Flow is per
+document, `LayoutChannel` is a document's channel (`worker.channel()` gives another), and the renderers draw in a pane's rectangle.
+This plan comes from an inventory of the code after stage 3 (line numbers drift; names don't).
+
+## What there is
+
+- **One session, read through a global.** `let session` in `main.ts` is read about 900 times; 93 places check "still current" as
+  `session.doc === doc`. `docWorker` (the first channel) is used 73 times. The document pane's lookup (`registerDocumentPane`)
+  ignores the id it is given, and the kind is `single` and `fixed`.
+- **One of each editor and overlay, on `#viewport`.** The text, sheet, slides and media editors and the page view already work as
+  several instances (their own textareas, renderers, no global listeners). The vector editor, the Draw layer, crop, the form layer
+  and the PDF tools do not: they listen for keys on `window` or `document`, take pointer events on the canvas in the capture phase,
+  and read `canvas.getBoundingClientRect`; `loadVector` builds one vector editor for good (`vectorLoading`). The audio editor is a
+  pair of globals. All were given `session.view.camera` when built, which works only because the view passes from session to
+  session in the one pane.
+- **"The editor" is chosen by asking each singleton** whether it is active (`kindEngine`, `editorSave`, `clampView`, `drawView`,
+  `focusInput`). The chrome's host (about 120 callbacks) reads the global session and the singletons; it captured the camera and
+  canvas once, and zooms around the canvas's centre.
+- **One textarea** (`#input`) takes the typing for page documents, placed at the caret in `placeOverlays`; the keydown handler
+  gates on its id. Screen Reader Mode's mirror and reading layer are built on it, tied to the first channel.
+- **Opening** goes through app-wide state: `openTicket` (the latest open wins), `openingKey`, `viewDocKey`, the address, and
+  `beginOpen`, which mixes the session's reset, closing the singleton editors, and the app's panels and status. The worker's
+  callbacks for an open write to the global session.
+- **The app's single things** — the window title, the status bar, the ruler, Find, Spelling, Word Count, Properties, Comments,
+  Pages and Overview, Outline, Layers, the link card — are fed from the one session; every session's selection listeners call
+  `showSelection`.
+- **In Files, Cmd+click already opens a file's menu** on a Mac (`ui/filesPanel.ts`), so it can't also be Open to the Side.
+
+## Decisions to make first
+
+- **Editors per pane, handed over on each open** (like the view), rather than per session: built once for a pane by a factory,
+  given the pane's view and getters for its session. A new open in the pane keeps them. Recommended: building them per open would
+  cost a frame of set-up on every open and gains nothing.
+- **Open to the Side's gesture**, since Cmd+click is taken in Files: Alt+click (Option on a Mac, as Finder and VS Code's "open to
+  the side" don't agree on one), plus an Open to the Side item on a file's right-click menu and in File › Open. Recommended:
+  Alt+click and the menu items.
+- **A second pane early, for testing.** After the canvas and pointer steps, a second pane can be shown read-only with page
+  documents, behind the Debug menu (View › Debug) and the automation API only, so the drawing, pointers, wheel and zoom per pane are
+  tested on two real panes before the editors are made per pane. It ships to nobody until stage 4 is done. Recommended.
+- **The ruler and the status bar** stay the app's and follow the active document (one ruler, at the top of the active pane), rather
+  than one per pane. Recommended for stage 4; per-pane rulers can come later.
+
+## The moves, in order
+
+Each step leaves the app working with one document pane, its tests passing; the full e2e suite runs before each ★.
+
+**A. Passing the session instead of reading it**
+
+1. **The session has its channel, and the helpers take the session.** `session.channel` (the first pane's is `worker`) replaces
+   `docWorker`; `send`, `syncReflow`, `syncFocus`, `clampView`, `reach`, `pageAt`, `placeCamera` and `viewKey` take a session; the
+   worker's callbacks in `open()` and the other openers write to the session being opened, not the global; the chrome's camera is
+   a getter and it zooms around the active view's centre.
+2. **The active session, with one session.** `activeSession()` (the one there is); selection listeners hear only it; the chrome's
+   state, `kindEngine`, `editingState`, `openDocuments()` and `openDocumentIds()` go through it.
+3. **The document pane's DOM from a template.** Its ids (`#document`, `#viewport`, `#ruler`, `#vruler`) become classes on a
+   pane's own copy; `s.viewport` replaces the 22 lookups by id. The canvas and the textarea stay where they are.
+
+**B. Drawing and pointing per pane ★**
+
+4. **One canvas for the workspace** (stage 3, step 5). The canvas lies under every pane frame in `#workspace`; each view is sized by
+   its own viewport (a `ResizeObserver` per view: camera width, height, pixel ratio); `render` draws each visible session with its
+   rectangle (`at`); `canvas.getBoundingClientRect` becomes the view's rectangle.
+5. **Pointers find their pane** (stage 3, step 6). A press, wheel or gesture finds the document pane under it, works in that view's
+   coordinates and keeps it to the end of the gesture; the overlays' capture-phase listeners act only in their own pane.
+6. **Sessions by pane** (stage 3, step 7). `DocumentSessions.get(id)` is a map; the document kind is no longer `single`, and only
+   the last document pane is `fixed`.
+7. **A second pane for testing**, behind View › Debug and `golem.panes.split`: read-only, page documents only, through
+   `worker.channel()` and `openReadOnly`. e2e specs for drawing, scrolling, zooming and clicking in each pane, and the active
+   document following the click.
+
+**C. Editors per pane ★**
+
+8. **The pane's editors from a factory** (stage 2, steps 11 and 15). `PaneEditors` (text, sheet, slides, media, page, vector, Draw,
+   crop, picture frame, handles, form and PDF layers, pointers, the loading and No Document screens, the audio editor) built for a
+   pane, given its view and getters for its session; the first pane's is built last at start-up, so the session no longer has to
+   be made before everything it uses. Global key listeners act only for the active pane; one vector editor per pane.
+9. **Keyboard and accessibility.** The textarea moves to the active pane (before it is focused); `documentRegions(s)` per pane;
+   Screen Reader Mode splits into the app's mirror and announcements (following the active pane) and a reading layer per pane on
+   its own channel; F6 between the panes and each pane's name.
+
+**D. Opening and saving per pane ★**
+
+10. **Opening into a pane.** `OpenOptions.pane`; a ticket per pane in place of `openTicket`; `beginOpen` split into the session's
+    part and the app's (the address, Back and `viewDocKey` stay the first pane's); Split Right showing the No Document screen with
+    Open; Open to the Side (the gesture decided above); a pane's document remembered on this device and opened when it is shown after
+    a restart; closing a document pane letting its session go with nothing opened after it.
+11. **Saving and rooms per session.** The save and room functions take a session; `pagehide` and `visibilitychange` save and leave
+    every session; each "still current" check reviewed as "still open" or "the active one"; ignored words per document.
+12. **Open to everyone.** The second pane takes every format, editable; `golem.doc.in(paneId)` asks that pane's session; e2e specs
+    for each kind of document in a second pane, for typing in each pane, and for the accessibility path; the CHANGELOG line, and the
+    marketing site's panes section if it shows them.
+
+## Size
+
+Steps 1–3: about two days. Steps 4–7: two to three. Steps 8–9: three to four. Steps 10–12: three. About two weeks in all.

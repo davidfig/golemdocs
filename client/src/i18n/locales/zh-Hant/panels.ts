@@ -191,6 +191,7 @@ export const panels: Partial<Messages> = {
   'panels.files.collapseAll': '全部摺疊',
   'panels.files.backToFiles': '返回檔案',
   'panels.files.openItem': '開啟',
+  'panels.files.openToSide': '在側邊開啟',
   'panels.files.openFolder': '開啟資料夾',
   'panels.files.closeFolder': '關閉資料夾',
   'panels.analytics.loading': '載入中…',

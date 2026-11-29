@@ -191,6 +191,7 @@ export const panels: Partial<Messages> = {
   'panels.files.collapseAll': 'すべて折りたたむ',
   'panels.files.backToFiles': 'ファイルに戻る',
   'panels.files.openItem': '開く',
+  'panels.files.openToSide': '横に開く',
   'panels.files.openFolder': 'フォルダーを開く',
   'panels.files.closeFolder': 'フォルダーを閉じる',
   'panels.analytics.loading': '読み込み中…',

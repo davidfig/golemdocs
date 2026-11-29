@@ -54,6 +54,11 @@ export interface PaneKind {
   single?: boolean;
   /** It can't be closed (the document pane, while there is only one). */
   fixed?: boolean;
+  /**
+   * A kind of one that Split Right and Split Down still make another of, beside it (the document pane, while several can be open):
+   * asked each time. Otherwise splitting a kind of one moves it out of its tabs.
+   */
+  splits?: () => boolean;
   /** Its frame is not a named region: what it shows names its own landmarks (the document's page, player or page view). */
   unnamed?: boolean;
   /**

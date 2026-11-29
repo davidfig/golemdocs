@@ -435,14 +435,16 @@ export class PaneSystem {
     const pane = found.group.panes[found.index];
     const spec = paneKind(pane.kind);
     if (!spec) return null;
-    if (spec.single) return this.move(paneId, { group: found.group.id, edge }) ? paneId : null;
-    return this.show(pane.kind, { besidePane: paneId, edge, focus: true });
+    const another = !!spec.single && !!spec.splits?.();
+    if (spec.single && !another) return this.move(paneId, { group: found.group.id, edge }) ? paneId : null;
+    return this.show(pane.kind, { besidePane: paneId, edge, focus: true, another });
   }
 
   canSplit(paneId: string): boolean {
     const found = findPane(this.layout, paneId);
     if (!found || this.narrow.matches) return false;
-    return !paneKind(found.group.panes[found.index].kind)?.single || found.group.panes.length > 1;
+    const spec = paneKind(found.group.panes[found.index].kind);
+    return !spec?.single || !!spec.splits?.() || found.group.panes.length > 1;
   }
 
   /** Next Pane and Previous Pane: the keyboard to the next pane with something to show, in reading order. */

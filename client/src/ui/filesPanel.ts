@@ -34,6 +34,9 @@ import './filesPanel.css';
 
 export interface FilesPanelHost {
   open(entry: LibraryEntry): void;
+  /** Whether a document can open in a pane of its own beside the one with the keyboard (docs/panes-stage-4.md), and opening it there. */
+  canOpenToSide?(): boolean;
+  openToSide?(entry: LibraryEntry): void;
   /** The pointer is on this document: a chance to start fetching what opening it needs. */
   warm(entry: LibraryEntry): void;
   /** Starts a blank document, to be filed in `folderId` (null: the top level) when it is first saved. */
@@ -374,8 +377,18 @@ export class FilesPanel {
       // A locked encrypted folder opens by being unlocked (a locked document does, through `open`).
       if (folder && row.folder.locked) void showUnlock();
       else if (folder) this.toggleFolder(row.folder.id);
+      // Alt-click (Option on a Mac) opens it in a pane beside, since Command-click is the menu; Alt+Enter from the keyboard.
+      else if (e.altKey && this.host.canOpenToSide?.()) this.host.openToSide?.(row.item);
       else this.host.open(row.item);
     });
+    if (!folder)
+      el.addEventListener('keydown', (event) => {
+        const e = event as KeyboardEvent;
+        if (e.key !== 'Enter' || !e.altKey || !this.host.canOpenToSide?.()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.host.openToSide?.(row.item);
+      });
     onContextMenu(el, (e) => {
       el.focus({ preventScroll: true });
       this.menuAt(e.clientX, e.clientY, folder ? this.folderItems(row.folder, row.open) : this.fileItems(row.item), el);
@@ -523,9 +536,11 @@ export class FilesPanel {
 
   private fileItems(entry: LibraryEntry): PopupItem[] {
     // Audio or video in the vault only: renamed, moved and deleted in Finder, not here.
-    if (entry.vault) return [{ label: t('panels.files.openItem'), run: () => this.host.open(entry) }, ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : [])];
+    const toSide: PopupItem[] = this.host.canOpenToSide?.() ? [{ label: t('panels.files.openToSide'), run: () => this.host.openToSide?.(entry) }] : [];
+    if (entry.vault) return [{ label: t('panels.files.openItem'), run: () => this.host.open(entry) }, ...toSide, ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : [])];
     const items: PopupItem[] = [
       { label: t('panels.files.openItem'), run: () => this.host.open(entry) },
+      ...toSide,
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(entry.cloud && !entry.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.share(entry.cloud!.id, entry.cloud!.name) }] : []),
       ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => this.startRename(`doc:${entry.key}`) }]),

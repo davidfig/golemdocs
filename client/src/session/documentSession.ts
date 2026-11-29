@@ -46,7 +46,7 @@ export type Jump = { source: string; paragraph?: number; find: string; place?: {
 /** A picture edited away from its document (see `editPicture`), put in place of the old one once the document is open again. */
 export type EditedPicture = { source: string; at: { paragraph: number; offset: number }; bytes: Uint8Array; ext: string; aspect: number };
 /**
- * What an open is for, besides the document: the source it was asked for by (taken as `viewDocKey`), and where to go or what to say
+ * What an open is for, besides the document: the source it was asked for by (taken as the session's `viewKey`), and where to go or what to say
  * once it is open. Handed to `openSource` or in `OpenOptions.ask`, and taken by `beginOpen` into the document (`OpenDocument.asked`).
  */
 export type OpenAsk = {
@@ -64,6 +64,8 @@ export type OpenAsk = {
   notice?: string;
   /** A drawing was just embedded in it (a Markdown note's Insert › Drawing): the drawings it had before, so the new one is opened for drawing once it shows. */
   newDrawing?: Set<string>;
+  /** The document pane it opens in, by its session's id (Open to the Side, a pane brought back after a restart); none: the active one. */
+  pane?: string;
 };
 
 export interface OpenDocument {
@@ -206,6 +208,8 @@ export class DocumentSession implements PaneSession {
   formMode: FormMode = 'fill';
   /** Layout finished for the document. */
   loaded = false;
+  /** The source it was opened by (`local:<id>`, ...; null: none named), which its view is remembered under (see `viewMemoryKey`). */
+  viewKey: string | null = null;
   /** The glyphs of its pages away from the view are kept packed small (a book of tens of thousands of pages ran out of memory otherwise). */
   shelf: PageShelf;
   /** Its pictures' textures, made as they come into view (the renderer draws with the shown session's). */

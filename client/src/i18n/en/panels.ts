@@ -24,6 +24,7 @@ export const panels = {
   'panels.files.collapseAll': 'Collapse all',
   'panels.files.backToFiles': 'Back to Files',
   'panels.files.openItem': 'Open',
+  'panels.files.openToSide': 'Open to the Side',
   'panels.files.openFolder': 'Open folder',
   'panels.files.closeFolder': 'Close folder',
 

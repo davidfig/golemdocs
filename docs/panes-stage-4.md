@@ -38,7 +38,8 @@ This plan comes from an inventory of the code after stage 3 (line numbers drift;
 - **Open to the Side** is Alt+click (Option on a Mac) on a file in Files, since Cmd+click already opens a file's menu there, plus
   an Open to the Side item on a file's right-click menu and in File › Open.
 - **A second pane early, for testing**: after the canvas and pointer steps, a read-only second pane with page documents, shown
-  only from View › Debug and the automation API, so drawing, pointers, wheel and zoom per pane are tested on two real panes before
+  only from View › Debug and the automation API (from step 10, Debug › Several document panes turns on Split Right and Open to the
+  Side instead), so drawing, pointers, wheel and zoom per pane are tested on two real panes before
   the editors are made per pane. It ships to nobody until stage 4 is done.
 - **One ruler and one status bar**, following the active document (the ruler over the active pane); per-pane rulers can come
   later.
@@ -177,7 +178,23 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
 10. **Opening into a pane.** `OpenOptions.pane`; a ticket per pane in place of `openTicket`; `beginOpen` split into the session's
     part and the app's (the address, Back and `viewDocKey` stay the first pane's); Split Right showing the No Document screen with
     Open; Open to the Side (the gesture decided above); a pane's document remembered on this device and opened when it is shown after
-    a restart; closing a document pane letting its session go with nothing opened after it.
+    a restart; closing a document pane letting its session go with nothing opened after it. Done: an open names its pane
+    (`OpenAsk.pane`, a session's id; none: the active pane), and every opener begins by making that pane the active one
+    (`intoPane`), so the whole open path, which works on the active session, is that pane's, and so is each continuation after a
+    wait (every opener an open hands on to calls it again). Tickets are per pane (`openTicket(pane)`, `nextOpen`), so an open in one
+    pane doesn't stop one on its way to another. The source an open was asked by is the session's (`viewKey`, was the app's
+    `viewDocKey`). The address, Back and the document to carry on with are the first pane's: `openSource` and `rememberInUrl` set
+    them only for it, `address()` stands for the other `setUrl` calls, and Back opens into the first pane whichever has the
+    keyboard. Another pane's session takes its pane's id, which the layout keeps, so what it has open is remembered by that id on
+    this device (`rememberPaneDoc`, `golemdocs.paneDocs`, not synced) and opened in it again after a restart, once the first pane's
+    document is open, the keyboard staying with the first pane; closing the pane forgets it. A new pane opens No Document (its
+    Open and New buttons work in it), unless something is already on its way to it. Split Right and Split Down on a document make
+    another document pane (`PaneKind.splits`); Open to the Side is Alt-click (Option-click) and Alt+Enter on a document in Files and
+    on the Documents screen, and an item after Open on a document's menu in both. Until stage 4 is done these are behind Admin ›
+    Debug › Several document panes (test) (`panes`), which replaces the copy-of-this-document test pane; turned off, the other
+    document panes close. Checked: `e2e/panes/document-panes.spec.ts`. Left for step 11: what `beginOpen` resets app-wide (the
+    status, the side panes) already follows the pane being opened, since it is the active one; saving and rooms are still the
+    active session's.
 11. **Saving and rooms per session.** The save and room functions take a session; `pagehide` and `visibilitychange` save and leave
     every session; each "still current" check reviewed as "still open" or "the active one"; ignored words per document.
 12. **Open to everyone.** The second pane takes every format, editable; `golem.doc.in(paneId)` asks that pane's session; e2e specs

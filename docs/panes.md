@@ -163,7 +163,7 @@ The code is in `client/src/panes/`:
 | File | What it does |
 | --- | --- |
 | `layout.ts` | The tree and every change to it, pure (tested in `client/test/paneLayout.test.ts`): `insert`, `move`, `remove`, `activate`, `resize`, `evenOut`, `normalize`, `parse` (a saved layout is checked: unknown kinds and duplicates are dropped), and `place`, which turns the tree and the workspace's box into a rectangle per group and per divider |
-| `kinds.ts` | The registry: `registerPaneKind` with a `PaneKind` (`id`, `title`, `min`, `size`, `grows`, `single`, `fixed`, `available`, `home`, `create`, `closed`). `create` gets a `PaneHost` and returns a `PaneView` (`el`, `actions`, `title`, `focus`, `regions`, `setVisible`, `resized`, `dispose`). Chat and Chats register here later, with no change to the core |
+| `kinds.ts` | The registry: `registerPaneKind` with a `PaneKind` (`id`, `title`, `min`, `size`, `grows`, `single`, `fixed`, `splits` (a kind of one that Split still makes another of: the document pane), `available`, `home`, `create`, `closed`). `create` gets a `PaneHost` and returns a `PaneView` (`el`, `actions`, `title`, `focus`, `regions`, `setVisible`, `resized`, `dispose`). Chat and Chats register here later, with no change to the core |
 | `paneSystem.ts` | `PaneSystem`: draws the groups, tab bars and dividers in `#workspace`; dragging tabs, dividers, the keyboard, the pane menu, maximizing, the narrow-window switcher, F6 regions and saving the layout |
 | `documentPane.ts` | The document pane, written against `DocumentSession` / `DocumentSessions`; the session behind it is `session/documentSession.ts`'s class (one, `main`, until stage 3) |
 | `commands.ts` | The Window menu's commands (`window.*`) and the menu itself |

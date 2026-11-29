@@ -195,6 +195,7 @@ export const panels: Partial<Messages> = {
   'panels.files.collapseAll': 'Comprimi tutto',
   'panels.files.backToFiles': 'Torna a File',
   'panels.files.openItem': 'Apri',
+  'panels.files.openToSide': 'Apri a lato',
   'panels.files.openFolder': 'Apri cartella',
   'panels.files.closeFolder': 'Chiudi cartella',
   'panels.analytics.loading': 'Caricamento…',

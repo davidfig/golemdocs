@@ -223,6 +223,7 @@ export const panels: Catalog = {
   'panels.files.collapseAll': 'Свернуть все',
   'panels.files.backToFiles': 'Назад к файлам',
   'panels.files.openItem': 'Открыть',
+  'panels.files.openToSide': 'Открыть сбоку',
   'panels.files.openFolder': 'Открыть папку',
   'panels.files.closeFolder': 'Закрыть папку',
   'panels.analytics.loading': 'Загрузка…',

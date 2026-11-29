@@ -191,6 +191,7 @@ export const panels: Partial<Messages> = {
   'panels.files.collapseAll': '모두 접기',
   'panels.files.backToFiles': '파일로 돌아가기',
   'panels.files.openItem': '열기',
+  'panels.files.openToSide': '옆에 열기',
   'panels.files.openFolder': '폴더 열기',
   'panels.files.closeFolder': '폴더 닫기',
   'panels.analytics.loading': '불러오는 중…',

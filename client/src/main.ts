@@ -19,7 +19,7 @@ import { showProgress } from './ui/progressToast.ts';
 import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
 import { blankSource, lastNewKind, rememberNewKind } from './ui/newKinds.ts';
-import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, rememberLastDoc, setUrl, wantedDoc } from './address.ts';
+import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, renameEntry, setLinkKeeper } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
 import { isSealedName } from '@golemdocs/ops';
@@ -510,8 +510,6 @@ const editTimes = new EditTimes();
 let editSent = 0;
 /** How long the current document took to open, ms. */
 let loadTimes: { pages: number; glyphs: number; firstPage: number; total: number; read: number; fonts: number; body: number; headers: number } | null = null;
-/** The source of the open document (`local:<id>`, ...); its view is remembered under `viewMemoryKey`. */
-let viewDocKey: string | null = null;
 /**
  * The source `openSource` was last asked for, until an open begins: what is on its way, for the checks that skip opening again what is
  * open or about to be. What the open is for travels with it, as `OpenOptions.ask`.
@@ -529,7 +527,7 @@ const textCaret = (): boolean => !session.view.grid && !session.annotating && !i
 
 /** Remembers where the open document is scrolled to, its zoom, caret and selection, so opening it again returns there. */
 function rememberView(): void {
-  const key = viewMemoryKey(session.doc.localId, viewDocKey);
+  const key = viewMemoryKey(session.doc.localId, session.viewKey);
   if (!key || !session.loaded || !session.view.cameraPlaced) return;
   const view: SavedView = {};
   if (!session.view.grid) view.camera = { x: session.view.camera.x, y: session.view.camera.y, zoom: session.view.camera.zoom, reflow: reflowing() };
@@ -782,13 +780,33 @@ async function reportOpenFailure(message: string, say: (message: string) => stri
   } else reportError(say(message || t('app.workerFailed')));
 }
 
-/** Opens, and opens asked for: one that waits for something first (a download, say) doesn't replace a document opened since. */
-let openRequests = 0;
+/**
+ * Opens, and opens asked for, by pane (its session's id): one that waits for something first (a download, say) doesn't replace a
+ * document opened in that pane since. Each pane counts its own, so an open in one pane doesn't stop one on its way to another.
+ */
+const openRequests = new Map<string, number>();
 
-/** For an open that waits for something first: says whether it is still the latest one asked for. */
-function openTicket(): () => boolean {
-  const ticket = ++openRequests;
-  return () => ticket === openRequests;
+/** Counts an open in the pane (the active one), so any open still waiting for something there gives way to it. */
+function nextOpen(pane = session.id): number {
+  const n = (openRequests.get(pane) ?? 0) + 1;
+  openRequests.set(pane, n);
+  return n;
+}
+
+/** For an open that waits for something first: says whether it is still the latest one asked for in its pane. */
+function openTicket(pane = session.id): () => boolean {
+  const ticket = nextOpen(pane);
+  return () => openRequests.get(pane) === ticket;
+}
+
+/**
+ * An open for a pane other than the active one (`OpenAsk.pane`) makes that pane active first, so everything the open does is that
+ * pane's. Each opener calls it before anything else, and so does each one an open hands on to after a wait.
+ */
+function intoPane(ask: OpenAsk | undefined): void {
+  const s = ask?.pane ? paneSessions.get(ask.pane) : undefined;
+  // The keyboard follows once the document is open (`focusInput`), as for any open.
+  if (s && s !== session) activate(s, { focus: false });
 }
 
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
@@ -812,9 +830,8 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   closeBook();
   const ask = options.ask ?? { key: null };
   openingKey = null;
-  viewDocKey = ask.key;
-  const key = viewMemoryKey(options.localId, viewDocKey);
-  session.view.pendingView = (key && loadView(key)) || (viewDocKey && loadView(viewDocKey)) || null;
+  const key = viewMemoryKey(options.localId, ask.key);
+  session.view.pendingView = (key && loadView(key)) || (ask.key && loadView(ask.key)) || null;
   commandsAtOpen = commandsSent;
   session.view.viewRestored = false;
   cropLayer.cancel();
@@ -858,6 +875,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     ...(options.none && { none: true }),
   };
   session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
+  session.viewKey = ask.key;
   paneSessions.set(session.id, session);
   if (ask.newDrawing) session.newDrawingSince = ask.newDrawing;
   if (options.none) nothingOpenScreen.show();
@@ -924,6 +942,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
 }
 
 function open(source: DocumentSource, options: OpenOptions = {}): void {
+  intoPane(options.ask);
   // An HTML file shows as the page it makes, as a document, or as its source, as it was last shown here (docs/html-pages.md §2).
   if (!options.asDocument && !options.pageChecked && isHtmlSource(source)) {
     const latest = openTicket();
@@ -980,7 +999,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     void openSheet(source.name, new Uint8Array(source.bytes), { ...options, delimited: source.kind });
     return;
   }
-  openRequests++;
+  nextOpen();
   // A changed drawing in the text is put back in its document first, so the change is saved with it; then this opens (unless another was asked for meanwhile).
   if (session.embeddedDrawing?.latest != null && !options.pictureEdit) {
     const still = openTicket();
@@ -1062,8 +1081,8 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       setStatus(opening.none ? t('app.nothingOpen') : t('app.ready', { name }));
       const { jump, picture } = opening.asked;
       opening.asked = { key: opening.asked.key };
-      if (jump && jump.source === viewDocKey) goToHit(jump);
-      if (picture && picture.source === viewDocKey) putEditedPicture(picture);
+      if (jump && jump.source === s.viewKey) goToHit(jump);
+      if (picture && picture.source === s.viewKey) putEditedPicture(picture);
       if (opening.notice) {
         setStatus(opening.notice);
         opening.notice = undefined;
@@ -1187,7 +1206,7 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     const cloudId = !shared && doc.localId ? await library.cloudIdOf(doc.localId) : undefined;
     if (session.doc !== doc) return;
     if (!doc.shared && !cloudId) throw new Error('not in the account yet'); // tried again in a moment
-    const ask: OpenAsk = { key: viewDocKey }; // back where it was
+    const ask: OpenAsk = { key: session.viewKey }; // back where it was
     if (shared) open({ kind: 'docx-url', name: shared.name, url: documentUrl(shared.id) }, { shared, keepRoom: true, version: updatedAt, ask });
     else if (cloudId) {
       const { info, bytes } = await openFromCloud({ id: cloudId, name: doc.name, updatedAt }, account?.id);
@@ -1734,8 +1753,16 @@ function showLoading(name: string): void {
   dashboard.hide();
 }
 
+/**
+ * Sets the address for what opens in the active pane: only the first pane's document is in the address (and Back); another pane's
+ * is remembered for it (`rememberPaneDoc`) by whatever opens it.
+ */
+function address(params: URLSearchParams, push = false): void {
+  if (session.id === firstSession().id) setUrl(params, push);
+}
+
 function openFile(file: File): void {
-  setUrl(new URLSearchParams(), true);
+  address(new URLSearchParams(), true);
   chromeHost.openFile(file);
 }
 
@@ -1745,14 +1772,20 @@ function openFile(file: File): void {
  * or `'replace'` for the one at start-up or after a delete, or `'none'` when Back/Forward already moved it.
  */
 function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', what: Omit<OpenAsk, 'key'> = {}): void {
-  openingKey = source;
-  const ask: OpenAsk = { ...what, key: source };
-  const params = new URLSearchParams(location.search);
-  params.set('doc', source);
-  if (step === 'none') noteAddressDoc(source);
-  else setUrl(params, step === 'push');
-  // Coming back, the app carries on with what was open here: a document, or none after File › Close.
-  if (source === 'none' || source.startsWith('local:')) rememberLastDoc(source);
+  // The pane it opens in (the active one unless `what.pane` names another). The address, Back and the document to carry on with
+  // are the first pane's; what another pane has open is remembered for it on this device, and opened in it again after a restart.
+  const pane = what.pane ?? session.id;
+  const first = pane === firstSession().id;
+  const ask: OpenAsk = { ...what, pane, key: source };
+  if (first) {
+    openingKey = source;
+    const params = new URLSearchParams(location.search);
+    params.set('doc', source);
+    if (step === 'none') noteAddressDoc(source);
+    else setUrl(params, step === 'push');
+    // Coming back, the app carries on with what was open here: a document, or none after File › Close.
+    if (source === 'none' || source.startsWith('local:')) rememberLastDoc(source);
+  } else rememberPaneDoc(pane, source === 'none' ? null : source);
   if (source === 'war-and-peace') {
     open({ kind: 'text-url', name: t('app.warAndPeaceName'), url: warAndPeaceUrl }, { ask });
   } else if (source.startsWith('corpus:')) {
@@ -1771,7 +1804,7 @@ function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', 
     if (!siteUnknown()) open({ kind: 'welcome', links: site().links }, { ask });
     else
       void Promise.race([loadSite(), new Promise<void>((resolve) => setTimeout(resolve, SITE_WAIT_MS)).then(site)]).then(({ links }) => {
-        if (openingKey === 'welcome') open({ kind: 'welcome', links }, { ask });
+        if (!first || openingKey === 'welcome') open({ kind: 'welcome', links }, { ask });
       });
   } else if (source === 'privacy' || source === 'terms') {
     open({ kind: 'legal', page: source }, { ask });
@@ -2450,10 +2483,11 @@ function rejoinWhenBack(doc: OpenDocument): void {
 
 /** Makes reloading the page reopen this document. */
 function rememberInUrl(doc: string): void {
+  session.viewKey ??= doc; // a new document, saved for the first time
+  if (session.id !== firstSession().id) return rememberPaneDoc(session.id, doc);
   const params = new URLSearchParams(location.search);
   params.set('doc', doc);
   setUrl(params);
-  viewDocKey ??= doc; // a new document, saved for the first time
   if (doc.startsWith('local:')) rememberLastDoc(doc);
 }
 
@@ -3094,6 +3128,7 @@ async function clearLocalData(): Promise<void> {
 
 /** `ask`: what the open is for (by default, only that it is `local:<id>`: opened again in place of itself, say). */
 async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Promise<void> {
+  intoPane(ask);
   const early = earlySaved?.id === id ? earlySaved.saved : null;
   earlySaved = null;
   const latest = openTicket();
@@ -3815,6 +3850,7 @@ const sharedDocs = new Map<string, CloudDocument>();
 
 /** Opens a document someone shared with this user, straight from the cloud. */
 async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): Promise<void> {
+  intoPane(ask);
   const latest = openTicket();
   await firstConnect;
   try {
@@ -3950,6 +3986,7 @@ async function share(): Promise<void> {
 }
 
 async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Promise<void> {
+  intoPane(ask);
   const latest = openTicket();
   // The copy made here is the account's: who that is (and whether they have sync) must be known first.
   await accountKnown;
@@ -4136,7 +4173,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   if (!latest()) return;
   const source = sourceFromFile(name, (await bytes).slice().buffer);
   if (!source) throw new Error(t('app.cannotOpenFormat', { label: FORMATS[to].label }));
-  setUrl(new URLSearchParams());
+  address(new URLSearchParams());
   open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice } });
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: session.doc.name, kind: session.doc.kind });
@@ -4443,6 +4480,7 @@ async function pictureAction(op: ImageOp): Promise<void> {
 // is opened under it (with the file's name) so that the rest of the app has something to stand on.
 
 async function openLarge(name: string, bytes: Uint8Array, options: { localId?: string; cloudId?: string; shared?: CloudDocument; store?: boolean; ask?: OpenAsk } = {}): Promise<void> {
+  intoPane(options.ask);
   // A changed drawing in the text is put back in its document first, so the change is saved with it; then this opens (unless another was asked for meanwhile).
   if (session.embeddedDrawing?.latest != null) {
     const still = openTicket();
@@ -4457,7 +4495,7 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
     return reportOpenFailure((e as Error).message);
   }
   if (!latest()) return;
-  openRequests++;
+  nextOpen();
   // No account id is passed on: the layout worker has no document here, so it joins no room. The text editor joins its own (`joinTextRoom`).
   const { opening } = beginOpen({ kind: 'txt', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, ask: options.ask });
   session.channel.close();
@@ -4477,7 +4515,7 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
   opening.notice = undefined;
   const jump = opening.asked.jump;
   opening.asked = { key: opening.asked.key };
-  if (jump && jump.source === viewDocKey) goToHit(jump);
+  if (jump && jump.source === session.viewKey) goToHit(jump);
   focusInput();
   // A file that came from somewhere is kept in this browser at once, as a document is (a big one only once it is edited, so looking costs nothing).
   if (options.localId) backfillThumbnail(options.localId);
@@ -4594,6 +4632,7 @@ async function leaveMarkdownSource(): Promise<void> {
 let sheetImageFor: OpenDocument | null = null;
 
 async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions = {}): Promise<void> {
+  intoPane(options.ask);
   const latest = openTicket();
   let image: Uint8Array | null = null;
   try {
@@ -4603,7 +4642,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
     return reportOpenFailure((e as Error).message);
   }
   if (!latest()) return;
-  openRequests++;
+  nextOpen();
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: options.delimited ?? 'xlsx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
@@ -4638,6 +4677,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
 // A deck opens in the slides editor (docs/slides.md): its slides are drawn on the canvas by it, and it is kept as the .pptx itself.
 
 async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions = {}): Promise<void> {
+  intoPane(options.ask);
   const latest = openTicket();
   try {
     await slidesView.load();
@@ -4645,7 +4685,7 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
     return reportOpenFailure((e as Error).message);
   }
   if (!latest()) return;
-  openRequests++;
+  nextOpen();
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: 'pptx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
@@ -4775,7 +4815,7 @@ async function openDocumentLink(title: string, section = ''): Promise<void> {
   const found = findByTitle(title, library.entries, linkPlaces());
   if (found && moment && isMediaName(found.name)) {
     // A link to a moment of the audio or video already open moves it there; otherwise it opens there.
-    if (mediaView.active && sourceOf(found) === viewDocKey) return mediaView.goTo(moment);
+    if (mediaView.active && sourceOf(found) === session.viewKey) return mediaView.goTo(moment);
   }
   if (found) {
     const source = sourceOf(found);
@@ -4784,7 +4824,7 @@ async function openDocumentLink(title: string, section = ''): Promise<void> {
     if (headings.length) {
       const jump: Jump = { source, find: '', place: { headings } };
       // Already open: the caret moves there, with nothing opened again.
-      if (source === (openingKey ?? viewDocKey) && session.loaded) {
+      if (source === (openingKey ?? session.viewKey) && session.loaded) {
         goToHit(jump);
         focusInput();
         return;
@@ -6825,7 +6865,7 @@ const chromeHost = createChromeHost({
   pages: () => session.pages,
   bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
   open: (source) => {
-    setUrl(new URLSearchParams(), true);
+    address(new URLSearchParams(), true);
     open(source, { store: true });
   },
   openSample: openSource,
@@ -7693,6 +7733,8 @@ const openDocumentIds = (): { localId: string | null; cloudId: string | null } =
 
 const dashboard = new Dashboard(document.body, {
   ...libraryHost,
+  canOpenToSide: () => severalPanes() && !!paneSystem && !narrow().matches,
+  openToSide: (entry) => openToSide(entry),
   currentDocument: openDocumentIds,
   settleThumbnail: () => {
     session.thumbnailQuiet.flush();
@@ -7798,7 +7840,7 @@ function listedDocuments(): ListedDocument[] {
   const own = new Set(library.entries.flatMap((e) => (e.cloud ? [e.cloud.id] : [])));
   // The one already open (or on its way) stays as it is: opening it again would only reload it.
   const opening = (source: string, name: string, isOpen: boolean) => () => {
-    if (source === (openingKey ?? viewDocKey) || isOpen) return;
+    if (source === (openingKey ?? session.viewKey) || isOpen) return;
     newDocumentFolder = null;
     showLoading(name);
     openSource(source);
@@ -7871,7 +7913,7 @@ async function openVaultLink(text: string): Promise<void> {
   }
   const source = sourceOf(entry);
   const jump: Jump = { source, find: '', ...(place && { place }) };
-  if (source === (openingKey ?? viewDocKey) && session.loaded) {
+  if (source === (openingKey ?? session.viewKey) && session.loaded) {
     goToHit(jump);
     focusInput();
     return;
@@ -7963,7 +8005,7 @@ function openSearchHit(hit: SearchHit, find: string): void {
   if (!source) return;
   // A PDF's "paragraphs" in the index are its pages: there is no caret to put in one.
   const jump = { source, ...(hit.paragraph !== undefined && !/\.pdf$/i.test(hit.name) && { paragraph: hit.paragraph }), find };
-  if (source === viewDocKey && session.loaded) {
+  if (source === session.viewKey && session.loaded) {
     goToHit(jump);
     focusInput();
     return;
@@ -8489,7 +8531,7 @@ async function newRecording(): Promise<void> {
   const taken = new Set(library.entries.map((e) => e.name.toLowerCase()));
   const { writeWav } = await import('./media/edit/audioEditor.ts');
   const bytes = writeWav({ rate: 48000, format: 'pcm16', channels: [new Float32Array(4800)] });
-  setUrl(new URLSearchParams(), true);
+  address(new URLSearchParams(), true);
   openMedia(uniqueName(`${t('media.audio.recordingName')}.wav`, taken), 'audio', { blob: new Blob([bytes], { type: 'audio/wav' }) });
   await editAudio(true);
 }
@@ -8540,7 +8582,7 @@ function mediaPositions(): Record<string, number> {
 }
 
 function rememberMediaPosition(seconds: number, duration: number): void {
-  // The key it was opened under: by the time it is closed, the next document's is in `viewDocKey`.
+  // The key it was opened under: by the time it is closed, the next document's is the session's `viewKey`.
   const key = session.mediaInput?.key;
   if (!key) return;
   const positions = mediaPositions();
@@ -8560,7 +8602,8 @@ function rememberMediaPosition(seconds: number, duration: number): void {
  * edits) sees the new document; its captions are read from the library afterwards.
  */
 function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } | { url: string; size: number }, options: OpenOptions & { vaultPath?: string } = {}): void {
-  openRequests++;
+  intoPane(options.ask);
+  nextOpen();
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind, name, bytes: new ArrayBuffer(0) }, { ...options, keepRoom: keptRoom !== null });
@@ -8568,12 +8611,12 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
   const blob = 'blob' in input ? input.blob : null;
   const url = blob ? URL.createObjectURL(blob) : (input as { url: string }).url;
   const size = blob ? blob.size : (input as { size: number }).size;
-  session.mediaInput = { blob, url, captions: [], key: viewDocKey };
+  session.mediaInput = { blob, url, captions: [], key: session.viewKey };
   // Too big to keep, or a vault file the account doesn't have: it plays from where it is and is saved nowhere.
   opening.inPlace = !!options.vaultPath || playsInPlace(name, size);
   // What is only played has no room (see joinRoomOf); audio that can be edited has one.
   const moment = opening.asked.moment ?? null;
-  const resumeAt = viewDocKey ? mediaPositions()[viewDocKey] : undefined;
+  const resumeAt = session.viewKey ? mediaPositions()[session.viewKey] : undefined;
   mediaView.open({ name, kind, url, size, moment, resumeAt });
   session.audioReadOnly = opening.shared?.role === 'viewer';
   if (keptRoom) {
@@ -8604,12 +8647,13 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
 function openMediaFile(file: File): void {
   const kind = sourceFromFile(file.name, new ArrayBuffer(0))?.kind;
   if (kind !== 'audio' && kind !== 'video') return;
-  setUrl(new URLSearchParams(), true);
+  address(new URLSearchParams(), true);
   openMedia(file.name, kind, { blob: file });
 }
 
 /** A vault file too big to keep (listed in Files as on this computer only): played through the desktop shell's ranged address. */
 async function openVaultMedia(path: string, ask: OpenAsk = { key: `vault:${path}` }): Promise<void> {
+  intoPane(ask);
   const name = path.slice(path.lastIndexOf('/') + 1);
   const kind = sourceFromFile(name, new ArrayBuffer(0))?.kind;
   const bridge = desktopBridge();
@@ -8866,6 +8910,7 @@ const pageEngine: DocumentEngine = {
  * embeds filled) and shown once that is done. Where it came from decides what it may do (docs/html-pages.md §1).
  */
 function openPage(source: DocumentSource & { name: string }, options: OpenOptions, stored: Uint8Array): void {
+  intoPane(options.ask);
   const latest = openTicket();
   const { name, opening } = beginOpen(source, { ...options, pageChecked: true });
   session.doc.kind = 'page';
@@ -9371,6 +9416,8 @@ const filesPanel = new FilesPanel({
     showDocumentPane();
     libraryHost.open(entry);
   },
+  canOpenToSide: () => severalPanes() && !!paneSystem && !narrow().matches,
+  openToSide,
   current: openDocumentIds,
   focusEditor: focusInput,
 }, library);
@@ -9791,13 +9838,17 @@ function focusRegions(): Region[] {
 
 // --- Panes (see docs/panes.md) -------------------------------------------------------------------------------
 
-// The document pane shows the one document session.
+// The document panes, each showing its own session (the first pane's is `main`).
 registerDocumentPane({
   get: (id) => paneSessions.get(id ?? 'main'),
-  create: () => makePaneSession(),
+  create: (pane) => makePaneSession(pane),
+  splits: () => severalPanes(),
   release: (id) => {
     const s = paneSessions.get(id);
     if (!s || id === 'main') return;
+    // Closed: nothing opens in it again after a restart.
+    rememberPaneDoc(id, null);
+    openRequests.delete(id);
     if (s === session) {
       // The active pane closed: the first one has the keyboard again.
       const first = firstSession();
@@ -9816,10 +9867,8 @@ registerDocumentPane({
 });
 
 /** Another document pane's session (docs/panes-stage-4.md, step 7): its own elements, surface, camera and channel to the worker. */
-let paneSessionCount = 0;
-function makePaneSession(): DocumentSession {
+function makePaneSession(id: string): DocumentSession {
   const dom = makeDocumentPane();
-  const id = `pane-${++paneSessionCount}`;
   dom.el.addEventListener('focusin', () => {
     const shown = paneSessions.get(id);
     if (shown) activate(shown, { focus: false });
@@ -9864,73 +9913,48 @@ function makePaneSession(): DocumentSession {
     requestRender();
   }).observe(surface);
   paneSessions.set(s.id, s);
+  // What it shows first: what it had open before a restart, once the first pane's document is open (the first opens first), or
+  // the No Document screen, unless something is already on its way to it (Open to the Side).
+  const kept = paneDoc(id);
+  if (kept)
+    void nextDocumentReady(60_000, null).then(() => {
+      if (!paneSessions.has(id) || !severalPanes()) return;
+      openSource(kept, 'none', { pane: id });
+      // Brought back, it doesn't keep the keyboard the open gave it: that stays with the first pane, as before the restart.
+      void nextDocumentReady(60_000).then(() => session.id === id && activate(firstSession()));
+    });
+  else queueMicrotask(() => paneSessions.has(id) && !openRequests.has(id) && openSource('none', 'none', { pane: id }));
   return s;
 }
 
 /**
- * Admin › Debug › Second document pane (test): the open document again, as an unsaved copy, in a document pane beside the first,
- * laid out by the worker on a channel of its own and drawn on the one canvas in its own rectangle. A click makes it the active
- * document, to type in. Documents the layout worker holds only (the editors are the first pane's until step 8).
+ * Several document panes (docs/panes-stage-4.md): until stage 4 is done, only with Admin › Debug › Several document panes (test)
+ * on. With it, Split Right and Split Down on a document make another document pane, and a document can be opened to the side.
  */
-async function syncTestPane(): Promise<void> {
-  const others = paneSystem?.list().filter((p) => p.kind === 'document' && p.id !== 'document') ?? [];
-  // A test pane the layout brought back after a reload shows nothing: it is made again.
-  const empty = others.filter((p) => !sessions().filter((x) => x.id !== 'main').some((s) => s.loaded && p.title === s.title()));
-  for (const pane of debugFlags().testPane ? empty : others) paneSystem?.close(pane.id);
-  if (!debugFlags().testPane || others.length > empty.length || !paneSystem) return;
-  const bytes = await session.channel.save().catch(() => null);
-  if (!bytes || !debugFlags().testPane) return reportError('The test pane shows documents the layout worker holds (not workbooks, decks, text files, audio, video or pages).');
-  // Its name and kind are the active document's, read before the new pane exists; showing it doesn't take the keyboard.
-  const name = session.doc.name;
-  const kind = session.doc.kind;
-  const paneId = paneSystem.show('document', { another: true, besidePane: 'document', edge: 'right', focus: false });
-  const s = sessions().filter((x) => x.id !== 'main').at(-1);
-  if (!paneId || !s) return;
-  // An unsaved copy to read and type in: nothing it does is kept (`inPlace`), and it has no room.
-  s.doc = { ...noDocument(), name, kind, builtIn: true, inPlace: true };
-  const quiet = (): void => {};
-  s.channel.open(
-    { kind: 'wdoc', name: `${stem(name)}.wdoc`, bytes: bytes.slice().buffer },
-    {
-      opened: (docName) => {
-        s.doc.name = docName;
-        paneSystem?.refresh();
-      },
-      layout: (update) => {
-        s.applyPages(update);
-        if (s === activeSession()) screenReader.layout(update.drop);
-        arrange(s);
-        // The side panes show the active document's pages.
-        if (s === activeSession()) {
-          pagesPanel.setPages(s.pages);
-          flowMap.setPages(s.pages);
-        }
-        requestRender();
-      },
-      done: () => {
-        s.loaded = true;
-        requestRender();
-      },
-      selection: (update) => s.takeSelection(update),
-      roomState: quiet,
-      roomReplace: quiet,
-      roomGone: quiet,
-      roomSaved: quiet,
-      roomRelease: quiet,
-      roomFlush: quiet,
-      remoteEdit: quiet,
-      pointers: quiet,
-      error: (message) => reportError(message),
-      notice: quiet,
-      selectionHtml: quiet,
-      shapes: quiet,
-      vectorScene: quiet,
-    },
-  );
+const severalPanes = (): boolean => debugFlags().panes;
+
+/** The id the pane system knows a session's pane by (the first pane's is `document`; another's session takes its pane's id). */
+const paneIdOf = (s: DocumentSession): string => (s === firstSession() ? 'document' : s.id);
+
+/** Open to the Side: the document in a new document pane to the right of the one with the keyboard, which then has it. */
+function openToSide(entry: LibraryEntry): void {
+  if (!severalPanes() || !paneSystem) return;
+  const pane = paneSystem.show('document', { another: true, besidePane: paneIdOf(session), edge: 'right', focus: false });
+  const s = pane ? paneSessions.get(pane) : undefined;
+  if (!pane || !s) return;
+  // The new pane first, so the loading screen shown before the open begins is its own.
+  activate(s, { focus: false });
+  libraryHost.open(entry, { pane });
 }
-onDebugFlagsChange(() => void syncTestPane());
-// Once the first document is open (the test pane shows it again), and the layout has brought back any test pane of before.
-void nextDocumentReady(60_000, null).then(() => syncTestPane());
+
+/** Turned off, the other document panes close (what they have open is let go of, as when each is closed). */
+function syncSeveralPanes(): void {
+  if (severalPanes() || !paneSystem) return;
+  for (const pane of paneSystem.list().filter((p) => p.kind === 'document' && p.id !== 'document')) paneSystem.close(pane.id);
+}
+onDebugFlagsChange(syncSeveralPanes);
+// Once the first document is open: the layout may have brought back other document panes that can't be shown.
+void nextDocumentReady(60_000, null).then(syncSeveralPanes);
 
 const sidePane = (spec: Omit<PaneKind, 'create'> & { view: (host: PaneHost) => PaneView }): void => registerPaneKind({ ...spec, single: true, create: (host) => spec.view(host) });
 sidePane({
@@ -10144,8 +10168,10 @@ window.addEventListener('popstate', () => {
   const doc = wantedDoc(params);
   if (doc && doc !== addressDoc()) {
     const name = library.local.find((d) => `local:${d.id}` === doc)?.name;
+    // The address is the first pane's, whichever pane has the keyboard.
+    if (session !== firstSession()) activate(firstSession());
     if (name) showLoading(name);
-    openSource(doc, 'none');
+    openSource(doc, 'none', { pane: firstSession().id });
   }
   // The Documents screen's own steps (a folder gone into, Trash) come back to the place each was for.
   if (history.state?.dashboard) dashboard.restore(history.state as DashboardState);

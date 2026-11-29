@@ -1,0 +1,113 @@
+// Several document panes (docs/panes-stage-4.md, step 10), while they are behind Admin › Debug › Several document panes (test):
+// Split Right making another document pane that shows the No Document screen, Open to the Side from Files (Alt-click, Alt+Enter and
+// its menu), the address and Back staying the first pane's, each pane's document coming back after a reload, and closing a pane.
+
+import type { Page } from '@playwright/test';
+import { expect, test, type App } from '../fixtures';
+import { seedStorage } from '../shell/helpers';
+
+type Pane = { id: string; kind: string; title: string; active: boolean };
+
+const documentPanes = (page: Page): Promise<Pane[]> => page.evaluate(() => window.golem.panes.list().filter((p) => p.kind === 'document'));
+const titles = async (page: Page): Promise<string[]> => (await documentPanes(page)).map((p) => p.title);
+const row = (page: Page, name: string) => page.locator('.wm-files .wm-files-file', { hasText: name });
+
+/** Clicks the middle of the `index`th document pane, which gives it the keyboard. */
+async function clickPane(page: Page, index: number): Promise<void> {
+  const pane = (await documentPanes(page))[index]!;
+  const rect = await page.evaluate((id) => window.golem.panes.list().find((p) => p.id === id)!.rect!, pane.id);
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+}
+
+/** The welcome document in the first pane, a saved document `<name>.md` (each test its own: what is saved outlives a test), and Files beside them. */
+async function withSavedDocument(app: App, name: string, panes = true): Promise<void> {
+  if (panes) await seedStorage(app.page, { 'golem.debug': JSON.stringify({ panes: true }) });
+  await app.goto('?doc=welcome');
+  await app.page.evaluate((path) => window.golem.vault.store(path, 'Text of the side document'), `${name}.md`);
+  await app.page.evaluate(() => window.golem.panes.show('files'));
+  await app.idle();
+  await expect(row(app.page, name)).toBeVisible();
+}
+
+test.describe('Several document panes', () => {
+  test('Window › Split Right on the document makes another document pane, showing No Document; the address stays the first pane’s', async ({ app, page }) => {
+    await seedStorage(page, { 'golem.debug': JSON.stringify({ panes: true }) });
+    await app.goto('?doc=welcome');
+    await app.menu('Window', 'Split Right');
+    await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs', 'Document']);
+    const second = (await documentPanes(page))[1]!;
+    expect(second.active).toBe(true);
+    await expect(page.locator('.wm-document').getByText('No document is open')).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/welcome');
+    // Closed, it is gone and the first pane is all there is.
+    await app.menu('Window', 'Close Pane');
+    await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs']);
+  });
+
+  test('Alt-click in Files opens a document to the side; it comes back after a reload, with the keyboard in the first pane, until its pane is closed', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side A');
+    await row(page, 'Side A').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side A.md']);
+    await app.idle();
+    // The address stays the first pane's; the window's title follows the keyboard.
+    expect(new URL(page.url()).pathname).toBe('/welcome');
+    expect((await documentPanes(page))[1]!.active).toBe(true);
+    await expect(page).toHaveTitle(/^Side A/);
+
+    await page.reload();
+    await app.ready();
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side A.md']);
+    await expect.poll(async () => (await documentPanes(page))[0]!.active).toBe(true);
+    await expect(page).toHaveTitle(/^Welcome to Golem Docs/);
+    expect(new URL(page.url()).pathname).toBe('/welcome');
+
+    // Closed, it doesn't come back.
+    const side = (await documentPanes(page))[1]!;
+    await page.evaluate((id) => window.golem.panes.close(id), side.id);
+    await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs']);
+    await page.reload();
+    await app.ready();
+    await app.idle();
+    expect(await titles(page)).toEqual(['Welcome to Golem Docs']);
+  });
+
+  test('Open to the Side is on a document’s menu in Files, and Alt+Enter does it from the keyboard', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side B');
+    await row(page, 'Side B').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open to the Side' }).click();
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side B.md']);
+    // From the keyboard: the row focused, Alt+Enter opens it beside the pane with the keyboard (the side one now).
+    await row(page, 'Side B').focus();
+    await page.keyboard.press('Alt+Enter');
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side B.md', 'Side B.md']);
+    await expect(page).toHaveURL(/\/welcome$/);
+  });
+
+  test('Back steps the first pane, whichever pane has the keyboard; a plain click in Files opens in the pane with the keyboard', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side C');
+    await row(page, 'Side C').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side C.md']);
+    // The first pane gets the keyboard and opens Side: a step in its history.
+    await clickPane(page, 0);
+    await row(page, 'Side C').click();
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Side C.md', 'Side C.md']);
+    await expect(page).toHaveURL(/doc=local/);
+    // Back, taken with the side pane holding the keyboard, steps the first pane.
+    await clickPane(page, 1);
+    await expect.poll(async () => (await documentPanes(page))[1]!.active).toBe(true);
+    await page.goBack();
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side C.md']);
+    await expect(page).toHaveURL(/\/welcome$/);
+  });
+
+  test('without the Debug setting, there is no Open to the Side, and Alt-click opens the document in place', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side D', false);
+    await row(page, 'Side D').click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Open', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Open to the Side' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await row(page, 'Side D').click({ modifiers: ['Alt'] });
+    await expect(page).toHaveTitle(/^Side D/);
+    expect(await titles(page)).toEqual(['Side D.md']);
+  });
+});

@@ -54,7 +54,13 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
 1. **The session has its channel, and the helpers take the session.** `session.channel` (the first pane's is `worker`) replaces
    `docWorker`; `send`, `syncReflow`, `syncFocus`, `clampView`, `reach`, `pageAt`, `placeCamera` and `viewKey` take a session; the
    worker's callbacks in `open()` and the other openers write to the session being opened, not the global; the chrome's camera is
-   a getter and it zooms around the active view's centre.
+   a getter and it zooms around the active view's centre. Done: the pane gives its session its channel (`SessionView.channel`;
+   the first pane's is `worker`, now made before the session), so `session.channel` replaces `docWorker` (74 uses). `send`,
+   `applyLayout`, `reach`, `arrange`, `syncReflow`, `syncFocus`, `placeCamera`, `clampView`, `pageAt` and `viewKey` take a session
+   (the shown one by default) and pass it on. `open()`'s worker callbacks write to the session the open made (`const s`), while its
+   "still current" checks keep asking the pane's. The chrome asks for the active view (`ChromeHostOptions.view`: its camera and
+   size) instead of being given the canvas and camera once. Unit tests and targeted e2e specs wait for another session's e2e run to
+   free the machine.
 2. **The active session, with one session.** `activeSession()` (the one there is); selection listeners hear only it; the chrome's
    state, `kindEngine`, `editingState`, `openDocuments()` and `openDocumentIds()` go through it.
 3. **The document pane's DOM from a template.** Its ids (`#document`, `#viewport`, `#ruler`, `#vruler`) become classes on a

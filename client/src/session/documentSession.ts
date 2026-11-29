@@ -2,6 +2,7 @@
 // state in here step by step; for now it holds the `OpenDocument` and the types an open is asked with.
 
 import { t } from '../i18n/index.ts';
+import type { LayoutChannel } from '../layout/layoutClient.ts';
 import type { LayoutUpdate, RoomState, SelectionUpdate, WordStats } from '../layout/protocol.ts';
 import { QuietRunner } from '../quietRunner.ts';
 import type { BookReading } from '../reading.ts';
@@ -116,6 +117,8 @@ export interface SessionView {
   readonly gl: WebGL2RenderingContext;
   /** The app's glyph atlases, shared by every session. */
   readonly atlases: AtlasLibrary;
+  /** The pane's channel to the layout worker: every document opened in the pane goes through it. */
+  readonly channel: LayoutChannel;
 }
 
 /**
@@ -128,6 +131,8 @@ export class DocumentSession implements PaneSession {
   readonly el: HTMLElement;
   /** How it is looked at: the camera, the arrangement of its pages and the place being read. The pane's: the next session shown there takes it over. */
   readonly view: DocumentView;
+  /** What the layout worker is asked about this document (the pane's channel). */
+  readonly channel: LayoutChannel;
 
   /** Its pages in display order. */
   pages: GpuPage[] = [];
@@ -257,6 +262,7 @@ export class DocumentSession implements PaneSession {
     this.id = host.id;
     this.el = host.el;
     this.view = before?.view ?? new DocumentView(host.viewport);
+    this.channel = host.channel;
     this.shelf = new PageShelf(() => host.redraw());
     this.selection = before?.selection ?? new SelectionLayer(host.gl);
     this.images = before?.images ?? null;

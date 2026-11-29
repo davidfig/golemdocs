@@ -108,7 +108,7 @@ import { NothingOpenScreen } from './ui/nothingOpen.ts';
 import { AltTextPopover } from './ui/altTextPopover.ts';
 import { showToast } from './ui/toast.ts';
 import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop } from './document/arrange.ts';
-import { LayoutClient, type LayoutChannel } from './layout/layoutClient.ts';
+import { LayoutClient } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
 import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
@@ -274,6 +274,14 @@ const renderer = new PageRenderer(gl, deskColor);
 const atlases = new AtlasLibrary(gl, FONT_BASE, assetLoaded);
 // The default font nearly every document uses: fetch its atlases now, not after the first layout.
 atlases.warm(['calibri/regular.webp', 'calibri/bold.webp']);
+// The document, layout and editing live in a worker; it streams pages here as GPU-ready
+// buffers and answers input with page updates and selection geometry. This thread draws.
+// `worker` is the connection and the first document pane's channel; what is the app's (the locale, the formatting marks, Screen
+// Reader Mode, spelling and the thesaurus, copies converted from other files, starting it early) is asked of it, and what is about a
+// document of that document's session (`session.channel`; another pane's is `worker.channel()`).
+const worker = new LayoutClient((faces) => {
+  for (const face of faces) atlases.define(face);
+});
 /**
  * The one document session (docs/panes-stage-2.md): what the app holds about the document open in it. Its `doc` is a new one per
  * open(), so a save finishing for the previous document can't touch this one.
@@ -291,6 +299,7 @@ let session = new DocumentSession(
     redraw: () => requestRender(),
     gl,
     atlases,
+    channel: worker,
   },
   noDocument(),
 );
@@ -302,18 +311,6 @@ onScrollPastEndChange(() => {
   requestRender();
 });
 session.selection.setCaretWidth(caretPoints());
-// The document, layout and editing live in a worker; it streams pages here as GPU-ready
-// buffers and answers input with page updates and selection geometry. This thread draws.
-const worker = new LayoutClient((faces) => {
-  for (const face of faces) atlases.define(face);
-});
-/**
- * What the worker is asked about the open document: its channel (`LayoutChannel`, docs/panes-stage-3.md, step 3). `worker` is the
- * connection with its first channel; what is the app's (the locale, the formatting marks, Screen Reader Mode, spelling and the
- * thesaurus, copies converted from other files, starting it early) is asked of `worker`, and every call about the document of this
- * one. A second document pane gets a channel of its own (`worker.channel()`).
- */
-const docWorker: LayoutChannel = worker;
 await localeReady;
 worker.setLocale(getLocale());
 holdPage();
@@ -523,7 +520,7 @@ const readingPercent = (place: ReadingPlace): number => (place.pages ? Math.roun
 function goToReading(place: ReadingPlace): void {
   session.view.readingHold = { y: null };
   if (!session.loaded) hidePagesForPlace(true);
-  docWorker.goTo(place.place);
+  session.channel.goTo(place.place);
   // In case the place is never laid out (another edition of the book): reading carries on from wherever the view is.
   const hold = session.view.readingHold;
   const letGo = (): void => {
@@ -570,7 +567,7 @@ function trackReading(): void {
   session.view.readingLanded = '';
   const page = session.pages.indexOf(top.page) + 1;
   const count = session.pages.length;
-  void docWorker.textAt(top.page.id, top.x, top.y).then((place) => {
+  void session.channel.textAt(top.page.id, top.x, top.y).then((place) => {
     if (place && session.reading === book && !session.view.readingHold) book.read({ place, page, pages: count }, Date.now(), landed);
   });
 }
@@ -612,7 +609,7 @@ function readTurnedPage(): void {
   if (!top) return;
   const book = session.reading;
   // At the page's left edge: the start of the first line in view, not the middle of it.
-  void docWorker.textAt(top.page.id, 0, top.y).then((place) => {
+  void session.channel.textAt(top.page.id, 0, top.y).then((place) => {
     if (place && session.reading === book) send({ kind: 'select', paragraph: place[0], from: place[1], to: place[1], quiet: true });
   });
 }
@@ -788,7 +785,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   startWordHistory(options);
   // The session's picture textures, which the one renderer draws with: clear() drops the old document's and any loads still under way.
   session.images?.clear();
-  session.images ??= new ImageRenderer(gl!, { bytes: (part) => docWorker.media(part) }, assetLoaded, requestRender);
+  session.images ??= new ImageRenderer(gl!, { bytes: (part) => session.channel.media(part) }, assetLoaded, requestRender);
   session.view.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
   session.view.keepHeldAt = null;
   session.view.outlineJump = null;
@@ -890,6 +887,8 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   // leaving and joining again (when nothing is edited together in it).
   const keptRoom = (options.pictureEdit || options.keepRoom) && session.doc.room?.mode === 'solo' ? session.doc.room : null;
   let { name, opening } = beginOpen(source, options);
+  // The session this open makes: what the worker says of the document goes to it, whichever is shown when the answer comes.
+  const s = session;
   let firstPage = 0;
   const requestedRoom = keptRoom ? undefined : networkRoom(options.cloudId ?? options.shared?.id);
   session.doc.roomRequested = keptRoom !== null || requestedRoom !== undefined;
@@ -901,59 +900,59 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   const savedCamera = session.view.pendingView?.camera;
   if (savedCamera?.reflow && viewMode === 'flow') session.view.camera.zoom = Math.min(Math.max(savedCamera.zoom, session.view.camera.minZoom), session.view.camera.maxZoom);
   syncReflow(true);
-  docWorker.open(source, {
+  s.channel.open(source, {
     opened(docName, format, fixedPages, outdated) {
       name = opening.name = docName;
       opening.kind = format;
       screenReader.layer.setName(docName);
-      session.annotating = fixedPages;
+      s.annotating = fixedPages;
       // A document saved by an older version as plain text (a .wdoc of the text lens): the text editor takes it from here.
-      if (format === 'txt' && !options.asDocument && !options.pictureEdit) void migrateText(session.doc, docName, options);
+      if (format === 'txt' && !options.asDocument && !options.pictureEdit) void migrateText(s.doc, docName, options);
       if (outdated) opening.notice = outdatedPages();
       spellDialog.sendLive();
-      startIgnored(session.doc);
-      docWorker.command({ kind: 'autoFormat', on: autoFormatOn() });
-      docWorker.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() });
-      docWorker.command({ kind: 'liveOwner', owner: liveOwner() });
+      startIgnored(s.doc);
+      s.channel.command({ kind: 'autoFormat', on: autoFormatOn() });
+      s.channel.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() });
+      s.channel.command({ kind: 'liveOwner', owner: liveOwner() });
       if (!opening.none) setStatus(t('app.layingOut', { name }));
     },
     layout(update) {
       if (!firstPage && update.pages.length) firstPage = performance.now() - start;
-      applyLayout(update);
+      applyLayout(update, s);
       // The first pages are the document: the rest is laid out behind them while they are looked at (the status bar counts them).
       // A book reopened at its place stays behind the loading screen until that place is laid out, rather than showing its first page and then jumping.
-      if (loadingScreen.visible && update.pages.length && session.pages.length && !restoringBook()) loadingScreen.hide();
-      if (update.selection) session.takeSelection(update.selection);
-      if (!session.loaded && !opening.none) setStatus(t('app.layingOutPages', { name, count: session.pages.length, pages: session.pages.length.toLocaleString(getLocale()) }));
+      if (loadingScreen.visible && update.pages.length && s.pages.length && !restoringBook()) loadingScreen.hide();
+      if (update.selection) s.takeSelection(update.selection);
+      if (!s.loaded && !opening.none) setStatus(t('app.layingOutPages', { name, count: s.pages.length, pages: s.pages.length.toLocaleString(getLocale()) }));
     },
     done(count, times) {
-      session.loaded = true;
+      s.loaded = true;
       // The words it opened with, before anything is typed: where today's writing starts (wordHistory.ts).
-      if (session.docWords) send({ kind: 'countWords', whole: true, footer: true });
+      if (s.docWords) send({ kind: 'countWords', whole: true, footer: true });
       // A book's place should have come with the last pages (or just after, when it was asked for late): if it hasn't, there is none to show.
-      const hold = session.view.readingHold;
+      const hold = s.view.readingHold;
       if (hold?.y === null)
         window.setTimeout(() => {
-          if (session.view.readingHold !== hold || hold.y !== null) return;
-          session.view.readingHold = null;
+          if (s.view.readingHold !== hold || hold.y !== null) return;
+          s.view.readingHold = null;
           hidePagesForPlace(false);
         }, 500);
       if (isDrawing()) void showDrawing();
       documentReady();
       loadingScreen.hide();
       arrange();
-      if (session.view.pendingView) {
+      if (s.view.pendingView) {
         // Streaming is over, so the restored position can be held to the real page bounds now.
-        if (session.view.viewRestored) session.view.userMoved = true;
-        const saved = session.view.pendingView.selection;
+        if (s.view.viewRestored) s.view.userMoved = true;
+        const saved = s.view.pendingView.selection;
         // Not in a document with comments: a caret put back inside commented text would open that thread (even a resolved one).
-        if (saved && textCaret() && commandsSent === commandsAtOpen && session.comments.length === 0) {
+        if (saved && textCaret() && commandsSent === commandsAtOpen && s.comments.length === 0) {
           // Where the view was put back too, it stays; otherwise the caret is scrolled into view.
-          send({ kind: 'select', paragraph: saved.anchor[0], from: saved.anchor[1], toParagraph: saved.focus[0], to: saved.focus[1], quiet: session.view.viewRestored });
+          send({ kind: 'select', paragraph: saved.anchor[0], from: saved.anchor[1], toParagraph: saved.focus[0], to: saved.focus[1], quiet: s.view.viewRestored });
         }
-        session.view.pendingView = null;
+        s.view.pendingView = null;
       }
-      const glyphs = session.pages.reduce((n, p) => n + p.glyphCount, 0);
+      const glyphs = s.pages.reduce((n, p) => n + p.glyphCount, 0);
       loadTimes = { pages: count, glyphs, firstPage, total: performance.now() - start, read: times.read, fonts: times.fonts, body: times.body, headers: times.headers };
       setStatus(opening.none ? t('app.nothingOpen') : t('app.ready', { name }));
       const { jump, picture } = opening.asked;
@@ -964,9 +963,9 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
         setStatus(opening.notice);
         opening.notice = undefined;
       }
-      if (session.doc.localId) {
-        backfillThumbnail(session.doc.localId);
-        checkLive(session.doc.localId);
+      if (s.doc.localId) {
+        backfillThumbnail(s.doc.localId);
+        checkLive(s.doc.localId);
       }
       // A file the person added is kept in the document store as soon as it is open, edited or not.
       else if (options.store && opening === session.doc) documentEdited();
@@ -980,7 +979,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (!kept && !blocked && opening === session.doc) void saveInBrowser();
     },
     selection(update) {
-      session.takeSelection(update);
+      s.takeSelection(update);
     },
     book(key) {
       if (opening === session.doc) startBook(key);
@@ -989,7 +988,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       selectionHtml = { text, html };
     },
     roomReplace() {
-      const doc = session.doc;
+      const doc = s.doc;
       if (doc.localId && doc.unsavedSince === 0) void openLocal(doc.localId);
       else if (doc.shared && !doc.shared.dirty) void openShared(doc.shared.id);
     },
@@ -1017,22 +1016,22 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       documentEdited();
     },
     error(message) {
-      session.loaded = true;
+      s.loaded = true;
       documentReady();
       void reportOpenFailure(message, (message) => t('app.documentError', { name, message }));
     },
     notice: (message) => reportError(message),
     vectorScene(state) {
-      session.vectorSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
+      s.vectorSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
       if (state.scene) {
-        session.latestVectorScene = state.scene;
+        s.latestVectorScene = state.scene;
         if (vector?.editor.active) vector.syncScene(state.scene);
         pagesPanel.refresh();
       }
       requestRender();
     },
     shapes(state) {
-      session.layerSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
+      s.layerSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
       drawLayer.bind(state.width, state.height, state.shapes);
       if (isPicture()) void loadPictureBase();
       requestRender();
@@ -1059,7 +1058,7 @@ async function releaseRoom(doc: OpenDocument): Promise<void> {
     await saveAndSend();
   } finally {
     if (session.doc === doc && session.sheetRoomHandle) session.sheetRoomHandle.client.released();
-    else if (session.doc === doc) docWorker.roomReleased();
+    else if (session.doc === doc) session.channel.roomReleased();
   }
 }
 
@@ -1153,7 +1152,7 @@ async function keepWatchedEdits(doc: OpenDocument): Promise<void> {
 function takeOverEditing(): boolean {
   if (!session.doc.room?.watching) return false;
   if (session.sheetRoomHandle) session.sheetRoomHandle.client.takeOver();
-  else docWorker.takeOver();
+  else session.channel.takeOver();
   setStatus(t('room.takingOver'));
   return true;
 }
@@ -1179,7 +1178,7 @@ async function migrateText(doc: OpenDocument, name: string, options: { localId?:
     // The same source, and what it was opened for; the switch that made it text says what it left out. Taken now: the worker's
     // layout, which may finish while the text is converted, would say it and use it up.
     const ask: OpenAsk = { ...doc.asked, notice: doc.notice };
-    const bytes = await docWorker.convert('txt');
+    const bytes = await session.channel.convert('txt');
     if (session.doc !== doc) return;
     await openLarge(name, bytes, { localId: options.localId, shared: options.shared, ask });
   } catch (e) {
@@ -1416,7 +1415,7 @@ window.addEventListener('pagehide', () => {
   void session.reading?.send(true);
   void session.docWords?.flush(true);
   saveIfEdited();
-  docWorker.leave();
+  session.channel.leave();
   letPageGo();
 });
 // Back from the back/forward cache: the room was left on the way out (above), so edits here would
@@ -1428,30 +1427,30 @@ window.addEventListener('pageshow', (event) => {
 
 
 /** A layout from the worker: the session takes its pages, and what shows them follows (the panels, the arrangement, the view). */
-function applyLayout(update: LayoutUpdate): void {
-  session.applyPages(update);
+function applyLayout(update: LayoutUpdate, s: DocumentSession = session): void {
+  s.applyPages(update);
   screenReader.layout(update.drop);
-  pagesPanel.setPages(session.pages);
-  flowMap.setPages(session.pages);
-  arrange();
+  pagesPanel.setPages(s.pages);
+  flowMap.setPages(s.pages);
+  arrange(s);
   // The file changed outside the app: the text that was at the top of the view stays there. In a book, the place being read is brought there.
   // A long layout sends that place with every slice; once the person scrolls (or the caret is brought into view), they lead.
-  if (!update.keep) session.view.keepHeldAt = null;
-  else if (session.view.keepHeldAt === 'let go' || (session.view.keepHeldAt !== null && Math.abs(session.view.camera.y - session.view.keepHeldAt) > 1)) session.view.keepHeldAt = 'let go';
-  const kept = session.view.keepHeldAt !== 'let go' && update.keep && session.pagesById.get(update.keep.page);
-  if (kept && isBook() && session.view.readingHold) showReadingPlace(kept, update.keep!.y, update.keep!.screen);
-  else if (kept) session.view.camera.y = kept.y + update.keep!.y - (update.keep!.screen ?? 0);
+  if (!update.keep) s.view.keepHeldAt = null;
+  else if (s.view.keepHeldAt === 'let go' || (s.view.keepHeldAt !== null && Math.abs(s.view.camera.y - s.view.keepHeldAt) > 1)) s.view.keepHeldAt = 'let go';
+  const kept = s.view.keepHeldAt !== 'let go' && update.keep && s.pagesById.get(update.keep.page);
+  if (kept && isBook() && s.view.readingHold) showReadingPlace(kept, update.keep!.y, update.keep!.screen);
+  else if (kept) s.view.camera.y = kept.y + update.keep!.y - (update.keep!.screen ?? 0);
   if (kept) {
-    clampView();
-    session.view.keepHeldAt = session.view.camera.y;
+    clampView(s);
+    s.view.keepHeldAt = s.view.camera.y;
   }
-  session.shelf.keep(pagesInReach());
+  s.shelf.keep(pagesInReach());
   refreshOutlineSoon(); // headings change only as the text is laid out again
-  if (session.newDrawingSince) {
-    for (const page of session.pages) {
-      const added = page.images.find((i) => i.svg && !session.newDrawingSince!.has(i.svg));
+  if (s.newDrawingSince) {
+    for (const page of s.pages) {
+      const added = page.images.find((i) => i.svg && !s.newDrawingSince!.has(i.svg));
       if (added?.svg) {
-        session.newDrawingSince = null;
+        s.newDrawingSince = null;
         void editEmbeddedDrawing(page.id, added.svg);
         break;
       }
@@ -1460,8 +1459,8 @@ function applyLayout(update: LayoutUpdate): void {
 }
 
 /** Where the pages in view and a screen either side are in `pages`. */
-function reach(): { from: number; to: number } {
-  return nearRange(session.pages, { top: session.view.camera.y, bottom: session.view.camera.y + session.view.camera.height / session.view.camera.scale }, 1);
+function reach(s: DocumentSession = session): { from: number; to: number } {
+  return nearRange(s.pages, { top: s.view.camera.y, bottom: s.view.camera.y + s.view.camera.height / s.view.camera.scale }, 1);
 }
 
 function pagesInReach(): GpuPage[] {
@@ -1470,21 +1469,21 @@ function pagesInReach(): GpuPage[] {
 }
 
 /** Positions pages; places the camera the first time, and keeps a grid fitted while it grows. */
-function arrange(): void {
+function arrange(s: DocumentSession = session): void {
   // A big text file draws itself, on this camera: the empty document under it must not move it.
   if (textView.active) return;
-  const aspect = session.view.width / Math.max(1, session.view.height);
+  const aspect = s.view.width / Math.max(1, s.view.height);
   const joined = pagesJoined();
   const gap = reflowing() || joined ? 0 : PAGE_GAP;
   // Hiding the space between pages hides the margins at each seam too, as Word does; the document's own top and bottom keep theirs.
-  for (let i = 0; i < session.pages.length; i++) session.pages[i].shown = joined ? joinedBand(i, session.pages.length, session.pages[i].bodyBand, session.pages[i].height) : null;
-  if (session.view.grid) session.view.bounds = arrangeGrid(session.pages, session.expectedPages, aspect, gap, session.view.gridState);
+  for (let i = 0; i < s.pages.length; i++) s.pages[i].shown = joined ? joinedBand(i, s.pages.length, s.pages[i].bodyBand, s.pages[i].height) : null;
+  if (s.view.grid) s.view.bounds = arrangeGrid(s.pages, s.expectedPages, aspect, gap, s.view.gridState);
   else {
-    session.view.gridState.blanks.length = 0;
-    session.view.bounds = arrangePages(session.pages, 1, gap);
+    s.view.gridState.blanks.length = 0;
+    s.view.bounds = arrangePages(s.pages, 1, gap);
   }
-  renderer.blanks = session.view.gridState.blanks;
-  if (session.pages.length && (!session.view.cameraPlaced || (session.view.grid && !session.view.userMoved))) placeCamera();
+  renderer.blanks = s.view.gridState.blanks;
+  if (s.pages.length && (!s.view.cameraPlaced || (s.view.grid && !s.view.userMoved))) placeCamera(s);
   requestRender();
 }
 
@@ -1505,22 +1504,22 @@ function reflowTarget(): number | null {
 
 
 /** Tells the worker the width to lay out at when it has changed (a resize or zoom), once things settle, and Flow's options when they change. */
-function syncReflow(immediate = false): void {
+function syncReflow(immediate = false, s: DocumentSession = session): void {
   const target = reflowTarget();
   const { lineLength, pageBreaks } = flowOptions();
   const flow = `${lineLength}/${pageBreaks}`;
-  if (target === session.view.reflowSent && (flow === session.view.flowSent || target === null)) return;
+  if (target === s.view.reflowSent && (flow === s.view.flowSent || target === null)) return;
   const send = (): void => {
-    const was = session.view.reflowSent;
-    session.view.reflowSent = reflowTarget();
-    session.view.flowSent = flow;
+    const was = s.view.reflowSent;
+    s.view.reflowSent = reflowTarget();
+    s.view.flowSent = flow;
     // Flow's width changes under a document already laid out in Flow: the reader's place is kept where it is on screen.
-    const view = was !== null && session.view.reflowSent !== null && session.loaded && !session.keepPages ? readingPoint() : undefined;
-    docWorker.setReflow(session.view.reflowSent, lineCharacters(lineLength), pageBreaks, view);
+    const view = was !== null && s.view.reflowSent !== null && s.loaded && !s.keepPages ? readingPoint() : undefined;
+    s.channel.setReflow(s.view.reflowSent, lineCharacters(lineLength), pageBreaks, view);
   };
-  clearTimeout(session.view.reflowTimer);
-  if (immediate || target === null || target === session.view.reflowSent) send();
-  else session.view.reflowTimer = window.setTimeout(send, 150);
+  clearTimeout(s.view.reflowTimer);
+  if (immediate || target === null || target === s.view.reflowSent) send();
+  else s.view.reflowTimer = window.setTimeout(send, 150);
 }
 
 /**
@@ -1546,12 +1545,12 @@ const focusing = (): boolean => reflowing() && !textView.active && !sheetView.ac
 const typewriting = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().typewriter;
 
 /** Tells the worker whether selections should carry the paragraph's band (focus mode), and stops fading when it is off. */
-function syncFocus(): void {
+function syncFocus(s: DocumentSession = session): void {
   const on = focusing();
-  if (!on) session.view.focusBand = null;
-  if (on === session.view.focusSent) return;
-  session.view.focusSent = on;
-  docWorker.setFocusBand(on);
+  if (!on) s.view.focusBand = null;
+  if (on === s.view.focusSent) return;
+  s.view.focusSent = on;
+  s.channel.setFocusBand(on);
 }
 
 /** Word's page view (not reflowed text, a grid or a picture). */
@@ -1563,39 +1562,39 @@ const PAGE_FIT_MARGIN_PX = 16;
 /** A drawing was just changed and opened again: the view stays where it was. */
 let keepCamera = false;
 
-function placeCamera(): void {
-  session.view.cameraPlaced = true;
+function placeCamera(s: DocumentSession = session): void {
+  s.view.cameraPlaced = true;
   // A workbook places its own camera when it opens (openSheet): pages left from the last document, or a resize, must not move it.
   if (sheetView.active || slidesView.active) return;
   if (keepCamera) {
     keepCamera = false;
-    session.view.viewRestored = true;
+    s.view.viewRestored = true;
     return;
   }
-  const saved = session.view.pendingView?.camera;
-  if (saved && saved.reflow === reflowing() && !session.view.grid) {
-    session.view.camera.zoom = Math.min(Math.max(saved.zoom, session.view.camera.minZoom), session.view.camera.maxZoom);
-    session.view.camera.x = saved.x;
-    session.view.camera.y = saved.y;
-    session.view.viewRestored = true;
+  const saved = s.view.pendingView?.camera;
+  if (saved && saved.reflow === reflowing() && !s.view.grid) {
+    s.view.camera.zoom = Math.min(Math.max(saved.zoom, s.view.camera.minZoom), s.view.camera.maxZoom);
+    s.view.camera.x = saved.x;
+    s.view.camera.y = saved.y;
+    s.view.viewRestored = true;
     return;
   }
   if (reflowing()) {
     // Flow view: the text fills the window from the top, at the zoom the user has (clampView centres it).
-    session.view.camera.x = session.view.bounds.x;
-    session.view.camera.y = session.view.bounds.y;
-  } else if (session.view.grid) {
-    session.view.camera.fit(session.view.bounds, session.view.width, session.view.height);
+    s.view.camera.x = s.view.bounds.x;
+    s.view.camera.y = s.view.bounds.y;
+  } else if (s.view.grid) {
+    s.view.camera.fit(s.view.bounds, s.view.width, s.view.height);
   } else if (isPicture() || isDrawing()) {
     // A picture or drawing: the whole page in view.
-    session.view.camera.fit(session.view.bounds, session.view.width, session.view.height, 32);
+    s.view.camera.fit(s.view.bounds, s.view.width, s.view.height, 32);
   } else {
     // Word's view: first page at 100%, centered, with a little gray above it. On a screen narrower
     // than the page, zoomed out until the page's width fits.
-    session.view.camera.zoom = Math.min(1, Math.max(0.1, (session.view.width - PAGE_FIT_MARGIN_PX) / (session.view.bounds.width * CSS_PX_PER_POINT)));
-    const pointsPerCss = 1 / (session.view.camera.zoom * CSS_PX_PER_POINT);
-    session.view.camera.x = session.view.bounds.x + session.view.bounds.width / 2 - (session.view.width / 2) * pointsPerCss;
-    session.view.camera.y = session.view.bounds.y - 24 * pointsPerCss;
+    s.view.camera.zoom = Math.min(1, Math.max(0.1, (s.view.width - PAGE_FIT_MARGIN_PX) / (s.view.bounds.width * CSS_PX_PER_POINT)));
+    const pointsPerCss = 1 / (s.view.camera.zoom * CSS_PX_PER_POINT);
+    s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - (s.view.width / 2) * pointsPerCss;
+    s.view.camera.y = s.view.bounds.y - 24 * pointsPerCss;
   }
 }
 
@@ -1684,7 +1683,7 @@ const AUTOSAVE_MAX_WAIT_MS = 10_000;
 
 /** Screen Reader Mode: the textarea mirroring the caret's text, the reading layer over the pages, and what is announced (screenReaderSupport.ts). */
 const screenReader = new ScreenReaderSupport(input, worker, {
-  request: (ids, headings) => docWorker.a11yPages(ids, headings),
+  request: (ids, headings) => session.channel.a11yPages(ids, headings),
   goTo: (paragraph, offset) => {
     send({ kind: 'select', paragraph, from: offset, to: offset });
     focusInput();
@@ -1766,7 +1765,7 @@ async function uploadShared(): Promise<void> {
   try {
     // No name: only the owner renames it (`fileName()` would also be the next document's, if one is
     // being opened). The whole document goes, so what it is edited as (Markdown...) is kept.
-    const bytes = (await editorBytes('stored')) ?? (await docWorker.save());
+    const bytes = (await editorBytes('stored')) ?? (await session.channel.save());
     if (bytes.length >= CHUNK_MIN_FILE) {
       // A big document goes as chunks, and after the first save of this session only those that changed.
       const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
@@ -1821,7 +1820,7 @@ function bringBackEdits(info: SavedInfo, source: DocumentSource, plan: RecoveryP
   if (doc.localId !== info.id) return;
   doc.journal?.attach(info.id, info.updatedAt);
   // The undo steps kept with this copy go back first: kept edits are replayed on top of them, as one more step.
-  if (undo && !textView.active && !sheetView.active && !slidesView.active && source.kind !== 'audio' && source.kind !== 'video') docWorker.restoreUndo(undo);
+  if (undo && !textView.active && !sheetView.active && !slidesView.active && source.kind !== 'audio' && source.kind !== 'video') session.channel.restoreUndo(undo);
   if (!plan) return;
   for (const journalSession of plan.discard) removeJournal(localStorage, info.id, journalSession);
   // A kept journal is of a document, and those open in the worker: not one that has since become something else (a workbook, a big text file).
@@ -1832,7 +1831,7 @@ function bringBackEdits(info: SavedInfo, source: DocumentSource, plan: RecoveryP
     return;
   }
   if (plan.replay.length && inWorker) {
-    docWorker.replayJournal(plan.replay);
+    session.channel.replayJournal(plan.replay);
     doc.absorbing = plan.absorb;
     documentEdited();
   }
@@ -2193,7 +2192,7 @@ function joinRoomOf(doc: OpenDocument, cloudId: string): void {
   const room = networkRoom(cloudId);
   if (!room) return;
   doc.roomRequested = true;
-  docWorker.joinRoom(room);
+  session.channel.joinRoom(room);
 }
 
 /** One upload: the queue says when (and handles what failing means); here is what it changes on screen. */
@@ -2245,7 +2244,7 @@ const mergeHost: MergeHost = {
           }
         }
         // Typed meanwhile: what is on screen is `before` plus that typing, without the account's changes. Merge it in too.
-        const onScreen = await docWorker.save();
+        const onScreen = await session.channel.save();
         const { mergeStored } = await import('./formats/merge.ts');
         const again = await mergeStored(before, onScreen, next);
         if (!again) return keepTyping(doc, onScreen);
@@ -2254,7 +2253,7 @@ const mergeHost: MergeHost = {
         before = onScreen;
         next = again;
       }
-      return session.doc !== doc || keepTyping(doc, await docWorker.save());
+      return session.doc !== doc || keepTyping(doc, await session.channel.save());
     } finally {
       doc.merging = undefined;
       done();
@@ -2370,7 +2369,7 @@ async function copyDocumentLiveLink(): Promise<void> {
     const center = session.view.camera.toDocument(session.view.width / 2, session.view.height / 2);
     const page = nearestPage(session.pages, center.x, center.y);
     part = page ? `page:${session.pages.indexOf(page) + 1}` : null;
-  } else part = await docWorker.livePart();
+  } else part = await session.channel.livePart();
   if (!part) return reportError(t('live.copy.nothing'));
   const source = `${fileName()}#${part}`;
   const attr = source.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -2630,7 +2629,7 @@ function saveInBrowser(): Promise<string | null> {
   // A Markdown document shown as its source is saved as the document with the source merged in, never as the bare text.
   const source = session.markdownSource?.doc === doc ? session.markdownSource : null;
   const editor = source ? null : editorSave('stored');
-  const marked = source || editor ? null : docWorker.saveMarked();
+  const marked = source || editor ? null : session.channel.saveMarked();
   const bytes = source ? sourceMerged(source, textView.snapshot()!) : (editor?.bytes ?? marked!.then((saved) => saved.bytes));
   bytes.catch(() => {}); // handled below, once earlier saves are written
   const done = saving.then(async () => {
@@ -3008,7 +3007,7 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
       const room = session.doc === doc && !doc.roomRequested ? networkRoom(cloudId) : undefined;
       if (!room) return;
       doc.roomRequested = true;
-      docWorker.joinRoom(room);
+      session.channel.joinRoom(room);
     });
   }
 }
@@ -3247,7 +3246,7 @@ function loadLiveOwner(): void {
   const id = account?.id ?? null;
   setLiveAccount(id);
   // Blocks pasted in the open document are signed with it (the layout worker's `liveOwner`).
-  const tell = (): void => docWorker.command({ kind: 'liveOwner', owner: liveOwner() });
+  const tell = (): void => session.channel.command({ kind: 'liveOwner', owner: liveOwner() });
   tell();
   if (!id) {
     liveOwnerLoaded = Promise.resolve();
@@ -3297,7 +3296,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
       }
       return storedBytes(entry);
     }
-    const snapshot = await docWorker.snapshot().catch(() => null);
+    const snapshot = await session.channel.snapshot().catch(() => null);
     if (!snapshot || session.doc !== open) return null;
     roomSnapshots.set(entry.key, snapshot.changes);
     return snapshot.bytes.slice().buffer;
@@ -3465,7 +3464,7 @@ const liveCard = new LiveCard({
   problem: (source) => session.liveProblems.get(source) ?? (session.doc.shared ? t('live.card.keptBy', { owner: sharedOwner(session.doc.shared.id) }) : null),
   canUpdate: () => !session.doc.shared,
   // Anyone who can edit the document may turn a block into what it shows (the worker refuses where it is read-only).
-  stop: (source) => docWorker.command({ kind: 'stopLive', source }),
+  stop: (source) => session.channel.command({ kind: 'stopLive', source }),
   canStop: () => FORMATS[session.doc.kind].editable && session.doc.shared?.role !== 'viewer' && session.doc.room?.role !== 'viewer',
   isForeign: (source) => session.liveForeign.has(source),
   makeMine: (source) => void makeLiveMine(source),
@@ -3529,7 +3528,7 @@ async function makeLivePdf(): Promise<void> {
   let name = `${base}.pdf`;
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n}).pdf`;
   // The source is named as a link in the same folder names it: by its name.
-  const bytes = await newLiveExport(entry.name, await docWorker.convert('pdf'), new Uint8Array(stored), await newBlockBy());
+  const bytes = await newLiveExport(entry.name, await session.channel.convert('pdf'), new Uint8Array(stored), await newBlockBy());
   const info = await saveSaved({ name, bytes, owner: account?.id, folderId: entry.local?.folderId ?? undefined });
   library.putLocal(info);
   void refreshLibrary();
@@ -3760,7 +3759,7 @@ async function newInSharedFolder(share: SharedFolder, folderId: string, docKind?
     await ready;
     if (converted) await convertTo(docKind ?? lastNewKind());
     if (session.doc !== doc || !doc.shared) return;
-    const bytes = (await editorBytes('stored')) ?? (await docWorker.save());
+    const bytes = (await editorBytes('stored')) ?? (await session.channel.save());
     const made = await createInSharedFolder(share.ownerId, folderId, fileName(), bytes);
     sharedDocs.set(made.id, sharedFolderDoc(share, made));
     if (session.doc !== doc || !doc.shared) return;
@@ -3896,7 +3895,7 @@ async function download(): Promise<void> {
     const name = large ? textView.fileName : fileName();
     const type = large ? 'text/plain' : FORMATS[session.doc.kind].mime;
     const kind = session.doc.kind as Format;
-    const bytes = large ?? (await editorBytes('file')) ?? (await docWorker.convert(kind));
+    const bytes = large ?? (await editorBytes('file')) ?? (await session.channel.convert(kind));
     if (await saveFile(name, bytes, type)) setStatus(t('app.downloaded', { name }));
   } catch (e) {
     reportError(t('app.downloadFailed', { message: (e as Error).message }));
@@ -3913,7 +3912,7 @@ async function print(preview: boolean): Promise<void> {
   const sheetPdf = sheetView.active ? sheetView.printPdf() : slidesView.active ? slidesView.printPdf() : null;
   if (!sheetPdf && !(await openAsDocument())) return;
   const name = fileName().replace(/\.[^.]*$/, '') + '.pdf'; // named now: another document may be open by the time the bytes come back
-  const bytes = (sheetPdf ? await sheetPdf : await docWorker.convert('pdf')) as Uint8Array;
+  const bytes = (sheetPdf ? await sheetPdf : await session.channel.convert('pdf')) as Uint8Array;
   try {
     const outcome = await printPdf(name, bytes, preview);
     if (outcome === 'preview') setStatus(t('app.printInPreview'));
@@ -3996,7 +3995,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const name = stem(session.doc.name) + FORMATS[to].extensions[0];
   // A document becomes a workbook proper (its first table, a sheet), to edit in the grid; other formats keep the document in the app's own file.
   const toWorkbook = !inGrid && (to === 'xlsx' || to === 'pptx');
-  const bytes = inGrid ?? (toWorkbook ? docWorker.convert(to) : docWorker.save(to));
+  const bytes = inGrid ?? (toWorkbook ? session.channel.convert(to) : session.channel.save(to));
   bytes.catch(() => {});
   const done = saving.then(async () => {
     const kept = keepBook && doc.localId ? ((await getSavedManifest(doc.localId).catch(() => null)) ?? (await getSaved(doc.localId).catch(() => null))) : null;
@@ -4061,7 +4060,7 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
   try {
     const name = stem(session.doc.name) + FORMATS[to].extensions[0];
     const latest = openTicket();
-    const bytes = await docWorker.convert(to);
+    const bytes = await session.channel.convert(to);
     if (!latest()) return;
     open({ kind: 'svg', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice: t('app.convertedToDrawing', { name }) } });
     documentEdited();
@@ -4099,7 +4098,7 @@ async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Pr
   if (sharedLive() || session.doc.shared) return reportError(t('picture.detour.unavailable'));
   const doc = session.doc;
   try {
-    const bytes = await docWorker.media(picture.part);
+    const bytes = await session.channel.media(picture.part);
     const type = sniffImage(bytes)?.type;
     if (!type) return reportError(t('app.notImage'));
     const id = await saveNow();
@@ -4138,8 +4137,8 @@ async function finishPictureDetour(apply: boolean): Promise<void> {
 
 /** The document is open again: its picture is the one selected, and the edited one goes in its place. */
 function putEditedPicture(back: EditedPicture): void {
-  docWorker.command({ kind: 'select', paragraph: back.at.paragraph, from: back.at.offset, to: back.at.offset + 1 });
-  docWorker.replacePicture(back.bytes, back.ext, back.aspect);
+  session.channel.command({ kind: 'select', paragraph: back.at.paragraph, from: back.at.offset, to: back.at.offset + 1 });
+  session.channel.replacePicture(back.bytes, back.ext, back.aspect);
   documentEdited();
 }
 
@@ -4150,7 +4149,7 @@ async function loadPictureBase(): Promise<void> {
   if (session.baseFor === doc) return;
   session.baseFor = doc;
   try {
-    const bitmap = await decodeImage(await docWorker.pictureBase());
+    const bitmap = await decodeImage(await session.channel.pictureBase());
     const { context } = makeCanvas(bitmap.width, bitmap.height);
     context.drawImage(bitmap, 0, 0);
     const data = context.getImageData(0, 0, bitmap.width, bitmap.height);
@@ -4163,7 +4162,7 @@ async function loadPictureBase(): Promise<void> {
 }
 
 /** The open picture as a file, of the type it is edited as. */
-const pictureBytes = (): Promise<Uint8Array> => docWorker.convert(session.doc.kind as Format);
+const pictureBytes = (): Promise<Uint8Array> => session.channel.convert(session.doc.kind as Format);
 
 /** Opens a picture in place of the open one, and saves it soon. */
 function showPicture(bytes: Uint8Array): void {
@@ -4345,7 +4344,7 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
   openRequests++;
   // No account id is passed on: the layout worker has no document here, so it joins no room. The text editor joins its own (`joinTextRoom`).
   const { opening } = beginOpen({ kind: 'txt', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, ask: options.ask });
-  docWorker.close();
+  session.channel.close();
   spellDialog.sendLive(); // what is underlined, and the person's words: the worker holds them for text files too
   startIgnored(opening);
   const text = toUtf8WithEncoding(bytes);
@@ -4391,7 +4390,7 @@ async function showMarkdownSource(): Promise<void> {
   if (doc.shared || doc.room?.mode === 'shared' || doc.room?.watching) return reportError(t('app.sourceWhileShared'));
   session.sourceSwitching = true;
   try {
-    const [, snapshot, file] = await Promise.all([textView.load(), docWorker.snapshot(), docWorker.convert('md')]);
+    const [, snapshot, file] = await Promise.all([textView.load(), session.channel.snapshot(), session.channel.convert('md')]);
     if (session.doc !== doc || textView.active || sharedLive()) return; // someone joined meanwhile
     const name = fileName();
     session.markdownSource = { doc, base: snapshot.bytes, changes: snapshot.changes, text: new TextDecoder().decode(file), view: { x: session.view.camera.x, y: session.view.camera.y, zoom: session.view.camera.zoom } };
@@ -4429,13 +4428,13 @@ async function leaveMarkdownSource(): Promise<void> {
     let opened = merged && sourceFromFile(fileName(), merged.slice().buffer);
     let done: boolean | 'typed' = !opened || source.refused === true;
     for (let tries = 0; opened && done !== true && !source.refused && tries < 3; tries++) {
-      const base = tries === 0 ? source : { ...source, ...(await docWorker.snapshot().then((s) => ({ base: s.bytes, changes: s.changes }))) };
+      const base = tries === 0 ? source : { ...source, ...(await session.channel.snapshot().then((s) => ({ base: s.bytes, changes: s.changes }))) };
       if (tries > 0) {
         merged = await sourceMerged(base, new TextEncoder().encode(text));
         opened = sourceFromFile(fileName(), merged.slice().buffer);
         if (!opened) break;
       }
-      done = await docWorker.refresh(opened, null, base.changes, true).catch(() => false);
+      done = await session.channel.refresh(opened, null, base.changes, true).catch(() => false);
       if (session.doc !== doc || session.markdownSource !== source) return;
       if (done === false) break;
     }
@@ -4492,7 +4491,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: options.delimited ?? 'xlsx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
-  docWorker.close();
+  session.channel.close();
   sheetImageFor = opening;
   // A workbook opens at its first cell, at 100%: not where the last document was.
   session.view.camera.zoom = Math.min(Math.max(1, session.view.camera.minZoom), session.view.camera.maxZoom);
@@ -4534,7 +4533,7 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: 'pptx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
-  docWorker.close();
+  session.channel.close();
   await slidesView.open(name, bytes);
   // Another document was opened while the deck was read.
   if (session.doc !== opening || !slidesView.active) return;
@@ -4850,7 +4849,7 @@ async function insertPicture(file: File, at?: { x: number; y: number }): Promise
       if (hit) send({ kind: 'pointer', page: hit.page.id, x: hit.x, y: hit.y });
     }
     // At 96 dpi, in EMUs; the document trims it to the page.
-    docWorker.insertImage(bytes, image.type, Math.max(image.width, 1) * 9525, Math.max(image.height, 1) * 9525, name.replace(/\.[^.]*$/, ''));
+    session.channel.insertImage(bytes, image.type, Math.max(image.width, 1) * 9525, Math.max(image.height, 1) * 9525, name.replace(/\.[^.]*$/, ''));
     focusInput();
   } catch (e) {
     reportError(t('picture.insertFailed', { message: (e as Error).message }));
@@ -4873,7 +4872,7 @@ async function putDrawing(svg: string, description: string, at?: { x: number; y:
     setTimeout(() => session.newDrawingSince === known && (session.newDrawingSince = null), 5000);
   }
   // At 96 dpi, in EMUs; the document trims it to the page.
-  docWorker.putDrawing({ svg, png: picture.png, width: Math.max(picture.width, 1) * 9525, height: Math.max(picture.height, 1) * 9525, description });
+  session.channel.putDrawing({ svg, png: picture.png, width: Math.max(picture.width, 1) * 9525, height: Math.max(picture.height, 1) * 9525, description });
   documentEdited();
   focusInput();
 }
@@ -4998,7 +4997,7 @@ const nextSelection = (): Promise<void> => new Promise((resolve) => selectionWai
 function copySelectedPicture(cut: boolean): boolean {
   const picture = session.selectedPicture;
   if (!picture || textView.active) return false;
-  const png = docWorker
+  const png = session.channel
     .media(picture.part)
     .then((bytes) => transcode(bytes, 'png'))
     .then((bytes) => new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/png' }));
@@ -5083,7 +5082,7 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
   }
   // In a live block: it can be turned into ordinary content (docs/live-blocks.md §9).
   if (live) {
-    items.push({ label: t('live.field.unlink'), run: () => docWorker.command({ kind: 'stopLive', source: live }) });
+    items.push({ label: t('live.field.unlink'), run: () => session.channel.command({ kind: 'stopLive', source: live }) });
   }
   showPopupMenu(items, at.x, at.y, word ? t('spelling.synonyms') : table ? stripMnemonic(t('chrome.menu.table')) : t('live.card.title'), focusInput);
 }
@@ -5231,22 +5230,22 @@ const ANNOTATION_EDITS = new Set<WireCommand['kind']>(['annotate', 'delete', 'un
 /** Commands the app sends by itself as a document opens (spelling, word counts): they say nothing about the user having touched it. */
 const BACKGROUND_COMMANDS = new Set<WireCommand['kind']>(['spellCheck', 'spellIgnored', 'spellWords', 'countWords', 'getProperties', 'getDocumentInfo', 'getHeading', 'autoFormat', 'autoCorrect', 'liveOwner']);
 
-onAutoFormat((on) => docWorker.command({ kind: 'autoFormat', on }));
-onAutoCorrect(() => docWorker.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() }));
+onAutoFormat((on) => session.channel.command({ kind: 'autoFormat', on }));
+onAutoCorrect(() => session.channel.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() }));
 /** Commands the user caused so far: the saved caret and selection are only put back if there have been none since the document opened. */
 let commandsSent = 0;
 /** `commandsSent` when the document being opened was asked for. */
 let commandsAtOpen = 0;
 
-function send(command: WireCommand): void {
+function send(command: WireCommand, s: DocumentSession = session): void {
   // A drawing in the document is being edited: the document waits.
-  if (session.embeddedDrawing) return;
+  if (s.embeddedDrawing) return;
   if (!BACKGROUND_COMMANDS.has(command.kind)) commandsSent++;
   if (command.kind !== 'move' && command.kind !== 'pointer' && command.kind !== 'select' && command.kind !== 'selectAll' && command.kind !== 'find' && command.kind !== 'spellNext' && command.kind !== 'spellWords' && command.kind !== 'spellIgnored' && command.kind !== 'spellCheck' && command.kind !== 'autoFormat' && command.kind !== 'autoCorrect' && command.kind !== 'spellAt' && command.kind !== 'countWords' && command.kind !== 'getProperties' && command.kind !== 'selectWord') {
     editSent ||= performance.now();
-    if (FORMATS[session.doc.kind].editable || (session.annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited();
+    if (FORMATS[s.doc.kind].editable || (s.annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited();
   }
-  docWorker.command(command);
+  s.channel.command(command);
 }
 
 // On Android the web view raises the keyboard for a focused text input as soon as it is touched anywhere (even the menu button), and
@@ -5291,21 +5290,21 @@ function requestCaretRender(): void {
 }
 
 /** Keeps the view over what the open document shows: each editor has its own bounds. */
-function clampView(): void {
-  const width = session.view.width;
-  const height = session.view.height;
+function clampView(s: DocumentSession = session): void {
+  const width = s.view.width;
+  const height = s.view.height;
   // A big text file and a workbook run from their top-left corner however short or narrow they are.
-  if (textView.active) session.view.camera.clampToStart(textView.bounds(), width, height);
+  if (textView.active) s.view.camera.clampToStart(textView.bounds(), width, height);
   else if (mediaView.active) return;
-  else if (sheetView.active) session.view.camera.clampToStart(sheetView.bounds(), width, height);
-  else if (slidesView.active) session.view.camera.clamp(slidesView.bounds(), width, height, 48);
+  else if (sheetView.active) s.view.camera.clampToStart(sheetView.bounds(), width, height);
+  else if (slidesView.active) s.view.camera.clamp(slidesView.bounds(), width, height, 48);
   else {
     // Flow view: the column is centred and never scrolls sideways (a zoom only scales it until the window is narrower than the column),
     // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the middle; Camera.clampFlow).
     if (renderer.flat) {
-      if (session.view.pendingView) session.view.camera.x = session.view.bounds.x + session.view.bounds.width / 2 - width / (session.view.camera.zoom * CSS_PX_PER_POINT) / 2;
-      else session.view.camera.clampFlow(session.view.bounds, width, height, session.view.camera.scrollPastEnd || typewriting(), typewriting()); // typewriter scrolling centres the first and last lines too
-    } else if (!session.view.pendingView) session.view.camera.clamp(session.view.bounds, width, height); // a restored position may lie past the pages that have arrived so far
+      if (s.view.pendingView) s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - width / (s.view.camera.zoom * CSS_PX_PER_POINT) / 2;
+      else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd || typewriting(), typewriting()); // typewriter scrolling centres the first and last lines too
+    } else if (!s.view.pendingView) s.view.camera.clamp(s.view.bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }
 
@@ -5547,7 +5546,7 @@ function drawView(session: DocumentSession): FrameStats {
     // The pages in view and a screen either side keep their glyphs unpacked, or get them back, and are where squiggles are found.
     const range = reach();
     session.shelf.keep(session.pages.slice(range.from, range.to));
-    docWorker.view(range.from, range.to);
+    session.channel.view(range.from, range.to);
     stats = renderer.render(session.view.camera, session.pages, session.selection, caretVisible, pagesDark());
     if (session.selection.fading) requestRender();
   }
@@ -5624,8 +5623,8 @@ input.addEventListener('blur', requestRender);
 // --- Pointer ---------------------------------------------------------------------------
 
 /** The page under (or nearest to) a CSS point, and the point in its coordinates. */
-function pageAt(cssX: number, cssY: number): { page: GpuPage; x: number; y: number } | null {
-  return session.view.pageAt(session.pages, cssX, cssY);
+function pageAt(cssX: number, cssY: number, s: DocumentSession = session): { page: GpuPage; x: number; y: number } | null {
+  return s.view.pageAt(s.pages, cssX, cssY);
 }
 
 /** Clicks in quick succession at one spot (pointer events don't count them). A finger can't come down on the same spot twice, so taps count from further apart. */
@@ -5702,7 +5701,7 @@ function press(e: Press): void {
   }
   if (!hit) return;
   // The link is read where the pointer is, before the click moves the caret: with Markdown at the caret on, the caret's paragraph turns into its source and the link is no longer there to find.
-  if (e.metaKey || e.ctrlKey) void docWorker.linkAt(hit.page.id, hit.x, hit.y).then((found) => found.url && followLink(found.url));
+  if (e.metaKey || e.ctrlKey) void session.channel.linkAt(hit.page.id, hit.x, hit.y).then((found) => found.url && followLink(found.url));
   // A press on a task item's check box only toggles it: no selection, drag or double click (the worker toggles it on a plain click).
   if (overCheckbox && FORMATS[session.doc.kind].editable) {
     lastClick.count = 0;
@@ -6091,7 +6090,7 @@ function sendPointer(): void {
   pointerSentAt = performance.now();
   const at = pointerAt;
   const hit = at && pageAt(at.x, at.y);
-  docWorker.pointer(hit ? { page: session.pages.indexOf(hit.page), x: hit.x, y: hit.y } : null);
+  session.channel.pointer(hit ? { page: session.pages.indexOf(hit.page), x: hit.x, y: hit.y } : null);
 }
 
 function pointerMoved(x: number, y: number): void {
@@ -6188,7 +6187,7 @@ function hoverLink(at: Hover): void {
     const asked = hoverAt;
     hoverAt = null;
     const hit = asked && session.loaded ? pageAt(asked.x, asked.y) : null;
-    const found = hit ? await docWorker.linkAt(hit.page.id, hit.x, hit.y) : null;
+    const found = hit ? await session.channel.linkAt(hit.page.id, hit.x, hit.y) : null;
     const url = found?.url ?? null;
     hoverBusy = false;
     overLink = url !== null && hoverInside;
@@ -6491,11 +6490,11 @@ function toggleGrid(): void {
 }
 
 /** View keys: zoom, grid, fit, page scrolling. */
-function viewKey(e: KeyboardEvent): boolean {
+function viewKey(e: KeyboardEvent, s: DocumentSession = session): boolean {
   const mod = e.metaKey || e.ctrlKey;
-  const cx = session.view.width / 2;
-  const cy = session.view.height / 2;
-  const viewHeight = session.view.height / (session.view.camera.zoom * CSS_PX_PER_POINT);
+  const cx = s.view.width / 2;
+  const cy = s.view.height / 2;
+  const viewHeight = s.view.height / (s.view.camera.zoom * CSS_PX_PER_POINT);
   // A book's pages are turned: Page Down, Space, the right and down arrows go on; Page Up, Shift+Space, left and up go back.
   // Only with the keyboard on the document itself: a focused button, menu or list keeps its keys.
   const onDocument = e.target === input || e.target === canvas || e.target === document.body;
@@ -6510,12 +6509,12 @@ function viewKey(e: KeyboardEvent): boolean {
       return true;
     }
   }
-  if (mod && (e.key === '=' || e.key === '+')) session.view.camera.zoomAt(cx, cy, 1.25);
-  else if (mod && e.key === '-') session.view.camera.zoomAt(cx, cy, 0.8);
-  else if (mod && e.key === '0') session.view.camera.zoomAt(cx, cy, 1 / session.view.camera.zoom);
-  else if (e.key === 'PageDown') session.view.camera.y += viewHeight * 0.9;
-  else if (e.key === 'PageUp') session.view.camera.y -= viewHeight * 0.9;
-  else if (e.altKey && e.code === 'KeyF') session.view.camera.fit(session.view.bounds, session.view.width, session.view.height);
+  if (mod && (e.key === '=' || e.key === '+')) s.view.camera.zoomAt(cx, cy, 1.25);
+  else if (mod && e.key === '-') s.view.camera.zoomAt(cx, cy, 0.8);
+  else if (mod && e.key === '0') s.view.camera.zoomAt(cx, cy, 1 / s.view.camera.zoom);
+  else if (e.key === 'PageDown') s.view.camera.y += viewHeight * 0.9;
+  else if (e.key === 'PageUp') s.view.camera.y -= viewHeight * 0.9;
+  else if (e.altKey && e.code === 'KeyF') s.view.camera.fit(s.view.bounds, s.view.width, s.view.height);
   else if (e.altKey && e.code === 'KeyG') {
     toggleGrid();
     return true;
@@ -6523,7 +6522,7 @@ function viewKey(e: KeyboardEvent): boolean {
     togglePagesPanel();
     return true;
   } else return false;
-  session.view.userMoved = true;
+  s.view.userMoved = true;
   requestRender();
   return true;
 }
@@ -6658,8 +6657,7 @@ const chromeHost = createChromeHost({
     newDocumentFolder = here ? folderOf(here, folders) : null;
   },
   loading: (name) => (name === null ? loadingScreen.hide() : showLoading(name)),
-  canvas,
-  camera: session.view.camera,
+  view: () => session.view,
   pages: () => session.pages,
   bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
   open: (source) => {
@@ -7171,7 +7169,7 @@ async function refreshFromStore(doc: OpenDocument): Promise<boolean | 'typed'> {
 /** Puts `source` (the open document's new content) into it in place, keeping the view on the text at its top; false if it can't be. */
 function refreshWith(source: DocumentSource, changes?: number): Promise<boolean | 'typed'> {
   const top = pageAt(session.view.width / 2, 0);
-  return docWorker.refresh(source, top && { page: top.page.id, x: top.x, y: top.y }, changes);
+  return session.channel.refresh(source, top && { page: top.page.id, x: top.x, y: top.y }, changes);
 }
 
 /** Starts (or restarts, after signing in or out) keeping the vault folder in step. */
@@ -8058,7 +8056,7 @@ function kindEngine(): DocumentEngine | null {
 
 /**
  * The open document's bytes when an editor other than the layout worker's holds it, or null when the worker does (it is asked
- * itself: `docWorker.save()`, `saveMarked()`, `convert()`). `stored` is as it is kept here (a workbook with its grid's layout, a page
+ * itself: `session.channel.save()`, `saveMarked()`, `convert()`). `stored` is as it is kept here (a workbook with its grid's layout, a page
  * as it came), `file` as it is downloaded. Asked for now, while that editor still has the document.
  */
 function editorBytes(purpose: 'stored' | 'file'): Promise<Uint8Array> | null {
@@ -8374,7 +8372,7 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind, name, bytes: new ArrayBuffer(0) }, { ...options, keepRoom: keptRoom !== null });
-  docWorker.close();
+  session.channel.close();
   const blob = 'blob' in input ? input.blob : null;
   const url = blob ? URL.createObjectURL(blob) : (input as { url: string }).url;
   const size = blob ? blob.size : (input as { size: number }).size;
@@ -8678,7 +8676,7 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
   const latest = openTicket();
   const { name, opening } = beginOpen(source, { ...options, pageChecked: true });
   session.doc.kind = 'page';
-  docWorker.close();
+  session.channel.close();
   // Nothing in it is edited here, so no room is ever asked for (see joinRoomOf).
   opening.roomRequested = true;
   const key = pageKeyOf(options);
@@ -8858,13 +8856,13 @@ async function loadVector(): Promise<VectorSession> {
         pagesPanel.refresh(); // the thumbnail shows the drawing as it is now (see thumbnailPixels), whichever way it is saved
         if (!isDrawing() || !isVectorFormat(session.doc.kind as Format) || !sharedLive()) return false;
         ensureUids(scene);
-        docWorker.setVectorScene(scene, base);
+        session.channel.setVectorScene(scene, base);
         documentEdited();
         return true;
       },
       step: (direction) => {
         if (!isDrawing() || !isVectorFormat(session.doc.kind as Format) || !sharedLive()) return false;
-        docWorker.stepVector(direction);
+        session.channel.stepVector(direction);
         return true;
       },
       reopen(bytes) {
@@ -8901,7 +8899,7 @@ async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string):
   const doc = session.doc;
   try {
     const vectorSession = await loadVector();
-    const bytes = await docWorker.media(svg);
+    const bytes = await session.channel.media(svg);
     if (doc !== session.doc || session.embeddedDrawing) return;
     const width = session.pagesById.get(pageId)?.images.find((i) => i.svg === svg)?.width ?? 0;
     session.embeddedDrawing = { svg, page: pageId, latest: null, width, ...(embed !== undefined && { embed }) };
@@ -8965,10 +8963,10 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
           openSource(`local:${session.doc.localId}`, 'replace');
           return;
         }
-        docWorker.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
+        session.channel.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
         return;
       }
-      docWorker.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
+      session.channel.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
       documentEdited();
     }
   } catch (error) {
@@ -8991,7 +8989,7 @@ async function showDrawing(): Promise<void> {
   try {
     const vectorSession = await loadVector();
     if (vectorSession.editor.active || doc !== session.doc) return;
-    await vectorSession.open(await docWorker.convert(doc.kind as Format));
+    await vectorSession.open(await session.channel.convert(doc.kind as Format));
     // A drawing edited together: the editor is given the drawing with the ids its nodes have in the room.
     if (session.latestVectorScene) vectorSession.syncScene(session.latestVectorScene);
   } catch {
@@ -9014,7 +9012,7 @@ const drawLayer: DrawLayer = new DrawLayer(document.getElementById('viewport')!,
   page: () => session.pages[0],
   style: () => drawStyle,
   setStyle: (change) => setDrawStyle(change),
-  sample: async (at): Promise<string | null> => samplePicture(await docWorker.pictureBase(), drawLayer.shapes, at),
+  sample: async (at): Promise<string | null> => samplePicture(await session.channel.pictureBase(), drawLayer.shapes, at),
   changed: () => requestRender(),
   shapesChanged: changeShapes,
   undo: () => stepShapes('undo'),
@@ -9022,13 +9020,13 @@ const drawLayer: DrawLayer = new DrawLayer(document.getElementById('viewport')!,
 
 /** The shapes drawn over the picture changed (from `base`, when drawn here): the worker keeps them, and the picture is saved with them. */
 function changeShapes(shapes: Shape[], base?: Shape[]): void {
-  docWorker.setShapes(shapes, base);
+  session.channel.setShapes(shapes, base);
   documentEdited();
 }
 
 /** Undo or redo of the person's own changes to the shapes; saved like any change. */
 function stepShapes(direction: 'undo' | 'redo'): void {
-  docWorker.stepShapes(direction);
+  session.channel.stepShapes(direction);
   documentEdited();
 }
 
@@ -9107,7 +9105,7 @@ function refreshOutlineSoon(delay = 400): void {
     // An answer that never came (the document closed meanwhile) doesn't hold the outline up for good.
     if (outlineAsked !== null && performance.now() - outlineAsked < 5000) return refreshOutlineSoon(delay);
     const asked = (outlineAsked = performance.now());
-    void docWorker.headings(flowMap.visible).then((headings) => {
+    void session.channel.headings(flowMap.visible).then((headings) => {
       if (outlineAsked !== asked) return;
       outlineAsked = null;
       if (outlinePanel.visible) outlinePanel.setHeadings(headings ?? []);
@@ -9732,18 +9730,18 @@ installAutomation({
   loaded: () => session.loaded,
   status: () => status,
   selection: () => ({ text: session.selection.text, caret: session.selection.caret }),
-  outline: () => (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active ? Promise.resolve(null) : docWorker.outline()),
+  outline: () => (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active ? Promise.resolve(null) : session.channel.outline()),
   text: async () => {
     if (textView.active) return new TextDecoder().decode(textView.editor?.flatten() ?? new Uint8Array(0));
     if (sheetView.active) throw new Error('golem.doc.text: a workbook has no text; read its cells with sheetEditor.cell(row, col)');
     if (slidesView.active) return slidesView.text();
     if (mediaView.active) throw new Error('golem.doc.text: audio and video have no text; read the player with mediaViewer.state()');
     if (pageView.active) throw new Error('golem.doc.text: a page is shown in its own frame; read it with pageViewer.state()');
-    return new TextDecoder().decode(await docWorker.convert('txt'));
+    return new TextDecoder().decode(await session.channel.convert('txt'));
   },
   markdown: async () => {
     if (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active) throw new Error(`golem.doc.markdown: a ${session.doc.kind} file can't be written as Markdown`);
-    return new TextDecoder().decode(await docWorker.convert('md'));
+    return new TextDecoder().decode(await session.channel.convert('md'));
   },
   select: (paragraph, from, to) => send({ kind: 'select', paragraph, from, to }),
   open: (source) => openSource(source),

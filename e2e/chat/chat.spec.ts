@@ -769,11 +769,13 @@ test('with no model set up, the chat says so and Set Up opens Options on its AI 
   const dialog = page.getByRole('dialog', { name: 'Options' });
   await expect(dialog.getByRole('tab', { name: 'AI' })).toHaveAttribute('aria-selected', 'true');
   await expect(dialog.getByText('No models yet.')).toBeVisible();
+  // With none, the form is open already, on setting one up on this computer (e2e/chat/localModel.spec.ts).
+  await expect(dialog.getByRole('radio', { name: 'On This Computer' })).toHaveAttribute('aria-checked', 'true');
   // A new model's context size starts at its kind's default, until one is typed.
-  await dialog.getByRole('button', { name: 'Add a Model…' }).click();
+  await dialog.getByRole('radio', { name: 'Anthropic' }).click();
   const context = dialog.getByRole('spinbutton', { name: 'Context size (tokens)' });
   await expect(context).toHaveValue('200000');
-  await dialog.getByRole('radio', { name: 'OpenAI-Compatible' }).click();
+  await dialog.getByRole('radio', { name: 'Other Server' }).click();
   await expect(context).toHaveValue('8192');
   await context.fill('32768');
   await dialog.getByRole('radio', { name: 'Anthropic' }).click();

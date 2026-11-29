@@ -318,6 +318,147 @@ pub fn llm_cancel(id: String, requests: State<'_, Requests>) {
     }
 }
 
+// --- Ollama on this computer -----------------------------------------------------------------------------------------------
+//
+// The guided setup (docs/ai-chat.md, "A model on this computer") finds Ollama, asks it to download a model, and makes a copy of
+// that model with a context window set. The app never runs, bundles or installs a model or runtime itself. These commands only
+// reach Ollama's own address on this computer, never one the page names, and only the API paths listed in `OLLAMA_PATHS`.
+
+/// Ollama's own server, which it starts at login.
+const OLLAMA_BASE: &str = "http://localhost:11434";
+/// Ollama's download page, opened in the browser by "Get Ollama".
+const OLLAMA_DOWNLOAD: &str = "https://ollama.com/download";
+/// The API calls the page may make, and whether each is a POST with a JSON body.
+const OLLAMA_PATHS: &[(&str, bool)] = &[("version", false), ("tags", false), ("ps", false), ("show", true), ("create", true)];
+
+/// What the setup needs to know about this computer.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct OllamaStatus {
+    /// Ollama's app or program is on this computer.
+    installed: bool,
+    /// Its server answered, with this version (`None`: not running, or not installed).
+    version: Option<String>,
+    /// The computer's memory in bytes (0 when it couldn't be read).
+    memory: u64,
+}
+
+/// Where Ollama puts itself when installed, on each system.
+fn ollama_installed() -> bool {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from);
+    let mut places: Vec<std::path::PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        places.push("/Applications/Ollama.app".into());
+        if let Some(home) = &home {
+            places.push(home.join("Applications/Ollama.app"));
+        }
+        places.extend(["/usr/local/bin/ollama", "/opt/homebrew/bin/ollama"].map(std::path::PathBuf::from));
+    } else if cfg!(windows) {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            places.push(std::path::PathBuf::from(local).join("Programs").join("Ollama").join("ollama.exe"));
+        }
+    } else {
+        places.extend(["/usr/local/bin/ollama", "/usr/bin/ollama", "/snap/bin/ollama"].map(std::path::PathBuf::from));
+    }
+    places.iter().any(|p| p.exists())
+}
+
+/// The computer's memory in bytes, from the system (0 when it can't be read).
+#[cfg(target_os = "macos")]
+fn system_memory() -> u64 {
+    let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.memsize"]).output();
+    out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+#[cfg(target_os = "windows")]
+fn system_memory() -> u64 {
+    use std::os::windows::process::CommandExt;
+    // No window flashes up while PowerShell answers.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn system_memory() -> u64 {
+    let text = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    text.lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+        .map(|kb| kb * 1024)
+        .unwrap_or(0)
+}
+
+fn ollama_path(path: &str) -> Result<(String, bool), String> {
+    OLLAMA_PATHS
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map(|(p, post)| (format!("{OLLAMA_BASE}/api/{p}"), *post))
+        .ok_or_else(|| failure(0, &format!("Not an Ollama call the app makes: {path}")))
+}
+
+/// Whether Ollama is installed and running, and how much memory this computer has.
+#[tauri::command]
+pub async fn ollama_status(requests: State<'_, Requests>) -> Result<OllamaStatus, String> {
+    let client = requests.client()?;
+    let version = match client.get(format!("{OLLAMA_BASE}/api/version")).timeout(Duration::from_secs(3)).send().await {
+        Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().await.ok().and_then(|v| v["version"].as_str().map(String::from)).or(Some(String::new())),
+        _ => None,
+    };
+    let memory = tauri::async_runtime::spawn_blocking(system_memory).await.unwrap_or(0);
+    Ok(OllamaStatus { installed: version.is_some() || ollama_installed(), version, memory })
+}
+
+/// One of Ollama's API calls (`path`: a name in `OLLAMA_PATHS`; `body`: its JSON, for a POST). Returns the answer as it came.
+/// A model copy made by `create` comes back in one answer, not streamed.
+#[tauri::command]
+pub async fn ollama_request(path: String, body: Option<String>, requests: State<'_, Requests>) -> Result<String, String> {
+    ollama_send(&requests.client()?, &path, body).await
+}
+
+async fn ollama_send(client: &reqwest::Client, path: &str, body: Option<String>) -> Result<String, String> {
+    let (url, post) = ollama_path(path)?;
+    let builder = if post { client.post(url).header("content-type", "application/json").body(body.unwrap_or_else(|| "{}".into())) } else { client.get(url) };
+    let response = builder.send().await.map_err(|e| failure(0, &e.to_string()))?;
+    let status = response.status().as_u16();
+    let text = response.text().await.map_err(|e| failure(status, &e.to_string()))?;
+    if (200..300).contains(&status) { Ok(text) } else { Err(failure(status, &text)) }
+}
+
+/// Asks Ollama to download `model`, streaming its progress (one JSON object per line) to `on_event`. `id` names it for
+/// `llm_cancel`, which stops it (Ollama keeps what it has, and a later pull carries on from there).
+#[tauri::command]
+pub async fn ollama_pull(model: String, id: String, on_event: Channel<String>, requests: State<'_, Requests>) -> Result<u16, String> {
+    let body = serde_json::json!({ "model": model, "stream": true }).to_string();
+    // A download can be quiet for a long while (verifying a large file): no read timeout of the shared client's.
+    let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
+    let builder = client.post(format!("{OLLAMA_BASE}/api/pull")).header("content-type", "application/json").body(body);
+    let task = tauri::async_runtime::spawn(async move { stream(builder, &on_event).await });
+    let abort = task.inner().abort_handle();
+    requests.running.lock().unwrap().insert(id.clone(), Box::new(move || abort.abort()));
+    let result = task.await.unwrap_or_else(|_| Err(failure(0, "cancelled")));
+    requests.running.lock().unwrap().remove(&id);
+    result
+}
+
+/// Opens Ollama's download page in the browser (the page's own `window.open` does nothing in the app's web view).
+#[tauri::command]
+pub fn ollama_open_download() -> Result<(), String> {
+    let mut command = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(target_os = "windows") {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    command.arg(OLLAMA_DOWNLOAD).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,5 +509,40 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&failure(401, "bad key")).unwrap();
         assert_eq!(v["status"], 401);
         assert_eq!(v["body"], "bad key");
+    }
+
+    #[test]
+    fn ollama_calls_are_only_the_listed_ones_on_its_own_address() {
+        assert_eq!(ollama_path("show").unwrap(), ("http://localhost:11434/api/show".to_string(), true));
+        assert_eq!(ollama_path("version").unwrap(), ("http://localhost:11434/api/version".to_string(), false));
+        assert!(ollama_path("delete").is_err());
+        assert!(ollama_path("pull").is_err());
+        assert!(ollama_path("../v1/chat").is_err());
+        assert!(ollama_path("show?x=1").is_err());
+    }
+
+    /// Needs Ollama running on this computer with qwen3:4b (run with `--ignored`): the calls the setup makes reach it, a path
+    /// outside the list never leaves the app, and a model copy made with `num_ctx` reports it.
+    #[test]
+    #[ignore]
+    fn reaches_a_real_ollama() {
+        assert!(ollama_installed());
+        let client = Requests::default().client().unwrap();
+        tauri::async_runtime::block_on(async {
+            let version: serde_json::Value = serde_json::from_str(&ollama_send(&client, "version", None).await.unwrap()).unwrap();
+            assert!(version["version"].is_string());
+            let create = serde_json::json!({ "model": "qwen3:4b-golem-test", "from": "qwen3:4b", "parameters": { "num_ctx": 6144 }, "stream": false });
+            ollama_send(&client, "create", Some(create.to_string())).await.unwrap();
+            let show: serde_json::Value = serde_json::from_str(&ollama_send(&client, "show", Some(r#"{"model":"qwen3:4b-golem-test"}"#.into())).await.unwrap()).unwrap();
+            assert!(show["parameters"].as_str().unwrap().contains("num_ctx                        6144"));
+            let missing = ollama_send(&client, "show", Some(r#"{"model":"no-such-model:1b"}"#.into())).await.unwrap_err();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&missing).unwrap()["status"], 404);
+            assert!(ollama_send(&client, "delete", None).await.is_err());
+        });
+    }
+
+    #[test]
+    fn this_computer_has_memory() {
+        assert!(system_memory() > 1 << 30);
     }
 }

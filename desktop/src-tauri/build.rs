@@ -44,6 +44,10 @@ fn main() {
             "llm_models",
             "llm_stream",
             "llm_cancel",
+            "ollama_status",
+            "ollama_request",
+            "ollama_pull",
+            "ollama_open_download",
         ])),
     )
     .expect("failed to run tauri-build");

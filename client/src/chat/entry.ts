@@ -2,3 +2,5 @@
 // builds as one chunk. Only ever `import()`ed.
 
 export { ChatController } from './view.ts';
+export { storedText } from './storedText.ts';
+export { locatePassage, markdownHtml, markdownPlain, repeatsOutside } from './docEdit.ts';

@@ -11,13 +11,17 @@ interface FakeShell {
   replies: (string[] | string)[];
   /** Holds the stream open after its lines, until cancelled. */
   hold?: boolean;
+  /** Answers for requests whose body has `match` in it (a title or a summary), taken before `replies` and never used up. */
+  routes?: { match: string; lines: string[] }[];
+  /** Context windows set in Options › AI, by provider id. */
+  context?: Record<string, number>;
 }
 
 declare global {
   interface Window {
     __llm: { bodies: string[]; cancelled: string[] };
     chatView: {
-      state(): { name: string | null; turns: { role: string; text: string }[]; error: string | null; note: string | null; streaming: string | null; model: string } | null;
+      state(): { name: string | null; turns: { role: string; text: string }[]; error: string | null; note: string | null; streaming: string | null; model: string; attached: { document: string | null; selection: string | null } } | null;
       file(): Promise<string | null>;
     };
   }
@@ -26,6 +30,7 @@ declare global {
 async function shell(page: Page, fake: FakeShell): Promise<void> {
   await page.addInitScript((fake: FakeShell) => {
     localStorage.setItem('word.vaultAsked', '1');
+    if (fake.context) localStorage.setItem('golem.chat.context', JSON.stringify(fake.context));
     window.__llm = { bodies: [], cancelled: [] };
     const waiting = new Map<string, () => void>();
     class Channel {
@@ -43,7 +48,8 @@ async function shell(page: Page, fake: FakeShell): Promise<void> {
           return null;
         case 'llm_stream': {
           window.__llm.bodies.push(args.body as string);
-          const reply = fake.replies.shift() ?? [];
+          const route = fake.routes?.find((r) => (args.body as string).includes(r.match));
+          const reply = route ? route.lines : (fake.replies.shift() ?? []);
           if (typeof reply === 'string') throw reply;
           const channel = args.onEvent as Channel;
           for (const line of reply) {
@@ -67,12 +73,17 @@ async function shell(page: Page, fake: FakeShell): Promise<void> {
 const LOCAL = { id: 'p1', kind: 'openai' as const, label: 'Jan', baseUrl: 'http://localhost:1337/v1', hasKey: false };
 const delta = (text: string) => `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}`;
 const usage = 'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":4}}';
+const toolCall = (id: string, name: string, args: Record<string, unknown>) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] })}`;
+const finish = (reason: string) => `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: reason }] })}`;
+const TITLE = { match: 'short title', lines: [delta('A Title')] };
+/** The messages of each request the model got. */
+const sentMessages = async (page: Page): Promise<{ role: string; content?: string | null; tool_call_id?: string; tool_calls?: unknown[] }[][]> =>
+  (await page.evaluate(() => window.__llm.bodies)).map((b) => JSON.parse(b)).filter((b) => !JSON.stringify(b).includes('short title')).map((b) => b.messages);
 
 test('File › New Chat opens the chat beside the document: the reply streams in, and the conversation is kept as Markdown', async ({ app, page }) => {
   await shell(page, { providers: [LOCAL], replies: [[delta('Hello '), delta('**there**.'), 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}', usage, 'data: [DONE]']] });
   await app.goto('?doc=welcome');
-  const before = await page.evaluate(() => window.golem.doc.markdown());
-  await app.menu('File', 'New Chat');
+  const before = await page.evaluate(() => window.golem.doc.markdown());  await app.menu('File', 'New Chat');
   const panel = page.getByRole('complementary', { name: 'Chat panel' });
   await expect(panel.getByText('How can I help you today?')).toBeVisible();
   // The document stays open beside it.
@@ -90,7 +101,12 @@ test('File › New Chat opens the chat beside the document: the reply streams in
     ['assistant', 'Hello **there**.'],
   ]);
   // The whole conversation went to the model, and the file is named after the first message.
-  expect(JSON.parse((await page.evaluate(() => window.__llm.bodies))[0])).toMatchObject({ model: 'qwen3-4b', stream: true, messages: [{ role: 'user', content: 'Say hi to the team' }] });
+  const sent = JSON.parse((await page.evaluate(() => window.__llm.bodies))[0]);
+  expect(sent).toMatchObject({ model: 'qwen3-4b', stream: true });
+  expect(sent.messages.map((m: { role: string }) => m.role)).toEqual(['system', 'user']);
+  // The open document goes with the newest message, before it.
+  expect(sent.messages[1].content).toContain('<document name=');
+  expect(sent.messages[1].content).toMatch(/<\/document>\n\nSay hi to the team$/);
   await expect.poll(() => page.evaluate(() => window.chatView.state()!.name)).toMatch(/^Say hi to the team( \d+)?\.md$/); // a retry finds the first try's chat
   await expect.poll(() => page.evaluate(() => window.chatView.file())).toMatch(/## qwen3-4b\n\nHello \*\*there\*\*\./);
   const markdown = (await page.evaluate(() => window.chatView.file()))!;
@@ -161,6 +177,505 @@ test('the model names a new chat after its first reply, and the name can be chan
   await expect(panel.locator('.wm-chat-title')).toHaveText(/^Team plans/);
 });
 
+test('a chat grown too long for its model has its earlier messages summarised: the file keeps them, the model gets the summary', async ({ app, page }) => {
+  // A window of 1024 tokens (a little over 700 for the request): two long replies fill it.
+  const long = (n: number) => [delta(`Reply ${n}. ${'word '.repeat(270)}`)];
+  await shell(page, {
+    providers: [LOCAL],
+    context: { p1: 1024 },
+    replies: [long(1), long(2), [delta('The third reply.')]],
+    routes: [
+      { match: 'short title', lines: [delta('Long Talk')] },
+      { match: '<conversation>', lines: [delta('<think>Summing up.</think>'), delta('- They talked about **cats**.')] },
+    ],
+  });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  // Only the chat itself is measured here: the open document is left out.
+  await panel.getByRole('group', { name: 'Sent with your message' }).getByRole('button', { pressed: true }).click();
+  const turns = () => page.evaluate(() => window.chatView.state()!.turns.map((t) => t.role));
+  for (const [i, message] of ['one', 'two', 'three'].entries()) {
+    await box.fill(message);
+    await box.press('Enter');
+    await expect.poll(turns).toHaveLength(i === 2 ? 7 : (i + 1) * 2);
+  }
+  // The summary went in before the turns kept as they are, and every turn is still there.
+  expect(await turns()).toEqual(['user', 'assistant', 'user', 'assistant', 'summary', 'user', 'assistant']);
+  const bodies = (await page.evaluate(() => window.__llm.bodies)).map((b) => JSON.parse(b));
+  const last = bodies[bodies.length - 1];
+  expect(last.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('They talked about **cats**.') });
+  expect(last.messages.slice(1)).toEqual([{ role: 'user', content: 'three' }]);
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toMatch(/## Summary of earlier messages\n\n- They talked about \*\*cats\*\*\.\n\n## /);
+  expect(await page.evaluate(() => window.chatView.file())).toContain('Reply 1.');
+  // Shown as a folded marker that opens on the summary.
+  const marker = panel.locator('details.wm-chat-summary');
+  await expect(marker.getByText('Earlier messages summarised')).toBeVisible();
+  await expect(marker.locator('strong')).toBeHidden();
+  await marker.getByText('Earlier messages summarised').click();
+  await expect(marker.locator('strong')).toHaveText('cats');
+});
+
+test('the open document goes with each message, and a selection is quoted in the next one; either can be left out', async ({ app, page }) => {
+  await shell(page, { providers: [LOCAL], replies: [[delta('Shorter.')], [delta('Sure.')]], routes: [{ match: 'short title', lines: [delta('Edits')] }] });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const attached = panel.getByRole('group', { name: 'Sent with your message' });
+  const name = (await page.evaluate(() => window.chatView.state()!.attached.document))!;
+  expect(name).toBeTruthy();
+  // A quiet toggle in the bar under the message box: the document's name (without its extension), pressed while it goes along.
+  const documentToggle = attached.getByRole('button', { name, exact: true });
+  await expect(documentToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(documentToggle).toContainText(name.replace(/\.[^.]+$/, ''));
+  // Text selected in the document shows as a toggle too.
+  await page.evaluate(() => window.golem.doc.select(0, 0, 7));
+  const chosen = (await page.evaluate(() => window.golem.selection().text)).trim();
+  expect(chosen.length).toBeGreaterThan(2);
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.focus();
+  await expect(attached).toContainText(`“${chosen}”`);
+  await box.fill('Make this shorter.');
+  await box.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.turns.length)).toBe(2);
+  // The model got the document with the message, and the selection quoted before the message, which the file keeps too.
+  const first = JSON.parse((await page.evaluate(() => window.__llm.bodies))[0]);
+  expect(first.messages[0].role).toBe('system');
+  expect(first.messages[1].content).toContain(`<document name="${name}">`);
+  expect(first.messages[1].content.endsWith(`</document>\n\n> ${chosen}\n\nMake this shorter.`)).toBe(true);
+  expect(await page.evaluate(() => window.chatView.state()!.turns[0].text)).toBe(`> ${chosen}\n\nMake this shorter.`);
+  await expect(panel.locator('.wm-chat-user blockquote')).toHaveText(chosen);
+  await expect(panel.locator('.wm-chat-user .wm-chat-bubble')).toContainText('Make this shorter.');
+  // The selection went with that message only; the document stays until it is left out.
+  await expect(attached).not.toContainText('“');
+  // Left out, it stays in the bar struck through (not pressed), and a second click would send it again.
+  await documentToggle.click();
+  await expect(documentToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(documentToggle.locator('.wm-chat-chip-text')).toHaveCSS('text-decoration-line', 'line-through');
+  await expect(box).toBeFocused();
+  await box.fill('Thanks');
+  await box.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.turns.length)).toBe(4);
+  const second = JSON.parse((await page.evaluate(() => window.__llm.bodies)).at(-1)!);
+  expect(second.messages.map((m: { role: string }) => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+  expect(second.messages[3]).toEqual({ role: 'user', content: 'Thanks' });
+});
+
+test('the model reads the vault with tools: each step shows in the reply, and the file keeps a line for it', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [[delta('Let me look.'), toolCall('t1', 'read_document', { path: 'Tools Test/Plan' }), finish('tool_calls')], [toolCall('t2', 'search_vault', { query: 'zebra' }), finish('tool_calls')], [delta('It ships on **Friday**.'), finish('stop')]],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  await page.evaluate(() => window.golem.vault.store('Tools Test/Plan.md', '# Plan\n\nShip the chat on Friday.\n'));
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('When does the chat ship?');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant strong')).toHaveText('Friday');
+  // The tools were offered; each result went back to the model with its call's id.
+  const bodies = (await page.evaluate(() => window.__llm.bodies)).map((b) => JSON.parse(b));
+  expect(bodies[0].tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(['list_folder', 'read_document', 'search_vault', 'create_note', 'edit_document', 'delegate', 'rename_chat']);
+  const steps = await sentMessages(page);
+  expect(steps[1].at(-2)).toMatchObject({ role: 'assistant', content: 'Let me look.', tool_calls: [{ id: 't1', function: { name: 'read_document' } }] });
+  expect(steps[1].at(-1)).toMatchObject({ role: 'tool', tool_call_id: 't1', content: expect.stringContaining('Ship the chat on Friday.') });
+  expect(steps[2].at(-1)).toMatchObject({ role: 'tool', tool_call_id: 't2', content: expect.stringContaining('Nothing in the vault matches') });
+  // The reply shows each step between its words, and the file keeps them as lines.
+  const tools = panel.locator('.wm-chat-assistant .wm-chat-tool');
+  await expect(tools).toHaveCount(2);
+  await expect(tools.first()).toContainText('Read Tools Test/Plan');
+  await expect(tools.nth(1)).toContainText('Search for “zebra”');
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain('Let me look.\n\n> [!tool] read_document: [[Tools Test/Plan]] → 7 words\n\n> [!tool] search_vault: zebra → nothing found\n\nIt ships on **Friday**.');
+  // The turn keeps its steps; a later request sends them as text, so the model knows what it looked at.
+  expect(await page.evaluate(() => window.chatView.state()!.turns[1].text)).toContain('> [!tool] read_document:');
+});
+
+test('asked to, the model renames the chat: its file and header take the name, and the automatic name does not undo it', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [[toolCall('t1', 'rename_chat', { name: 'Launch plan review.md' }), finish('tool_calls')], [delta('Done.'), finish('stop')]],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Rename this chat after the launch plan');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant')).toContainText('Done.');
+  await expect(panel.locator('.wm-chat-assistant .wm-chat-tool')).toContainText('Rename the chat to “Launch plan review”');
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.name)).toBe('Launch plan review.md');
+  const steps = await sentMessages(page);
+  expect(steps[1].at(-1)).toMatchObject({ role: 'tool', tool_call_id: 't1', content: 'The chat is now named "Launch plan review".' });
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain('> [!tool] rename_chat: Launch plan review → renamed');
+  // The model was not asked to name it again afterwards.
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => window.chatView.state()!.name)).toBe('Launch plan review.md');
+});
+
+test('a change the model asks for waits for the person: Don’t Allow sends it back declined, Allow makes it', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'create_note', { path: 'Approvals Test/Idea', content: '- one' }), finish('tool_calls')],
+      [delta('Alright, I won’t.'), finish('stop')],
+      [toolCall('c2', 'edit_document', { path: 'Approvals Test/Plan.md', find: 'Friday', replace: 'Monday' }), finish('tool_calls')],
+      [toolCall('c3', 'read_document', { path: 'Approvals Test/Plan.md' }), finish('tool_calls')],
+      [delta('Moved to Monday.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  await page.evaluate(() => window.golem.vault.store('Approvals Test/Plan.md', 'Ship on Friday.\n'));
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Note an idea');
+  await box.press('Enter');
+  // The card names the change and shows what it would make; the keyboard is on Allow.
+  const card = panel.getByRole('group', { name: 'Make the note Approvals Test/Idea.md?' });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('- one');
+  await expect(card.getByRole('button', { name: 'Allow', exact: true })).toBeFocused();
+  await card.getByRole('button', { name: 'Don’t Allow' }).click();
+  await expect(card).toBeHidden();
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('I won’t.');
+  expect((await sentMessages(page))[1].at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c1', content: expect.stringContaining('declined') });
+  await expect(panel.locator('.wm-chat-tool').first()).toContainText('declined');
+  // An edit shows what goes and what comes; Allow (here from the keyboard) makes it, and the model reads the new text back.
+  await box.fill('Move it to Monday');
+  await box.press('Enter');
+  const edit = panel.getByRole('group', { name: 'Change Approvals Test/Plan.md?' });
+  await expect(edit).toContainText('Replace');
+  await expect(edit).toContainText('Friday');
+  await expect(edit).toContainText('Monday');
+  await page.keyboard.press('Enter');
+  await expect(edit).toBeHidden();
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Moved to Monday.');
+  const steps = await sentMessages(page);
+  expect(steps.at(-2)!.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c2', content: 'Changed "Approvals Test/Plan.md".\n\nThat passage now reads:\n\nMonday' });
+  expect(steps.at(-1)!.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c3', content: expect.stringContaining('Ship on Monday.') });
+  await expect(box).toBeFocused();
+});
+
+test('Allow for This Chat makes the later changes in the chat without asking, until its toggle asks again', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'create_note', { path: 'Auto Test/One', content: 'one' }), finish('tool_calls')],
+      [toolCall('c2', 'create_note', { path: 'Auto Test/Two', content: 'two' }), finish('tool_calls')],
+      [delta('Made both.'), finish('stop')],
+      [toolCall('c3', 'create_note', { path: 'Auto Test/Three', content: 'three' }), finish('tool_calls')],
+      [delta('Asked.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Make two notes');
+  await box.press('Enter');
+  const first = panel.getByRole('group', { name: 'Make the note Auto Test/One.md?' });
+  await first.getByRole('button', { name: 'Allow for This Chat' }).click();
+  // The second change is made with no card, and both show as steps.
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Made both.');
+  await expect(panel.locator('.wm-chat-approval')).toHaveCount(0);
+  await expect(panel.locator('.wm-chat-assistant .wm-chat-tool')).toHaveCount(2);
+  const files = await page.evaluate(() => window.golem.vault.folders());
+  expect(files.some((f: { path: string }) => f.path === 'Auto Test')).toBe(true);
+  const chips = panel.getByRole('group', { name: 'Sent with your message' });
+  const auto = chips.getByRole('button', { name: 'Changes: automatic' });
+  await expect(auto).toHaveText('Auto');
+  // A click goes back to asking: the next change shows a card.
+  await auto.click();
+  await expect(auto).toHaveCount(0);
+  await box.fill('One more');
+  await box.press('Enter');
+  const third = panel.getByRole('group', { name: 'Make the note Auto Test/Three.md?' });
+  await expect(third).toBeVisible();
+  await third.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Asked.');
+});
+
+test('Options › AI can let the AI make changes without asking, in every chat; the chip says so', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'edit_document', { path: 'Auto Option/Plan.md', find: 'Friday', replace: 'Monday' }), finish('tool_calls')],
+      [delta('Moved.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  await page.evaluate(() => window.golem.vault.store('Auto Option/Plan.md', 'Ship on Friday.\n'));
+  await app.menu('Tools', 'Options');
+  const dialog = page.getByRole('dialog', { name: 'Options' });
+  await dialog.getByRole('tab', { name: 'AI' }).click();
+  const setting = dialog.getByRole('checkbox', { name: 'Make changes without asking first' });
+  await expect(setting).not.toBeChecked();
+  await setting.check();
+  await page.keyboard.press('Escape');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  await expect(panel.getByRole('group', { name: 'Sent with your message' }).getByRole('button', { name: 'Changes: automatic' })).toBeVisible();
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Move it to Monday');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Moved.');
+  await expect(panel.locator('.wm-chat-approval')).toHaveCount(0);
+  await expect(panel.locator('.wm-chat-assistant .wm-chat-tool')).toContainText('Change Auto Option/Plan');
+  expect(await page.evaluate(() => localStorage.getItem('golem.chat.changes'))).toBe('auto');
+});
+
+test('Escape or Stop says no to a change being asked about', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [[toolCall('c1', 'create_note', { path: 'Escape Test/A', content: 'a' }), finish('tool_calls')], [delta('Fine.'), finish('stop')], [toolCall('c2', 'create_note', { path: 'Escape Test/B', content: 'b' }), finish('tool_calls')]],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('one');
+  await box.press('Enter');
+  await expect(panel.getByRole('group', { name: 'Make the note Escape Test/A.md?' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Fine.');
+  expect((await sentMessages(page))[1].at(-1)).toMatchObject({ tool_call_id: 'c1', content: expect.stringContaining('declined') });
+  await box.fill('two');
+  await box.press('Enter');
+  await expect(panel.getByRole('group', { name: 'Make the note Escape Test/B.md?' })).toBeVisible();
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  await expect(panel.getByRole('group', { name: 'Make the note Escape Test/B.md?' })).toBeHidden();
+  // Nothing more was asked of the model, and the chat can go on.
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.streaming)).toBeNull();
+  expect(await sentMessages(page)).toHaveLength(3);
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain('> [!tool] create_note: Escape Test/B → declined');
+});
+
+test('a second change to the open document lands like the first', async ({ app, page }) => {
+  const OLD = 'Three ideas:\n\n1. **Open** first\n2. Two second\n3. Three third';
+  const NEW = 'Three ideas:\n\n2. Two second\n3. Three third\n1. **Open** first';
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'edit_document', { path: 'Twice Test/Ideas.md', find: OLD, replace: NEW }), finish('tool_calls')],
+      [delta('Moved it last.'), finish('stop')],
+      [toolCall('c2', 'edit_document', { path: 'Twice Test/Ideas.md', find: NEW, replace: OLD }), finish('tool_calls')],
+      [delta('Moved it back.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  const key = await page.evaluate((text) => window.golem.vault.store('Twice Test/Ideas.md', text), `# Ideas\n\n${OLD}\n\nThe end.\n`);
+  await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
+  await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Open last');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Moved it last.');
+  await page.evaluate(() => window.golem.waitIdle());
+  // Its "2. 3. 1." (each item's old number) becomes a list numbered from 1.
+  expect(await page.evaluate(() => window.golem.doc.markdown())).toBe('# Ideas\n\nThree ideas:\n\n1. Two second\n2. Three third\n3. **Open** first\n\nThe end.\n');
+  await page.waitForTimeout(1500); // the autosave
+  await box.fill('Change it back');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Moved it back.');
+  await page.evaluate(() => window.golem.waitIdle());
+  const steps = await sentMessages(page);
+  expect(steps.at(-1)!.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c2', content: expect.stringContaining('now reads') });
+  expect(await page.evaluate(() => window.golem.doc.markdown())).toBe(`# Ideas\n\n${OLD}\n\nThe end.\n`);
+});
+
+test('a model that types a tool line instead of calling the tool is not shown as making a change; earlier calls are sent as calls', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'create_note', { path: 'Typed Test/Real', content: 'real' }), finish('tool_calls')],
+      [delta('Made it.'), finish('stop')],
+      // What Jan did: it copied the tool line of its earlier reply as text, and called nothing.
+      [delta('Changing it back:\n\n> [!tool] edit_document: [[Typed Test/Real]] → changed\n\nDone.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Make a note');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Made it.');
+  await box.fill('Change it back');
+  await box.press('Enter');
+  const last = panel.locator('.wm-chat-assistant').last();
+  await expect(last).toContainText('Done.');
+  // The typed line stays text: no step is drawn for it, only for the real call before.
+  await expect(panel.locator('.wm-chat-assistant .wm-chat-tool')).toHaveCount(1);
+  await expect(last.locator('.wm-chat-tool')).toHaveCount(0);
+  await expect(last).toContainText('[!tool] edit_document');
+  // The earlier reply went back to the model as the call it made and what that gave, never as a tool line to copy.
+  const sent = (await sentMessages(page)).at(-1)!;
+  const earlier = sent.filter((m) => m.role === 'assistant');
+  expect(earlier.map((m) => m.content ?? '').join('\n')).toContain('Made it.');
+  expect(JSON.stringify(sent)).not.toContain('[!tool]');
+  expect(JSON.stringify(earlier.flatMap((m) => m.tool_calls ?? []))).toContain('create_note');
+  expect(sent.some((m) => m.role === 'tool' && m.content === 'made')).toBe(true);
+  // The chat's file keeps the typed line escaped, so it is not read back as a step either.
+  const file = await page.evaluate(() => window.chatView.file());
+  expect(file).toContain('> [!tool] create_note');
+  expect(file).toContain('> \\[!tool] edit_document');
+});
+
+test('a numbered list replaced by a shorter list and a paragraph leaves nothing of the old list behind', async ({ app, page }) => {
+  const OLD = 'Three ideas:\n\n1. **One editor for every file.** Kept as plain files.\n2. **Any ai works on them.** Claude Code or Codex.\n3. **Open source, all of it.** Read every line.';
+  const NEW = 'Three ideas:\n\n1. **One editor for every file.** Kept as plain files.\n2. **Any ai works on them.** Claude Code or Codex.\n\nOpen source, all of it. Read every line.';
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'edit_document', { path: 'Shorter Test/Ideas.md', find: OLD, replace: NEW }), finish('tool_calls')],
+      [delta('Done.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  const key = await page.evaluate((text) => window.golem.vault.store('Shorter Test/Ideas.md', text), `# Ideas\n\n${OLD}\n\nThe end.\n`);
+  await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
+  await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Make the last idea a paragraph');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Done.');
+  await page.evaluate(() => window.golem.waitIdle());
+  expect(await page.evaluate(() => window.golem.doc.markdown())).toBe(`# Ideas\n\n${NEW}\n\nThe end.\n`);
+});
+
+test('a change whose replacement repeats text just after the passage it quoted is refused, and the document is left as it was', async ({ app, page }) => {
+  const LIST = '1. **Open source, all of it.** Read every line.\n2. **One editor for every file.** Kept as plain files.\n3. **Any ai works on them.** Claude Code or Codex.';
+  // Quoting only the first item, and writing the whole list: the other two items would be there twice.
+  const find = 'Three ideas:\n\n1. **Open source, all of it.** Read every line.';
+  const replace = 'Three ideas:\n\n1. **One editor for every file.** Kept as plain files.\n2. **Any ai works on them.** Claude Code or Codex.\n3. **Open source, all of it.** Read every line.';
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'edit_document', { path: 'Repeat Test/Ideas.md', find, replace }), finish('tool_calls')],
+      [delta('It did not take.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  const key = await page.evaluate((text) => window.golem.vault.store('Repeat Test/Ideas.md', text), `# Ideas\n\nThree ideas:\n\n${LIST}\n\nThe end.\n`);
+  await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
+  const before = await page.evaluate(() => window.golem.doc.markdown());
+  await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Put open source last');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('It did not take.');
+  await expect(panel.locator('.wm-chat-tool')).toContainText('would repeat text');
+  const steps = await sentMessages(page);
+  expect(steps.at(-1)!.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c1', content: expect.stringContaining('Quote the whole passage you are rewriting') });
+  await page.evaluate(() => window.golem.waitIdle());
+  expect(await page.evaluate(() => window.golem.doc.markdown())).toBe(before);
+});
+
+test('a change to the open document replaces a whole numbered list with formatted text, and Undo takes it back', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'edit_document', { path: 'List Test/Steps.md', find: '1. Wash the bike\n2. Dry it off\n3. Oil the chain', replace: '1. **Oil** the chain\n2. Wash the bike\n3. Dry it off' }), finish('tool_calls')],
+      [delta('Reordered.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  const key = await page.evaluate(() => window.golem.vault.store('List Test/Steps.md', '# Steps\n\n1. Wash the bike\n2. Dry it off\n3. Oil the chain\n\nDone when it shines.\n'));
+  await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
+  const before = await page.evaluate(() => window.golem.doc.markdown());  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Put oiling first');
+  await box.press('Enter');
+  await panel.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(panel.locator('.wm-chat-assistant')).toContainText('Reordered.');
+  await page.evaluate(() => window.golem.waitIdle());
+  // The list is replaced, not added to: still a numbered list, in the new order, its bold bold (not asterisks).
+  expect(await page.evaluate(() => window.golem.doc.markdown())).toBe('# Steps\n\n1. **Oil** the chain\n2. Wash the bike\n3. Dry it off\n\nDone when it shines.\n');
+  // One step of Undo puts the list back as it was.
+  await app.menu('Edit', 'Undo');
+  await page.evaluate(() => window.golem.waitIdle());
+  expect(await page.evaluate(() => window.golem.doc.markdown())).toBe(before);
+});
+
+test('a chat begun beside a project\'s document follows its Project.md, and is kept in the project\'s folder', async ({ app, page }) => {
+  await shell(page, { providers: [LOCAL], replies: [[delta('Bonjour.'), finish('stop')]], routes: [TITLE] });
+  await app.goto('?doc=welcome');
+  const key = await page.evaluate(async () => {
+    await window.golem.vault.store('Project Test/Project.md', 'Answer in French.\n');
+    return window.golem.vault.store('Project Test/Notes/Plan.md', 'Ship it.\n');
+  });
+  await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  await expect(panel.getByRole('group', { name: 'Sent with your message' })).toContainText('Project: Project Test');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Hello');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant')).toContainText('Bonjour.');
+  const system = (await sentMessages(page))[0][0];
+  expect(system.role).toBe('system');
+  expect(system.content).toContain('project "Project Test" (the folder "Project Test")');
+  expect(system.content).toContain('<project>\nAnswer in French.\n</project>');
+  await expect.poll(() => page.evaluate(() => window.golem.vault.folders().map((f) => f.path))).toContain('Project Test/Conversations');
+});
+
+test('a model whose server refuses tools is asked again without them, and from then on', async ({ app, page }) => {
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [JSON.stringify({ status: 400, body: '{"error":{"message":"this model does not support tools"}}' }), [delta('Hi without tools.'), finish('stop')], [delta('Again.'), finish('stop')]],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: 'Chat panel' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Hi');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant')).toContainText('Hi without tools.');
+  await expect(panel.locator('[role=alert]')).toHaveCount(0);
+  await box.fill('More');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Again.');
+  const bodies = (await page.evaluate(() => window.__llm.bodies)).map((b) => JSON.parse(b)).filter((b) => !JSON.stringify(b).includes('short title'));
+  expect(bodies.map((b) => !!b.tools)).toEqual([true, false, false]);
+});
+
 test('a reply keeps coming while another chat is shown, and is there when its chat is shown again', async ({ app, page }) => {
   const words = Array.from({ length: 30 }, (_, i) => delta(`w${i} `));
   await shell(page, { providers: [LOCAL], replies: [[...words, 'data: [DONE]']] });
@@ -195,6 +710,39 @@ test('Stop ends a reply where it is and keeps what came', async ({ app, page }) 
   await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
 });
 
+test('a growing reply keeps the log at its end until the person scrolls up, even a little; reaching the end again follows it', async ({ app, page }) => {
+  const lines = Array.from({ length: 150 }, (_, i) => delta(`Paragraph ${i}.\n\n`));
+  await shell(page, { providers: [LOCAL], replies: [lines], hold: true });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await expect(page.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  await box.fill('Tell me a long story');
+  await box.press('Enter');
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const gap = () => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await expect(page.locator('.wm-chat-streaming')).toContainText('Paragraph 30.');
+  expect(await log.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await expect.poll(gap).toBeLessThan(2);
+  // What is written is drawn once: a paragraph already there stays the same element while the reply grows.
+  await page.locator('.wm-chat-streaming p', { hasText: /^Paragraph 5\.$/ }).evaluate((p) => p.setAttribute('data-seen', ''));
+  // A small turn of the wheel up, within what used to count as the end: the reply keeps growing below without pulling it back.
+  const area = (await log.boundingBox())!;
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await page.mouse.wheel(0, -20);
+  await expect(page.locator('.wm-chat-streaming')).toContainText('Paragraph 60.');
+  const top = await log.evaluate((el) => el.scrollTop);
+  await expect(page.locator('.wm-chat-streaming')).toContainText('Paragraph 80.');
+  expect(await log.evaluate((el) => el.scrollTop)).toBe(top);
+  expect(await gap()).toBeGreaterThan(100);
+  await expect(page.locator('.wm-chat-streaming p[data-seen]')).toHaveText('Paragraph 5.');
+  // Back at the end, it follows again.
+  await log.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+  await expect(page.locator('.wm-chat-streaming')).toContainText('Paragraph 120.');
+  await expect.poll(gap).toBeLessThan(2);
+  await page.getByRole('button', { name: 'Stop' }).click();
+});
+
 test('a failed call says why, keeps nothing half-written, and Retry asks again', async ({ app, page }) => {
   await shell(page, { providers: [LOCAL], replies: [JSON.stringify({ status: 0, body: 'error sending request: connection refused' }), [delta('Back now.')]] });
   await app.goto('?doc=welcome');
@@ -203,7 +751,7 @@ test('a failed call says why, keeps nothing half-written, and Retry asks again',
   await expect(page.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
   await box.fill('Are you there?');
   await box.press('Enter');
-  const alert = page.getByRole('alert');
+  const alert = page.getByRole('log', { name: 'Conversation' }).getByRole('alert');
   await expect(alert).toContainText('couldn’t be reached');
   expect(await page.evaluate(() => window.chatView.state()!.turns.length)).toBe(1);
   await alert.getByRole('button', { name: 'Retry' }).click();
@@ -221,6 +769,15 @@ test('with no model set up, the chat says so and Set Up opens Options on its AI 
   const dialog = page.getByRole('dialog', { name: 'Options' });
   await expect(dialog.getByRole('tab', { name: 'AI' })).toHaveAttribute('aria-selected', 'true');
   await expect(dialog.getByText('No models yet.')).toBeVisible();
+  // A new model's context size starts at its kind's default, until one is typed.
+  await dialog.getByRole('button', { name: 'Add a Model…' }).click();
+  const context = dialog.getByRole('spinbutton', { name: 'Context size (tokens)' });
+  await expect(context).toHaveValue('200000');
+  await dialog.getByRole('radio', { name: 'OpenAI-Compatible' }).click();
+  await expect(context).toHaveValue('8192');
+  await context.fill('32768');
+  await dialog.getByRole('radio', { name: 'Anthropic' }).click();
+  await expect(context).toHaveValue('32768');
 });
 
 test('View › Chat shows and hides the panel, ⌘⇧K too; it is named, sized from the keyboard, and an F6 stop', async ({ app, page }) => {

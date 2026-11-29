@@ -301,6 +301,36 @@
   margin: 0;
 }
 
+/* A summary of the turns above it: a quiet divider that opens on the summary sent in their place. */
+.wm-chat-summary {
+  margin: 16px 0;
+  border-top: 1px solid var(--wm-border);
+  border-bottom: 1px solid var(--wm-border);
+  color: var(--wm-muted);
+}
+
+.wm-chat-summary > summary {
+  padding: 6px 0;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.wm-chat-summary[open] > summary {
+  border-bottom: 1px solid var(--wm-border);
+}
+
+.wm-chat-summary > .wm-chat-md {
+  padding: 4px 0 8px;
+  color: var(--wm-text);
+}
+
+.wm-chat-status {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--wm-muted);
+}
+
 /* --- A reply's Markdown ---------------------------------------------------------------------------------------------------- */
 
 .wm-chat-md > :first-child {
@@ -405,6 +435,70 @@
 .wm-chat-bottom {
   flex: none;
   padding-bottom: 14px;
+}
+
+/* What goes with the next message, in the bar under the message box: quiet toggles, struck through while left out. */
+.wm-chat-context {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.wm-chat-context[hidden] {
+  display: none;
+}
+
+.wm-chat-chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 180px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wm-muted);
+  font: inherit;
+  font-size: 12px;
+}
+
+button.wm-chat-chip:hover {
+  background: var(--wm-row-hover);
+  color: var(--wm-text);
+}
+
+.wm-chat-chip[aria-pressed='false'] .wm-chat-chip-text {
+  text-decoration: line-through;
+}
+
+.wm-chat-chip-icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.wm-chat-chip-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A selection quoted at the start of the person's message. */
+.wm-chat-quote {
+  margin: 0 0 6px;
+  padding-left: 8px;
+  border-left: 3px solid var(--wm-border);
+  color: var(--wm-muted);
+  max-height: 7.5em;
+  overflow: hidden;
 }
 
 .wm-chat-composer {
@@ -581,3 +675,77 @@
 .wm-chat-rename[hidden] {
   display: none;
 }
+
+/* --- Tools (chat/tools.ts) ------------------------------------------------------------------------------------------------------ */
+
+.wm-chat-part > :first-child {
+  margin-top: 0;
+}
+
+/* A step the model took (a document read, a search): a quiet line between a reply's paragraphs. */
+.wm-chat-tool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0 0 10px;
+  padding: 3px 0 3px 10px;
+  border-left: 2px solid var(--wm-border);
+  font-size: 12px;
+  color: var(--wm-muted);
+  overflow-wrap: anywhere;
+}
+
+.wm-chat-tool-outcome::before {
+  content: "\2014  ";
+}
+
+/* A change the model asks to make, waiting for the person to allow it. */
+.wm-chat-approval {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--wm-toolbar-border);
+  border-radius: 8px;
+  background: var(--wm-face);
+}
+
+.wm-chat-approval-title {
+  margin: 0 0 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.wm-chat-approval-label {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  color: var(--wm-muted);
+}
+
+.wm-chat-approval-text {
+  margin: 0;
+  max-height: 14em;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--wm-field-bg);
+  font: 0.9em ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What goes is dashed, what comes is solid: told apart by more than colour. */
+.wm-chat-removed {
+  border: 1px dashed var(--wm-border);
+}
+
+.wm-chat-added {
+  border: 1px solid var(--wm-toolbar-border);
+}
+
+.wm-chat-approval-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+

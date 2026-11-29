@@ -86,6 +86,14 @@ export interface SegmentOption<T extends string> {
   icon?: Node;
 }
 
+/** A checkbox with its label, as the Options dialog's tabs show a setting that is on or off. */
+export function checkRow(label: string, on: boolean, set: (value: boolean) => void): HTMLElement {
+  const box = h('input', { attrs: { type: 'checkbox' } });
+  box.checked = on;
+  box.addEventListener('change', () => set(box.checked));
+  return h('label', {}, box, label);
+}
+
 /**
  * A row of joined buttons of which exactly one is on (Solid | Linear | Radial, Fill | Edit): the one
  * look for choosing a mode wherever the app does it. `set` marks the current value; `onPick` runs

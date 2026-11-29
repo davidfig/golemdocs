@@ -2,9 +2,10 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addUsage, isConversation, isConversationFile, nestHeadings, titleFromReply, newConversation, parseConversation, titleFrom, writeConversation } from '../src/chat/conversation.ts';
+import { addUsage, isConversation, isConversationFile, nestHeadings, titleFromReply, newConversation, parseConversation, SUMMARY_SPEAKER, titleFrom, writeConversation } from '../src/chat/conversation.ts';
+import { chatRequest, cutToTokens, documentBudget, documentSystem, estimateTokens, latestSummary, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryRequest, withSelection } from '../src/chat/context.ts';
 import { failureDetail, failureKind, modelIds, requestBody, StreamReader } from '../src/chat/providers.ts';
-import { inline, parseMarkdown } from '../src/chat/markdown.ts';
+import { inline, parseMarkdown, settledLength } from '../src/chat/markdown.ts';
 
 // --- The conversation file ------------------------------------------------------------------------------------------------------
 
@@ -194,6 +195,22 @@ test('replies: paragraphs, headings, code with its language, lists, quotes and r
   assert.equal(ordered.items.length, 2);
 });
 
+test('a reply being written is settled only where nothing still to come changes what is before it', () => {
+  assert.equal(settledLength('One.\n\nTwo'), 0, 'not before a line still being written');
+  assert.equal(settledLength('One.\n\nTwo.\n'), 6);
+  assert.equal(settledLength('```\na\n\nb\n'), 0, 'not inside a code block');
+  assert.equal(settledLength('- a\n\n- b\n'), 0, 'not between two items of one list');
+  assert.equal(settledLength('1. a\n\n2. b\n'), 0);
+  assert.equal(settledLength('- a\n\n  more of a\n'), 0, 'not before an indented line');
+  assert.equal(settledLength('- a\n\nAfter.\n'), 5);
+  // Whatever is settled at any moment reads the same as it will in the whole reply.
+  const whole = '# Plan\n\nFirst **bold** part.\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\n- one\n\n- two\n  still two\n\n1. first\n\n2. second\n\nA closing paragraph.\n\n> [!tool] read_document: [[Work/Q3]] → 7 words\n\nLast words.\n';
+  for (let n = 0; n <= whole.length; n++) {
+    const cut = settledLength(whole.slice(0, n));
+    assert.deepEqual([...parseMarkdown(whole.slice(0, cut)), ...parseMarkdown(whole.slice(cut))], parseMarkdown(whole), `at ${n}, settled to ${cut}`);
+  }
+});
+
 test('replies: an unfinished code block (still streaming) shows what has come so far', () => {
   assert.deepEqual(parseMarkdown('```py\nprint(1)'), [{ t: 'code', lang: 'py', text: 'print(1)' }]);
 });
@@ -252,4 +269,102 @@ test('a title from the model is cleaned into a chat name', () => {
   // Still thinking when it stopped, or nothing at all: no name.
   assert.equal(titleFromReply('<think>Let me consider'), '');
   assert.equal(titleFromReply('   '), '');
+});
+
+// --- Long chats --------------------------------------------------------------------------------------------------------------
+
+const turn = (role: 'user' | 'assistant', text: string) => ({ role, speaker: role === 'user' ? 'David' : 'qwen3-4b', text });
+/** A chat of `n` exchanges, each turn about `size` tokens. */
+const longChat = (n: number, size: number) => Array.from({ length: n * 2 }, (_, i) => turn(i % 2 ? 'assistant' : 'user', `${i} ${'word '.repeat(Math.round(size * 0.7))}`));
+
+test('long chats: tokens are estimated cautiously, with a token for each CJK character', () => {
+  assert.equal(estimateTokens(''), 0);
+  assert.equal(estimateTokens('a'.repeat(35)), 10);
+  assert.equal(estimateTokens('日本語のテキスト'), 8);
+  assert.equal(estimateTokens('한국어'), 3);
+});
+
+test('long chats: a chat that fits is sent whole; one that does not has its older turns summarised', () => {
+  const turns = longChat(4, 100);
+  assert.equal(planCompaction(turns, 200_000), null);
+  assert.equal(chatRequest(turns).messages.length, 8);
+  const plan = planCompaction(turns, 1024)!;
+  assert.ok(plan);
+  assert.equal(plan.from, 0);
+  assert.equal(turns[plan.to].role, 'user', 'the turns kept start with the person');
+  assert.ok(plan.to > 0 && plan.to < turns.length);
+  assert.equal(plan.previous, null);
+});
+
+test('long chats: a summary stands in for every turn before it, and is folded into the next one', () => {
+  const turns = longChat(4, 100);
+  turns.splice(4, 0, { role: 'summary', speaker: SUMMARY_SPEAKER, text: 'They talked about **cats**.' } as never);
+  const sent = chatRequest(turns);
+  assert.match(sent.system!, /They talked about \*\*cats\*\*\./);
+  assert.deepEqual(
+    sent.messages.map((m) => m.role),
+    ['user', 'assistant', 'user', 'assistant'],
+  );
+  assert.equal(latestSummary(turns), 4);
+  const plan = planCompaction([...turns, ...longChat(3, 100)], 1024)!;
+  assert.equal(plan.from, 5);
+  assert.equal(plan.previous, 'They talked about **cats**.');
+});
+
+test('long chats: a single message too long to summarise around is sent as it is', () => {
+  assert.equal(planCompaction([turn('user', 'word '.repeat(5000))], 1024), null);
+});
+
+test('long chats: a long history is summarised in pieces that each fit', () => {
+  const turns = longChat(40, 200);
+  const plan = planCompaction(turns, 2048)!;
+  const chunks = summaryChunks(turns, plan, 2048);
+  assert.ok(chunks.length > 1);
+  assert.equal(chunks.flat().length, plan.to - plan.from);
+  const room = 2048 - replyReserve(2048);
+  for (const [i, chunk] of chunks.entries()) assert.ok(requestTokens(summaryRequest(i ? 'so far' : null, chunk)) <= room, `piece ${i} fits`);
+  const asked = summaryRequest('so far', chunks[1]);
+  assert.match(asked.system!, /so far/);
+  assert.equal(asked.messages.length, 1);
+  assert.match(asked.messages[0].content, /^<conversation>\n(Person|Assistant):/);
+});
+
+test('long chats: the summary turn is kept in the file under its own heading', () => {
+  const file = writeConversation({ meta: new Map([['kind', 'conversation'], ['user', 'David']]), turns: [turn('user', 'Hi'), { role: 'summary', speaker: SUMMARY_SPEAKER, text: 'Notes' }, turn('user', 'Again')] });
+  assert.match(file, /## Summary of earlier messages\n\nNotes/);
+  assert.deepEqual(
+    parseConversation(file).turns.map((t) => t.role),
+    ['user', 'summary', 'user'],
+  );
+  assert.equal(summaryFromReply('<think>hmm</think>\n- a\n- b'), '- a\n- b');
+});
+
+// --- The open document -------------------------------------------------------------------------------------------------------
+
+test('the open document: its name and contents go to the model, cut to their share of the window', () => {
+  assert.match(documentSystem({ name: 'Plan.docx', text: '# Plan\n\nShip it.' }, 1000), /"Plan\.docx" open beside this chat[\s\S]*<document name="Plan\.docx">\n# Plan\n\nShip it\.\n<\/document>$/);
+  assert.match(documentSystem({ name: 'Orders.xlsx', text: null }, 1000), /"Orders\.xlsx" open beside this chat\. Its contents can't be shown here\.$/);
+  const long = documentSystem({ name: 'Book.txt', text: 'word '.repeat(10_000) }, 500);
+  assert.ok(estimateTokens(long) < 600);
+  assert.match(long, /The rest of the document is left out/);
+  assert.equal(documentBudget(8192), Math.floor((8192 - replyReserve(8192)) / 2));
+  const cut = cutToTokens('日本語'.repeat(1000), 100);
+  assert.ok(cut.cut && estimateTokens(cut.text) <= 100);
+});
+
+test('the open document: room for it is kept when deciding whether to summarise', () => {
+  const turns = longChat(2, 100);
+  assert.equal(planCompaction(turns, 2048), null);
+  assert.ok(planCompaction(turns, 2048, 1200));
+});
+
+test('the selection: quoted at the start of the message, and split back out to be shown', () => {
+  const text = withSelection('Make this shorter.', 'First line\n\nSecond line', 100);
+  assert.equal(text, '> First line\n>\n> Second line\n\nMake this shorter.');
+  assert.deepEqual(splitSelection(text), { quote: 'First line\n\nSecond line', message: 'Make this shorter.' });
+  assert.equal(withSelection('Hi', '  ', 100), 'Hi');
+  assert.deepEqual(splitSelection('No quote here'), { quote: '', message: 'No quote here' });
+  // A message that is only a quote is shown as it is.
+  assert.deepEqual(splitSelection('> just a quote'), { quote: '', message: '> just a quote' });
+  assert.match(withSelection('Q', 'word '.repeat(1000), 50), /^> word[^\n]* …\n\nQ$/);
 });

@@ -176,6 +176,7 @@ import { MediaViewer, spokenTime, type CaptionTrack } from './media/viewer.ts';
 import type { PageController, PageHost, PageResults } from './pages/controller.ts';
 import { isConversation, isConversationFile } from './chat/conversation.ts';
 import { chatDock } from './chat/mount.ts';
+import { chatHost, isChatEntry, type ChatDocument } from './chat/host.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
 import { PageMemory, readsAny } from './pages/trust.ts';
@@ -2116,6 +2117,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'golem.sharedVaultOff': null, // read by the vault's next sync
   'golem.sharedVaultFolders': null, // read by the vault's next sync
   'golem.autoUpdate': null, // read at each look (desktop/autoUpdate.ts)
+  'golem.chat.changes': () => window.dispatchEvent(new Event('golem-chat-changes')), // an open chat redraws its chips (chat/changeSetting.ts)
   'word.viewMode': rereadViewMode,
   'word.formattingMarks': rereadViewOptions,
   'word.ruler': rereadViewOptions,
@@ -8945,9 +8947,6 @@ function optionsCommands(): Parameters<typeof showOptions>[1] {
   };
 }
 
-/** New chats are kept here, in the vault. */
-const CONVERSATIONS_FOLDER = ['AI', 'Conversations'];
-
 /** A conversation's text, when the source is one: Markdown kept as text (never as a document) that says so in its front matter. */
 function conversationText(source: DocumentSource): string | null {
   if (source.kind !== 'md' || !('bytes' in source)) return null;
@@ -8957,9 +8956,6 @@ function conversationText(source: DocumentSource): string | null {
   const text = new TextDecoder().decode(bytes);
   return isConversation(text) ? text : null;
 }
-
-/** A chat, wherever it is in the vault: a `.md` whose saved copy is a conversation (kept with each save, `SavedInfo.conversation`). */
-const isChatEntry = (e: LibraryEntry): boolean => /\.md$/i.test(e.name) && !!e.local?.conversation;
 
 /**
  * Copies saved before whether they are a conversation was kept with each save: each `.md` is read once (only its start matters) and
@@ -8988,12 +8984,52 @@ async function checkConversations(): Promise<void> {
   if (found) await library.reloadLocal();
 }
 
-/** A chat's file as saved, by its library key. */
-async function readChat(key: string): Promise<string | null> {
-  const entry = library.entries.find((e) => e.key === key);
-  const bytes = entry ? await storedBytes(entry).catch(() => null) : null;
-  return bytes ? new TextDecoder().decode(bytes) : null;
+/** The document open beside the chat, as the chat reaches it (chat/host.ts): whichever editor shows it. */
+function openChatDocument(): ChatDocument | null {
+  if (current.none || !current.name) return null;
+  const entry = current.localId ? library.entries.find((e) => e.local?.id === current.localId) : undefined;
+  const base = { entry, name: current.name };
+  if (textView.active) {
+    const flat = () => new TextDecoder().decode(textView.editor?.flatten() ?? new Uint8Array(0));
+    return {
+      ...base,
+      kind: 'text',
+      selection: () => textView.editor?.selectedText ?? '',
+      text: async () => flat(),
+      replaceText: async (find, replace) => void (await textView.editor?.replaceFile({ text: find, caseSensitive: true, wholeWord: false, regex: false }, replace)),
+    };
+  }
+  if (slidesView.active) return { ...base, kind: 'other', selection: () => '', text: async () => slidesView.text() };
+  if (sheetView.active || mediaView.active || pageView.active) return { ...base, kind: 'other', selection: () => '', text: async () => null };
+  const markdown = async () => new TextDecoder().decode(await worker.convert('md'));
+  return {
+    ...base,
+    kind: 'flow',
+    selection: () => selection.text ?? '',
+    text: markdown,
+    markdown,
+    outline: () => worker.outline(),
+    select: (at) => send({ kind: 'select', ...at }),
+    pasteHtml: (html, text) => send({ kind: 'pasteHtml', html, text }),
+    delete: () => send({ kind: 'delete', direction: 'backward' }),
+    ping: () => worker.ping(),
+  };
 }
+
+const { host: chatHostApp, readChat } = chatHost({
+  library,
+  openDocument: openChatDocument,
+  storedBytes,
+  store: storeVaultDocument,
+  refresh: refreshLibrary,
+  rename: renameListed,
+  search: async (query) => (await searchLibrary.search(query, searchableNow())).hits,
+  log: (line) => void desktopBridge()?.log?.(line),
+  llm: () => llmBridge(),
+  user: () => account?.name ?? account?.email?.split('@')[0] ?? guestName(),
+  options: () => showOptions(focusInput, optionsCommands(), 'ai'),
+  copy: (text) => void copyText(text),
+});
 
 const chats = chatDock({
   workspace: document.getElementById('workspace')!,
@@ -9002,38 +9038,7 @@ const chats = chatDock({
     chatOpen = open;
     chrome.update({ chatPanel: open });
   },
-  host: {
-    llm: () => llmBridge(),
-    user: () => account?.name ?? account?.email?.split('@')[0] ?? guestName(),
-    chats: () => library.entries.filter(isChatEntry).map((e) => ({ key: e.key, name: e.name, updated: e.local?.updatedAt ?? e.cloud?.updatedAt ?? 0 })),
-    read: readChat,
-    async save(text, key, title) {
-      const bytes = new TextEncoder().encode(text);
-      const entry = key ? library.entries.find((e) => e.key === key) : undefined;
-      if (entry) return storeVaultDocument(vaultPath(entry), bytes, entry.key);
-      // A new chat: named after its first message, and never over another chat of that name.
-      const taken = new Set(library.entries.filter(isChatEntry).map((e) => e.name.toLowerCase()));
-      const base = cleanDocumentName(title) || t('chat.newTitle');
-      let name = `${base}.md`;
-      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}.md`;
-      const id = await storeVaultDocument([...CONVERSATIONS_FOLDER, name].join('/'), bytes, null);
-      return library.entries.find((e) => e.local?.id === id)?.key ?? id;
-    },
-    async rename(key, title) {
-      const entry = library.entries.find((e) => e.key === key);
-      const base = cleanDocumentName(title);
-      if (!entry || !base) return null;
-      // Never over another file in its folder: " 2", " 3"… as for a new chat.
-      const taken = new Set(library.entries.filter((e) => e.key !== key && e.folderId === entry.folderId).map((e) => e.name.toLowerCase()));
-      let name = `${base}.md`;
-      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}.md`;
-      if (name === entry.name) return name;
-      await renameListed(entry, name);
-      return name;
-    },
-    options: () => showOptions(focusInput, optionsCommands(), 'ai'),
-    copy: (text) => void copyText(text),
-  },
+  host: chatHostApp,
 });
 
 /** A conversation file opened from the vault: shown in the chat panel, and the document that was open stays open. */

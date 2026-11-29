@@ -3,7 +3,8 @@
 
 import { splitFrontMatter } from '../formats/frontMatter.ts';
 
-export type Role = 'user' | 'assistant';
+/** `summary` is a summary of every turn before it, written when the chat grew too long for its model (context.ts). */
+export type Role = 'user' | 'assistant' | 'summary';
 
 export interface Turn {
   role: Role;
@@ -20,6 +21,8 @@ export interface Conversation {
 }
 
 export const CONVERSATION_KIND = 'conversation';
+/** A summary turn's heading (a reserved speaker, in English in every language, like the front matter's keys). */
+export const SUMMARY_SPEAKER = 'Summary of earlier messages';
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const TURN_HEADING = /^## +(.+?)\s*#*\s*$/;
@@ -92,7 +95,7 @@ export function parseConversation(markdown: string): Conversation {
     if (heading) {
       close();
       const speaker = heading[1].trim();
-      turns.push({ role: speaker === user ? 'user' : 'assistant', speaker, text: '' });
+      turns.push({ role: speaker === user ? 'user' : speaker === SUMMARY_SPEAKER ? 'summary' : 'assistant', speaker, text: '' });
       lines = [];
     } else if (lines) lines.push(line);
   }

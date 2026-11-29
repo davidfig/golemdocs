@@ -6,7 +6,7 @@ import { t } from '../i18n/index.ts';
 import { SMOOTHING_LEVELS, lockGuidesOn, penPressureOn, pencilSmoothing, returnToSelectOn, selectAfterPencilOn, setLockGuides, setPenPressure, setPencilSmoothing, setReturnToSelect, setSelectAfterPencil, setShowGuides, showGuidesOn, type Smoothing } from './drawingOptions.ts';
 import { AUTOCORRECT_KEYS } from '../layout/autocorrect.ts';
 import { autoCorrectOptions, setAutoCorrect } from './autoCorrect.ts';
-import { h, segmented, tabStrip } from './dom.ts';
+import { checkRow as check, h, segmented, tabStrip } from './dom.ts';
 import { choiceButton } from './dropdown.ts';
 import { CARET_WIDTHS, caretBlinks, caretWidth, setCaretBlinks, setCaretWidth, type CaretWidth } from './accessibilityOptions.ts';
 import { screenReaderOn, setScreenReader } from './screenReader.ts';
@@ -22,13 +22,6 @@ import { WORD_PERIODS, type WordPeriod } from '../wordHistory.ts';
 import { showDialog } from './popup.ts';
 import { showReplacements } from './replacementsDialog.ts';
 import { LIVE_LIMIT_CHOICES, liveLimitMb, setLiveLimitMb } from '../live/backgroundLimit.ts';
-
-function check(label: string, on: boolean, set: (value: boolean) => void): HTMLElement {
-  const box = h('input', { attrs: { type: 'checkbox' } });
-  box.checked = on;
-  box.addEventListener('change', () => set(box.checked));
-  return h('label', {}, box, label);
-}
 
 /** Runs menu commands for the settings that are the menu's own (View › Toolbars), so the two can never differ. */
 export interface OptionsCommands {

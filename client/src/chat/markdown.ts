@@ -141,6 +141,33 @@ function cells(line: string): string[] {
   return out;
 }
 
+/**
+ * How much of a reply still being written is settled: the text up to the start of the last whole line that follows a blank line,
+ * where nothing still to come can change how what is before it reads (not inside a code block, not between two items of one list,
+ * not before an indented line). A reply being written draws that part once and redraws only what follows (`ChatController`).
+ */
+export function settledLength(source: string): number {
+  const lines = source.split('\n');
+  const listy = (line: string) => BULLET.test(line) || ORDERED.test(line) || /^\s/.test(line);
+  let fence: string | null = null;
+  let last = '';
+  let cut = 0;
+  for (let i = 0, at = 0; i < lines.length - 1; at += lines[i].length + 1, i++) {
+    const line = lines[i];
+    if (fence) {
+      if (new RegExp(`^ {0,3}${fence[0]}{${fence.length},}\\s*$`).test(line)) fence = null;
+      continue;
+    }
+    if (!line.trim()) continue;
+    const blankBefore = i > 0 && !lines[i - 1].trim();
+    if (blankBefore && !/^\s/.test(line) && !((BULLET.test(line) || ORDERED.test(line)) && listy(last))) cut = at;
+    const open = FENCE.exec(line);
+    if (open) fence = open[1];
+    last = line;
+  }
+  return cut;
+}
+
 const SAFE_LINK = /^(https?:|mailto:)/i;
 
 export function inline(text: string): Inline[] {

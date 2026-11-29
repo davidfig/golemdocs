@@ -65,14 +65,16 @@ The file is the record; the prompt is rebuilt from it each turn.
 | --- | --- | --- |
 | Shell commands | `desktop/src-tauri/src/llm.rs` | Providers (kept in the app's config folder), keys (Keychain), streaming requests (`reqwest`, a Tauri `Channel` per request), cancelling, listing models |
 | Bridge | `client/src/desktop/bridge.ts` (`llmBridge`) | Typed calls; a shell without these commands is "too old" |
-| Providers | `client/src/chat/providers.ts` | Builds each API's request body and reads its stream (text deltas, token counts, stop reason); pure, tested |
+| Providers | `client/src/chat/providers.ts` | Builds each API's request body (tools, tool calls and results included) and reads its stream (text deltas, tool calls, token counts, stop reason); pure, tested |
+| Tools | `client/src/chat/tools.ts` | The model's tools, run against a `ToolHost` (the vault as `chat/host.ts` gives it), the approval preview, projects' system prompt, the tool lines in the file; pure, tested |
 | Conversation | `client/src/chat/conversation.ts` | Parses and writes the file; pure, tested |
 | Markdown in replies | `client/src/chat/markdown.ts` | A small, escaping Markdown-to-DOM renderer for replies (paragraphs, headings, lists, quotes, code, emphasis, links); pure, tested |
 | Chat panel | `client/src/chat/view.ts`, `entry.ts` | The claude.ai-style panel (`ChatController`), its own lazily loaded chunk with `chat.css` |
 | Chat list | `client/src/chat/list.ts` | The chats, newest first, the one shown marked; the panel's drop-down today, the Chats pane later |
 | Dock | `client/src/chat/mount.ts` | Places the panel on the right of `#workspace` with a resize handle, keeps it open or shut and its width; temporary, until panes |
 | Options › AI | `client/src/ui/aiOptions.ts` (a tab of `optionsDialog.ts`, desktop only) | Adding a provider: Anthropic with a key, or an OpenAI-compatible address with an optional key |
-| Wiring | `client/src/main.ts` (`chatDock`, `openConversation`, `readChat`) | Reads and saves chats in the vault, opens a conversation file in the panel (leaving the document open), File › New Chat and View › Chat (`newChat`, `toggleChat` in `chromeHost.ts`), the F6 stop, `window.chatView.state()` and `.file()` |
+| Host | `client/src/chat/host.ts` (`chatHost`, `ChatDocument`) | What the panel is given of the app: reads and saves chats in the vault, gives the tools the vault (`vaultText`, `editVaultText`), finds a chat's project, and reaches the open document only through `ChatDocument` (its kind, text, selection, and for a formatted document its outline, select, paste and delete; for a text file, Replace), so nothing else of the chat knows which editor shows it |
+| Wiring | `client/src/main.ts` (`openChatDocument`, `chatHost`, `chatDock`, `openConversation`) | Builds the `ChatDocument` from the editor that is showing, hands `chatHost` the library, opens a conversation file in the panel (leaving the document open), File › New Chat and View › Chat (`newChat`, `toggleChat` in `chromeHost.ts`), the F6 stop, `window.chatView.state()` and `.file()` |
 
 ## The panel
 
@@ -82,7 +84,8 @@ arrow keys, double-click for the usual width), and it stays open, at its width, 
 from the vault shows it in the panel and leaves the document where it was.
 
 **Temporary placement.** The dock (`chat/mount.ts`) is all that knows where the panel sits. The pane system ([panes.md](panes.md))
-replaces it with the Chat and Chats pane kinds, built from the same `ChatController` and `ChatList`; nothing else changes.
+replaces it with the Chat and Chats pane kinds, built from the same `ChatController` and `ChatList`; "the document beside the
+chat" becomes the document pane last worked in, which `main.ts` hands `chatHost` as its `openDocument`. Nothing else changes.
 
 Laid out like claude.ai:
 
@@ -102,20 +105,130 @@ ones (`wm-button`, `iconButton`, `choiceButton`, `wm-input`).
 ## Sending a turn
 
 1. The person's turn is added to the conversation and the file is saved (and named, if it's the first).
-2. The request is built from the whole conversation (M1 sends every turn; compaction comes with M2's context budget).
+2. The request is built from the conversation: every turn, or, once the chat has been summarised, the latest summary (as the system
+   prompt) and the turns after it. If that would not fit the model's context window, the older turns are summarised first (see
+   *Long chats*).
 3. `llm_stream` runs it through the shell; each streamed event comes back on the request's channel and is parsed by `providers.ts`.
-4. The reply grows on screen as it arrives. When it ends (or is stopped), it is written to the file once, with the token counts added
+4. If the model called tools, each is run (see *Tools*), their results are sent back with the request so far, and the model is asked
+   again, until it answers without calling one.
+5. The reply grows on screen as it arrives, at most once a frame: what is settled (up to the last paragraph nothing still to come
+   can change, `settledLength` in `markdown.ts`) is drawn once and kept, and only the text after it is drawn again. When it ends (or is stopped), it is written to the file once, with the token counts added
    to the front matter, and saved.
 
+What a request holds, in order, so that what changes least comes first (a local server reuses its work on a request's unchanged
+start, and Anthropic's API is asked to cache it, `cache_control`): the system prompt (what the model can do, the project's
+instructions, the summary of earlier messages), the conversation, then the open document, put before the newest of the person's
+messages.
+
 A failure shows under the conversation with Retry; nothing half-written is saved unless the person stopped it, which keeps what came.
+
+## The open document
+
+The model sees what the person is working on: the document open beside the chat, and the text selected in it. Both show as quiet
+toggles in the bar under the message box, beside the model ("Sent with your message", `showAttached`): a click leaves one out (it
+stays there struck through, `aria-pressed="false"`) and another click sends it again. They are never hidden while they go along:
+with a cloud model, the document's text leaves the computer with every message.
+
+- **The document** goes with every request, as it stands at that moment, before the newest message (`documentSystem` in
+  `chat/context.ts`, `withDocument` in `chat/view.ts`): its name, and its contents as Markdown (a word-processing document), its text (a text file, a deck), or its
+  name alone (a workbook, a picture, audio, a page). It gets at most half the request's room (`documentBudget`) and is cut there,
+  with a note that the rest was left out; summarising long chats keeps room for it (`planCompaction`'s `extra`). It is never kept in
+  the chat's file. Left out, it stays out until another document is open.
+- **The selection** goes with the next message only: it is quoted at the start of the person's turn as a Markdown quote
+  (`withSelection`, at most a quarter of the room), and the file keeps it so, so a later reading of the chat still knows what "this"
+  meant. The panel shows the quote apart, above the message (`splitSelection`). Left out, it stays out until the selection changes.
+- The host gives the panel both (`document()`, cheap, read when the panel is used and every second while it shows; and
+  `documentText()`, read when a request is sent), from the word-processing document's selection, or the text editor's.
+
+## Projects
+
+A project is a folder with a `Project.md` in it. Its text is the project's instructions, sent in the system prompt of every request
+of every chat in that folder or below it (`projectSystem` in `tools.ts`, up to a quarter of the room), read afresh each time, so an
+edit to it counts from the next message. It works like a `CLAUDE.md`, so Claude Code and Golem Docs can share one.
+
+- A chat's project is the nearest folder, from the chat's file up, that holds a `Project.md` (`projectIn` in `chat/host.ts`). A chat not
+  yet saved takes the open document's project, and its file is made in `<project>/Conversations/` instead of `AI/Conversations/`.
+- The bar under the message box shows it ("Project: <name>"); it can't be left out, since it is where the chat is. Moving the chat
+  out of the folder takes it out of the project.
+
+## Tools
+
+The model can look in the vault and, when the person allows it, change it (`tools.ts`). Tools are offered in each request (Anthropic's
+`tools`, OpenAI-compatible `tools` of type `function`); the calls come back in the stream and run in the page, through what the app
+already does. About eight tools at most: small models choose worse from a long list.
+
+| Tool | What it does | Through |
+| --- | --- | --- |
+| `list_folder` | A folder's folders and documents, with the dates they changed | the library |
+| `read_document` | A document as Markdown or text: the open one as it stands, any other as saved | the worker's `convert`, the text editor, or the stored bytes (`vaultText`) |
+| `search_vault` | The best matches for words or #tags, with the text around each | the search index (`SearchLibrary`) |
+| `create_note` | A new Markdown note (its folders too), never over a document | `storeVaultDocument` |
+| `edit_document` | Replaces one passage, found exactly once | In the open formatted document: the passage (quoted as Markdown) found among its paragraphs, even across several (`locatePassage` in `chat/docEdit.ts`), selected, and the replacement's Markdown pasted over it as HTML (`markdownHtml`), so lists and bold come through and Undo takes it back in one step. In the text editor: its Replace. Otherwise a new version of a text file kept as text |
+| `delegate` | A helper: the same model, a fresh context and the reading tools, giving back only its answer | the same loop (`runHelper`) |
+| `rename_chat` | Renames the chat at once (not asked about: the chat is the model's own, and its name is easily changed back) | `ChatHost.rename`, as the header's Rename (`renameByModel`) |
+
+- **Asking first.** `create_note` and `edit_document` don't run unasked: the reply shows a card ("Make the note …?", "Change …?") with
+  what it would make, or what goes and what comes, and Don't Allow, Allow for This Chat and Allow, the keyboard on Allow. Escape, and
+  Stop, are no. A no goes back to the model as declined. A formatted document that isn't open isn't changed (its Markdown is not the
+  document): the model is told to ask the person to open it.
+- **Said truly.** A change is "changed" only once it is: an edit whose `find` and `replace` are the same is refused ("nothing to
+  change"), and one to the open document is reported done only when its paragraphs show the new text, within about two seconds
+  ("did not take" otherwise). The answer tells the model how the passage now reads, so a small model need not read the document
+  again (and lose track) to find out.
+- **Nothing said twice.** An edit whose replacement holds a whole paragraph (20 characters or more) that is already in the document
+  outside the quoted passage is refused ("would repeat text", `repeatsOutside` in `chat/docEdit.ts`): a model that quotes a list's
+  first item and writes the whole list would leave the rest twice. The answer asks it to quote the whole passage.
+- **Only real calls are steps.** Earlier replies go back to the model with their tool steps as the calls they were and what each
+  gave (`replyMessages`: the call's main argument rebuilt from its tool line, and its outcome as the result), as the steps within a
+  reply are sent; a model without tools gets them without the lines (`withoutToolLines`). A small model (Jan's 4B) copies its own
+  earlier replies: shown the lines as text, it typed one instead of calling; shown the text alone, it said "changed" without a call.
+  A line the model types that looks like a tool line is escaped as it comes (`modelProse`, `> \[!tool]`), so it stays text in the
+  panel and the file. The tools prompt says a change is made only by calling its tool.
+- **Not asking.** Allow for This Chat makes this change and every later one in the chat without a card, until the chat is closed
+  (`Session.allowChanges`, kept nowhere). Tools › Options › AI › *Make changes without asking first* does it in every chat
+  (`golem.chat.changes`, `chat/changeSetting.ts`; a preference, so it follows the account). Either way each change still shows as a
+  step in the reply, and the bar under the message box shows "Auto" (named "Changes: automatic"); a click on it goes back to asking (for the chat, or turns
+  the option off). Tools that could not be taken back (deleting, moving, running commands) should always ask, whatever this says.
+- **Limits.** At most `MAX_STEPS` (8) rounds of calls in a reply; after that the model is asked without tools, so it answers. Each
+  result is cut to a quarter of the room. A model with a window under about 4k tokens is offered no tools (they take about 1k). A
+  server that refuses a request because of its tools (a model without tool support) is asked again without them, and that model is
+  remembered on this computer (`golem.chat.noTools`).
+- **Anthropic's answer is sent back as it came**: a step's content blocks, thinking and its signature included (`StreamReader.blocks`).
+- **In the file**, each call is one line under the reply, between its paragraphs, as an Obsidian-style callout:
+  `> [!tool] read_document: [[Work/Plans/Q3]] → 1,200 words` (`toolLine`). The result itself is not kept. The panel draws each line as
+  a quiet step ("Read Work/Plans/Q3 — 1,200 words", `replyPieces`); later requests send the lines as text, so the model knows what it
+  looked at and what it changed.
+
+## Long chats
+
+A model reads only so much at once (its context window), so a long chat is shortened before it is sent, never in the file
+(`client/src/chat/context.ts`, pure and tested; run by `compact` in `chat/view.ts`).
+
+- **Context size.** Each model set up in Tools › Options › AI has one, in tokens: Anthropic's default is 200,000, an OpenAI-compatible
+  server's 8,192 (local models are often loaded with a small window; the person raises it to what their server uses). Kept on this
+  computer only, by provider id (`chat/contextSetting.ts`, `golem.chat.context`), like the providers themselves.
+- **Budget.** A reply keeps a quarter of the window, up to 8k tokens (`replyReserve`; sent as Anthropic's `max_tokens`); the request
+  gets the rest. Tokens are estimated from the text (`estimateTokens`: about 3.5 characters a token, a token per CJK character),
+  cautiously, so a chat is summarised a little early rather than refused.
+- **Summarising.** When the next request would not fit, `planCompaction` keeps the latest turns as they are (up to a third of the room,
+  always the last, starting with one of the person's) and the model summarises the turns before them, together with the previous
+  summary if there is one. A history too long for one request is summarised in pieces, each folded into the summary so far
+  (`summaryChunks`). Each piece is sent as one transcript message, followed by `SUMMARY_REQUEST`.
+- **In the file.** The summary is a turn of its own, `## Summary of earlier messages` (`SUMMARY_SPEAKER`, role `summary`), placed
+  before the turns it did not cover. From then on it stands in for every turn above it; the turns themselves stay in the file, so
+  nothing is lost and an agent or a later milestone can still read them. The panel shows it as a folded divider, "Earlier messages
+  summarised", that opens on the summary.
+- While it is written, the reply's place says "Summarising earlier messages…"; Stop ends it and keeps nothing. If the model still
+  answers that the request is too long (the estimate was off), the chat is summarised once more against half the window and asked
+  again; after that, the failure is shown.
 
 ## Milestones
 
 | | What | Status |
 | --- | --- | --- |
-| M1 | Chat view, conversation files, providers through the shell (Anthropic and OpenAI-compatible) | Building |
-| M2 | Projects (`Project.md`), the open document and selection as context, a token budget and compaction, read-only tools | — |
-| M3 | Tools that change documents, approved by the person; subagents | — |
+| M1 | Chat view, conversation files, providers through the shell (Anthropic and OpenAI-compatible) | Built, not yet tried against a real model |
+| M2 | Projects (`Project.md`), the open document and selection as context, the token budget, summarising long chats, read-only tools | Built |
+| M3 | Tools that change documents, approved by the person; subagents (`delegate`) | Built |
 | M4 | Remote conversations over a per-account relay: one host writes, paired devices send turns | — |
 | M5 | Commands on the host, recipes, approvals by passkey or Face ID / Touch ID | — |
 
@@ -123,6 +236,7 @@ A failure shows under the conversation with Retry; nothing half-written is saved
 
 - iOS: the commands are registered for the desktop shell only.
 - The plain website: no chat (needs the relay, M4).
-- The model has no tools yet: it sees only the conversation, and can't read, rename or change anything (M2, M3).
+- Tools can't rename, move or delete, and change a formatted document only while it is open.
+- Projects' linked notes (`[[links]]` in `Project.md`) are not sent; the model can read them with its tools.
 - A conversation is never edited in a room: one computer writes it (M4 brings the relay for other devices).
-- Attachments, artifacts, projects, search across chats.
+- Attachments, artifacts, search across chats, a "what was sent" view beyond the chips and the tool steps.

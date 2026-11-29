@@ -51,6 +51,7 @@ const KEYS = [
   'vector.nudgeStrength',
   'golem.liveBackgroundLimit', // Tools › Options: the largest live block update done in the background (a phone's is its own)
   'golem.autoUpdate', // Tools › Options › Update automatically (the desktop app)
+  'golem.chat.changes', // Tools › Options › AI: the AI chat makes changes without asking
   'golem.sharedVaultOff', // the folders shared with this person that the vault keeps no copy of (vaultShared.ts)
   'golem.sharedVaultFolders', // the folders of each shared folder left out of the vault (vaultShared.ts)
 ] as const;

@@ -23,8 +23,12 @@ export interface DocumentSession {
 
 /** The sessions open now. */
 export interface DocumentSessions {
-  /** The session a document pane shows: by the id it kept, or the one open now. */
-  get(id?: string): DocumentSession;
+  /** The session a document pane shows, by the id it kept; with none, the first pane's. Undefined for an id no longer open. */
+  get(id?: string): DocumentSession | undefined;
+  /** A new session, for another document pane (docs/panes-stage-4.md). */
+  create(): DocumentSession;
+  /** The pane showing session `id` was closed: let it go. */
+  release(id: string): void;
 }
 
 /** The pane state a document pane keeps: which session it shows. */
@@ -48,15 +52,20 @@ export function registerDocumentPane(sessions: DocumentSessions): void {
     titledByWindow: true,
     create(host, state): PaneView {
       // The pane keeps which session it shows, by id, and asks for it each time: a new open makes a new session behind the same id.
-      const id = sessions.get((state as DocumentPaneState | undefined)?.session).id;
+      // The first document pane shows the first session; another (or one whose session is gone, after a reload) gets a new one.
+      const kept = (state as DocumentPaneState | undefined)?.session;
+      const id = (kept !== undefined && sessions.get(kept)?.id) || (host.id === DOCUMENT_PANE ? sessions.get()!.id : sessions.create().id);
       host.save({ session: id } satisfies DocumentPaneState);
-      const session = (): DocumentSession => sessions.get(id);
+      const session = (): DocumentSession => sessions.get(id) ?? sessions.get()!;
       return {
         el: session().el,
         title: () => session().title(),
         focus: () => session().focus(),
         regions: () => session().regions(),
         setVisible: (visible) => session().setVisible?.(visible),
+        dispose: () => {
+          if (host.id !== DOCUMENT_PANE) sessions.release(id);
+        },
       };
     },
   });

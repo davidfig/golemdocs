@@ -91,10 +91,19 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
 5. **Pointers find their pane** (stage 3, step 6). A press, wheel or gesture finds the document pane under it, works in that view's
    coordinates and keeps it to the end of the gesture; the overlays' capture-phase listeners act only in their own pane.
 6. **Sessions by pane** (stage 3, step 7). `DocumentSessions.get(id)` is a map; the document kind is no longer `single`, and only
-   the last document pane is `fixed`.
+   the last document pane is `fixed`. Done: `show(kind, { another: true })` adds a second pane even of a single
+   kind, and a `fixed` kind can't close only its last pane (`PaneSystem.fixed`). The document kind asks `DocumentSessions` for a
+   pane's session by the id it kept, makes a new one (`create`) for a pane that has none (or whose session went with a reload), and
+   lets it go when the pane closes (`release`, `DocumentSession.dispose`). `main.ts` keeps the other panes' sessions by id
+   (`otherSessions`; `sessions()` lists them all), each made by `makePaneSession` with `makeDocumentPane`'s elements, a surface, a
+   camera sized by its own observer, picture textures and a channel of its own (`worker.channel()`). `render` draws every session
+   on the screen; `drawView` passes its session to every helper, and draws the singleton editors only for the first pane.
 7. **A second pane for testing**, behind View › Debug and `golem.panes.split`: read-only, page documents only, through
    `worker.channel()` and `openReadOnly`. e2e specs for drawing, scrolling, zooming and clicking in each pane, and the active
-   document following the click.
+   document following the click. Done in part: View › Debug › Second document pane (test) opens the active document again, read-only (its
+   bytes as the worker saves them), in a pane beside the first, and closes it when turned off; a test pane the layout brings back
+   after a reload is made again. Two documents now lie side by side on the one canvas, each in its rectangle. Still to come: the
+   pointer in that pane (step 5), and the e2e specs.
 
 **C. Editors per pane ★**
 

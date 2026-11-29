@@ -114,7 +114,7 @@ import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
 import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
 import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
-import { CSS_PX_PER_POINT } from './view/camera.ts';
+import { CSS_PX_PER_POINT, type Camera } from './view/camera.ts';
 import { onScrollPastEndChange, rereadScrollPastEnd, scrollPastEndOn } from './ui/scrollOptions.ts';
 import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption } from './ui/flowOptions.ts';
 import { GpuPage } from './webgl/gpuPage.ts';
@@ -127,6 +127,7 @@ import { autoFormatOn, onAutoFormat, rereadAutoFormat } from './ui/autoFormat.ts
 import { SpellMenu } from './ui/spellMenu.ts';
 import { ThesaurusDialog } from './ui/thesaurusDialog.ts';
 import { loadIgnored, saveIgnored, withIgnored } from './spelling/ignored.ts';
+import { makeDocumentPane } from './session/documentPaneDom.ts';
 import { DocumentSession, noDocument, type EditedPicture, type Jump, type OpenAsk, type OpenDocument } from './session/documentSession.ts';
 import { showColumnsDialog } from './ui/columnsDialog.ts';
 import { showParagraphDialog } from './ui/paragraphDialog.ts';
@@ -306,7 +307,9 @@ let session = new DocumentSession(
   noDocument(),
 );
 /** Every document session open: one per document pane (one today). */
-const sessions = (): DocumentSession[] => [session];
+const sessions = (): DocumentSession[] => [session, ...otherSessions.values()];
+/** The sessions of the other document panes, by id (docs/panes-stage-4.md: for testing, until each pane has its own editors). */
+const otherSessions = new Map<string, DocumentSession>();
 /**
  * The active document: the document pane last clicked or typed in (docs/panes-stage-2.md, "Side panes"). The chrome, the window
  * title, the status bar, the ruler, the dialogs and Pages, Outline, Comments and Layers follow it. One session today.
@@ -1482,7 +1485,7 @@ function pagesInReach(): GpuPage[] {
 /** Positions pages; places the camera the first time, and keeps a grid fitted while it grows. */
 function arrange(s: DocumentSession = session): void {
   // A big text file draws itself, on this camera: the empty document under it must not move it.
-  if (textView.active) return;
+  if (s.id === 'main' && textView.active) return;
   const aspect = s.view.width / Math.max(1, s.view.height);
   const joined = pagesJoined();
   const gap = reflowing() || joined ? 0 : PAGE_GAP;
@@ -5468,7 +5471,11 @@ function render(): void {
   const [deskR, deskG, deskB] = deskColor();
   gl!.clearColor(deskR, deskG, deskB, 1);
   gl!.clear(gl!.COLOR_BUFFER_BIT);
-  lastStats = drawView(session);
+  // Every document pane on the screen, each in its own rectangle; the stats are the active one's.
+  for (const s of sessions()) {
+    const drawn = drawView(s);
+    if (s === activeSession()) lastStats = drawn;
+  }
   const end = performance.now();
   // The caret blinks on an idle document; counting that would make idle read as a steady frame rate.
   if (!caretOnly) {
@@ -5536,8 +5543,10 @@ function drawView(session: DocumentSession): FrameStats {
   const at: PaneOrigin = { x: Math.round((box.left - under.left) * dpr), y: Math.round((box.top - under.top) * dpr), canvasHeight: canvas.height };
   const caretVisible = caretOn && document.activeElement === input && document.hasFocus();
   let stats: FrameStats;
-  syncReflow();
-  syncFocus();
+  syncReflow(false, session);
+  syncFocus(session);
+  // The editors (text, sheet, slides, media) are the first document pane's until each pane has its own (step 8).
+  const editors = session.id === 'main';
   // The renderer is the app's: what it draws with is the session's, given on each draw (each pane's, once there are several).
   renderer.images = session.images;
   renderer.blanks = session.view.gridState.blanks;
@@ -5545,30 +5554,30 @@ function drawView(session: DocumentSession): FrameStats {
   renderer.flat = reflowing();
   // A lone page has no seam to hide: it keeps its shadow like any page.
   renderer.joined = pagesJoined() && session.pages.length > 1;
-  if (textView.active) {
+  if (editors && textView.active) {
     // A big text file: its own bounds, from the top-left corner however short or narrow it is, and drawn by the large-text editor.
-    clampView();
+    clampView(session);
     const frame = textView.draw(pagesDark(), caretOn && document.hasFocus(), forcedColors(), at);
     stats = { pages: frame?.chunks ?? 0, visiblePages: frame?.chunks ?? 0, glyphs: frame?.glyphs ?? 0, drawCalls: frame?.drawCalls ?? 0 };
-  } else if (mediaView.active) {
+  } else if (editors && mediaView.active) {
     // Audio or video: the viewer covers the document area with its own elements; nothing is drawn under it.
     stats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
-  } else if (sheetView.active) {
+  } else if (editors && sheetView.active) {
     // A workbook: drawn by the spreadsheet editor, from the top-left of its cells.
-    clampView();
+    clampView(session);
     sheetView.draw(pagesDark(), forcedColors(), at);
     stats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
-  } else if (slidesView.active) {
+  } else if (editors && slidesView.active) {
     // A deck: the desk is cleared, and the slides editor paints its slides over it on a canvas of its own.
-    clampView();
+    clampView(session);
     renderer.render(session.view.camera, [], undefined, false, pagesDark(), at);
     slidesView.draw(pagesDark());
     stats = { pages: slidesView.slideCount(), visiblePages: 0, glyphs: 0, drawCalls: 0 };
   } else {
-    clampView();
+    clampView(session);
     renderer.forced = forcedColors();
     // The pages in view and a screen either side keep their glyphs unpacked, or get them back, and are where squiggles are found.
-    const range = reach();
+    const range = reach(session);
     session.shelf.keep(session.pages.slice(range.from, range.to));
     session.channel.view(range.from, range.to);
     stats = renderer.render(session.view.camera, session.pages, session.selection, caretVisible, pagesDark(), at);
@@ -5620,6 +5629,16 @@ if (visual) {
   visual.addEventListener('scroll', fitVisual);
 }
 
+/** Sizes a view's camera from its surface's size (`entry`), in exact device pixels. */
+function sizeCamera(camera: Camera, entry: ResizeObserverEntry): void {
+  const box = entry.devicePixelContentBoxSize?.[0];
+  const cssWidth = entry.contentRect.width || 1;
+  camera.width = box ? box.inlineSize : Math.round(cssWidth * (window.devicePixelRatio || 1));
+  camera.height = box ? box.blockSize : Math.round(entry.contentRect.height * (window.devicePixelRatio || 1));
+  // Derive the ratio from the backing store we actually got, so document scale always matches it.
+  camera.dpr = camera.width / cssWidth;
+}
+
 // Size the canvas (the workspace's, under every pane) in exact device pixels so glyph edges aren't resampled by the compositor.
 new ResizeObserver(([entry]) => {
   const box = entry.devicePixelContentBoxSize?.[0];
@@ -5631,12 +5650,7 @@ new ResizeObserver(([entry]) => {
 }).observe(canvas);
 // The view's size is its surface's (the document pane's viewport), in device pixels.
 new ResizeObserver(([entry]) => {
-  const box = entry.devicePixelContentBoxSize?.[0];
-  const cssWidth = entry.contentRect.width || 1;
-  session.view.camera.width = box ? box.inlineSize : Math.round(cssWidth * (window.devicePixelRatio || 1));
-  session.view.camera.height = box ? box.blockSize : Math.round(entry.contentRect.height * (window.devicePixelRatio || 1));
-  // Derive the ratio from the backing store we actually got, so document scale always matches it.
-  session.view.camera.dpr = session.view.camera.width / cssWidth;
+  sizeCamera(session.view.camera, entry);
   if ((session.view.grid || wordView()) && !session.view.userMoved && session.pages.length) placeCamera();
   // The on-screen keyboard came up over the caret: scroll it back into view.
   if (session.view.camera.height < lastCanvasHeight && document.activeElement === input && session.selection.caret) reveal(session.selection.caret);
@@ -9583,7 +9597,93 @@ function focusRegions(): Region[] {
 // --- Panes (see docs/panes.md) -------------------------------------------------------------------------------
 
 // The document pane shows the one document session.
-registerDocumentPane({ get: () => session });
+registerDocumentPane({
+  get: (id) => (id === undefined || id === session.id ? session : otherSessions.get(id)),
+  create: () => makePaneSession(),
+  release: (id) => {
+    otherSessions.get(id)?.dispose();
+    otherSessions.delete(id);
+    requestRender();
+  },
+});
+
+/** Another document pane's session (docs/panes-stage-4.md, step 7): its own elements, surface, camera and channel to the worker. */
+let paneSessionCount = 0;
+function makePaneSession(): DocumentSession {
+  const dom = makeDocumentPane();
+  const surface = document.createElement('div');
+  surface.className = 'wm-surface';
+  dom.viewport.append(surface);
+  const s = new DocumentSession(
+    { id: `pane-${++paneSessionCount}`, el: dom.el, viewport: dom.viewport, surface, focus: () => false, regions: () => [], redraw: () => requestRender(), gl: gl!, atlases, channel: worker.channel() },
+    noDocument(),
+  );
+  s.images = new ImageRenderer(gl!, { bytes: (part) => s.channel.media(part) }, assetLoaded, requestRender);
+  s.view.camera.scrollPastEnd = scrollPastEndOn();
+  new ResizeObserver(([entry]) => {
+    sizeCamera(s.view.camera, entry);
+    if (s.pages.length && !s.view.userMoved) placeCamera(s);
+    requestRender();
+  }).observe(surface);
+  otherSessions.set(s.id, s);
+  return s;
+}
+
+/**
+ * View › Debug › Second document pane (test): the open document again, read-only, in a document pane beside the first, laid out by
+ * the worker on a channel of its own and drawn on the one canvas in its own rectangle. Page documents only (the editors are the
+ * first pane's until step 8); it can't be clicked into yet (step 5).
+ */
+async function syncTestPane(): Promise<void> {
+  const others = paneSystem?.list().filter((p) => p.kind === 'document' && p.id !== 'document') ?? [];
+  // A test pane the layout brought back after a reload shows nothing: it is made again.
+  const empty = others.filter((p) => ![...otherSessions.values()].some((s) => s.loaded && p.title === s.title()));
+  for (const pane of debugFlags().testPane ? empty : others) paneSystem?.close(pane.id);
+  if (!debugFlags().testPane || others.length > empty.length || !paneSystem) return;
+  const bytes = await session.channel.save().catch(() => null);
+  if (!bytes || !debugFlags().testPane) return reportError('The test pane shows documents the layout worker holds (not workbooks, decks, text files, audio, video or pages).');
+  const paneId = paneSystem.show('document', { another: true, besidePane: 'document', edge: 'right' });
+  const s = [...otherSessions.values()].at(-1);
+  if (!paneId || !s) return;
+  const name = session.doc.name;
+  s.doc = { ...noDocument(), name, kind: session.doc.kind, builtIn: true };
+  const quiet = (): void => {};
+  s.channel.openReadOnly(
+    { kind: 'wdoc', name: `${stem(name)}.wdoc`, bytes: bytes.slice().buffer },
+    {
+      opened: (docName) => {
+        s.doc.name = docName;
+        paneSystem?.refresh();
+      },
+      layout: (update) => {
+        s.applyPages(update);
+        arrange(s);
+        requestRender();
+      },
+      done: () => {
+        s.loaded = true;
+        requestRender();
+      },
+      selection: (update) => s.takeSelection(update),
+      roomState: quiet,
+      roomReplace: quiet,
+      roomGone: quiet,
+      roomSaved: quiet,
+      roomRelease: quiet,
+      roomFlush: quiet,
+      remoteEdit: quiet,
+      pointers: quiet,
+      error: (message) => reportError(message),
+      notice: quiet,
+      selectionHtml: quiet,
+      shapes: quiet,
+      vectorScene: quiet,
+    },
+  );
+}
+onDebugFlagsChange(() => void syncTestPane());
+// Once the first document is open (the test pane shows it again), and the layout has brought back any test pane of before.
+void nextDocumentReady(60_000, null).then(() => syncTestPane());
 
 const sidePane = (spec: Omit<PaneKind, 'create'> & { view: (host: PaneHost) => PaneView }): void => registerPaneKind({ ...spec, single: true, create: (host) => spec.view(host) });
 sidePane({

@@ -112,6 +112,9 @@ type Place = { stack: string } | { beside: string; edge: Edge; size: number };
 let lastId = 0;
 const newId = (prefix: string): string => `${prefix}${Date.now().toString(36)}${(++lastId).toString(36)}`;
 
+/** A pane of `kind` is in the layout already. */
+const existingOfKind = (layout: Layout, kind: string): boolean => panes(layout).some((p) => p.kind === kind);
+
 export class PaneSystem {
   private layout: Layout;
   private readonly frames = new Map<string, Frame>();
@@ -220,16 +223,19 @@ export class PaneSystem {
 
   // --- Changing ----------------------------------------------------------------------------------------
 
-  /** Shows a pane of `kind`: brings one forward if there is one (a single kind), or adds it where it was last, or at its home. Its id. */
-  show(kind: string, options: { focus?: boolean; state?: unknown; edge?: Edge; besidePane?: string } = {}): string | null {
+  /**
+   * Shows a pane of `kind`: brings one forward if there is one (a single kind), or adds it where it was last, or at its home. Its id.
+   * `another`: adds one even of a single kind (a second document pane), with an id of its own.
+   */
+  show(kind: string, options: { focus?: boolean; state?: unknown; edge?: Edge; besidePane?: string; another?: boolean } = {}): string | null {
     const spec = paneKind(kind);
     if (!spec) return null;
-    const existing = spec.single ? panes(this.layout).find((p) => p.kind === kind) : undefined;
+    const existing = spec.single && !options.another ? panes(this.layout).find((p) => p.kind === kind) : undefined;
     if (existing) {
       this.reveal(existing.id, options.focus);
       return existing.id;
     }
-    const pane: PaneRef = { id: spec.single ? kind : newId('p'), kind, ...(options.state !== undefined && { state: options.state }) };
+    const pane: PaneRef = { id: spec.single && !existingOfKind(this.layout, kind) ? kind : newId('p'), kind, ...(options.state !== undefined && { state: options.state }) };
     const size = spec.size ?? DEFAULT_SIZE;
     const place = options.besidePane ? null : this.places[kind];
     const anchorOf = (paneId: string) => findPane(this.layout, paneId)?.group.id;
@@ -266,15 +272,14 @@ export class PaneSystem {
     const found = findPane(this.layout, paneId);
     if (!found) return false;
     const pane = found.group.panes[found.index];
-    const spec = paneKind(pane.kind);
-    if (spec?.fixed) return false;
+    if (this.fixed(pane)) return false;
     this.places[pane.kind] = this.placeOf(pane.id);
     const layout = remove(this.layout, paneId);
     if (!layout) return false;
     const hadFocus = this.frames.get(paneId)?.el.contains(document.activeElement);
     const title = this.title(pane);
     this.set(layout);
-    if (byPerson) spec?.closed?.();
+    if (byPerson) paneKind(pane.kind)?.closed?.();
     if (this.activeId === paneId) {
       const next = this.shownPane(found.group) ?? panes(this.layout).find((p) => paneKind(p.kind)?.grows) ?? panes(this.layout)[0];
       this.activeId = next.id;
@@ -349,7 +354,12 @@ export class PaneSystem {
   /** Whether Close Pane would close it (not the document). */
   canClose(paneId: string): boolean {
     const found = findPane(this.layout, paneId);
-    return !!found && !paneKind(found.group.panes[found.index].kind)?.fixed;
+    return !!found && !this.fixed(found.group.panes[found.index]);
+  }
+
+  /** It can't be closed: of a kind that can't, and the last of it (one document pane stays; a second one can go). */
+  private fixed(pane: PaneRef): boolean {
+    return !!paneKind(pane.kind)?.fixed && panes(this.layout).filter((p) => p.kind === pane.kind).length <= 1;
   }
 
   /** Whether Move Pane toward `edge` would do anything. */
@@ -703,7 +713,7 @@ export class PaneSystem {
       else if (chosen.offsetLeft + chosen.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = chosen.offsetLeft + chosen.offsetWidth - strip.clientWidth;
     }
     const spec = shown && paneKind(shown.kind);
-    chrome.close.hidden = !spec || !!spec.fixed;
+    chrome.close.hidden = !spec || !shown || this.fixed(shown);
     if (shown) chrome.close.ariaLabel = chrome.close.title = t('panes.closeNamed', { title: this.title(shown) });
     chrome.header.classList.toggle('wm-pane-active', !!shown && shown.id === this.activeId);
   }
@@ -711,8 +721,7 @@ export class PaneSystem {
   private tab(pane: PaneRef, selected: boolean): HTMLElement {
     const label = h('span', { class: 'wm-pane-tab-label', text: this.title(pane) });
     const tab = h('div', { class: 'wm-pane-tab', attrs: { role: 'tab', 'aria-selected': String(selected), 'aria-controls': `wm-pane-${pane.id}`, tabindex: selected ? '0' : '-1', 'data-pane': pane.id } }, label);
-    const spec = paneKind(pane.kind);
-    if (!spec?.fixed) {
+    if (!this.fixed(pane)) {
       // The keyboard closes a tab with Delete; the cross is for the pointer.
       tab.setAttribute('aria-keyshortcuts', 'Delete');
       const x = iconButton('wm-pane-tab-close', CLOSE_ICON, t('panes.closeNamed', { title: this.title(pane) }));
@@ -889,7 +898,6 @@ export class PaneSystem {
   /** The pane's menu (from its header's ⋯ button or a right click on its tab): the Window menu's commands for this pane. */
   private showMenu(paneId: string, x: number, y: number, back: HTMLElement): void {
     const item = (label: string, run: () => void, disabled = false): PopupItem => ({ label, run, disabled });
-    const spec = paneKind(findPane(this.layout, paneId)?.group.panes[findPane(this.layout, paneId)!.index].kind ?? '');
     // The pane's own buttons, when its bar has no room for them.
     const group = findPane(this.layout, paneId)?.group;
     const folded = group && this.chromes.get(group.id)?.actions.hidden && this.shownPane(group)?.id === paneId;
@@ -918,7 +926,7 @@ export class PaneSystem {
       'separator',
       item(this.maximized ? t('panes.restore') : t('panes.maximize'), () => this.toggleMaximized(paneId)),
       item(t('panes.evenOut'), () => this.evenOut()),
-      item(t('panes.closePane'), () => this.close(paneId), !!spec?.fixed),
+      item(t('panes.closePane'), () => this.close(paneId), !this.canClose(paneId)),
     ];
     showPopupMenu(items, x, y, t('panes.menu'), () => {
       if (back.isConnected) back.focus();

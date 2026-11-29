@@ -336,6 +336,21 @@ export class DocumentSession implements PaneSession {
     return this.host.regions();
   }
 
+  /** Lets go of everything it holds for good (its pane was closed): its document in the worker, its pages and textures, its timers. */
+  dispose(): void {
+    this.channel.close();
+    for (const page of this.pagesById.values()) page.dispose(this.host.gl);
+    this.pagesById.clear();
+    this.pages = [];
+    this.shelf.clear();
+    this.images?.clear();
+    clearTimeout(this.autosaveTimer);
+    clearTimeout(this.sharedTimer);
+    clearTimeout(this.footerTimer);
+    this.docWords?.close();
+    this.docWords = null;
+  }
+
   /**
    * Takes a selection from the worker: what is selected and what is true there (its format, table, section, link, equation, what
    * can be undone), then tells those listening (`onSelectionChanged`), which show it.

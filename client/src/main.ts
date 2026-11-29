@@ -418,8 +418,11 @@ let keepHeldAt: number | 'let go' | null = null;
 let outlineJump: number | null = null;
 /** The source of the open document (`local:<id>`, ...); its view is remembered under `viewMemoryKey`. */
 let viewDocKey: string | null = null;
-/** The source the next open() is for, until that call takes it as `viewKey`. */
-let wantedDocKey: string | null = null;
+/**
+ * What the next open was asked for with, until `beginOpen` takes it into the document it opens (`OpenDocument.asked`): the source
+ * it is for (taken as `viewDocKey`), and where to go or what to do once it is open. Callers hand it to `openSource`.
+ */
+let asked: OpenAsk = { key: null };
 /** Where this browser last left the document being opened, applied as its pages arrive. */
 let pendingView: SavedView | null = null;
 /** `pendingView` was used to place the camera. */
@@ -722,8 +725,9 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   saveIfEdited(); // the worker is asked for the bytes now, before it switches documents
   rememberView();
   closeBook();
-  viewDocKey = wantedDocKey;
-  wantedDocKey = null;
+  const ask = asked;
+  asked = { key: null };
+  viewDocKey = ask.key;
   const key = viewMemoryKey(options.localId, viewDocKey);
   pendingView = (key && loadView(key)) || (viewDocKey && loadView(viewDocKey)) || null;
   commandsAtOpen = commandsSent;
@@ -758,6 +762,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     ignored: { words: [], rules: [] },
     shared: options.shared?.role === 'editor' || options.shared?.role === 'viewer' ? { id: options.shared.id, role: options.shared.role, dirty: false, uploading: false, error: null } : null,
     newFolder: options.localId ? null : newDocumentFolder,
+    asked: ask,
     name,
     kind: kindOfSource(source),
     ...(options.detour && { detour: true }),
@@ -810,7 +815,6 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   editTimes.clear();
   editSent = 0; // an edit of the document being left will never be answered
   loadTimes = null;
-  pendingNotice = null;
   annotating = false;
   sharedDeviceNotice.update({ welcome: source.kind === 'welcome' || source.kind === 'legal' || source.kind === 'changelog' });
   setStatus(options.none ? t('app.nothingOpen') : t('app.loading', { name }));
@@ -833,10 +837,10 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (!latest()) return;
       const key = pageKeyOf(options);
       // A view picked from the menu this once (HTML as Document, which a page doesn't remember), else as it opens by itself.
-      const view = (pickedHtmlView?.key === key ? pickedHtmlView.view : null) ?? pageView.viewFor(key, html);
-      pickedHtmlView = null;
+      const view = (asked.htmlView?.key === key ? asked.htmlView.view : null) ?? pageView.viewFor(key, html);
+      asked = { ...asked, htmlView: undefined };
       // What a conversion that made this file left out (convertTo sets it once the open has started) outlives the open below.
-      const notice = pendingNotice;
+      const notice = current.notice;
       if (view === 'page') openPage(source, options, stored);
       else if (view === 'source')
         void openLarge(source.name, new TextEncoder().encode(html), { localId: options.localId, cloudId: options.cloudId, shared: options.shared }).then(() => {
@@ -845,7 +849,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
         });
       else {
         open(source, { ...options, pageChecked: true });
-        pendingNotice ??= notice;
+        current.notice ??= notice;
       }
     });
     return;
@@ -919,7 +923,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       annotating = fixedPages;
       // A document saved by an older version as plain text (a .wdoc of the text lens): the text editor takes it from here.
       if (format === 'txt' && !options.asDocument && !options.pictureEdit) void migrateText(current, docName, options);
-      if (outdated) pendingNotice = outdatedPages();
+      if (outdated) opening.notice = outdatedPages();
       spellDialog.sendLive();
       startIgnored(current);
       worker.command({ kind: 'autoFormat', on: autoFormatOn() });
@@ -966,16 +970,13 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       const glyphs = pages.reduce((n, p) => n + p.glyphCount, 0);
       loadTimes = { pages: count, glyphs, firstPage, total: performance.now() - start, read: times.read, fonts: times.fonts, body: times.body, headers: times.headers };
       setStatus(opening.none ? t('app.nothingOpen') : t('app.ready', { name }));
-      if (pendingJump) {
-        const jump = pendingJump;
-        pendingJump = null;
-        if (jump.source === viewDocKey) goToHit(jump);
-      }
-      if (pendingPicture && pendingPicture.source === viewDocKey) putEditedPicture(pendingPicture);
-      pendingPicture = null;
-      if (pendingNotice) {
-        setStatus(pendingNotice);
-        pendingNotice = null;
+      const { jump, picture } = opening.asked;
+      opening.asked = { key: opening.asked.key };
+      if (jump && jump.source === viewDocKey) goToHit(jump);
+      if (picture && picture.source === viewDocKey) putEditedPicture(picture);
+      if (opening.notice) {
+        setStatus(opening.notice);
+        opening.notice = undefined;
       }
       if (current.localId) {
         backfillThumbnail(current.localId);
@@ -1099,7 +1100,7 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     const cloudId = !shared && doc.localId ? await library.cloudIdOf(doc.localId) : undefined;
     if (current !== doc) return;
     if (!doc.shared && !cloudId) throw new Error('not in the account yet'); // tried again in a moment
-    wantedDocKey = viewDocKey; // back where it was
+    asked = { key: viewDocKey }; // back where it was
     if (shared) open({ kind: 'docx-url', name: shared.name, url: documentUrl(shared.id) }, { shared, keepRoom: true, version: updatedAt });
     else if (cloudId) {
       const { info, bytes } = await openFromCloud({ id: cloudId, name: doc.name, updatedAt }, account?.id);
@@ -1192,7 +1193,7 @@ function roomGone(doc: OpenDocument): void {
 /** A plain text document opened by the layout worker (one saved by an older version) is given to the text editor, as the text it says. */
 async function migrateText(doc: OpenDocument, name: string, options: { localId?: string; shared?: CloudDocument }): Promise<void> {
   try {
-    const notice = pendingNotice; // the switch that made it text says what it left out
+    const notice = doc.notice; // the switch that made it text says what it left out
     const bytes = await worker.convert('txt');
     if (current !== doc) return;
     await openLarge(name, bytes, { localId: options.localId, shared: options.shared });
@@ -1678,8 +1679,8 @@ function openFile(file: File): void {
  * `step` says how the address changes: a new step in history (Back returns to the document before),
  * or `'replace'` for the one at start-up or after a delete, or `'none'` when Back/Forward already moved it.
  */
-function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push'): void {
-  wantedDocKey = source;
+function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', ask: Omit<OpenAsk, 'key'> = {}): void {
+  asked = { ...ask, key: source };
   const params = new URLSearchParams(location.search);
   params.set('doc', source);
   if (step === 'none') noteAddressDoc(source);
@@ -1704,7 +1705,7 @@ function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push'):
     if (!siteUnknown()) open({ kind: 'welcome', links: site().links });
     else
       void Promise.race([loadSite(), new Promise<void>((resolve) => setTimeout(resolve, SITE_WAIT_MS)).then(site)]).then(({ links }) => {
-        if (wantedDocKey === 'welcome') open({ kind: 'welcome', links });
+        if (asked.key === 'welcome') open({ kind: 'welcome', links });
       });
   } else if (source === 'privacy' || source === 'terms') {
     open({ kind: 'legal', page: source });
@@ -1754,6 +1755,10 @@ interface OpenDocument {
   kind: DocumentKind;
   /** A picture taken from a document to be edited, and put back when done: never saved on its own (see `editPicture`). */
   detour?: boolean;
+  /** What it was opened with (see `asked`): each part is used once. */
+  asked: OpenAsk;
+  /** Said once it has finished loading, which would otherwise replace it. */
+  notice?: string;
   /** Audio or video too big to keep (media/mediaFiles.ts), or a vault file kept nowhere else: it plays from where it is and is never saved. */
   inPlace?: boolean;
   /** Nothing is open (File › Close): an empty document the No Document screen covers, which nothing can change. */
@@ -1772,7 +1777,7 @@ interface OpenDocument {
 }
 
 /** A new one per open(), so a save finishing for the previous document can't touch this one. */
-let current: OpenDocument = { localId: null, journal: null, unsavedSince: 0, builtIn: false, room: null, roomRequested: false, ignored: { words: [], rules: [] }, shared: null, newFolder: null, name: '', kind: 'docx' };
+let current: OpenDocument = { localId: null, journal: null, unsavedSince: 0, builtIn: false, room: null, roomRequested: false, ignored: { words: [], rules: [] }, shared: null, newFolder: null, name: '', kind: 'docx', asked: { key: null } };
 /** Screen Reader Mode: the textarea mirroring the caret's text, the reading layer over the pages, and what is announced (screenReaderSupport.ts). */
 const screenReader = new ScreenReaderSupport(input, worker, {
   request: (ids, headings) => worker.a11yPages(ids, headings),
@@ -1971,12 +1976,23 @@ async function sweepJournals(): Promise<void> {
   }
 }
 
-/** Shown when the current document finishes loading, which would otherwise replace it. */
-let pendingNotice: string | null = null;
-/** Where to go in the document being opened, once it is: the paragraph a search found it by (see openSearchHit). */
 /** Where to go once a document opens: a search hit's paragraph, or a place a link names (see `openVaultLink`). */
 type Jump = { source: string; paragraph?: number; find: string; place?: { text?: string; headings?: string[]; line?: number } };
-let pendingJump: Jump | null = null;
+/** A picture edited away from its document (see `editPicture`), put in place of the old one once the document is open again. */
+type EditedPicture = { source: string; at: { paragraph: number; offset: number }; bytes: Uint8Array; ext: string; aspect: number };
+/** What an open is asked for with, besides the document: see `asked`. */
+type OpenAsk = {
+  /** The source (`local:<id>`, ...), or null for an open that names none. */
+  key: string | null;
+  /** Where to go once it is open. */
+  jump?: Jump;
+  /** The moment of audio or video to play from. */
+  moment?: MediaMoment;
+  /** An edited picture to put back. */
+  picture?: EditedPicture;
+  /** The view View › HTML as … picked, for an HTML file (a page shown as a document is not remembered: openingView). */
+  htmlView?: { key: string; view: 'page' | 'document' | 'source' };
+};
 
 /** Who is signed in; null signed out. Offline, whoever was last time (see auth.ts). */
 let signedIn: User | null = null;
@@ -2407,7 +2423,7 @@ async function syncNow(): Promise<void> {
 /** Tells the user something now, or once the document being loaded has finished. */
 function notify(message: string): void {
   if (loaded) setStatus(message);
-  else pendingNotice = message;
+  else current.notice = message;
 }
 
 /** How often a document whose room was lost tries to open again (as well as when the browser is back online). */
@@ -3098,7 +3114,7 @@ async function openLocal(id: string): Promise<void> {
   if (!saved) {
     // Gone (deleted, or Back to where it was): nothing is open in its place.
     openSource('none', 'replace');
-    pendingNotice = t('app.localGone');
+    current.notice = t('app.localGone');
     return;
   }
   // Shown at once. Whether it joins its room depends on who is signed in, so if that isn't known
@@ -3816,7 +3832,7 @@ async function openShared(id: string): Promise<void> {
     if (!latest()) return;
     if (!doc) {
       open({ kind: 'blank', name: t('app.newDocumentName') });
-      pendingNotice = t('app.sharedGone');
+      current.notice = t('app.sharedGone');
       return;
     }
     // Someone who may only look opens it in the read-only viewer, a page of its own (src/viewer/share.ts), at the share's own address
@@ -4132,8 +4148,8 @@ async function convertTo(to: DocumentKind): Promise<void> {
   open(source, { grid, localId: info.id });
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: current.name, kind: current.kind });
-  pendingNotice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t('app.switchedXlsx') : switchedNotice(to);
-  if (!keepBook && !toWorkbook && (await liveLost)) pendingNotice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
+  current.notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t('app.switchedXlsx') : switchedNotice(to);
+  if (!keepBook && !toWorkbook && (await liveLost)) current.notice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
 }
 
 /**
@@ -4154,7 +4170,7 @@ async function convertToPicture(to: 'png' | 'jpeg' | 'webp'): Promise<void> {
     if (!latest()) return;
     open({ kind: 'image', name, bytes: bytes.slice().buffer });
     documentEdited(); // saved, so it is there in the library next to the document it was made from
-    pendingNotice = layout.count < pages.length ? t('app.pictureShortened', { name, count: layout.count }) : t('app.convertedToPicture', { name });
+    current.notice = layout.count < pages.length ? t('app.pictureShortened', { name, count: layout.count }) : t('app.convertedToPicture', { name });
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
   }
@@ -4174,7 +4190,7 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
     if (!latest()) return;
     open({ kind: 'svg', name, bytes: bytes.slice().buffer });
     documentEdited();
-    pendingNotice = t('app.convertedToDrawing', { name });
+    current.notice = t('app.convertedToDrawing', { name });
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
   }
@@ -4203,7 +4219,6 @@ const isDrawing = (): boolean => VECTOR_KINDS.includes(current.kind);
 /** The document a picture was taken from: where to open it again, which picture it was (paragraph and offset), and whether the picture was changed. */
 let pictureDetour: { source: string; name: string; at: { paragraph: number; offset: number }; edited: boolean } | null = null;
 /** An edited picture waiting for its document to open again, to be put in place of the old one. */
-let pendingPicture: { source: string; at: { paragraph: number; offset: number }; bytes: Uint8Array; ext: string; aspect: number } | null = null;
 const pictureDetourBar = new PictureDetourBar(
   document.getElementById('viewport')!,
   () => void finishPictureDetour(true),
@@ -4237,11 +4252,12 @@ async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Pr
 async function finishPictureDetour(apply: boolean): Promise<void> {
   const back = pictureDetour;
   if (!back || !current.detour) return;
+  let picture: EditedPicture | undefined;
   try {
     if (apply && back.edited) {
       const bytes = await pictureBytes();
       const size = sniffImage(bytes);
-      if (size) pendingPicture = { source: back.source, at: back.at, bytes, ext: size.type, aspect: size.width > 0 ? size.height / size.width : 0 };
+      if (size) picture = { source: back.source, at: back.at, bytes, ext: size.type, aspect: size.width > 0 ? size.height / size.width : 0 };
     }
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
@@ -4249,11 +4265,11 @@ async function finishPictureDetour(apply: boolean): Promise<void> {
   }
   pictureDetour = null;
   pictureDetourBar.update(null);
-  openSource(back.source, 'none');
+  openSource(back.source, 'none', picture && { picture });
 }
 
 /** The document is open again: its picture is the one selected, and the edited one goes in its place. */
-function putEditedPicture(back: NonNullable<typeof pendingPicture>): void {
+function putEditedPicture(back: EditedPicture): void {
   worker.command({ kind: 'select', paragraph: back.at.paragraph, from: back.at.offset, to: back.at.offset + 1 });
   worker.replacePicture(back.bytes, back.ext, back.aspect);
   documentEdited();
@@ -4476,11 +4492,9 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
   documentReady();
   loadingScreen.hide();
   setStatus(notice || t('app.ready', { name }));
-  if (pendingJump) {
-    const jump = pendingJump;
-    pendingJump = null;
-    if (jump.source === viewDocKey) goToHit(jump);
-  }
+  const jump = opening.asked.jump;
+  opening.asked = { key: opening.asked.key };
+  if (jump && jump.source === viewDocKey) goToHit(jump);
   focusInput();
   // A file that came from somewhere is kept in this browser at once, as a document is (a big one only once it is edited, so looking costs nothing).
   if (options.localId) backfillThumbnail(options.localId);
@@ -4787,22 +4801,22 @@ async function openDocumentLink(title: string, section = ''): Promise<void> {
   if (found && moment && isMediaName(found.name)) {
     // A link to a moment of the audio or video already open moves it there; otherwise it opens there.
     if (mediaView.active && sourceOf(found) === viewDocKey) return mediaView.goTo(moment);
-    pendingMoment = moment;
   }
   if (found) {
     const source = sourceOf(found);
+    const ask: Omit<OpenAsk, 'key'> = moment && isMediaName(found.name) ? { moment } : {};
     const headings = isMediaName(found.name) ? [] : sectionHeadings(section);
     if (headings.length) {
       const jump: Jump = { source, find: '', place: { headings } };
       // Already open: the caret moves there, with nothing opened again.
-      if (source === (wantedDocKey ?? viewDocKey) && loaded) {
+      if (source === (asked.key ?? viewDocKey) && loaded) {
         goToHit(jump);
         focusInput();
         return;
       }
-      pendingJump = jump;
+      ask.jump = jump;
     }
-    return openSource(source);
+    return openSource(source, 'push', ask);
   }
   const ask = document.createElement('p');
   ask.textContent = t('app.createLinkedDocument', { title });
@@ -7639,18 +7653,18 @@ const libraryHost = {
   shareFolder: (folder: Folder) => showFolderShareDialog({ id: folder.id, name: folder.name }),
   canShowInVault,
   showInVault: (item: { doc: LibraryEntry } | { folder: Folder }) => void showInVault(item),
-  open: (entry: LibraryEntry) => {
+  open: (entry: LibraryEntry, ask: Omit<OpenAsk, 'key'> = {}) => {
     // A locked encrypted document opens by being unlocked first (docs/encrypted-folders.md).
     if (entry.locked) {
       void showUnlock().then((unlocked) => {
         const fresh = unlocked ? library.entries.find((e) => e.key === entry.key) : undefined;
-        if (fresh && !fresh.locked) libraryHost.open(fresh);
+        if (fresh && !fresh.locked) libraryHost.open(fresh, ask);
       });
       return;
     }
     newDocumentFolder = null;
     showLoading(entry.name);
-    openSource(sourceOf(entry));
+    openSource(sourceOf(entry), 'push', ask);
     // Its versions finish converting, if that was cut short.
     if (entry.encrypted && entry.cloud?.wrappedKey && isUnlocked()) void finishVersions(entry.cloud.id, entry.cloud.wrappedKey).catch(() => undefined);
   },
@@ -7802,7 +7816,7 @@ function listedDocuments(): ListedDocument[] {
   const own = new Set(library.entries.flatMap((e) => (e.cloud ? [e.cloud.id] : [])));
   // The one already open (or on its way) stays as it is: opening it again would only reload it.
   const opening = (source: string, name: string, isOpen: boolean) => () => {
-    if (source === (wantedDocKey ?? viewDocKey) || isOpen) return;
+    if (source === (asked.key ?? viewDocKey) || isOpen) return;
     newDocumentFolder = null;
     showLoading(name);
     openSource(source);
@@ -7875,13 +7889,12 @@ async function openVaultLink(text: string): Promise<void> {
   }
   const source = sourceOf(entry);
   const jump: Jump = { source, find: '', ...(place && { place }) };
-  if (source === (wantedDocKey ?? viewDocKey) && loaded) {
+  if (source === (asked.key ?? viewDocKey) && loaded) {
     goToHit(jump);
     focusInput();
     return;
   }
-  pendingJump = place ? jump : null;
-  libraryHost.open(entry);
+  libraryHost.open(entry, place ? { jump } : {});
 }
 
 /** Takes the links the shell is holding, now, when it says there are more, and when the window comes back; opens the last one (each replaces the one before). */
@@ -7973,12 +7986,11 @@ function openSearchHit(hit: SearchHit, find: string): void {
     focusInput();
     return;
   }
-  pendingJump = jump;
-  if (entry) libraryHost.open(entry);
+  if (entry) libraryHost.open(entry, { jump });
   else if (shared) {
     sharedDocs.set(shared.id, shared);
     showLoading(shared.name);
-    openSource(source);
+    openSource(source, 'push', { jump });
   }
 }
 
@@ -8468,8 +8480,6 @@ function vaultMediaEntries(files: readonly { path: string; size: number; mtimeMs
 
 /** What the open audio or video plays from: a blob of its bytes (kept when saved), or a vault file's address; and the caption blobs to let go of. */
 let mediaInput: { blob: Blob | null; /** The file as last saved from the audio editor. */ edited?: Blob; url: string; captions: string[]; key: string | null } | null = null;
-/** A link's moment for the audio or video about to open (`[[talk.mp4#t=12:30]]`). */
-let pendingMoment: MediaMoment | null = null;
 
 /** Puts the open audio or video away and lets go of its blobs (and so of the memory they hold). */
 function closeMedia(): void {
@@ -8528,8 +8538,7 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
   // Too big to keep, or a vault file the account doesn't have: it plays from where it is and is saved nowhere.
   opening.inPlace = !!options.vaultPath || playsInPlace(name, size);
   // What is only played has no room (see joinRoomOf); audio that can be edited has one.
-  const moment = pendingMoment;
-  pendingMoment = null;
+  const moment = opening.asked.moment ?? null;
   const resumeAt = viewDocKey ? mediaPositions()[viewDocKey] : undefined;
   mediaView.open({ name, kind, url, size, moment, resumeAt });
   audioReadOnly = opening.shared?.role === 'viewer';
@@ -8845,8 +8854,8 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
     documentReady();
     loadingScreen.hide();
     // A page a conversion made says what the conversion left out (set once the open had started, see convertTo).
-    const notice = pendingNotice;
-    pendingNotice = null;
+    const notice = opening.notice;
+    opening.notice = undefined;
     setStatus(notice ?? t('app.ready', { name }));
     // A file that came from the computer is kept in this browser at once, as a document is.
     if (imported) documentEdited();
@@ -8883,12 +8892,10 @@ async function setHtmlView(view: 'page' | 'document' | 'source'): Promise<void> 
   if (!id) return;
   const key = library.entries.find((e) => e.local?.id === id)?.key ?? id;
   pageView.memory.setView(key, view);
-  pickedHtmlView = { key, view };
+  asked = { key: null, htmlView: { key, view } };
   await openLocal(id);
 }
 
-/** The view View › HTML as … asked for, for the open that follows it (a page shown as a document is not remembered: openingView). */
-let pickedHtmlView: { key: string; view: 'page' | 'document' | 'source' } | null = null;
 
 /** For File › Share: the documents a page showed parts of when its results were last kept (empty when it isn't a page). */
 async function pageReadsOf(entry: LibraryEntry): Promise<string[]> {

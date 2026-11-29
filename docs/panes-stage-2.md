@@ -95,8 +95,11 @@ every step the app behaves exactly as before; the full e2e suite runs before the
 
 **A. Ground work, before any session exists**
 
-1. **Open options instead of hand-off globals.** `open(source, { jump, notice, view, moment, htmlView, picture, folder })`; the
-   callers pass them, and the globals go. `openTicket` becomes per caller (one ticket for now).
+1. **Open options instead of hand-off globals.** Done: callers hand `openSource(source, step, { jump, moment, picture })` what the
+   open is for, `beginOpen` takes it into the document as `OpenDocument.asked`, and a notice for when it has loaded is
+   `OpenDocument.notice`; the globals `wantedDocKey`, `pendingJump`, `pendingMoment`, `pendingPicture`, `pickedHtmlView` and
+   `pendingNotice` are gone. Left as they are: `newDocumentFolder` (where File › New puts a document: the app's, later the pane's),
+   `pendingView` (moves to the view in step 12) and `openTicket` (one for the app until there are several panes to open in).
 2. **One "which editor" switch.** A `kindEngine()` that returns the active editor for the document (page, text, sheet, slides, media,
    page view), and a `bytes(purpose)` on it, replacing the same `textView.active ? … : sheetView.active ? …` chain in `editingState`,
    `chromeHost.engine`, `bounds`, `showFind`, `saveInBrowser`, `newInSharedFolder`, `download`, `convertTo` and `print`.

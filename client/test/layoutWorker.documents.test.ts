@@ -1,6 +1,7 @@
 // The layout worker keeps several documents open at once, by the number the page gives each (docs/panes-stage-3.md, step 1): an
 // open names the document it replaces, or replaces every other one when it names none (a page with one document); close, leave
-// and reflow name their document, or act on every one; a read-only open leaves the others' ignored words alone.
+// and reflow name their document, or act on every one; a read-only open leaves the others' ignored words alone; and each document
+// keeps a Flow width of its own (step 2).
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -72,4 +73,28 @@ test('Flow sent for one document lays out that one again, and not the other', as
   await waitFor('layout', (m) => m.doc === 108, from);
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(posted.slice(from).filter((m) => m.type === 'layout' && m.doc === 107).length, 0);
+});
+
+test('two documents keep Flow widths of their own, and one sent to every document puts both back on it', async () => {
+  send({ type: 'open', doc: 110, source: md('Left pane.\n'), replaces: -1 });
+  await waitFor('done', (m) => m.doc === 110);
+  send({ type: 'open', doc: 111, source: md('Right pane.\n'), replaces: -1 });
+  await waitFor('done', (m) => m.doc === 111);
+  const widthAfter = async (doc: number, send: () => void): Promise<number> => {
+    const from = posted.length;
+    send();
+    const layout = await waitFor('layout', (m) => m.doc === doc && m.pages.length > 0, from);
+    return layout.pages[0]!.width;
+  };
+  assert.equal(await widthAfter(110, () => send({ type: 'reflow', doc: 110, width: 300 })), 300);
+  assert.equal(await widthAfter(111, () => send({ type: 'reflow', doc: 111, width: 500 })), 500);
+  // The left one, laid out again (an edit), keeps its own width rather than the right one's.
+  assert.equal(await widthAfter(110, () => send({ type: 'command', doc: 110, command: { kind: 'insertText', text: 'x' } })), 300);
+  // Sent with no document: every document follows it.
+  const from = posted.length;
+  send({ type: 'reflow', width: 400 });
+  const [left, right] = await Promise.all([waitFor('layout', (m) => m.doc === 110 && m.pages.length > 0, from), waitFor('layout', (m) => m.doc === 111 && m.pages.length > 0, from)]);
+  assert.equal(left.pages[0]!.width, 400);
+  assert.equal(right.pages[0]!.width, 400);
+  send({ type: 'reflow', width: null });
 });

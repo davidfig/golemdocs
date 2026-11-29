@@ -15,9 +15,10 @@ import {
   FontSet,
   LayoutSession,
   setFormattingMarks,
-  reflowBreaks,
-  reflowMeasure,
+  reflowDefaults,
   setReflow,
+  withReflow,
+  type Reflow,
   toModel,
   type EncodedPage,
   PageLayout,
@@ -531,6 +532,20 @@ class OpenDocument {
   /** How wide Flow lays this document's pieces out with the settings as they are now (null: Flow is off, or nothing is laid out). */
   flowWidth(): number | null {
     return this.session && this.format !== 'pdf' ? this.session.flowWidth() : null;
+  }
+
+  /** Flow's settings for this document alone (its pane's), or null for those every document follows; kept until it is laid out. */
+  ownFlow: Reflow | null = null;
+
+  /** Flow's settings this document is laid out with. */
+  flow(): Reflow {
+    return this.ownFlow ?? reflowDefaults();
+  }
+
+  /** Gives it Flow settings of its own (null: back to those every document follows). The caller lays it out again. */
+  setFlow(flow: Reflow | null): void {
+    this.ownFlow = flow;
+    if (this.session) this.session.reflow = flow;
   }
 
   /**
@@ -3118,6 +3133,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
       entry.journalEdit(transaction.ops);
     };
     entry.session = session;
+    entry.setFlow(entry.ownFlow);
     entry.editor = new Editor(replica, session);
     entry.formats = new FormatReader(document);
     // A picture's shapes (its layers), or the nodes of a drawing others are editing, are set up before the room's messages are handled.
@@ -3482,16 +3498,20 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       }
       if (message.width === undefined) break;
       {
+        const settings = { ...message, width: message.width };
         const targets = docsFor(message.doc);
         // A width that comes to the same pieces (a zoom while the column is narrower than the window) needs no new layout.
-        const before = targets.map((entry) => entry.flowWidth());
-        const breaks = reflowBreaks();
-        // A measure set or not also moves the text down (more room above it, as a reading page has).
-        const measured = reflowMeasure() !== null;
-        setReflow({ ...message, width: message.width });
-        const same = reflowBreaks() === breaks && (reflowMeasure() !== null) === measured;
+        const before = targets.map((entry) => ({ width: entry.flowWidth(), flow: entry.flow() }));
+        // Named, a document (its pane's width) gets settings of its own; unnamed, they are every document's.
+        if (message.doc === undefined) {
+          setReflow(settings);
+          for (const entry of targets) entry.setFlow(null);
+        } else for (const entry of targets) entry.setFlow(withReflow(entry.flow(), settings));
         targets.forEach((entry, i) => {
-          if (same && entry.flowWidth() === before[i]) return;
+          const was = before[i];
+          const now = entry.flow();
+          // A measure set or not also moves the text down (more room above it, as a reading page has).
+          if (entry.flowWidth() === was.width && now.breaks === was.flow.breaks && (now.measure !== null) === (was.flow.measure !== null)) return;
           if (message.view) entry.holdView(message.view);
           entry.relayout();
         });

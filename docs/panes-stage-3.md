@@ -60,7 +60,11 @@ with the one document pane there is, and steps 9–10 ship with stage 4.
    that one (`openDoc`), and `open`, `close`, `leave` and `reflow` take an optional one (`replaces` for `open`), acting on every
    open document when it is left out, so a page with one document (the app today, the viewer) works unchanged. Tested in
    `client/test/layoutWorker.documents.test.ts`.
-2. **Flow's width per document.** `reflow.ts`'s globals become each document's, given to its layout.
+2. **Flow's width per document.** `reflow.ts`'s globals become each document's, given to its layout. Done: the module's settings
+   are the default (`reflowDefaults`, still set by `setReflow`, as the layout package's tests and `layoutDocument` use them);
+   `LayoutSession.reflow` holds a document's own, which `geometry`, `flowWidth` and the break rules read (`flow()`). In the worker,
+   a `reflow` naming a document gives it settings of its own (`withReflow` over what it had); one naming none sets the default and
+   puts every document back on it. Tested in `client/test/layoutWorker.documents.test.ts` (two widths at once).
 3. **A channel per session.** `LayoutClient` splits into the connection (requests, answers, faces, embeds) and a `DocumentChannel`
    per session (its `doc`, listener, `viewSent`, accessibility pages). `LayoutClient` keeps its present API as a facade over one
    channel, so the viewer is unchanged. `session.channel` replaces `docWorker`.

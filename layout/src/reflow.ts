@@ -20,6 +20,13 @@ export interface ReflowSettings {
   breaks?: boolean;
 }
 
+/** Flow's settings as they apply: every field known. A document can have its own (`LayoutSession.reflow`, one per pane). */
+export interface Reflow {
+  width: number | null;
+  measure: number | null;
+  breaks: boolean;
+}
+
 let width: number | null = null;
 let measure: number | null = null;
 let breaks = false;
@@ -33,6 +40,18 @@ export const reflowMeasure = (): number | null => measure;
 /** Whether page and section breaks show as a rule. */
 export const reflowBreaks = (): boolean => breaks;
 
+/** The settings set with `setReflow`: what a document without settings of its own is laid out with. */
+export const reflowDefaults = (): Reflow => ({ width, measure, breaks });
+
+/** `settings` applied over `base`, as `setReflow` applies them: a field left out stays as it was. */
+export function withReflow(base: Reflow, settings: ReflowSettings): Reflow {
+  return {
+    width: settings.width === null ? null : Math.max(settings.width, 144),
+    measure: settings.measure === undefined ? base.measure : settings.measure === null ? null : Math.max(20, Math.round(settings.measure)),
+    breaks: settings.breaks ?? base.breaks,
+  };
+}
+
 /** Turns reflow on (a width in points) or off (null). The caller lays the document out again. */
 export function setReflowWidth(value: number | null): void {
   width = value === null ? null : Math.max(value, 144);
@@ -40,9 +59,7 @@ export function setReflowWidth(value: number | null): void {
 
 /** Sets everything Flow needs at once. The caller lays the document out again. */
 export function setReflow(settings: ReflowSettings): void {
-  setReflowWidth(settings.width);
-  if (settings.measure !== undefined) measure = settings.measure === null ? null : Math.max(20, Math.round(settings.measure));
-  if (settings.breaks !== undefined) breaks = settings.breaks;
+  ({ width, measure, breaks } = withReflow(reflowDefaults(), settings));
 }
 
 /** Least space left and right of the text, in points. */
@@ -63,8 +80,8 @@ const CHAR_EM = 0.5;
  * How wide the pieces are for body text of `bodySize` points: the window's width, or with a measure, at most the column and its
  * sides. Null while Flow is off. Two settings that give the same width lay the document out the same way.
  */
-export function reflowPieceWidth(bodySize: number): number | null {
-  if (width === null) return null;
-  if (measure === null) return width;
-  return Math.min(width, Math.max(36, Math.ceil(measure * bodySize * CHAR_EM)) + 2 * REFLOW_SIDE);
+export function reflowPieceWidth(bodySize: number, flow: Reflow = reflowDefaults()): number | null {
+  if (flow.width === null) return null;
+  if (flow.measure === null) return flow.width;
+  return Math.min(flow.width, Math.max(36, Math.ceil(flow.measure * bodySize * CHAR_EM)) + 2 * REFLOW_SIDE);
 }

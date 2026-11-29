@@ -27,6 +27,7 @@ const keptPages = (page: Page) =>
 test('a book opens read-only, turns its pages with the keyboard, and opens again on the page it was left at', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await importFile(app, buildEpub());
+  await app.run('view.print'); // a book starts in Flow, which has no pages to turn
   expect(await formatLabel(page)).toBe('EPUB Book');
   const before = await app.text();
   expect(before).toContain('Chapter 1, paragraph 1.');
@@ -63,6 +64,7 @@ test('a book opens read-only, turns its pages with the keyboard, and opens again
 test('a book’s place is the same text in Flow view, whatever the window’s width', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await importFile(app, buildEpub());
+  await app.run('view.print'); // a book starts in Flow, which has no pages to turn
   await app.press('PageDown', 6);
   await expect.poll(() => keptPages(page), { timeout: 10_000 }).toEqual([7]);
   const place = [await keptParagraph(page)];
@@ -117,6 +119,7 @@ test.describe('on a touch screen', () => {
   test('a tap at either side or a sideways swipe turns the page, and no keyboard comes up', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await importFile(app, buildEpub());
+    await app.run('view.print'); // a book starts in Flow, which has no pages to turn
     await expect.poll(() => pageInView(page)).toBe(1);
     // Nothing is typed in a book: the on-screen keyboard is not asked for.
     expect(await page.locator('#input').getAttribute('inputmode')).toBe('none');

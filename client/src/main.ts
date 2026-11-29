@@ -9748,6 +9748,7 @@ const commentsPanel = new CommentsPanel({
     const page = caret && pagesById.get(caret.page);
     return caret && page ? (page.y + caret.y - camera.y) * camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
   },
+  viewTop: commentsShift,
   focusEditor: focusInput,
 });
 

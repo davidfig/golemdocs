@@ -102,7 +102,7 @@ test('settings from the account show at once, without loading the page again, an
   await person.context.close();
 });
 
-test('a language from the account shows from the next load', async ({ browser }) => {
+test('a language from the account shows from the next load', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'language');
   await person.app.blank();
   // This browser's own language goes up first, or it would land on top of the one put in the account below.

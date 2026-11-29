@@ -30,27 +30,25 @@ from an inventory of the code after stage 2 (line numbers drift; names don't).
 - **The embeddable viewer** (`viewer/viewer.ts`) uses `LayoutClient` (`openReadOnly`, `setReflow` without a `doc`),
   `PageRenderer.render` over its whole canvas, `SelectionLayer`, `PageShelf` and `ImageRenderer`, and must keep working unchanged.
 
-## Decisions to make first
+## Decisions (made with David, 2026-11-29)
 
-- **What the second pane shows.** Proposed: documents the layout worker draws as pages (Word, OpenDocument, PDF, Markdown, text
-  opened as a document, pictures, drawings). Workbooks, decks, large text, audio and video and HTML pages are each drawn by a
-  singleton editor on the first pane's viewport; in the second pane they say they open in the first one (stage 4 gives each pane
-  its own editors).
-- **Flow in the second pane.** Proposed: yes, by making Flow's width the document's (passed to its layout) rather than a module
-  global, about half a day. The alternative is Print layout only in the second pane until stage 4.
-- **How a document gets there.** Proposed: Window › Split Right (and the pane menu's Split) on the document pane makes a second,
-  empty document pane; Open to the Side (a modifier on a Files click, Cmd/Ctrl+click, and a menu item on a file's right-click)
-  opens a file into the document pane beside the active one, making it if there is none. An empty document pane shows the No
-  Document screen with Open.
-- **The address and Back.** Proposed: they stay the first pane's. Opening in the second pane changes neither, and starting the
-  app opens only the first pane's document (the second pane comes back empty, with its document remembered on this device, and
-  opens it when shown).
+- **The second pane waits until it can show anything.** Workbooks, decks, large text, audio and video and HTML pages are each drawn
+  by a singleton editor on the first pane's viewport until stage 4 gives each pane its own. Rather than a second pane that shows
+  only some documents, stage 3 is the ground work, with one document pane and nothing anyone sees changing; the second pane opens
+  (step 9) together with stage 4.
+- **Flow works in every pane**: Flow's width is the document's, not a module global (step 2).
+- **A document gets into another pane** both ways: Window › Split Right (and the pane menu's Split) on the document pane makes a
+  second, empty document pane showing the No Document screen with Open; and Open to the Side (Cmd/Ctrl+click a file in Files, or
+  Open to the Side on its right-click menu) opens a file beside the active document, making the pane if there is none.
+- **The address and Back stay the first pane's.** Opening in another pane changes neither; after a restart that pane comes back
+  with its document remembered on this device, and opens it when shown.
 - **The active document** is the document pane last clicked or typed in (decided in stage 2). The window title, the menus' state,
   Pages, Outline, Comments and Layers follow it.
 
 ## The moves, in order
 
-Each step is one commit, its tests passing, merged the same day where it can be. Nothing a person sees changes until step 9.
+Each step is one commit, its tests passing, merged the same day where it can be. Nothing a person sees changes: steps 1–8 work
+with the one document pane there is, and steps 9–10 ship with stage 4.
 
 **A. The worker and the channel**
 
@@ -81,11 +79,13 @@ Each step is one commit, its tests passing, merged the same day where it can be.
 8. **The active session.** `activeSession()` is the document pane last focused or clicked; the chrome, the window title, Pages,
    Outline, Comments and Layers follow it (selection listeners hear only it); switching clears what is keyed by page id (PDF page
    ids collide). `openDocuments()` and `openDocumentIds()` list every session, so Files marks every open document.
+**D. With stage 4**
+
 9. **Opening in the second pane.** An open into a given pane, outside `openTicket`, the address and `beginOpen`'s globals for the
-   first pane; read-only; the formats above, others sent to the first pane. Split Right on the document pane, Open to the Side,
+   first pane; every format, once stage 4 gives each pane its editors. Split Right on the document pane, Open to the Side,
    and the pane coming back empty after a restart. Closing a document pane lets its session go with nothing opened after it (the
    half of stage 2's step 14 moved here).
-10. **Automation and tests.** `golem.doc.in(paneId)` asks that pane's session; e2e specs for opening to the side, reading,
+10. **Automation and tests.** `golem.doc.in(paneId)` asks that pane's session (its lookup by pane lands in step 7); e2e specs for opening to the side, reading,
     scrolling and zooming each pane on its own, the active document following the click, closing the second pane, and the
     accessibility path (F6 between the panes, each pane's name).
 

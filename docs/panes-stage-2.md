@@ -136,7 +136,13 @@ every step the app behaves exactly as before; the full e2e suite runs before the
    the renderer's images, and `applyLayout`, move in; the worker callbacks object becomes the session's `fromWorker`. Done, first
    half: `pages`, `pagesById`, `expectedPages`, `keepPages`, `annotating`, `formMode`, `loaded` and the page shelf are the session's
    fields (`session.pages`...), and `session` is declared where the document's state starts in `main.ts`, ahead of everything that
-   reads it. Left for the second half: `applyLayout`, the worker's callbacks and the renderer's images.
+   reads it. Second half, done: the page bookkeeping of `applyLayout` is `session.applyPages(update)` (new pages made ready,
+   dropped ones let go of, the order taken; the session is given the GL context and the glyph atlases), and `applyLayout` keeps
+   what shows the pages (panels, arrangement, the view held on the kept place), which is the view's (step 12). The pictures'
+   textures are the session's (`session.images`), which the one renderer is pointed at when a document opens. Not done: the
+   worker's callbacks as the session's `fromWorker`. They close over the open in progress (`opening`, its start time, its
+   options) and call some thirty functions of `main.ts`; moving them now would only pass all of those in. They move with
+   opening itself (step 14), when an open makes a session and the worker talks to each one (stage 3).
 8. **Selection:** `selection`, the selection facts, `comments`, undo flags and `applySelection`'s document part move in. The rest of
    `applySelection` becomes a `selectionChanged` event that the dialogs and panels listen to only for the active session.
 9. **Saving and rooms:** the autosave, shared and thumbnail timers, `documentEdited`, `saveIfEdited`, `saveInBrowser`'s document part,

@@ -2,15 +2,17 @@
 // state in here step by step; for now it holds the `OpenDocument` and the types an open is asked with.
 
 import { t } from '../i18n/index.ts';
-import type { RoomState } from '../layout/protocol.ts';
+import type { LayoutUpdate, RoomState } from '../layout/protocol.ts';
 import type { MediaMoment } from '../media/timecode.ts';
 import type { Ignored } from '../spelling/ignored.ts';
 import type { EditJournal } from '../storage/editJournal.ts';
 import type { DocumentSession as PaneSession } from '../panes/documentPane.ts';
 import type { Region } from '../ui/focusRegions.ts';
 import type { DocumentKind, FormMode } from '../ui/index.ts';
-import type { GpuPage } from '../webgl/gpuPage.ts';
+import { GpuPage } from '../webgl/gpuPage.ts';
 import { PageShelf } from '../webgl/pageShelf.ts';
+import type { ImageRenderer } from '../webgl/shapes/imageRenderer.ts';
+import type { AtlasLibrary } from '../webgl/text/gpuFace.ts';
 
 /** Where to go once a document opens: a search hit's paragraph, or a place a link names (see `openVaultLink`). */
 export type Jump = { source: string; paragraph?: number; find: string; place?: { text?: string; headings?: string[]; line?: number } };
@@ -95,6 +97,10 @@ export interface SessionView {
   regions(): Region[];
   /** Draws the frame again (a page's glyphs were unpacked). */
   redraw(): void;
+  /** The canvas's context, which its pages' buffers and textures live in. */
+  readonly gl: WebGL2RenderingContext;
+  /** The app's glyph atlases, shared by every session. */
+  readonly atlases: AtlasLibrary;
 }
 
 /**
@@ -122,6 +128,8 @@ export class DocumentSession implements PaneSession {
   loaded = false;
   /** The glyphs of its pages away from the view are kept packed small (a book of tens of thousands of pages ran out of memory otherwise). */
   readonly shelf: PageShelf;
+  /** Its pictures' textures, made as they come into view (the renderer draws with the shown session's). */
+  images: ImageRenderer | null = null;
 
   constructor(
     private readonly view: SessionView,
@@ -143,5 +151,43 @@ export class DocumentSession implements PaneSession {
 
   regions(): Region[] {
     return this.view.regions();
+  }
+
+  /**
+   * Takes the pages of a layout from the worker: new and changed ones are made ready to draw, dropped ones are let go of, and
+   * `pages` is put in the order given. The first layout of a document replaces the last document's pages, kept until then.
+   */
+  applyPages(update: LayoutUpdate): void {
+    const { gl, atlases } = this.view;
+    if (this.keepPages) {
+      this.keepPages = false;
+      for (const page of this.pagesById.values()) page.dispose(gl);
+      this.pagesById.clear();
+      this.shelf.clear();
+    }
+    const added: GpuPage[] = [];
+    for (const encoded of update.pages) {
+      const page = new GpuPage(encoded, atlases);
+      const old = this.pagesById.get(encoded.id);
+      if (old) this.shelf.removed(old);
+      this.pagesById.set(encoded.id, page);
+      added.push(page);
+    }
+    this.shelf.added(added);
+    for (const { page, content } of update.overlays) this.pagesById.get(page)?.setOverlay(gl, content);
+    for (const id of update.drop) {
+      const page = this.pagesById.get(id);
+      if (page) {
+        page.dispose(gl);
+        this.shelf.removed(page);
+      }
+      this.pagesById.delete(id);
+    }
+    this.expectedPages = update.expected ?? 0;
+    this.pages = [];
+    for (const id of update.order) {
+      const page = this.pagesById.get(id);
+      if (page) this.pages.push(page);
+    }
   }
 }

@@ -407,6 +407,8 @@ const session = new DocumentSession(
     },
     regions: () => documentRegions(),
     redraw: () => requestRender(),
+    gl,
+    atlases,
   },
   noDocument(),
 );
@@ -816,9 +818,10 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   footerWords = footerSelection = null;
   window.clearTimeout(footerTimer);
   startWordHistory(options);
-  // One renderer for every document: clear() drops the old textures and any loads still under way.
-  renderer.images?.clear();
-  renderer.images ??= new ImageRenderer(gl!, { bytes: (part) => docWorker.media(part) }, assetLoaded, requestRender);
+  // The session's picture textures, which the one renderer draws with: clear() drops the old document's and any loads still under way.
+  session.images?.clear();
+  session.images ??= new ImageRenderer(gl!, { bytes: (part) => docWorker.media(part) }, assetLoaded, requestRender);
+  renderer.images = session.images;
   renderer.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
   keepHeldAt = null;
   outlineJump = null;
@@ -1464,38 +1467,10 @@ window.addEventListener('pageshow', (event) => {
 });
 
 
+/** A layout from the worker: the session takes its pages, and what shows them follows (the panels, the arrangement, the view). */
 function applyLayout(update: LayoutUpdate): void {
-  if (session.keepPages) {
-    session.keepPages = false;
-    for (const page of session.pagesById.values()) page.dispose(gl!);
-    session.pagesById.clear();
-    session.shelf.clear();
-  }
-  const added: GpuPage[] = [];
-  for (const encoded of update.pages) {
-    const page = new GpuPage(encoded, atlases);
-    const old = session.pagesById.get(encoded.id);
-    if (old) session.shelf.removed(old);
-    session.pagesById.set(encoded.id, page);
-    added.push(page);
-  }
-  session.shelf.added(added);
-  for (const { page, content } of update.overlays) session.pagesById.get(page)?.setOverlay(gl!, content);
-  for (const id of update.drop) {
-    const page = session.pagesById.get(id);
-    if (page) {
-      page.dispose(gl!);
-      session.shelf.removed(page);
-    }
-    session.pagesById.delete(id);
-  }
+  session.applyPages(update);
   screenReader.layout(update.drop);
-  session.expectedPages = update.expected ?? 0;
-  session.pages = [];
-  for (const id of update.order) {
-    const page = session.pagesById.get(id);
-    if (page) session.pages.push(page);
-  }
   pagesPanel.setPages(session.pages);
   flowMap.setPages(session.pages);
   arrange();

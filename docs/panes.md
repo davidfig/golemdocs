@@ -86,7 +86,7 @@ interface Pane<S> {
 | Chat | `chat/view.ts`, built as a panel on the M1 branch | any number; each its own conversation |
 | Chats | the chat list from `chat/view.ts` | opens a chat in the chat pane last used, or a new one |
 | Files | `ui/filesPanel.ts` | opens a document in the last document pane |
-| Pages | `ui/pagesPanel.ts` | thumbnails of the active document |
+| Overview (`pages`) | `ui/pagesPanel.ts`, `ui/flowMap.ts` | thumbnails of the active document's pages; in Flow view, a map of the whole document |
 | Comments | `ui/commentsPanel.ts` | of the active document |
 | Search | `ui/searchPanel.ts` | Search All; results open in the last document pane |
 | Layers | `ui/layersPanel.ts`, `ui/pictureLayersPanel.ts` | of the active picture or drawing |
@@ -176,12 +176,12 @@ How it differs from the plan above, and the rules it keeps:
   grows in proportion. A pane is never made smaller than its kind's `min`.
 - **Frames are never moved in the DOM** once made: each is absolutely placed in `#workspace`, so the WebGL canvas, an HTML page's
   frame and a playing video are never reparented. For reading order (and F6) the other frames are put before or after the document's.
-- **A pane can be dormant**: a kind's `available()` says whether it has anything to show (Pages only beside a paged document, Comments
+- **A pane can be dormant**: a kind's `available()` says whether it has anything to show (Overview only beside a document with pages, in any view; Comments
   only when there are comments, Layers only for a picture or drawing, Outline only when Window › Outline is on). A group whose panes
   are all dormant takes no room and keeps its place for when they come back.
-- **Showing a pane from the menu** (Window › Files Sidebar, Page Sidebar, Comments...; `PaneSystem.toggle`): a pane on the screen is
+- **Showing a pane from the menu** (Window › Files Sidebar, Overview, Comments...; `PaneSystem.toggle`): a pane on the screen is
   closed; one open but out of sight (behind another tab, or with another group maximized) is brought forward; a dormant one is
-  kept, taking no room until it has something to show (Pages asked for in Flow view shows in Print Layout).
+  kept, taking no room until it has something to show.
 - **Headers**: a group of several panes shows its tabs; a group of one shows its title as a single tab. With only one pane in the
   window (or on a narrow window) there is no header at all, so the app with only the document open looks as it did. The document
   (a kind with `titledByWindow`) alone in its group has no header either, since the window's title already names it; it gets one

@@ -36,7 +36,7 @@ export const chrome: Partial<Messages> = {
   'chrome.view.fillForm': '&Compila modulo',
   'chrome.view.editForm': '&Modifica PDF',
   'chrome.view.grid': 'Griglia &pagina',
-  'chrome.view.pagesPanel': 'Barra laterale pa&gine',
+  'chrome.view.pagesPanel': '&Panoramica',
   'chrome.view.filesPanel': 'Barra laterale dei fi&le',
   'chrome.view.ruler': '&Righello',
   'chrome.view.collapsePages': 'Nascondi spazio tra le pagine',

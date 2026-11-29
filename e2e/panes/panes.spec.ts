@@ -40,16 +40,16 @@ test.describe('Panes', () => {
     await dragTab(page, 'Files', { x: doc.x + doc.width - 20, y: doc.y + doc.height / 2 + 80 });
     await expect.poll(async () => (await pane(page, 'files')).rect!.x).toBeGreaterThan((await pane(page, 'document')).rect!.x);
     // Onto the Pages tab bar: Files joins Pages as a second tab, and is the one shown.
-    const pagesTab = (await tab(page, 'Pages').boundingBox())!;
+    const pagesTab = (await tab(page, 'Overview').boundingBox())!;
     await dragTab(page, 'Files', { x: pagesTab.x + pagesTab.width - 4, y: pagesTab.y + pagesTab.height / 2 });
     await expect.poll(async () => (await pane(page, 'files')).group).toBe((await pane(page, 'pages')).group);
     await expect(tab(page, 'Files')).toHaveAttribute('aria-selected', 'true');
-    await expect(tab(page, 'Pages')).toHaveAttribute('aria-selected', 'false');
+    await expect(tab(page, 'Overview')).toHaveAttribute('aria-selected', 'false');
     // Two tabs leave a narrow group no room for Files' own buttons: they are in the pane's menu instead.
     await page.locator('.wm-pane-header', { has: tab(page, 'Files') }).getByRole('button', { name: 'Pane menu' }).click();
     await expect(page.getByRole('menuitem', { name: 'New folder' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await tab(page, 'Pages').click();
+    await tab(page, 'Overview').click();
     await expect(page.locator('.wm-pages')).toBeVisible();
     await expect(page.locator('.wm-files')).toBeHidden();
   });
@@ -70,7 +70,7 @@ test.describe('Panes', () => {
     expect(Math.abs(right.width - files.width)).toBeLessThanOrEqual(1);
     expect(Math.round(right.x + right.width)).toBe(Math.round(doc.x + doc.width));
     // Onto the Pages tabs: the whole of Pages' group.
-    const pagesTab = (await tab(page, 'Pages').boundingBox())!;
+    const pagesTab = (await tab(page, 'Overview').boundingBox())!;
     await page.mouse.move(pagesTab.x + pagesTab.width - 4, pagesTab.y + pagesTab.height / 2, { steps: 12 });
     const pages = (await pane(page, 'pages')).rect!;
     await expect.poll(async () => Math.round((await drop.boundingBox())!.width)).toBe(Math.round(pages.width));
@@ -83,13 +83,13 @@ test.describe('Panes', () => {
     const ws = (await page.locator('#workspace').boundingBox())!;
     const files = (await pane(page, 'files')).rect!;
     // Right at the bottom of Files, which is the bottom of the window too: Files' own edge, not the window's.
-    await dragTab(page, 'Pages', { x: ws.x + files.x + files.width / 2, y: ws.y + files.y + files.height - 10 });
+    await dragTab(page, 'Overview', { x: ws.x + files.x + files.width / 2, y: ws.y + files.y + files.height - 10 });
     await expect.poll(async () => (await pane(page, 'pages')).rect!.y).toBeGreaterThan(files.y + 40);
     const [f, p] = [(await pane(page, 'files')).rect!, (await pane(page, 'pages')).rect!];
     expect(p.x).toBe(f.x);
     expect(p.width).toBe(f.width);
     // Below the panes: the whole width of the window.
-    await dragTab(page, 'Pages', { x: ws.x + ws.width / 2, y: ws.y + ws.height + 12 });
+    await dragTab(page, 'Overview', { x: ws.x + ws.width / 2, y: ws.y + ws.height + 12 });
     await expect.poll(async () => (await pane(page, 'pages')).rect!.width).toBe(Math.round(ws.width));
   });
 
@@ -111,7 +111,7 @@ test.describe('Panes', () => {
   test('a divider dragged with the mouse resizes the panes beside it, and the layout is kept through a reload', async ({ app, page }) => {
     await withPanes(app);
     const before = (await pane(page, 'files')).rect!.width;
-    const divider = page.getByRole('separator', { name: 'Resize Files and Pages' });
+    const divider = page.getByRole('separator', { name: 'Resize Files and Overview' });
     const box = (await divider.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + 300);
     await page.mouse.down();
@@ -160,24 +160,26 @@ test.describe('Panes', () => {
     expect(await app.run('window.closePane')).toBe(false);
   });
 
-  test('Page Sidebar brings Pages forward from behind a tab, and in Flow view keeps it for Print Layout', async ({ app, page }) => {
+  test('Overview comes forward from behind a tab, and in Flow view shows the map in the same pane', async ({ app, page }) => {
     await withPanes(app);
-    // Pages stacked behind Files: the command shows it rather than closing it.
+    // Overview stacked behind Files: the command shows it rather than closing it.
     await page.evaluate(() => window.golem.panes.move('pages', { pane: 'files' }));
     await tab(page, 'Files').click();
     await expect(page.locator('.wm-pages')).toBeHidden();
-    await app.menu('Window', 'Page Sidebar');
+    await app.menu('Window', 'Overview');
     await expect(page.locator('.wm-pages')).toBeVisible();
-    await expect(tab(page, 'Pages')).toHaveAttribute('aria-selected', 'true');
+    await expect(tab(page, 'Overview')).toHaveAttribute('aria-selected', 'true');
 
-    // Flow view has no pages: asked for there, it takes no room, and shows up in Print Layout.
-    await app.menu('Window', 'Page Sidebar');
-    await expect.poll(async () => (await list(page)).some((p) => p.id === 'pages')).toBe(false);
+    // Flow view: the same pane, under the same name, shows the map instead of the pages, and the pages again in Print Layout.
     await app.run('view.flow');
-    await app.menu('Window', 'Page Sidebar');
-    await expect(page.locator('.wm-pages')).toBeHidden();
+    await app.idle();
+    await expect(tab(page, 'Overview')).toBeVisible();
+    await expect(page.getByRole('scrollbar', { name: 'Document overview' })).toBeVisible();
+    await expect(page.getByRole('listbox', { name: 'Pages' })).toBeHidden();
     await app.run('view.print');
-    await expect(page.locator('.wm-pages')).toBeVisible();
+    await app.idle();
+    await expect(page.getByRole('listbox', { name: 'Pages' })).toBeVisible();
+    await expect(page.getByRole('scrollbar', { name: 'Document overview' })).toBeHidden();
   });
 
   test('the document alone in its group has no header (the window title names it); stacked with another pane it has its tabs', async ({ app, page }) => {
@@ -201,7 +203,7 @@ test.describe('Panes', () => {
     const pagesWidth = (await pane(page, 'pages')).rect!.width;
     const filesWidth = (await pane(page, 'files')).rect!.width;
     await tab(page, 'Files').click();
-    await app.menu('Window', 'Move Next To', 'Pages', 'Right');
+    await app.menu('Window', 'Move Next To', 'Overview', 'Right');
     // Now Pages, Files, then the document, each as wide as before.
     await expect.poll(async () => (await list(page)).filter((p) => p.visible).sort((a, b) => a.rect!.x - b.rect!.x).map((p) => p.id)).toEqual(['pages', 'files', 'document']);
     expect((await pane(page, 'pages')).rect!.width).toBe(pagesWidth);
@@ -209,7 +211,7 @@ test.describe('Panes', () => {
     // From the pane's own menu too: As a Tab stacks it with Pages.
     await page.locator('.wm-pane-header', { has: tab(page, 'Files') }).getByRole('button', { name: 'Pane menu' }).click();
     await page.getByRole('menuitem', { name: 'Move Next To' }).click();
-    await page.getByRole('menuitem', { name: 'Pages', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Overview', exact: true }).click();
     await page.getByRole('menuitem', { name: 'As a Tab' }).click();
     await expect.poll(async () => (await pane(page, 'files')).group).toBe((await pane(page, 'pages')).group);
   });
@@ -222,7 +224,7 @@ test.describe('Panes', () => {
     const before = { files: (await pane(page, 'files')).rect!, pages: (await pane(page, 'pages')).rect! };
     expect(before.files.y).toBeLessThan(before.pages.y);
     await tab(page, 'Files').click();
-    await app.menu('Window', 'Swap With', 'Pages');
+    await app.menu('Window', 'Swap With', 'Overview');
     await expect.poll(async () => (await pane(page, 'pages')).rect!.y).toBe(before.files.y);
     expect((await pane(page, 'files')).rect!.y).toBeGreaterThan((await pane(page, 'pages')).rect!.y);
     // Within a pixel: the column's room is shared out in whole pixels.
@@ -230,7 +232,7 @@ test.describe('Panes', () => {
     // And back, from the pane's own menu.
     await page.locator('.wm-pane-header', { has: tab(page, 'Files') }).getByRole('button', { name: 'Pane menu' }).click();
     await page.getByRole('menuitem', { name: 'Swap With' }).click();
-    await page.getByRole('menuitem', { name: 'Pages', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Overview', exact: true }).click();
     await expect.poll(async () => (await pane(page, 'files')).rect!.y).toBe(before.files.y);
   });
 

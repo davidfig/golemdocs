@@ -8,7 +8,7 @@ import { expect, test, type App } from '../fixtures';
 const said = (page: Page) => page.locator('.wm-sr-only[aria-live="polite"]');
 const width = async (page: Page, id: string): Promise<number> => (await page.evaluate(() => window.golem.panes.list())).find((p) => p.id === id)!.rect!.width;
 
-/** The welcome document with Files and Search stacked in one group, then Pages, then the document. */
+/** The welcome document with Files and Search stacked in one group, then Overview, then the document. */
 async function setUp(app: App): Promise<void> {
   await app.goto('?doc=welcome');
   await app.page.evaluate(() => {
@@ -23,7 +23,7 @@ test.describe('Panes', () => {
   test('each pane is a region named by its title, and a group of several panes is a tab list', async ({ app, page }) => {
     await setUp(app);
     await expect(page.getByRole('region', { name: 'Search' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Pages' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Overview' })).toBeVisible();
     // The document pane names its own landmarks (the page, a player), so it is not a region of its own.
     await expect(page.getByRole('region', { name: 'Welcome to Golem Docs' })).toHaveCount(0);
     const tabs = page.getByRole('tablist').filter({ has: page.getByRole('tab', { name: 'Files', exact: true }) });
@@ -79,7 +79,7 @@ test.describe('Panes', () => {
 
   test('a divider is a named separator: the arrow keys move it, Enter evens out the two sides', async ({ app, page }) => {
     await setUp(app);
-    const divider = page.getByRole('separator', { name: 'Resize Search and Pages' });
+    const divider = page.getByRole('separator', { name: 'Resize Search and Overview' });
     await expect(divider).toHaveAttribute('aria-orientation', 'vertical');
     const before = await width(page, 'search');
     await divider.focus();
@@ -88,8 +88,8 @@ test.describe('Panes', () => {
     await page.keyboard.press('Shift+ArrowLeft');
     await expect.poll(() => width(page, 'search')).toBeLessThan(before + 16);
     await expect(divider).toBeFocused();
-    // Pages wider than Search (Search can't go under its least width), then Enter evens the two out.
-    await page.getByRole('separator', { name: 'Resize Pages and Welcome to Golem Docs' }).focus();
+    // Overview wider than Search (Search can't go under its least width), then Enter evens the two out.
+    await page.getByRole('separator', { name: 'Resize Overview and Welcome to Golem Docs' }).focus();
     await page.keyboard.press('Shift+ArrowRight');
     await page.keyboard.press('Shift+ArrowRight');
     await expect.poll(() => width(page, 'pages')).toBeGreaterThan((await width(page, 'search')) + 20);
@@ -103,12 +103,12 @@ test.describe('Panes', () => {
 
   test('the Window menu moves the pane with the keyboard, and the move is said', async ({ app, page }) => {
     await setUp(app);
-    await page.getByRole('tab', { name: 'Pages', exact: true }).focus();
+    await page.getByRole('tab', { name: 'Overview', exact: true }).focus();
     await page.keyboard.press('Shift+F10');
     const menu = page.getByRole('menu', { name: 'Pane menu' });
     await expect(menu).toBeVisible();
     await menu.getByRole('menuitem', { name: 'Move Pane Right' }).click();
-    await expect(said(page)).toHaveText('Pages moved');
+    await expect(said(page)).toHaveText('Overview moved');
     await page.evaluate(() => window.golem.panes.focus('pages'));
     await app.run('window.nextPane');
     await expect(said(page)).toHaveText(/pane$/);

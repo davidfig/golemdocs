@@ -10,12 +10,12 @@ export const panels = {
   'panels.billing.earlier': 'Earlier months',
   'panels.billing.month': '{month}: {total}',
 
-  // Pages panel (View > Page Sidebar)
-  'panels.pages.label': 'Pages',
+  // Overview pane (Window > Overview): the pages, or in Flow the map of the document
+  'panels.pages.label': 'Overview',
+  'panels.pages.list': 'Pages',
   'panels.pages.page': 'Page {number}',
   'panels.pages.delete': 'Delete page {number}',
-  'panels.map.label': 'Map',
-  'panels.map.scroll': 'Document map',
+  'panels.pages.map': 'Document overview',
   'panels.outline.label': 'Outline',
   'panels.outline.empty': 'No headings yet. Paragraphs in a Heading style show here.',
   'panels.files.label': 'Files',

@@ -34,7 +34,7 @@ export const chrome = {
   'chrome.view.fillForm': '&Fill In Form',
   'chrome.view.editForm': '&Edit PDF',
   'chrome.view.grid': 'Page &Grid',
-  'chrome.view.pagesPanel': 'Page Side&bar',
+  'chrome.view.pagesPanel': 'O&verview',
   'chrome.view.filesPanel': 'Fi&les Sidebar',
   'chrome.view.ruler': '&Ruler',
   'chrome.view.collapsePages': 'Hide Space Between Pages',

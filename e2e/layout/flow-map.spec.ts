@@ -1,10 +1,11 @@
 import type { Page } from '@playwright/test';
 import { expect, test, type App } from '../fixtures';
 
-/** The pages panel, shown (Alt+P if it isn't): in Flow it holds the map. */
+/** The Overview pane, shown: in Flow it holds the map. */
 async function openPanel(app: App): Promise<void> {
-  if (!(await app.page.locator('.wm-pages').isVisible())) await app.press('Alt+p');
-  await expect(app.page.getByRole('complementary', { name: 'Map' })).toBeVisible();
+  await app.page.evaluate(() => window.golem.panes.show('pages'));
+  await app.idle();
+  await expect(app.page.getByRole('tab', { name: 'Overview', exact: true })).toBeVisible();
 }
 
 const cameraY = (page: Page) => page.evaluate(() => (window as unknown as { camera: { y: number } }).camera.y);
@@ -14,12 +15,12 @@ test.describe("Flow's map", () => {
     await page.setViewportSize({ width: 1400, height: 900 });
   });
 
-  test('in Flow the pages panel shows the document as a map, with its headings written over it', async ({ app, page }) => {
+  test('in Flow the Overview shows the document as a map, with its headings written over it', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await app.run('view.flow');
     await app.idle();
     await openPanel(app);
-    const map = page.getByRole('scrollbar', { name: 'Document map' });
+    const map = page.getByRole('scrollbar', { name: 'Document overview' });
     await expect(map).toBeVisible();
     // The pieces are drawn, and the first heading is written over them.
     await expect(page.locator('.wm-flowmap-piece').first()).toBeVisible();
@@ -38,7 +39,7 @@ test.describe("Flow's map", () => {
     await app.run('view.flow');
     await app.idle();
     await openPanel(app);
-    const map = page.getByRole('scrollbar', { name: 'Document map' });
+    const map = page.getByRole('scrollbar', { name: 'Document overview' });
     const box = (await page.locator('.wm-flowmap-track').boundingBox())!;
     // Near the end of the map, at its right edge (past the labels, which are only as wide as their text).
     const panel = (await map.boundingBox())!;
@@ -69,11 +70,10 @@ test.describe("Flow's map", () => {
 
   test('while a long book is laid out, no picture on screen goes blank', { tag: '@heavy' }, async ({ app, page }) => {
     test.setTimeout(120_000);
-    // Opens in Flow with the panel shown, and watches the map from the start: after every change to it, how many of the pictures
+    // Opens in Flow, and watches the map from the start: after every change to it, how many of the pictures
     // on screen have nothing drawn on them.
     await page.addInitScript(() => {
       localStorage.setItem('word.viewMode', 'flow');
-      localStorage.setItem('word.pagesPanel', 'on');
       const drawn = new WeakSet<HTMLCanvasElement>();
       const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width')!;
       Object.defineProperty(HTMLCanvasElement.prototype, 'width', {
@@ -116,9 +116,10 @@ test.describe("Flow's map", () => {
     };
     await page.goto('/?doc=war-and-peace');
     await load();
+    await openPanel(app); // kept through the reload, with the rest of the layout
     // Half way through the book, then opened again: the book is laid out from its start while the view is brought back to the
     // place being read, so the newest pieces keep arriving on screen.
-    const map = page.getByRole('scrollbar', { name: 'Document map' });
+    const map = page.getByRole('scrollbar', { name: 'Document overview' });
     const panel = (await map.boundingBox())!;
     await page.mouse.click(panel.x + panel.width - 4, panel.y + panel.height / 2);
     await app.idle();
@@ -147,10 +148,10 @@ test.describe("Flow's map", () => {
     expect(await page.locator('.wm-flowmap-piece').count()).toBeLessThan(20);
     expect(await page.locator('.wm-flowmap-label').count()).toBeLessThan(120);
     // Half way down the panel: the document goes about half way through, and the map follows with new pictures.
-    const panel = (await page.getByRole('scrollbar', { name: 'Document map' }).boundingBox())!;
+    const panel = (await page.getByRole('scrollbar', { name: 'Document overview' }).boundingBox())!;
     await page.mouse.click(panel.x + panel.width - 4, panel.y + panel.height / 2);
     await app.idle();
-    const now = Number(await page.getByRole('scrollbar', { name: 'Document map' }).getAttribute('aria-valuenow'));
+    const now = Number(await page.getByRole('scrollbar', { name: 'Document overview' }).getAttribute('aria-valuenow'));
     expect(now).toBeGreaterThan(35);
     expect(now).toBeLessThan(65);
     expect(await page.locator('.wm-flowmap-piece').count()).toBeLessThan(20);

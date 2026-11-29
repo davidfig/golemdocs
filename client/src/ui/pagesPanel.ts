@@ -66,7 +66,7 @@ const REDRAW_DELAY = 250;
 
 export class PagesPanel {
   readonly el = h('aside', { class: 'wm-pages', attrs: { 'aria-label': t('panels.pages.label') } });
-  private readonly list = h('ol', { class: 'wm-pages-list', attrs: { role: 'listbox', 'aria-label': t('panels.pages.label') } });
+  private readonly list = h('ol', { class: 'wm-pages-list', attrs: { role: 'listbox', 'aria-label': t('panels.pages.list') } });
   /** Gives the list the height of all its items, most of which are not there. */
   private readonly sizer = h('li', { class: 'wm-pages-sizer', attrs: { role: 'presentation', 'aria-hidden': 'true' } });
   private pages: readonly PanelPage[] = [];

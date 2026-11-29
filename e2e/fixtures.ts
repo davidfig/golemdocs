@@ -159,8 +159,10 @@ export class App {
   /** Opens a menu and clicks a path of items, e.g. `menu('File', 'Convert To', 'PDF')`. Names match exactly, ignoring mnemonic underlines. */
   async menu(title: string, ...path: string[]): Promise<void> {
     await this.menubar.getByRole('menuitem', { name: new RegExp(`^${escape(title)}$`) }).click();
-    for (const name of path) {
-      const menus = this.page.getByRole('menu');
+    for (const [i, name] of path.entries()) {
+      // After the first step, only in the submenu the step before opened (a menu is named after the item that opens it), so a
+      // name that is in the parent menu too (Window › Swap With › Overview) is chosen in the submenu.
+      const menus = i === 0 ? this.page.getByRole('menu') : this.page.getByRole('menu', { name: new RegExp(`^${escape(path[i - 1])}(…|\\.\\.\\.)?$`) }).last();
       const match = { name: new RegExp(`^${escape(name)}(…|\\.\\.\\.)?(\\s|$)`) };
       // Checked items (Bold, Align Left…) are checkbox/radio menu items.
       await menus

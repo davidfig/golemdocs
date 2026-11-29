@@ -76,7 +76,7 @@ const ARROW_STEP = 40;
 export class FlowMap {
   readonly el = h('div', {
     class: 'wm-flowmap',
-    attrs: { role: 'scrollbar', tabindex: '0', 'aria-label': t('panels.map.scroll'), 'aria-orientation': 'vertical', 'aria-controls': 'canvas', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' },
+    attrs: { role: 'scrollbar', tabindex: '0', 'aria-label': t('panels.pages.map'), 'aria-orientation': 'vertical', 'aria-controls': 'canvas', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' },
   });
   /** Everything that moves with the map: the pictures, the view's box and the labels. */
   private readonly track = h('div', { class: 'wm-flowmap-track', attrs: { 'aria-hidden': 'true' } });

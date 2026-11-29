@@ -24,7 +24,7 @@ const thumbDark = (app: App) =>
   });
 
 test.describe('Forced colours', () => {
-  test.describe('Page Sidebar', () => {
+  test.describe('Overview', () => {
     test.use({ sidebarDefault: true });
 
     test('the thumbnails are drawn in the contrast theme’s colours, and again when it goes', async ({ app }) => {

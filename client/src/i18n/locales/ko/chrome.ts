@@ -36,7 +36,7 @@ export const chrome: Partial<Messages> = {
   'chrome.view.fillForm': '양식 채우기(&F)',
   'chrome.view.editForm': 'PDF 편집(&E)',
   'chrome.view.grid': '페이지 눈금(&G)',
-  'chrome.view.pagesPanel': '페이지 사이드바(&B)',
+  'chrome.view.pagesPanel': '전체 보기(&V)',
   'chrome.view.filesPanel': '파일 사이드바(&L)',
   'chrome.view.ruler': '눈금자(&R)',
   'chrome.view.collapsePages': '페이지 사이 공백 숨기기',

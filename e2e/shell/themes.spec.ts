@@ -250,7 +250,7 @@ test.describe('dark pages', () => {
     expect(await pagesAttr(page)).toBe('dark');
   });
 
-  test.describe('Page Sidebar', () => {
+  test.describe('Overview', () => {
     test.use({ sidebarDefault: true });
 
     /** Most pixels of the first thumbnail are light (> 128). */

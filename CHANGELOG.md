@@ -9,6 +9,7 @@
 - Clicking anywhere in a pane gives it the keyboard, so the arrow keys move through its files or pages straight away. With the keyboard, F6 goes from pane to pane, the arrow keys choose a pane's tab (Delete closes it), and the arrow keys move a focused divider (Enter evens out the two sides). A screen reader hears when a pane opens, closes or moves.
 - On a phone or a narrow window one pane shows at a time; choose which from the list at the top.
 - The page sidebar is now called Overview (Window › Overview, Alt+P), whatever the view. In Flow view it shows a map of the whole document as it is laid out now, with a box over the part on screen and the headings written large enough to read. Click or drag on it to move through the document, or click a heading to go to it.
+- Typewriter Scrolling can keep the line you are writing near the top of the window or a third of the way down, not only in the middle. Choose where from View › Flow Options or Tools › Options › View.
 - The list of types New makes (the arrow beside New, and New document in the right-click menus) has a search box at the top: type part of a type's name or extension to find it, and press Enter to make the first one left.
 
 ### Changed

@@ -118,7 +118,7 @@ import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
 import { Camera, CSS_PX_PER_POINT } from './view/camera.ts';
 import { onScrollPastEndChange, rereadScrollPastEnd, scrollPastEndOn } from './ui/scrollOptions.ts';
-import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption } from './ui/flowOptions.ts';
+import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption, typewriterFraction } from './ui/flowOptions.ts';
 import { GpuPage } from './webgl/gpuPage.ts';
 import { PageRenderer, type FrameStats } from './webgl/pageRenderer.ts';
 import { getLocale, initLocale, t, type MessageKey } from './i18n/index.ts';
@@ -274,8 +274,14 @@ onScrollPastEndChange(() => {
   requestRender();
 });
 // Flow's options: the next frame sends the worker what changed (syncReflow, syncFocus), and the outline panel follows its choice.
+/** Where typewriter scrolling last put the line, so a new choice of where (or turning it on) brings the caret there at once. */
+let typewriterWas = '';
 onFlowOptionsChange(() => {
   syncOutlinePanel();
+  const { typewriter, typewriterAt } = flowOptions();
+  const now = typewriter ? typewriterAt : '';
+  if (now !== typewriterWas && now && typewriting() && selection.caret) reveal(selection.caret);
+  typewriterWas = now;
   requestRender();
 });
 const renderer = new PageRenderer(gl, deskColor);
@@ -5431,8 +5437,8 @@ function reveal(caret: NonNullable<SelectionUpdate['focus']>): void {
   const x = page.x + caret.x;
   const top = page.y + caret.y;
   const bottom = top + caret.height;
-  // Typewriter scrolling: the line being written stays at the middle of the window, and the text moves past it.
-  if (typewriting()) camera.y = (top + bottom) / 2 - viewHeight / 2;
+  // Typewriter scrolling: the line being written stays where the person chose (the middle, a third down or near the top), and the text moves past it.
+  if (typewriting()) camera.y = (top + bottom) / 2 - viewHeight * typewriterFraction(flowOptions().typewriterAt);
   else if (top < camera.y + margin) camera.y = top - margin;
   else if (bottom > camera.y + viewHeight - margin) camera.y = bottom + margin - viewHeight;
   if (x < camera.x + margin) camera.x = x - margin;
@@ -5515,10 +5521,10 @@ function clampView(): void {
   else if (slidesView.active) camera.clamp(slidesView.bounds(), width, height, 48);
   else {
     // Flow view: the column is centred and never scrolls sideways (a zoom only scales it until the window is narrower than the column),
-    // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the middle; Camera.clampFlow).
+    // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the typewriter line; Camera.clampFlow).
     if (renderer.flat) {
       if (pendingView) camera.x = bounds.x + bounds.width / 2 - width / (camera.zoom * CSS_PX_PER_POINT) / 2;
-      else camera.clampFlow(bounds, width, height, camera.scrollPastEnd || typewriting(), typewriting()); // typewriter scrolling centres the first and last lines too
+      else camera.clampFlow(bounds, width, height, camera.scrollPastEnd, typewriting() && typewriterFraction(flowOptions().typewriterAt)); // typewriter scrolling brings the first and last lines to its line too
     } else if (!pendingView) camera.clamp(bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }

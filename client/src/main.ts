@@ -756,6 +756,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     ...(options.none && { none: true }),
   };
   session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
+  if (ask.newDrawing) session.newDrawingSince = ask.newDrawing;
   if (options.none) nothingOpenScreen.show();
   else nothingOpenScreen.hide();
   if (!session.doc.builtIn) rememberNewKind(session.doc.kind);
@@ -4901,10 +4902,10 @@ async function insertStoredDrawing(size: { width?: number; height?: number } = {
     if (account) scheduleUpload(info.id);
     await embedInNote(name);
     if (!session.doc.localId) return;
+    // The note opened again (a new session) opens the drawing once it shows: it had none before, so any is the new one.
     const known = new Set<string>();
-    session.newDrawingSince = known;
     setTimeout(() => session.newDrawingSince === known && (session.newDrawingSince = null), 15000);
-    openSource(`local:${session.doc.localId}`, 'replace');
+    openSource(`local:${session.doc.localId}`, 'replace', { newDrawing: known });
   } catch (e) {
     reportError(t('picture.insertFailed', { message: (e as Error).message }));
   }

@@ -196,7 +196,9 @@ looks at which editor is active. When the session exists, build it from `activeS
     room and which save of a watched document is being opened, those listening to the selection, and the blocks' problems (by
     source, as before). Decided with David: a changed drawing opened again in place carries its old pages over (`keep.pages`), so
     nothing flashes blank until the new ones are laid out, and a changed picture or drawing keeps its picture history and in-place
-    drawing (`keep.picture`). Not done yet: saving, leaving rooms and closing the editors are still `beginOpen`'s, ahead of
+    drawing (`keep.picture`). What one open hands the next goes in its ask, not on the session (which the next open replaces): a
+    Markdown note's Insert › Drawing opens the note again with `OpenAsk.newDrawing`, the drawings it had, so the new one is opened
+    for drawing once it shows (found by `vector-embedded.spec.ts` when it was set on the session). Not done yet: saving, leaving rooms and closing the editors are still `beginOpen`'s, ahead of
     `next`; and closing is still opening "none".
 15. **Session made after everything it uses**, so the start-up order no longer depends on the first open being last.
 

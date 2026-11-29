@@ -43,6 +43,8 @@ export type OpenAsk = {
   htmlView?: { key: string; view: 'page' | 'document' | 'source' };
   /** Said once it has loaded (what a conversion that made it left out, say), in place of Ready. */
   notice?: string;
+  /** A drawing was just embedded in it (a Markdown note's Insert › Drawing): the drawings it had before, so the new one is opened for drawing once it shows. */
+  newDrawing?: Set<string>;
 };
 
 export interface OpenDocument {

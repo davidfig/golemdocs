@@ -8,7 +8,9 @@ import type { Ignored } from '../spelling/ignored.ts';
 import type { EditJournal } from '../storage/editJournal.ts';
 import type { DocumentSession as PaneSession } from '../panes/documentPane.ts';
 import type { Region } from '../ui/focusRegions.ts';
-import type { DocumentKind } from '../ui/index.ts';
+import type { DocumentKind, FormMode } from '../ui/index.ts';
+import type { GpuPage } from '../webgl/gpuPage.ts';
+import { PageShelf } from '../webgl/pageShelf.ts';
 
 /** Where to go once a document opens: a search hit's paragraph, or a place a link names (see `openVaultLink`). */
 export type Jump = { source: string; paragraph?: number; find: string; place?: { text?: string; headings?: string[]; line?: number } };
@@ -91,6 +93,8 @@ export interface SessionView {
   readonly el: HTMLElement;
   focus(): boolean;
   regions(): Region[];
+  /** Draws the frame again (a page's glyphs were unpacked). */
+  redraw(): void;
 }
 
 /**
@@ -102,12 +106,30 @@ export class DocumentSession implements PaneSession {
   readonly id: string;
   readonly el: HTMLElement;
 
+  /** Its pages in display order. */
+  pages: GpuPage[] = [];
+  /** Every page the worker has sent that's still alive, by id. */
+  readonly pagesById = new Map<number, GpuPage>();
+  /** While the document is first laid out, how many pages it will have (the worker's count or estimate); 0 when not known. */
+  expectedPages = 0;
+  /** The pages of the document before this one are still showing, until the first layout of the new one arrives (see `open`). */
+  keepPages = false;
+  /** A PDF is shown as its own pages, which take markup annotations. */
+  annotating = false;
+  /** A PDF's pages: filling in its form, or editing the form itself. */
+  formMode: FormMode = 'fill';
+  /** Layout finished for the document. */
+  loaded = false;
+  /** The glyphs of its pages away from the view are kept packed small (a book of tens of thousands of pages ran out of memory otherwise). */
+  readonly shelf: PageShelf;
+
   constructor(
     private readonly view: SessionView,
     public doc: OpenDocument,
   ) {
     this.id = view.id;
     this.el = view.el;
+    this.shelf = new PageShelf(() => view.redraw());
   }
 
   /** The document's name, or what the pane is called with none open. */

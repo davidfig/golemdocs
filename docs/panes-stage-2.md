@@ -133,7 +133,10 @@ every step the app behaves exactly as before; the full e2e suite runs before the
    service (about 360 references), after renaming the locals that were called `session` (journal sessions, the vector editor's)
    to `journalSession` and `vectorSession` so nothing reads a local in its place.
 7. **Pages and layout:** `pages`, `pagesById`, `expectedPages`, `keepPages`, `annotating`, `formMode`, `loaded`, the shelf's pages,
-   the renderer's images, and `applyLayout`, move in; the worker callbacks object becomes the session's `fromWorker`.
+   the renderer's images, and `applyLayout`, move in; the worker callbacks object becomes the session's `fromWorker`. Done, first
+   half: `pages`, `pagesById`, `expectedPages`, `keepPages`, `annotating`, `formMode`, `loaded` and the page shelf are the session's
+   fields (`session.pages`...), and `session` is declared where the document's state starts in `main.ts`, ahead of everything that
+   reads it. Left for the second half: `applyLayout`, the worker's callbacks and the renderer's images.
 8. **Selection:** `selection`, the selection facts, `comments`, undo flags and `applySelection`'s document part move in. The rest of
    `applySelection` becomes a `selectionChanged` event that the dialogs and panels listen to only for the active session.
 9. **Saving and rooms:** the autosave, shared and thumbnail timers, `documentEdited`, `saveIfEdited`, `saveInBrowser`'s document part,

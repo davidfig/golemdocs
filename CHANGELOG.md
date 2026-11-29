@@ -2,12 +2,17 @@
 
 ## 0.53.1 - Unreleased
 
+### Added
+
+- In Flow view, View › Page Sidebar shows a map of the whole document as it is laid out now, with a box over the part on screen and the headings written large enough to read. Click or drag on it to move through the document, or click a heading to go to it.
+
 ### Changed
 
 - In Flow view the text starts at the top of the window, with a little space above it, instead of letting you scroll it halfway down the window (typewriter scrolling still can, to keep the first line in the middle).
 
 ### Fixed
 
+- Pressing Tab in the Page Sidebar moves to its next control instead of typing a tab into the document.
 - Tools › Options › View shows the toolbars as they are after Customize changes them, and the keyboard goes back to Options when Customize closes.
 - In a book read in Flow view, the place you are reading stays where it was on screen when the text flows again (after a window resize, say), instead of jumping to the top.
 - When two devices or tabs signed in to the same account save into a folder that doesn't exist yet at the same moment (an AI agent or a script writing to `AI/Conversations`, say), you get one folder holding both documents instead of a folder of the same name for each.

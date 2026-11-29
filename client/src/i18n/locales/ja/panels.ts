@@ -181,6 +181,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.page': '{number} ページ',
   'panels.pages.delete': '{number} ページを削除',
   'panels.pages.close': '閉じる',
+  'panels.map.label': 'ミニマップ',
+  'panels.map.scroll': '文書のミニマップ',
   'panels.outline.label': 'アウトライン',
   'panels.outline.close': '閉じる',
   'panels.outline.empty': 'まだ見出しはありません。見出しスタイルの段落がここに表示されます。',

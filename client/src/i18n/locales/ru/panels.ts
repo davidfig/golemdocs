@@ -213,6 +213,8 @@ export const panels: Catalog = {
   'panels.pages.page': 'Страница {number}',
   'panels.pages.delete': 'Удалить страницу {number}',
   'panels.pages.close': 'Закрыть',
+  'panels.map.label': 'Карта',
+  'panels.map.scroll': 'Карта документа',
   'panels.outline.label': 'Структура',
   'panels.outline.close': 'Закрыть',
   'panels.outline.empty': 'Заголовков пока нет. Здесь появятся абзацы со стилем заголовка.',

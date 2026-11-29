@@ -185,6 +185,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.page': 'Page {number}',
   'panels.pages.delete': 'Supprimer la page {number}',
   'panels.pages.close': 'Fermer',
+  'panels.map.label': 'Carte',
+  'panels.map.scroll': 'Carte du document',
   'panels.outline.label': 'Plan',
   'panels.outline.close': 'Fermer',
   'panels.outline.empty': 'Aucun titre pour l’instant. Les paragraphes dans un style de titre apparaissent ici.',

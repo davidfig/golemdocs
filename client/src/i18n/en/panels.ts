@@ -15,6 +15,8 @@ export const panels = {
   'panels.pages.page': 'Page {number}',
   'panels.pages.delete': 'Delete page {number}',
   'panels.pages.close': 'Close',
+  'panels.map.label': 'Map',
+  'panels.map.scroll': 'Document map',
   'panels.outline.label': 'Outline',
   'panels.outline.close': 'Close',
   'panels.outline.empty': 'No headings yet. Paragraphs in a Heading style show here.',

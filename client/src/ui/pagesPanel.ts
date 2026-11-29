@@ -88,13 +88,17 @@ export class PagesPanel {
   private frame = 0;
   private dragFrom = -1;
   private dropAt: { item: Item; after: boolean } | null = null;
+  private readonly title = h('h2', { text: t('panels.pages.label') });
+  /** Flow's map (flowMap.ts), shown in place of the list while `mapMode`. */
+  private map: HTMLElement | null = null;
+  private mapMode = false;
 
   constructor(parent: HTMLElement, private readonly host: PagesPanelHost) {
     this.el.hidden = true;
     const close = iconButton('wm-pages-close', CLOSE_ICON, t('panels.pages.close'));
     close.addEventListener('click', () => host.close());
     this.list.append(this.sizer);
-    this.el.append(h('header', { class: 'wm-pages-bar' }, h('h2', { text: t('panels.pages.label') }), close), this.list);
+    this.el.append(h('header', { class: 'wm-pages-bar' }, this.title, close), this.list);
     // Keys typed here stay here: the document's handlers listen on the window, and would take Delete and the arrows as edits.
     this.el.addEventListener('keydown', (e) => this.key(e));
     this.list.addEventListener('dragover', (e) => this.dragOver(e));
@@ -114,16 +118,50 @@ export class PagesPanel {
     return !this.el.hidden;
   }
 
+  /** The list of pages is out of sight: the panel is hidden, or shows Flow's map instead. Nothing is built or drawn for it then. */
+  private get idle(): boolean {
+    return this.el.hidden || this.mapMode;
+  }
+
   setVisible(visible: boolean): void {
     if (this.el.hidden === !visible) return;
     this.el.hidden = !visible;
-    if (visible) {
-      const waiting = this.unshown;
-      this.unshown = null;
-      if (waiting) this.update(waiting);
-      else this.relayout();
-      this.schedule(0);
-    }
+    if (visible) this.wake();
+  }
+
+  /** Puts Flow's map in the panel, to be shown in place of the list (see setMapMode). */
+  attachMap(map: HTMLElement): void {
+    this.map = map;
+    this.list.after(map); // before the resize handle, so Tab reaches the map first
+
+  }
+
+  /** F6 brings the keyboard here: to Flow's map when it shows (false otherwise, for the region's first control). */
+  focusMap(): boolean {
+    if (!this.mapMode || !this.map || this.map.hidden || this.el.hidden) return false;
+    this.map.focus();
+    return document.activeElement === this.map;
+  }
+
+  /** Shows Flow's map in place of the list of pages (the map shows and hides itself; see FlowMap.setVisible). */
+  setMapMode(on: boolean): void {
+    if (on === this.mapMode) return;
+    this.mapMode = on;
+    this.list.hidden = on;
+    const label = on ? t('panels.map.label') : t('panels.pages.label');
+    this.title.textContent = label;
+    this.el.setAttribute('aria-label', label);
+    if (!this.idle) this.wake();
+  }
+
+  /** The list comes into sight: it is built for the pages given while it was out of it. */
+  private wake(): void {
+    if (this.idle) return;
+    const waiting = this.unshown;
+    this.unshown = null;
+    if (waiting) this.update(waiting);
+    else this.relayout();
+    this.schedule(0);
   }
 
   /** Whether the pages can be dragged and deleted. */
@@ -139,7 +177,7 @@ export class PagesPanel {
    * document being laid out sends this after every slice of pages, which for thousands of pages is too much to build for nobody to see.
    */
   setPages(pages: readonly PanelPage[]): void {
-    if (this.el.hidden) {
+    if (this.idle) {
       this.unshown = pages;
       return;
     }
@@ -197,7 +235,7 @@ export class PagesPanel {
 
   /** Works out where every item goes (the thumbnails' width may have changed) and places the ones in view. */
   private relayout(): void {
-    if (this.el.hidden) return;
+    if (this.idle) return;
     const width = this.list.clientWidth;
     if (!width) return;
     this.thumbWidth = Math.max(1, width - FRAME_INSET);
@@ -216,7 +254,7 @@ export class PagesPanel {
 
   /** Makes the items for the pages in view (and a little either side), and lets the others go. */
   private place(): void {
-    if (this.el.hidden) return;
+    if (this.idle) return;
     const top = this.list.scrollTop;
     const { first, last } = itemsBetween(this.tops, this.pages.length, top - OVERSCAN, top + this.list.clientHeight + OVERSCAN);
     // The focused item and the one being dragged stay, wherever they are scrolled to.
@@ -251,7 +289,7 @@ export class PagesPanel {
 
   /** Scrolls the list just enough to show item `index` whole. */
   private reveal(index: number): void {
-    if (index < 0 || index >= this.pages.length || this.el.hidden) return;
+    if (index < 0 || index >= this.pages.length || this.idle) return;
     const top = this.tops[index];
     const bottom = this.tops[index + 1];
     const view = this.list.clientHeight;
@@ -344,7 +382,7 @@ export class PagesPanel {
 
   /** Draws after `delay`; with `restart`, a wait already under way starts over (so a run of edits draws once, after it). */
   private schedule(delay: number, restart = false): void {
-    if (this.el.hidden) return;
+    if (this.idle) return;
     if (this.timer) {
       if (!restart) return;
       window.clearTimeout(this.timer);
@@ -357,7 +395,7 @@ export class PagesPanel {
 
   /** Draws the stale thumbnails of the items there are, a few at a time unless `all`. */
   private drawSome(all = false): void {
-    if (this.el.hidden) return;
+    if (this.idle) return;
     const dpr = window.devicePixelRatio || 1;
     let drawn = 0;
     let retry = false;
@@ -399,6 +437,11 @@ export class PagesPanel {
   }
 
   private key(e: KeyboardEvent): void {
+    // Tab moves the focus on, as the browser does: the document's handlers on the window would take it as typing a tab.
+    if (e.key === 'Tab') {
+      e.stopPropagation();
+      return;
+    }
     const index = this.focused();
     if (index < 0 && !(e.target instanceof HTMLElement && this.list.contains(e.target))) return;
     e.stopPropagation();

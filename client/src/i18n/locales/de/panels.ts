@@ -185,6 +185,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.page': 'Seite {number}',
   'panels.pages.delete': 'Seite {number} löschen',
   'panels.pages.close': 'Schließen',
+  'panels.map.label': 'Karte',
+  'panels.map.scroll': 'Dokumentkarte',
   'panels.outline.label': 'Gliederung',
   'panels.outline.close': 'Schließen',
   'panels.outline.empty': 'Noch keine Überschriften. Absätze mit einer Überschriften-Formatvorlage erscheinen hier.',

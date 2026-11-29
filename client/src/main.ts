@@ -66,6 +66,7 @@ import { CommentsPanel } from './ui/commentsPanel.ts';
 import { loadView, saveView, type SavedView } from './viewMemory.ts';
 import { BookReading, type ReadingPlace } from './reading.ts';
 import { FilesPanel } from './ui/filesPanel.ts';
+import { FlowMap } from './ui/flowMap.ts';
 import { PagesPanel } from './ui/pagesPanel.ts';
 import { OutlinePanel } from './ui/outlinePanel.ts';
 import { FormLayer } from './ui/formLayer.ts';
@@ -786,6 +787,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     pagesById.clear();
     pages = [];
     pagesPanel.setPages(pages);
+    flowMap.setPages(pages);
   }
   selection.clear();
   screenReader.opened(name);
@@ -1484,6 +1486,7 @@ function applyLayout(update: LayoutUpdate): void {
     if (page) pages.push(page);
   }
   pagesPanel.setPages(pages);
+  flowMap.setPages(pages);
   arrange();
   // The file changed outside the app: the text that was at the top of the view stays there. In a book, the place being read is brought there.
   // A long layout sends that place with every slice; once the person scrolls (or the caret is brought into view), they lead.
@@ -5684,7 +5687,7 @@ function render(): void {
     kind: textView.active ? 'largetext' : embeddedDrawing ? 'svg' : current.kind,
     pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!selectedPicture,
     zoom: camera.zoom,
-    pagesPanel: pagesOpen() && !textView.active && !sheetView.active && !reflowing(),
+    pagesPanel: pagesOpen() && !textView.active && !sheetView.active,
     filesPanel: filesOpen,
     footer: footerOn,
     toolbars: toolbarsOn,
@@ -9230,6 +9233,25 @@ const pagesPanel = new PagesPanel(document.getElementById('workspace')!, {
 });
 document.getElementById('workspace')!.prepend(pagesPanel.el);
 
+// In Flow the pages panel shows the whole document as a map instead, with its headings written large (see ui/flowMap.ts).
+const flowMap = new FlowMap({
+  draw: (piece, width, height) => thumbnailPixels(piece as GpuPage, width, height),
+  scrollTo: (top) => {
+    camera.y = top;
+    clampView();
+    userMoved = true;
+    requestRender();
+  },
+  scrollBy: (cssDy) => {
+    camera.panBy(0, cssDy);
+    clampView();
+    userMoved = true;
+    requestRender();
+  },
+  focusEditor: focusInput,
+});
+pagesPanel.attachMap(flowMap.el);
+
 // The document's headings beside it, to see its shape and move around it (View › Outline; see ui/outlinePanel.ts).
 const outlinePanel = new OutlinePanel(document.getElementById('workspace')!, {
   go: (paragraph) => {
@@ -9257,22 +9279,30 @@ function syncOutlinePanel(): void {
   if (shown) refreshOutlineSoon(0);
 }
 
-/** The headings are asked for again once the document has been still for a moment (after an edit or a new document). */
+/**
+ * The headings are asked for again once the document has been still for a moment (after an edit, a new layout or a new document),
+ * for the outline panel and Flow's map, whichever shows.
+ */
 function refreshOutlineSoon(delay = 400): void {
-  if (!outlinePanel.visible) return;
+  if (!outlinePanel.visible && !flowMap.visible) return;
   clearTimeout(outlineTimer);
   outlineTimer = window.setTimeout(() => {
     // An answer that never came (the document closed meanwhile) doesn't hold the outline up for good.
     if (outlineAsked !== null && performance.now() - outlineAsked < 5000) return refreshOutlineSoon(delay);
     const asked = (outlineAsked = performance.now());
-    void worker.headings().then((headings) => {
+    void worker.headings(flowMap.visible).then((headings) => {
       if (outlineAsked !== asked) return;
       outlineAsked = null;
-      outlinePanel.setHeadings(headings ?? []);
+      if (outlinePanel.visible) outlinePanel.setHeadings(headings ?? []);
+      if (flowMap.visible) flowMap.setHeadings(headings ?? []);
     });
   }, delay);
 }
-onThemeChange(() => pagesPanel.recolor()); // the thumbnails turn dark or light with Dark Pages
+onThemeChange(() => {
+  // The thumbnails and the map turn dark or light with Dark Pages.
+  pagesPanel.recolor();
+  flowMap.recolor();
+});
 drawLayer.onUpdate(() => pagesPanel.refresh()); // a picture's shapes are in its thumbnail
 
 /**
@@ -9321,6 +9351,7 @@ filesPanel.setVisible(filesOpen);
 function assetLoaded(): void {
   requestRender();
   pagesPanel.refresh();
+  flowMap.refresh();
 }
 
 /** A PDF's page `index` is deleted or moved (the editing in progress is put down first). */
@@ -9541,6 +9572,8 @@ function updateFooter(): void {
 /** Keeps the pages panel in step with the document: shown or not, editable or not, and marking the page in view. */
 function syncPagesPanel(): void {
   if (slidesView.active) {
+    pagesPanel.setMapMode(false);
+    flowMap.setVisible(false);
     // A deck: the slide strip, always in step with the slides and marking the one in hand.
     const shown = pagesOpen() && !current.none;
     pagesPanel.setVisible(shown);
@@ -9557,9 +9590,17 @@ function syncPagesPanel(): void {
   }
   panelStrip = null;
   // While a document opens it has no pages yet: a panel already showing stays, empty, rather than closing and opening again.
-  const shown = pagesOpen() && !current.none && !textView.active && !reflowing() && (pages.length > 0 || (loadingScreen.visible && !pagesPanel.el.hidden));
+  const shown = pagesOpen() && !current.none && !textView.active && (pages.length > 0 || (loadingScreen.visible && !pagesPanel.el.hidden));
+  // In Flow the panel shows the map of the whole document instead of its pages.
+  const map = shown && reflowing() && !sheetView.active && !mediaView.active && !pageView.active;
+  pagesPanel.setMapMode(map);
   pagesPanel.setVisible(shown);
-  if (!shown) return;
+  if (map !== flowMap.visible) {
+    flowMap.setVisible(map);
+    if (map) refreshOutlineSoon(0);
+  }
+  if (map) flowMap.setView(camera.y, canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT));
+  if (!shown || map) return;
   pagesPanel.setEditable(annotating);
   const view = `${camera.x}/${camera.y}/${camera.zoom}/${pages.length}`;
   if (view === panelCamera) return;
@@ -9691,7 +9732,7 @@ function focusRegions(): Region[] {
   const documentRegions = sheetView.active ? sheetView.regions() : slidesView.active ? slidesView.regions() : mediaView.active ? [mediaRegion] : pageRegion ? [pageRegion] : sourceRegion ? [sourceRegion, documentRegion] : [documentRegion];
   // The notes at the bottom of the window (a new version, reload, sign-in ran out), while they show (ui/notice.ts).
   const notices = [...document.querySelectorAll<HTMLElement>('.wm-notice:not([hidden])')].map(panel);
-  return [...chrome.regions(), ...documentRegions, ...layers, panel(commentsPanel.el), panel(filesPanel.el), panel(pagesPanel.el), { el: outlinePanel.el, focus: () => outlinePanel.focus() || focusFirst(outlinePanel.el) }, panel(footer.el), ...notices];
+  return [...chrome.regions(), ...documentRegions, ...layers, panel(commentsPanel.el), panel(filesPanel.el), { el: pagesPanel.el, focus: () => pagesPanel.focusMap() || focusFirst(pagesPanel.el) }, { el: outlinePanel.el, focus: () => outlinePanel.focus() || focusFirst(outlinePanel.el) }, panel(footer.el), ...notices];
 }
 
 window.addEventListener(

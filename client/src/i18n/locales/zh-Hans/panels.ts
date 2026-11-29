@@ -181,6 +181,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.page': '第 {number} 页',
   'panels.pages.delete': '删除第 {number} 页',
   'panels.pages.close': '关闭',
+  'panels.map.label': '缩略图',
+  'panels.map.scroll': '文档缩略图',
   'panels.outline.label': '大纲',
   'panels.outline.close': '关闭',
   'panels.outline.empty': '还没有标题。使用标题样式的段落会显示在这里。',

@@ -50,6 +50,9 @@ export interface A11yHeading {
   level: number;
   text: string;
   paragraph: number;
+  /** When asked for (Flow's map): the page its first line is on (its id) and that line's top on it, in points. */
+  page?: number;
+  y?: number;
 }
 
 /**

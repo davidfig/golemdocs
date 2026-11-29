@@ -181,6 +181,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.page': '{number}페이지',
   'panels.pages.delete': '{number}페이지 삭제',
   'panels.pages.close': '닫기',
+  'panels.map.label': '미니맵',
+  'panels.map.scroll': '문서 미니맵',
   'panels.outline.label': '개요',
   'panels.outline.close': '닫기',
   'panels.outline.empty': '아직 제목이 없습니다. 제목 스타일의 단락이 여기에 표시됩니다.',

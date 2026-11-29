@@ -181,6 +181,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.page': '第 {number} 頁',
   'panels.pages.delete': '刪除第 {number} 頁',
   'panels.pages.close': '關閉',
+  'panels.map.label': '縮圖',
+  'panels.map.scroll': '文件縮圖',
   'panels.outline.label': '大綱',
   'panels.outline.close': '關閉',
   'panels.outline.empty': '還沒有標題。使用標題樣式的段落會顯示在這裡。',

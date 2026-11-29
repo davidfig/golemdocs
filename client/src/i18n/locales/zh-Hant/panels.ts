@@ -76,6 +76,7 @@ export const panels: Partial<Messages> = {
   'panels.dashboard.newBlankLabel': '新增文件',
   'panels.dashboard.newBlank': '新增文件',
   'panels.dashboard.newKind': '新增 {type}',
+  'panels.dashboard.searchTypes': '搜尋類型',
   'panels.dashboard.importLabel': '從此電腦匯入檔案',
   'panels.dashboard.importFolderLabel': '從此電腦匯入資料夾',
   'panels.dashboard.import': '匯入檔案',

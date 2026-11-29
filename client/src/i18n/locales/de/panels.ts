@@ -80,6 +80,7 @@ export const panels: Partial<Messages> = {
   'panels.dashboard.newBlankLabel': 'Neues Dokument',
   'panels.dashboard.newBlank': 'Neues Dokument',
   'panels.dashboard.newKind': 'Neu: {type}',
+  'panels.dashboard.searchTypes': 'Typen suchen',
   'panels.dashboard.importLabel': 'Datei vom Computer importieren',
   'panels.dashboard.importFolderLabel': 'Einen Ordner von diesem Computer importieren',
   'panels.dashboard.import': 'Datei importieren',

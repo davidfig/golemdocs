@@ -76,6 +76,7 @@ export const panels: Partial<Messages> = {
   'panels.dashboard.newBlankLabel': '新規ドキュメント',
   'panels.dashboard.newBlank': '新規ドキュメント',
   'panels.dashboard.newKind': '新規: {type}',
+  'panels.dashboard.searchTypes': '種類を検索',
   'panels.dashboard.importLabel': 'このコンピューターからファイルを読み込む',
   'panels.dashboard.importFolderLabel': 'このコンピューターからフォルダーをインポート',
   'panels.dashboard.import': 'ファイルを読み込む',

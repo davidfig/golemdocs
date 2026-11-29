@@ -97,6 +97,7 @@ export const panels = {
   'panels.dashboard.newBlankLabel': 'New document',
   'panels.dashboard.newBlank': 'New document',
   'panels.dashboard.newKind': 'New {type}',
+  'panels.dashboard.searchTypes': 'Search types',
   'panels.dashboard.importLabel': 'Import a file from this computer',
   'panels.dashboard.importFolderLabel': 'Import a folder from this computer',
   'panels.dashboard.import': 'Import file',

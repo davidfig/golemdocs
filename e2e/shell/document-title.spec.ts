@@ -31,6 +31,68 @@ test.describe('Document name', () => {
     await expect(title(page)).toBeFocused();
   });
 
+  test('clicking the name only shows its box: the name stays where it was and the box hugs it', async ({ app, page }) => {
+    await app.blank();
+    await title(page).fill('Quarterly report');
+    await page.keyboard.press('Enter');
+    // Where the name's first letter is drawn, and how much wider the field is than the name.
+    const look = () =>
+      title(page).evaluate((el: HTMLInputElement) => {
+        const style = getComputedStyle(el);
+        const canvas = document.createElement('canvas').getContext('2d')!;
+        canvas.font = style.font;
+        const text = canvas.measureText(el.value).width;
+        const box = el.getBoundingClientRect();
+        return { start: box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft) - el.scrollLeft, spare: box.width - text, align: style.textAlign };
+      });
+    const rest = await look();
+    await title(page).click();
+    await expect(title(page)).toBeFocused();
+    const editing = await look();
+    expect(editing.align).toBe(rest.align);
+    expect(Math.abs(editing.start - rest.start)).toBeLessThan(0.5);
+    expect(editing.spare).toBeLessThanOrEqual(12);
+    await page.screenshot({ path: test.info().outputPath('renaming.png'), clip: { x: 300, y: 0, width: 700, height: 40 } });
+  });
+
+  test('while renaming, the field stays centred and grows on both sides, so Enter moves nothing', async ({ app, page }) => {
+    await app.blank();
+    await title(page).click();
+    await title(page).fill('A');
+    const short = (await title(page).boundingBox())!;
+    await title(page).fill('A much longer name for this document, typed while renaming it');
+    const long = (await title(page).boundingBox())!;
+    expect(long.width).toBeGreaterThan(short.width + 200);
+    expect(long.x).toBeLessThan(short.x);
+    expect(long.x + long.width).toBeGreaterThan(short.x + short.width);
+    // Not cut off while there is room for all of it.
+    expect(await title(page).evaluate((el: HTMLInputElement) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Enter');
+    const renamed = (await title(page).boundingBox())!;
+    expect(Math.abs(renamed.x - long.x)).toBeLessThan(1);
+    expect(Math.abs(renamed.width - long.width)).toBeLessThan(1);
+  });
+
+  test('erasing the whole name while renaming leaves an empty field to type in', async ({ app, page }) => {
+    await app.blank();
+    const before = await title(page).inputValue();
+    await title(page).click();
+    await page.keyboard.press('Backspace');
+    await expect(title(page)).toHaveValue('');
+    await expect(title(page)).toBeVisible();
+    await expect(title(page)).toBeFocused();
+    expect((await title(page).boundingBox())!.width).toBeGreaterThanOrEqual(40);
+    await page.keyboard.type('Typed afresh');
+    await page.keyboard.press('Enter');
+    await expect(title(page)).toHaveValue('Typed afresh');
+    // Left empty, the name goes back to what it was.
+    await title(page).click();
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    await expect(title(page)).toHaveValue('Typed afresh');
+    expect(before).not.toBe('');
+  });
+
   test('is left out when the window has no room for it', async ({ app, page }) => {
     await app.blank();
     // At phone widths the menus fold into one button and a short name still fits: only a window narrower than that leaves it out.

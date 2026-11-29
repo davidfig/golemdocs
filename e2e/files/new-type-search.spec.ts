@@ -1,0 +1,47 @@
+import { expect, test } from '../fixtures';
+
+// The list of types New makes is long: a search box at its top finds one by typing.
+test.describe('Searching the types New makes', () => {
+  test('the toolbar list filters as you type, and Enter makes the first type left', async ({ app, page }) => {
+    await app.blank();
+    await page.getByRole('button', { name: 'New options' }).click();
+    const search = page.getByRole('searchbox', { name: 'Search types' });
+    await expect(search).toBeFocused();
+    const list = page.getByRole('listbox', { name: 'New' });
+    const all = await list.getByRole('option').count();
+    await page.keyboard.type('markdown');
+    await expect(list.getByRole('option')).toHaveCount(1);
+    await expect(list.getByRole('option')).toHaveText('Markdown (.md)');
+    expect(all).toBeGreaterThan(1);
+    await page.keyboard.type('zzz');
+    await expect(list.getByRole('option')).toHaveCount(0);
+    await expect(list.getByText('No matches')).toBeVisible();
+    await search.fill('markdown');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveTitle(/\.md\b/);
+  });
+
+  test('Down goes from the box to the rows, Up from the first row back to it, and Escape closes the list', async ({ app, page }) => {
+    await app.blank();
+    await page.getByRole('button', { name: 'New options' }).click();
+    const search = page.getByRole('searchbox', { name: 'Search types' });
+    await page.keyboard.type('svg');
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('option', { name: 'SVG Drawing (.svg)' })).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(search).toBeHidden();
+  });
+
+  test('the right-click menu’s list of every type can be searched too', async ({ app, page }) => {
+    await app.blank();
+    await app.menu('Window', 'Files Sidebar');
+    await page.locator('.wm-files .wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+    await page.locator('.wm-popup-menu').first().getByRole('menuitem', { name: 'New document' }).hover();
+    const submenu = page.getByRole('menu', { name: 'New document' });
+    await submenu.getByRole('searchbox', { name: 'Search types' }).fill('csv');
+    await expect(submenu.getByRole('menuitem')).toHaveCount(1);
+    await expect(submenu.getByRole('menuitem')).toHaveText('CSV (Comma-Separated) (.csv)');
+  });
+});

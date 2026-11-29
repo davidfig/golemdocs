@@ -9,6 +9,7 @@
 - Clicking anywhere in a pane gives it the keyboard, so the arrow keys move through its files or pages straight away. With the keyboard, F6 goes from pane to pane, the arrow keys choose a pane's tab (Delete closes it), and the arrow keys move a focused divider (Enter evens out the two sides). A screen reader hears when a pane opens, closes or moves.
 - On a phone or a narrow window one pane shows at a time; choose which from the list at the top.
 - The page sidebar is now called Overview (Window › Overview, Alt+P), whatever the view. In Flow view it shows a map of the whole document as it is laid out now, with a box over the part on screen and the headings written large enough to read. Click or drag on it to move through the document, or click a heading to go to it.
+- The list of types New makes (the arrow beside New, and New document in the right-click menus) has a search box at the top: type part of a type's name or extension to find it, and press Enter to make the first one left.
 
 ### Changed
 
@@ -19,6 +20,7 @@
 
 ### Fixed
 
+- Clicking the document's name in the menu bar to rename it no longer moves the name or shows a box much wider than it: the box fits the name and stays centred as you type, growing on both sides, so the name is already where it will be once renamed. Erasing the whole name leaves an empty box to type the new one in.
 - Pressing Tab in the Overview moves to its next control instead of typing a tab into the document.
 - Tools › Options › View shows the toolbars as they are after Customize changes them, and the keyboard goes back to Options when Customize closes.
 - In a book read in Flow view, the place you are reading stays where it was on screen when the text flows again (after a window resize, say), instead of jumping to the top.

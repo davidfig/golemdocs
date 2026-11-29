@@ -678,6 +678,42 @@ html.wm-titlebar .wm-corner {
   outline: none;
 }
 
+/* The search box at the top of a long list of choices (searchFilter.ts): stays at the top while the rows scroll, and covers a
+   menu's gutter. */
+.wm-search-filter {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 4px 0;
+  background: var(--wm-menu-bg);
+  border-bottom: 1px solid var(--wm-menu-border);
+}
+
+.wm-menu > .wm-search-filter {
+  top: -2px;
+  margin: -2px -2px 2px;
+}
+
+.wm-list > .wm-search-filter {
+  top: -1px;
+  margin: -1px 0 1px;
+}
+
+/* The rows and separators it hides (rows are flex boxes, which would show them anyway). */
+:is(.wm-list, .wm-menu) > [hidden] {
+  display: none;
+}
+
+.wm-search-filter > .wm-input {
+  margin-bottom: 4px;
+}
+
+.wm-search-filter-empty {
+  padding: 2px 6px 6px;
+  color: var(--wm-muted);
+  font: 13px var(--wm-font);
+}
+
 .wm-item {
   display: flex;
   align-items: center;
@@ -1737,14 +1773,10 @@ html.wm-titlebar .wm-corner {
   gap: 2px;
 }
 
-/* At rest the name sits against the right of its field, so the extension after it reads as part of the file's name. */
-.wm-doctitle-input:not(:focus) {
-  padding-right: 1px;
-  text-align: right;
-}
-
+/* The extension follows the name closely: the chip's own padding tucks under the end of the name's field (its padding is
+   transparent, so the field's box still shows whole on hover and while renaming). documentTitle.ts counts this (META_TUCK). */
 .wm-doctitle-input:not([hidden]) + .wm-doctitle-meta {
-  margin-left: -5px;
+  margin-left: -4px;
 }
 
 /* ".docx ▾": the format, as the name's extension (greyed like the extensions in the file lists), boxed only on hover. It
@@ -1793,13 +1825,15 @@ html.wm-titlebar .wm-corner {
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: 0 8px;
+  /* The same at rest, on hover and while renaming, and the field is as wide as the name (documentTitle.ts), so clicking it
+     only shows its box: the name does not move. */
+  padding: 0 3px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: none;
   color: var(--wm-text);
   font: inherit;
-  text-align: center;
+  text-align: left;
   text-overflow: ellipsis;
   outline: none;
   cursor: text;
@@ -1816,7 +1850,6 @@ html.wm-titlebar .wm-corner {
 .wm-doctitle-input:focus {
   background: var(--wm-menu-bg);
   border-color: var(--wm-menu-border);
-  text-align: left;
   text-overflow: clip;
 }
 
@@ -3580,11 +3613,14 @@ html.wm-titlebar .wm-corner {
   border: 0;
 }
 
-/* Beside the document's name: the people editing it together (see documentTitle.ts). */
+/* Beside the document's name: the people editing it together (see documentTitle.ts, PEOPLE_GAP). */
 .wm-doctitle {
   display: flex;
   align-items: center;
-  gap: 6px;
+}
+
+.wm-doctitle > .wm-presence {
+  margin-left: 6px;
 }
 
 .wm-doctitle-input {

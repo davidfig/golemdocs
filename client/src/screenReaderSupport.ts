@@ -4,7 +4,7 @@
 // caret moved into, the page it reached, people joining and leaving. main.ts calls in from its own handlers.
 
 import { t } from './i18n/index.ts';
-import type { LayoutClient } from './layout/layoutClient.ts';
+import type { LayoutChannel, LayoutClient } from './layout/layoutClient.ts';
 import type { SelectionUpdate } from './layout/protocol.ts';
 import { announce } from './ui/announce.ts';
 import { CaretMirror } from './ui/caretMirror.ts';
@@ -89,6 +89,8 @@ export class ScreenReaderSupport {
   private turnTimer = 0;
   private readOnlySaid = 0;
   private readonly unsubscribe: () => void;
+  /** The channel the reading layer's pages come from: the active document pane's. */
+  private channel: LayoutChannel;
 
   constructor(
     private readonly input: HTMLTextAreaElement,
@@ -98,6 +100,7 @@ export class ScreenReaderSupport {
     this.mirror = new CaretMirror(input);
     this.layer = new ReadingLayer(host);
     input.before(this.layer.root);
+    this.channel = worker;
     worker.onA11yPages = (pages, headings) => this.layer.receive(pages, headings);
     const apply = (on: boolean) => {
       worker.setScreenReader(on);
@@ -111,6 +114,20 @@ export class ScreenReaderSupport {
     });
     if (screenReaderOn()) apply(true);
     else this.label();
+  }
+
+  /**
+   * Another document pane is the active one (docs/panes-stage-4.md): the reading layer goes beside the textarea there, takes its
+   * pages from that pane's channel, and starts again with that document's name.
+   */
+  follow(channel: LayoutChannel, documentName: string): void {
+    this.input.before(this.layer.root);
+    if (channel !== this.channel) {
+      this.channel.onA11yPages = null;
+      this.channel = channel;
+      channel.onA11yPages = (pages, headings) => this.layer.receive(pages, headings);
+    }
+    this.opened(documentName);
   }
 
   /** Stops following the mode and takes the reading layer away (the viewer, taken down). */

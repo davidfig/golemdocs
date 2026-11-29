@@ -23,8 +23,10 @@ export function makeDocumentPane(): DocumentPaneDom {
   const vruler = document.createElement('div');
   vruler.className = 'wm-vruler';
   vruler.hidden = true;
-  const viewport = document.createElement('main');
+  // A region named after its document (`main.ts` keeps the name current): the page's one `main` landmark is the first pane's.
+  const viewport = document.createElement('div');
   viewport.className = 'wm-viewport';
+  viewport.setAttribute('role', 'region');
   row.append(vruler, viewport);
   el.append(ruler, row);
   return { el, ruler, vruler, viewport };

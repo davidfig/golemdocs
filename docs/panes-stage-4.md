@@ -165,8 +165,12 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
 
    Step 9 so far: each pane's F6 stops are its own (`documentRegions(s)`: its viewport, or the parts of its own editors), and focus
    moving into a pane (F6, Tab into its editor) makes it the active one, as a click does, leaving the focus where it went
-   (`activate(s, { focus: false })` from `focusin` on the pane). Left: Screen Reader Mode per pane (its reading layer and the caret
-   mirror are the first pane's), and the panes' names.
+   (`activate(s, { focus: false })` from `focusin` on the pane). Screen Reader Mode follows the keyboard: on `activate` its reading
+   layer goes beside the textarea in the active pane, takes its pages from that pane's channel and starts again with that document
+   (`ScreenReaderSupport.follow`); the caret mirror is the textarea itself, which moves with it. A pane other than the first is a
+   region named after its document (the page's one `main` is the first pane's), the name kept with the pane's tab title. The test
+   pane opens without taking the keyboard, and reads the document's name before it exists (it had been taking the new, empty
+   pane's).
 
 **D. Opening and saving per pane ★**
 

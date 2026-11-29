@@ -404,6 +404,8 @@ function activate(s: DocumentSession, options: { focus?: boolean } = {}): void {
   session = s;
   useEditorsOf(s);
   s.viewport.append(input);
+  // Screen Reader Mode follows the keyboard: its reading layer goes to this pane and reads this document.
+  screenReader.follow(s.channel, s.doc.name);
   if (s.lastSelection) showSelection(s.lastSelection);
   pagesPanel.setPages(s.pages);
   flowMap.setPages(s.pages);
@@ -9802,6 +9804,7 @@ registerDocumentPane({
       session = first;
       useEditorsOf(first);
       first.viewport.append(input);
+      screenReader.follow(first.channel, first.doc.name);
       if (first.lastSelection) showSelection(first.lastSelection);
       pagesPanel.setPages(first.pages);
       flowMap.setPages(first.pages);
@@ -9877,12 +9880,14 @@ async function syncTestPane(): Promise<void> {
   if (!debugFlags().testPane || others.length > empty.length || !paneSystem) return;
   const bytes = await session.channel.save().catch(() => null);
   if (!bytes || !debugFlags().testPane) return reportError('The test pane shows documents the layout worker holds (not workbooks, decks, text files, audio, video or pages).');
-  const paneId = paneSystem.show('document', { another: true, besidePane: 'document', edge: 'right' });
+  // Its name and kind are the active document's, read before the new pane exists; showing it doesn't take the keyboard.
+  const name = session.doc.name;
+  const kind = session.doc.kind;
+  const paneId = paneSystem.show('document', { another: true, besidePane: 'document', edge: 'right', focus: false });
   const s = sessions().filter((x) => x.id !== 'main').at(-1);
   if (!paneId || !s) return;
-  const name = session.doc.name;
   // An unsaved copy to read and type in: nothing it does is kept (`inPlace`), and it has no room.
-  s.doc = { ...noDocument(), name, kind: session.doc.kind, builtIn: true, inPlace: true };
+  s.doc = { ...noDocument(), name, kind, builtIn: true, inPlace: true };
   const quiet = (): void => {};
   s.channel.open(
     { kind: 'wdoc', name: `${stem(name)}.wdoc`, bytes: bytes.slice().buffer },
@@ -9893,6 +9898,7 @@ async function syncTestPane(): Promise<void> {
       },
       layout: (update) => {
         s.applyPages(update);
+        if (s === activeSession()) screenReader.layout(update.drop);
         arrange(s);
         // The side panes show the active document's pages.
         if (s === activeSession()) {

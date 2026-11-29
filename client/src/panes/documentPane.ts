@@ -11,6 +11,8 @@ export interface DocumentSession {
   readonly id: string;
   /** Its view: the rulers and the viewport with the canvas and what is drawn over it. */
   readonly el: HTMLElement;
+  /** The part of `el` the document shows in, named after it when the pane is not the first. */
+  readonly viewport: HTMLElement;
   /** The document's name, or what the pane is called with none open. */
   title(): string;
   /** Gives the document the keyboard. */
@@ -59,7 +61,13 @@ export function registerDocumentPane(sessions: DocumentSessions): void {
       const session = (): DocumentSession => sessions.get(id) ?? sessions.get()!;
       return {
         el: session().el,
-        title: () => session().title(),
+        title: () => {
+          const shown = session();
+          const name = shown.title();
+          // Another document pane is a region of the page (the first is its `main`), named after its document for a screen reader.
+          if (host.id !== DOCUMENT_PANE && shown.viewport.getAttribute('aria-label') !== name) shown.viewport.setAttribute('aria-label', name);
+          return name;
+        },
         focus: () => session().focus(),
         regions: () => session().regions(),
         setVisible: (visible) => session().setVisible?.(visible),

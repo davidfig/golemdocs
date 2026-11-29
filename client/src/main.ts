@@ -313,6 +313,11 @@ const paneSessions = new Map<string, DocumentSession>([[session.id, session]]);
 const sessions = (): DocumentSession[] => [...paneSessions.values()];
 /** The first document pane's session: the one the singleton editors (text, sheet, slides, media...) belong to until step 8. */
 const firstSession = (): DocumentSession => paneSessions.get('main')!;
+/** The session a pane shows now, given any session it has shown: each open makes the pane a new one (`DocumentSession.next`). */
+const paneOf =
+  (s: DocumentSession): (() => DocumentSession) =>
+  () =>
+    paneSessions.get(s.id) ?? s;
 /** The session whose surface is `el` (a pane's), if one is. */
 const sessionOfSurface = (el: EventTarget | null): DocumentSession | undefined => sessions().find((s) => s.surface === el);
 /**
@@ -371,6 +376,9 @@ function useEditorsOf(s: DocumentSession): void {
   watchBanner = e.watch ?? watchBanner;
   cropLayer = e.crop ?? cropLayer;
   drawLayer = e.draw ?? drawLayer;
+  formLayer = e.form ?? formLayer;
+  pdfTextLayer = e.pdfText ?? pdfTextLayer;
+  pdfTools = e.pdfTools ?? pdfTools;
   pictureLayers = e.pictureLayers ?? pictureLayers;
   vector = e.vector ?? null;
   // The Layers pane shows the active document's list only.
@@ -389,7 +397,7 @@ function useEditorsOf(s: DocumentSession): void {
 function activate(s: DocumentSession): void {
   if (s === session || !paneSessions.has(s.id)) return;
   const usesEditors = (x: DocumentSession): boolean =>
-    x.annotating || (x === session && audioEditor !== null);
+    x === session && audioEditor !== null;
   if (usesEditors(session) || usesEditors(s)) return;
   session = s;
   useEditorsOf(s);
@@ -5606,6 +5614,9 @@ function render(): void {
     if (other === session) continue;
     other.editors.draw?.position();
     other.editors.vector?.position(false);
+    other.editors.form?.position();
+    other.editors.pdfText?.position();
+    other.editors.pdfTools?.position();
   }
   // A pane's having something to show may have changed (Pages for a document with pages, Layers for a picture).
   paneSystem?.refresh();
@@ -9028,14 +9039,16 @@ let vector: VectorSession | null = null;
 /** The active pane's vector editor, loaded (on its viewport, camera and surface) the first time that pane shows a drawing. */
 async function loadVector(): Promise<VectorSession> {
   const s = session;
+  // Each open makes the pane a new session: the editor asks for the one the pane shows now.
+  const pane = paneOf(s);
   s.editors.vectorLoading ??= import('./ui/vectorSession.ts').then(({ createVectorSession }) => {
     const made = createVectorSession({
       camera: s.view.camera,
       canvas: s.surface,
       viewport: s.viewport,
       layersParent: layersBody,
-      isActive: () => activeSession() === s,
-      page: () => (s.embeddedDrawing ? embeddedRect(s) : s.pages[0]),
+      isActive: () => activeSession() === pane(),
+      page: () => (pane().embeddedDrawing ? embeddedRect(pane()) : pane().pages[0]),
       changed: () => requestRender(),
       // The editor changed the drawing: its file is opened in place of the open one (the same saved document, the same name), then saved soon.
       // A drawing edited together sends each change to the room as changes to its nodes, and undoes through the room.
@@ -9062,7 +9075,7 @@ async function loadVector(): Promise<VectorSession> {
       toggleLayers,
     });
     s.editors.vector = made;
-    if (s === session) vector = made;
+    if (pane() === session) vector = made;
     return made;
   });
   return s.editors.vectorLoading;
@@ -9650,46 +9663,65 @@ function setFormMode(mode: FormMode): void {
   if (mode === 'fill') focusInput();
 }
 
-const formLayer = new FormLayer(session.viewport, {
-  camera: session.view.camera,
-  canvas: session.surface,
-  page: (id) => session.pagesById.get(id),
-  pageAt: (x, y) => {
-    const hit = pageAt(x, y);
-    return hit && { page: hit.page, x: hit.x, y: hit.y };
-  },
-  change: (fields, merge) => send({ kind: 'setFields', fields, merge }),
-  notify: setStatus,
-  setMode: setFormMode,
-  liveAdded: (source) => void updateLiveNow(source),
-  blockBy: newBlockBy,
-});
+function makeFormLayer(viewport: HTMLElement, camera: Camera, surface: HTMLElement, of: () => DocumentSession): FormLayer {
+  return new FormLayer(viewport, {
+    camera,
+    canvas: surface,
+    isActive: () => activeSession() === of(),
+    page: (id) => of().pagesById.get(id),
+    pageAt: (x, y) => {
+      const hit = pageAt(x, y, of());
+      return hit && { page: hit.page, x: hit.x, y: hit.y };
+    },
+    change: (fields, merge) => send({ kind: 'setFields', fields, merge }, of()),
+    notify: setStatus,
+    setMode: setFormMode,
+    liveAdded: (source) => void updateLiveNow(source),
+    blockBy: newBlockBy,
+  });
+}
+/** The active pane's form layer (each pane has its own: `DocumentSession.editors.form`). */
+let formLayer = makeFormLayer(session.viewport, session.view.camera, session.surface, firstSession);
+firstSession().editors.form = formLayer;
 
 // A PDF page's own text, edited in place (see ui/pdfTextLayer.ts).
-const pdfTextLayer = new PdfTextLayer(session.viewport, {
-  camera: session.view.camera,
-  canvas: session.surface,
-  page: (id) => session.pagesById.get(id),
-  setText: (text) => send({ kind: 'pdfText', text }),
-  putDown: () => send({ kind: 'pdfPutDown' }),
-  move: (dx, dy) => send({ kind: 'pdfMoveText', dx, dy }),
-});
+function makePdfTextLayer(viewport: HTMLElement, camera: Camera, surface: HTMLElement, of: () => DocumentSession): PdfTextLayer {
+  return new PdfTextLayer(viewport, {
+    camera,
+    canvas: surface,
+    page: (id) => of().pagesById.get(id),
+    setText: (text) => send({ kind: 'pdfText', text }, of()),
+    putDown: () => send({ kind: 'pdfPutDown' }, of()),
+    move: (dx, dy) => send({ kind: 'pdfMoveText', dx, dy }, of()),
+  });
+}
+/** The active pane's PDF text layer (each pane has its own: `DocumentSession.editors.pdfText`). */
+let pdfTextLayer = makePdfTextLayer(session.viewport, session.view.camera, session.surface, firstSession);
+firstSession().editors.pdfText = pdfTextLayer;
 
 // Tools for a PDF page's content: add text, pictures and shapes, and move, restyle or delete them (see ui/pdfEditTools.ts).
-const pdfTools = new PdfEditTools(session.viewport, {
-  camera: session.view.camera,
-  canvas: session.surface,
-  page: (id) => session.pagesById.get(id),
-  pageAt: (x, y) => {
-    const hit = pageAt(x, y);
-    return hit && { page: hit.page, x: hit.x, y: hit.y };
-  },
-  send,
-  notify: setStatus,
-  // Only families with a font file: the PDF's text is drawn with it.
-  families: () => fontFamilies(true),
-});
-formLayer.toolsSlot.append(pdfTools.el);
+/** A pane's PDF tools, put in its form layer. */
+function makePdfTools(viewport: HTMLElement, camera: Camera, surface: HTMLElement, form: FormLayer, of: () => DocumentSession): PdfEditTools {
+  const tools = new PdfEditTools(viewport, {
+    camera,
+    canvas: surface,
+    isActive: () => activeSession() === of(),
+    page: (id) => of().pagesById.get(id),
+    pageAt: (x, y) => {
+      const hit = pageAt(x, y, of());
+      return hit && { page: hit.page, x: hit.x, y: hit.y };
+    },
+    send: (command) => send(command, of()),
+    notify: setStatus,
+    // Only families with a font file: the PDF's text is drawn with it.
+    families: () => fontFamilies(true),
+  });
+  form.toolsSlot.append(tools.el);
+  return tools;
+}
+/** The active pane's PDF tools (each pane has its own: `DocumentSession.editors.pdfTools`). */
+let pdfTools = makePdfTools(session.viewport, session.view.camera, session.surface, formLayer, firstSession);
+firstSession().editors.pdfTools = pdfTools;
 
 /** Who new comments are from. */
 function commentAuthor(): string {
@@ -9786,7 +9818,9 @@ function makePaneSession(): DocumentSession {
     { id: `pane-${++paneSessionCount}`, el: dom.el, viewport: dom.viewport, surface, focus: () => false, regions: () => [], redraw: () => requestRender(), gl: gl!, atlases, channel: worker.channel() },
     noDocument(),
   );
-  s.images = new ImageRenderer(gl!, { bytes: (part) => s.channel.media(part) }, assetLoaded, requestRender);
+  // Each open in the pane makes it a new session: what is built for the pane asks for the one it shows now.
+  const now = paneOf(s);
+  s.images = new ImageRenderer(gl!, { bytes: (part) => now().channel.media(part) }, assetLoaded, requestRender);
   s.editors.text = makeTextEditor(dom.viewport, s.view.camera);
   s.editors.sheet = makeSheetEditor(dom.viewport, s.view.camera);
   s.editors.slides = makeSlidesEditor(dom.viewport, s.view.camera);
@@ -9794,22 +9828,26 @@ function makePaneSession(): DocumentSession {
   Object.assign(s.editors, {
     loading: makeLoadingScreen(dom.viewport),
     nothing: makeNothingOpenScreen(dom.viewport),
-    handles: makeSelectionHandles(dom.viewport, s.view.camera, () => s),
-    pointers: makePointerLayer(dom.viewport, s.view.camera, () => s),
-    frame: makePictureFrame(dom.viewport, s.view.camera, () => s),
+    handles: makeSelectionHandles(dom.viewport, s.view.camera, now),
+    pointers: makePointerLayer(dom.viewport, s.view.camera, now),
+    frame: makePictureFrame(dom.viewport, s.view.camera, now),
     watch: makeWatchBanner(dom.viewport),
-    crop: makeCropLayer(dom.viewport, s.view.camera, () => s),
+    crop: makeCropLayer(dom.viewport, s.view.camera, now),
   });
-  s.editors.draw = makeDrawLayer(dom.viewport, s.view.camera, surface, () => s);
+  s.editors.draw = makeDrawLayer(dom.viewport, s.view.camera, surface, now);
   s.editors.pictureLayers = makePictureLayers(s.editors.draw);
   s.editors.pictureLayers.setVisible(false);
+  s.editors.form = makeFormLayer(dom.viewport, s.view.camera, surface, now);
+  s.editors.pdfText = makePdfTextLayer(dom.viewport, s.view.camera, surface, now);
+  s.editors.pdfTools = makePdfTools(dom.viewport, s.view.camera, surface, s.editors.form, now);
   s.view.camera.scrollPastEnd = scrollPastEndOn();
-  listenToView(surface, () => s);
+  listenToView(surface, now);
   listenOnSurface(surface);
   listenToSelection(s);
   new ResizeObserver(([entry]) => {
-    sizeCamera(s.view.camera, entry);
-    if (s.pages.length && !s.view.userMoved) placeCamera(s);
+    const shown = now();
+    sizeCamera(shown.view.camera, entry);
+    if (shown.pages.length && !shown.view.userMoved) placeCamera(shown);
     requestRender();
   }).observe(surface);
   paneSessions.set(s.id, s);

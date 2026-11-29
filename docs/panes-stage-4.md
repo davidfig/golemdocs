@@ -155,8 +155,13 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    all putting their lists in the one Layers pane; `useEditorsOf` hides every list but the active pane's, and each frame keeps the
    other panes' drawings and Draw layers following their own cameras. The vector editor, which listens for keys on `document` all
    the time, acts on them only while its pane is the active one (`VectorEditorHost.isActive`). Checked: a picture in one pane and a
-   drawing in the other, the Layers pane showing whichever was clicked last. Left: the form layer and the PDF tools (a PDF's own
-   pages still keep the keyboard in their pane), and the address, which still follows any pane's open (step 10).
+   drawing in the other, the Layers pane showing whichever was clicked last. Then a PDF's own pages: the form layer, the PDF text
+   layer and the PDF tools are made per pane (`makeFormLayer`, `makePdfTextLayer`, `makePdfTools`, the tools in their pane's form
+   layer), and the two that listen for keys on `window` act on them only while their pane is the active one; no kind of document
+   keeps the keyboard in its pane any more, except while the audio editor is open. What is built for a pane refers to it by id and
+   asks for the session it shows now (`paneOf`): each open makes the pane a new session, and a vector editor that kept the one it
+   was loaded for stopped taking arrow keys once a drawing was opened again in place (`accessibility/controls.spec.ts`). Left: the
+   address, which still follows any pane's open (step 10).
 
 **D. Opening and saving per pane ★**
 

@@ -23,6 +23,9 @@ import type { CropLayer } from '../ui/cropLayer.ts';
 import type { DrawLayer } from '../ui/drawLayer.ts';
 import type { PictureLayersPanel } from '../ui/pictureLayersPanel.ts';
 import type { VectorSession } from '../ui/vectorSession.ts';
+import type { FormLayer } from '../ui/formLayer.ts';
+import type { PdfTextLayer } from '../ui/pdfTextLayer.ts';
+import type { PdfEditTools } from '../ui/pdfEditTools.ts';
 import type { Scene } from '../vector/model.ts';
 import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
@@ -148,6 +151,10 @@ export interface PaneEditors {
   /** The vector editor (drawings), loaded the first time the pane shows one; its list goes in the Layers pane too. */
   vector?: VectorSession;
   vectorLoading?: Promise<VectorSession>;
+  /** A PDF's own pages: its form fields, the text being edited, and the PDF tools (which sit in the form layer). */
+  form?: FormLayer;
+  pdfText?: PdfTextLayer;
+  pdfTools?: PdfEditTools;
 }
 
 /** What the page gives a session for showing it in a document pane: where it is drawn, and how it takes the keyboard. */

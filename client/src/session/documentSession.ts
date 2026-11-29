@@ -122,8 +122,8 @@ export interface SessionView {
 export class DocumentSession implements PaneSession {
   readonly id: string;
   readonly el: HTMLElement;
-  /** How it is looked at: the camera, the arrangement of its pages and the place being read (one view today; one per pane later). */
-  readonly view = new DocumentView();
+  /** How it is looked at: the camera, the arrangement of its pages and the place being read. The pane's: the next session shown there takes it over. */
+  readonly view: DocumentView;
 
   /** Its pages in display order. */
   pages: GpuPage[] = [];
@@ -140,7 +140,7 @@ export class DocumentSession implements PaneSession {
   /** Layout finished for the document. */
   loaded = false;
   /** The glyphs of its pages away from the view are kept packed small (a book of tens of thousands of pages ran out of memory otherwise). */
-  readonly shelf: PageShelf;
+  shelf: PageShelf;
   /** Its pictures' textures, made as they come into view (the renderer draws with the shown session's). */
   images: ImageRenderer | null = null;
 
@@ -167,7 +167,7 @@ export class DocumentSession implements PaneSession {
   canRedo = false;
   /** Twips, for the Tabs dialog. Word's default until the document has said. */
   defaultTabStop = 720;
-  private readonly selectionListeners: ((update: SelectionUpdate) => void)[] = [];
+  private selectionListeners: ((update: SelectionUpdate) => void)[] = [];
 
   /** The save scheduled for once editing pauses. */
   autosaveTimer = 0;
@@ -241,14 +241,64 @@ export class DocumentSession implements PaneSession {
   docWords: DocumentWords | null = null;
   docWordsCloudId: string | null = null;
 
+  /**
+   * `before`: the session the pane showed until now, whose view, selection layer and pictures' textures this one takes over (they
+   * are the pane's, drawn by whichever document it shows). Made by `next`, which says what else is handed over.
+   */
   constructor(
     private readonly host: SessionView,
     public doc: OpenDocument,
+    before?: DocumentSession,
   ) {
     this.id = host.id;
     this.el = host.el;
+    this.view = before?.view ?? new DocumentView();
     this.shelf = new PageShelf(() => host.redraw());
-    this.selection = new SelectionLayer(host.gl);
+    this.selection = before?.selection ?? new SelectionLayer(host.gl);
+    this.images = before?.images ?? null;
+  }
+
+  /**
+   * The session for the next document opened in this pane, taking over what goes on from this one, which is let go of: its timers
+   * stop (whatever they would have saved was saved as the open began), its word history is closed, and its pages are freed.
+   * `keep.pages`: a changed drawing opened again in place, whose old pages show until its new ones are laid out (so nothing flashes).
+   * `keep.picture`: a changed picture or drawing opened again, whose picture history and in-place drawing go on. What else goes on: the room (a watched document opened again at a newer
+   * save keeps it, and which save is being opened), those who listen to its selection, and its blocks' problems, kept by source
+   * until they are checked again.
+   */
+  next(doc: OpenDocument, keep: { pages: boolean; picture: boolean }): DocumentSession {
+    const next = new DocumentSession(this.host, doc, this);
+    next.selectionListeners = this.selectionListeners;
+    next.textRoomHandle = this.textRoomHandle;
+    next.sheetRoomHandle = this.sheetRoomHandle;
+    next.sheetRoomDoc = this.sheetRoomDoc;
+    next.watchedNext = this.watchedNext;
+    next.watchedOpening = this.watchedOpening;
+    for (const [source, problem] of this.liveProblems) next.liveProblems.set(source, problem);
+    for (const source of this.liveForeign) next.liveForeign.add(source);
+    next.liveProblemTold = this.liveProblemTold;
+    if (keep.pages) {
+      next.pages = this.pages;
+      for (const [id, page] of this.pagesById) next.pagesById.set(id, page);
+      next.shelf.clear();
+      next.shelf = this.shelf;
+      next.keepPages = true;
+    } else {
+      for (const page of this.pagesById.values()) page.dispose(this.host.gl);
+      this.shelf.clear();
+    }
+    if (keep.picture) {
+      next.pictureHistory = this.pictureHistory;
+      next.embeddedDrawing = this.embeddedDrawing;
+    }
+    this.pagesById.clear();
+    this.pages = [];
+    clearTimeout(this.autosaveTimer);
+    clearTimeout(this.sharedTimer);
+    clearTimeout(this.footerTimer);
+    this.docWords?.close();
+    this.docWords = null;
+    return next;
   }
 
   /** The document's name, or what the pane is called with none open. */

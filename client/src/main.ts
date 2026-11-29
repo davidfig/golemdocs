@@ -278,7 +278,7 @@ atlases.warm(['calibri/regular.webp', 'calibri/bold.webp']);
  * The one document session (docs/panes-stage-2.md): what the app holds about the document open in it. Its `doc` is a new one per
  * open(), so a save finishing for the previous document can't touch this one.
  */
-const session = new DocumentSession(
+let session = new DocumentSession(
   {
     id: 'main',
     el: document.getElementById('document')!,
@@ -734,7 +734,10 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   // A picture that was changed comes back as the same document, so its undo history goes on; any other opening starts afresh.
   if (!options.pictureEdit) session.pictureHistory = { undo: [], redo: [] };
   const encrypted = isEncryptedFolder(options.localId ? null : newDocumentFolder) || (!!options.localId && isSealedCopy(options.localId));
-  session.doc = {
+  // A new session for it, taking over what goes on from the one before (see `DocumentSession.next`), which is let go of. A changed
+  // drawing keeps showing its old page until the new one is laid out, so nothing flashes in between.
+  const keepPages = !!options.pictureEdit && source.kind === 'svg' && session.pages.length > 0;
+  const doc: OpenDocument = {
     localId: options.localId ?? null,
     journal: !options.shared && !options.detour && !encrypted && journalsSupported() ? new EditJournal(localStorage, crypto.randomUUID(), pageId) : null,
     ...(encrypted && { encrypted: true }),
@@ -752,6 +755,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     ...(options.detour && { detour: true }),
     ...(options.none && { none: true }),
   };
+  session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
   if (options.none) nothingOpenScreen.show();
   else nothingOpenScreen.hide();
   if (!session.doc.builtIn) rememberNewKind(session.doc.kind);
@@ -759,12 +763,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   newDocumentFolder = null;
   const opening = session.doc;
   showSync();
-  // A changed drawing keeps showing its old page until the new one is laid out, so nothing flashes in between.
-  session.keepPages = !!options.pictureEdit && source.kind === 'svg' && session.pages.length > 0;
-  if (!session.keepPages) {
-    for (const page of session.pagesById.values()) page.dispose(gl!);
-    session.pagesById.clear();
-    session.pages = [];
+  if (!keepPages) {
     pagesPanel.setPages(session.pages);
     flowMap.setPages(session.pages);
   }

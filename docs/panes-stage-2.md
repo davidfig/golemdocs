@@ -188,7 +188,16 @@ looks at which editor is active. When the session exists, build it from `activeS
 **D. Opening and closing ★**
 
 14. **Closing apart from opening.** `beginOpen` becomes `session.dispose()` (save, leave rooms, close editors, free pages) and
-    `new DocumentSession(...)`. Nothing open is a session of its own kind, so close is no longer an open.
+    `new DocumentSession(...)`. Nothing open is a session of its own kind, so close is no longer an open. Done, first half: each
+    open makes a new session (`session = session.next(doc, keep)`), and the one before is let go of: its save timers stop (what they
+    would have saved was saved as the open began, and before, one firing after the switch saved the new document early), its word
+    history is closed, and its pages are freed. What goes on is handed over: the view, the selection layer and the pictures'
+    textures (the pane's, drawn by whichever document it shows; the editors were given the view's camera when they were built), the
+    room and which save of a watched document is being opened, those listening to the selection, and the blocks' problems (by
+    source, as before). Decided with David: a changed drawing opened again in place carries its old pages over (`keep.pages`), so
+    nothing flashes blank until the new ones are laid out, and a changed picture or drawing keeps its picture history and in-place
+    drawing (`keep.picture`). Not done yet: saving, leaving rooms and closing the editors are still `beginOpen`'s, ahead of
+    `next`; and closing is still opening "none".
 15. **Session made after everything it uses**, so the start-up order no longer depends on the first open being last.
 
 **E. Tests and automation**

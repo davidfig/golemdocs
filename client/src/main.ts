@@ -296,7 +296,7 @@ const worker = new LayoutClient((faces) => {
  * its own channel once several are open (docs/panes-stage-2.md, step 3); `worker` is left with what is the app's: the locale, the
  * formatting marks, Screen Reader Mode, spelling and the thesaurus, copies converted from other files, and starting it early.
  */
-type DocumentChannel = Pick<LayoutClient, 'open' | 'openReadOnly' | 'close' | 'pointer' | 'joinRoom' | 'takeOver' | 'roomReleased' | 'leave' | 'setReflow' | 'setFocusBand' | 'command' | 'insertImage' | 'setShapes' | 'setVectorScene' | 'stepVector' | 'stepShapes' | 'putDrawing' | 'replacePicture' | 'media' | 'view' | 'linkAt' | 'textAt' | 'livePart' | 'headings' | 'outline' | 'goTo' | 'save' | 'saveMarked' | 'restoreUndo' | 'snapshot' | 'replayJournal' | 'convert' | 'pictureBase' | 'refresh'>;
+type DocumentChannel = Pick<LayoutClient, 'open' | 'openReadOnly' | 'close' | 'pointer' | 'joinRoom' | 'takeOver' | 'roomReleased' | 'leave' | 'setReflow' | 'setFocusBand' | 'command' | 'insertImage' | 'setShapes' | 'setVectorScene' | 'stepVector' | 'stepShapes' | 'putDrawing' | 'replacePicture' | 'media' | 'view' | 'linkAt' | 'textAt' | 'livePart' | 'headings' | 'outline' | 'goTo' | 'save' | 'saveMarked' | 'restoreUndo' | 'snapshot' | 'replayJournal' | 'convert' | 'pictureBase' | 'refresh' | 'a11yPages'>;
 const docWorker: DocumentChannel = worker;
 await localeReady;
 worker.setLocale(getLocale());
@@ -426,10 +426,10 @@ let outlineJump: number | null = null;
 /** The source of the open document (`local:<id>`, ...); its view is remembered under `viewMemoryKey`. */
 let viewDocKey: string | null = null;
 /**
- * What the next open was asked for with, until `beginOpen` takes it into the document it opens (`OpenDocument.asked`): the source
- * it is for (taken as `viewDocKey`), and where to go or what to do once it is open. Callers hand it to `openSource`.
+ * The source `openSource` was last asked for, until an open begins: what is on its way, for the checks that skip opening again what is
+ * open or about to be. What the open is for travels with it, as `OpenOptions.ask`.
  */
-let asked: OpenAsk = { key: null };
+let openingKey: string | null = null;
 /** Where this browser last left the document being opened, applied as its pages arrive. */
 let pendingView: SavedView | null = null;
 /** `pendingView` was used to place the camera. */
@@ -698,6 +698,7 @@ let updateNotice: UpdateNotice | undefined;
  * site no longer has, the person is told what to do about it instead. `say`: how to word any other failure.
  */
 async function reportOpenFailure(message: string, say: (message: string) => string = (message) => t('app.openFailed', { message })): Promise<void> {
+  openingKey = null; // nothing is on its way any more: asking for it again opens it
   if (await isChunkOfOldBuild(message, __BUILD_ID__)) {
     void updateNotice?.show();
     reportError(t('app.outOfDate'));
@@ -714,7 +715,7 @@ function openTicket(): () => boolean {
 }
 
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
-type OpenOptions = { delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean };
+type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean };
 
 /** Everything that starts a new document, before whatever shows it is asked for it: the old one is put away, the page's state is reset, and `current` is the new one. */
 /** How many documents have begun opening (the automation API's `doc.open` waits for the next). */
@@ -732,8 +733,8 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   saveIfEdited(); // the worker is asked for the bytes now, before it switches documents
   rememberView();
   closeBook();
-  const ask = asked;
-  asked = { key: null };
+  const ask = options.ask ?? { key: null };
+  openingKey = null;
   viewDocKey = ask.key;
   const key = viewMemoryKey(options.localId, viewDocKey);
   pendingView = (key && loadView(key)) || (viewDocKey && loadView(viewDocKey)) || null;
@@ -770,6 +771,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     shared: options.shared?.role === 'editor' || options.shared?.role === 'viewer' ? { id: options.shared.id, role: options.shared.role, dirty: false, uploading: false, error: null } : null,
     newFolder: options.localId ? null : newDocumentFolder,
     asked: ask,
+    ...(ask.notice && { notice: ask.notice }),
     name,
     kind: kindOfSource(source),
     ...(options.detour && { detour: true }),
@@ -852,20 +854,13 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (!latest()) return;
       const key = pageKeyOf(options);
       // A view picked from the menu this once (HTML as Document, which a page doesn't remember), else as it opens by itself.
-      const view = (asked.htmlView?.key === key ? asked.htmlView.view : null) ?? pageView.viewFor(key, html);
-      asked = { ...asked, htmlView: undefined };
-      // What a conversion that made this file left out (convertTo sets it once the open has started) outlives the open below.
-      const notice = current.notice;
-      if (view === 'page') openPage(source, options, stored);
+      const picked = options.ask?.htmlView;
+      const view = (picked?.key === key ? picked.view : null) ?? pageView.viewFor(key, html);
+      const ask = options.ask && { ...options.ask, htmlView: undefined };
+      if (view === 'page') openPage(source, { ...options, ask }, stored);
       else if (view === 'source')
-        void openLarge(source.name, new TextEncoder().encode(html), { localId: options.localId, cloudId: options.cloudId, shared: options.shared }).then(() => {
-          showSourceBar(source.name);
-          if (notice) setStatus(notice);
-        });
-      else {
-        open(source, { ...options, pageChecked: true });
-        current.notice ??= notice;
-      }
+        void openLarge(source.name, new TextEncoder().encode(html), { localId: options.localId, cloudId: options.cloudId, shared: options.shared, ask }).then(() => showSourceBar(source.name));
+      else open(source, { ...options, ask, pageChecked: true });
     });
     return;
   }
@@ -1115,13 +1110,13 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     const cloudId = !shared && doc.localId ? await library.cloudIdOf(doc.localId) : undefined;
     if (current !== doc) return;
     if (!doc.shared && !cloudId) throw new Error('not in the account yet'); // tried again in a moment
-    asked = { key: viewDocKey }; // back where it was
-    if (shared) open({ kind: 'docx-url', name: shared.name, url: documentUrl(shared.id) }, { shared, keepRoom: true, version: updatedAt });
+    const ask: OpenAsk = { key: viewDocKey }; // back where it was
+    if (shared) open({ kind: 'docx-url', name: shared.name, url: documentUrl(shared.id) }, { shared, keepRoom: true, version: updatedAt, ask });
     else if (cloudId) {
       const { info, bytes } = await openFromCloud({ id: cloudId, name: doc.name, updatedAt }, account?.id);
       if (current !== doc) return;
       const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
-      open(source, { localId: info.id, cloudId, keepRoom: true, version: updatedAt });
+      open(source, { localId: info.id, cloudId, keepRoom: true, version: updatedAt, ask });
     }
   } catch (e) {
     // It stays as it is (and can't be changed) until it can be opened again.
@@ -1208,12 +1203,12 @@ function roomGone(doc: OpenDocument): void {
 /** A plain text document opened by the layout worker (one saved by an older version) is given to the text editor, as the text it says. */
 async function migrateText(doc: OpenDocument, name: string, options: { localId?: string; shared?: CloudDocument }): Promise<void> {
   try {
-    const notice = doc.notice; // the switch that made it text says what it left out
+    // The same source, and what it was opened for; the switch that made it text says what it left out. Taken now: the worker's
+    // layout, which may finish while the text is converted, would say it and use it up.
+    const ask: OpenAsk = { ...doc.asked, notice: doc.notice };
     const bytes = await docWorker.convert('txt');
     if (current !== doc) return;
-    await openLarge(name, bytes, { localId: options.localId, shared: options.shared });
-    // The text editor is ready at once, so the notice is said now rather than held for a worker that has nothing to load.
-    if (notice) setStatus(notice);
+    await openLarge(name, bytes, { localId: options.localId, shared: options.shared, ask });
   } catch (e) {
     console.error(e);
   }
@@ -1700,8 +1695,9 @@ function openFile(file: File): void {
  * `step` says how the address changes: a new step in history (Back returns to the document before),
  * or `'replace'` for the one at start-up or after a delete, or `'none'` when Back/Forward already moved it.
  */
-function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', ask: Omit<OpenAsk, 'key'> = {}): void {
-  asked = { ...ask, key: source };
+function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', what: Omit<OpenAsk, 'key'> = {}): void {
+  openingKey = source;
+  const ask: OpenAsk = { ...what, key: source };
   const params = new URLSearchParams(location.search);
   params.set('doc', source);
   if (step === 'none') noteAddressDoc(source);
@@ -1709,33 +1705,33 @@ function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', 
   // Coming back, the app carries on with what was open here: a document, or none after File › Close.
   if (source === 'none' || source.startsWith('local:')) rememberLastDoc(source);
   if (source === 'war-and-peace') {
-    open({ kind: 'text-url', name: t('app.warAndPeaceName'), url: warAndPeaceUrl });
+    open({ kind: 'text-url', name: t('app.warAndPeaceName'), url: warAndPeaceUrl }, { ask });
   } else if (source.startsWith('corpus:')) {
     const name = source.slice(7);
-    open({ kind: 'docx-url', name, url: CORPUS_URL + encodeURIComponent(name) });
+    open({ kind: 'docx-url', name, url: CORPUS_URL + encodeURIComponent(name) }, { ask });
   } else if (source.startsWith('local:')) {
-    void openLocal(source.slice(6));
+    void openLocal(source.slice(6), ask);
   } else if (source.startsWith('cloud:')) {
-    void openCloud(source.slice(6));
+    void openCloud(source.slice(6), ask);
   } else if (source.startsWith('vault:')) {
-    void openVaultMedia(source.slice(6));
+    void openVaultMedia(source.slice(6), ask);
   } else if (source.startsWith('shared:')) {
-    void openShared(source.slice(7));
+    void openShared(source.slice(7), ask);
   } else if (source === 'welcome') {
     // Its links are this server's (a self-hosted one's, see site.ts). Only a first visit to such a server waits a moment to hear them.
-    if (!siteUnknown()) open({ kind: 'welcome', links: site().links });
+    if (!siteUnknown()) open({ kind: 'welcome', links: site().links }, { ask });
     else
       void Promise.race([loadSite(), new Promise<void>((resolve) => setTimeout(resolve, SITE_WAIT_MS)).then(site)]).then(({ links }) => {
-        if (asked.key === 'welcome') open({ kind: 'welcome', links });
+        if (openingKey === 'welcome') open({ kind: 'welcome', links }, { ask });
       });
   } else if (source === 'privacy' || source === 'terms') {
-    open({ kind: 'legal', page: source });
+    open({ kind: 'legal', page: source }, { ask });
   } else if (source === 'changelog') {
-    open({ kind: 'changelog' });
+    open({ kind: 'changelog' }, { ask });
   } else if (source === 'none') {
-    open({ kind: 'blank', name: '' }, { none: true });
+    open({ kind: 'blank', name: '' }, { none: true, ask });
   } else {
-    open({ kind: 'fonts' });
+    open({ kind: 'fonts' }, { ask });
   }
 }
 
@@ -1776,7 +1772,7 @@ interface OpenDocument {
   kind: DocumentKind;
   /** A picture taken from a document to be edited, and put back when done: never saved on its own (see `editPicture`). */
   detour?: boolean;
-  /** What it was opened with (see `asked`): each part is used once. */
+  /** What it was opened with (`OpenOptions.ask`): each part is used once. */
   asked: OpenAsk;
   /** Said once it has finished loading, which would otherwise replace it. */
   notice?: string;
@@ -1801,7 +1797,7 @@ interface OpenDocument {
 let current: OpenDocument = { localId: null, journal: null, unsavedSince: 0, builtIn: false, room: null, roomRequested: false, ignored: { words: [], rules: [] }, shared: null, newFolder: null, name: '', kind: 'docx', asked: { key: null } };
 /** Screen Reader Mode: the textarea mirroring the caret's text, the reading layer over the pages, and what is announced (screenReaderSupport.ts). */
 const screenReader = new ScreenReaderSupport(input, worker, {
-  request: (ids, headings) => worker.a11yPages(ids, headings),
+  request: (ids, headings) => docWorker.a11yPages(ids, headings),
   goTo: (paragraph, offset) => {
     send({ kind: 'select', paragraph, from: offset, to: offset });
     focusInput();
@@ -1998,7 +1994,10 @@ async function sweepJournals(): Promise<void> {
 type Jump = { source: string; paragraph?: number; find: string; place?: { text?: string; headings?: string[]; line?: number } };
 /** A picture edited away from its document (see `editPicture`), put in place of the old one once the document is open again. */
 type EditedPicture = { source: string; at: { paragraph: number; offset: number }; bytes: Uint8Array; ext: string; aspect: number };
-/** What an open is asked for with, besides the document: see `asked`. */
+/**
+ * What an open is for, besides the document: the source it was asked for by (taken as `viewDocKey`), and where to go or what to say
+ * once it is open. Handed to `openSource` or in `OpenOptions.ask`, and taken by `beginOpen` into the document (`OpenDocument.asked`).
+ */
 type OpenAsk = {
   /** The source (`local:<id>`, ...), or null for an open that names none. */
   key: string | null;
@@ -2010,6 +2009,8 @@ type OpenAsk = {
   picture?: EditedPicture;
   /** The view View › HTML as … picked, for an HTML file (a page shown as a document is not remembered: openingView). */
   htmlView?: { key: string; view: 'page' | 'document' | 'source' };
+  /** Said once it has loaded (what a conversion that made it left out, say), in place of Ready. */
+  notice?: string;
 };
 
 /** Who is signed in; null signed out. Offline, whoever was last time (see auth.ts). */
@@ -2436,6 +2437,12 @@ async function syncNow(): Promise<void> {
   uploads.add(...library.local.filter(hasUnsentChanges).map((info) => info.id));
   showSync();
   await flushUploads();
+}
+
+/** A document has loaded: what its open was asked to say (a conversion's notice), else that it is ready. */
+function sayReady(doc: OpenDocument, name: string): void {
+  setStatus(doc.notice ?? t('app.ready', { name }));
+  doc.notice = undefined;
 }
 
 /** Tells the user something now, or once the document being loaded has finished. */
@@ -3112,7 +3119,8 @@ async function clearLocalData(): Promise<void> {
   location.replace(location.pathname);
 }
 
-async function openLocal(id: string): Promise<void> {
+/** `ask`: what the open is for (by default, only that it is `local:<id>`: opened again in place of itself, say). */
+async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Promise<void> {
   const early = earlySaved?.id === id ? earlySaved.saved : null;
   earlySaved = null;
   const latest = openTicket();
@@ -3125,8 +3133,7 @@ async function openLocal(id: string): Promise<void> {
   if (!latest()) return;
   if (!saved) {
     // Gone (deleted, or Back to where it was): nothing is open in its place.
-    openSource('none', 'replace');
-    current.notice = t('app.localGone');
+    openSource('none', 'replace', { notice: t('app.localGone') });
     return;
   }
   // Shown at once. Whether it joins its room depends on who is signed in, so if that isn't known
@@ -3134,8 +3141,8 @@ async function openLocal(id: string): Promise<void> {
   const cloudId = saved.info.cloudId;
   const source = sourceFromFile(saved.info.name, saved.bytes) ?? { kind: 'docx', name: saved.info.name, bytes: saved.bytes };
   // A huge text file (imported in a ZIP, say) opens in the viewer, as it does from the computer.
-  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id });
-  open(source, { localId: id, cloudId });
+  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask });
+  open(source, { localId: id, cloudId, ask });
   bringBackEdits(saved.info, source, kept ?? null, undo);
   const doc = current;
   if (cloudId && !doc.roomRequested) {
@@ -3840,7 +3847,7 @@ worker.embeds = async (title) => {
 const sharedDocs = new Map<string, CloudDocument>();
 
 /** Opens a document someone shared with this user, straight from the cloud. */
-async function openShared(id: string): Promise<void> {
+async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): Promise<void> {
   const latest = openTicket();
   await firstConnect;
   try {
@@ -3851,8 +3858,7 @@ async function openShared(id: string): Promise<void> {
     }
     if (!latest()) return;
     if (!doc) {
-      open({ kind: 'blank', name: t('app.newDocumentName') });
-      current.notice = t('app.sharedGone');
+      open({ kind: 'blank', name: t('app.newDocumentName') }, { ask: { key: null, notice: t('app.sharedGone') } });
       return;
     }
     // Someone who may only look opens it in the read-only viewer, a page of its own (src/viewer/share.ts), at the share's own address
@@ -3860,7 +3866,7 @@ async function openShared(id: string): Promise<void> {
     if (doc.role === 'viewer' && doc.viewToken) return location.replace(`/view?s=${encodeURIComponent(doc.viewToken)}`);
     setStatus(t('app.openingShared'));
     worker.warm();
-    open({ kind: 'docx-url', name: doc.name, url: documentUrl(doc.id) }, { shared: doc });
+    open({ kind: 'docx-url', name: doc.name, url: documentUrl(doc.id) }, { shared: doc, ask });
   } catch (e) {
     if (e instanceof CloudError && e.status === 401) showSignInDialog(returnTo({ doc: `shared:${id}` }));
     else void reportOpenFailure((e as Error).message, (message) => t('app.openSharedFailed', { message }));
@@ -3976,7 +3982,7 @@ async function share(): Promise<void> {
   showShareDialog({ name: info?.name ?? current.name, people, ...(liveEntry && { liveSources: liveKeeper.tableSources(liveEntry.key).catch(() => []), pageReads: pageReadsOf(liveEntry) }) });
 }
 
-async function openCloud(id: string): Promise<void> {
+async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Promise<void> {
   const latest = openTicket();
   // The copy made here is the account's: who that is (and whether they have sync) must be known first.
   await accountKnown;
@@ -4007,9 +4013,9 @@ async function openCloud(id: string): Promise<void> {
     const undo = stored ? null : await getUndo(info).catch(() => null);
     if (!latest()) return; // something else was opened meanwhile: this one is saved here, for next time
     const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
-    if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id });
+    if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id, ask });
     else {
-      open(source, { localId: info.id, cloudId: info.cloudId });
+      open(source, { localId: info.id, cloudId: info.cloudId, ask });
       bringBackEdits(info, source, kept, undo);
     }
     rememberInUrl(`local:${info.id}`);
@@ -4156,16 +4162,17 @@ async function convertTo(to: DocumentKind): Promise<void> {
   if (!keepBook) doc.localId = info.id;
   void refreshLibrary();
   if (account) scheduleUpload(info.id, 0);
+  // Said once it has opened: known before it opens, since some formats (a workbook, a deck, text) open only after a wait.
+  let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t('app.switchedXlsx') : switchedNotice(to);
+  if (!keepBook && !toWorkbook && (await liveLost)) notice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
   // Another document opened meanwhile: the converted one is saved, in the library, but not opened over it.
   if (!latest()) return;
   const source = sourceFromFile(name, (await bytes).slice().buffer);
   if (!source) throw new Error(t('app.cannotOpenFormat', { label: FORMATS[to].label }));
   setUrl(new URLSearchParams());
-  open(source, { grid, localId: info.id });
+  open(source, { grid, localId: info.id, ask: { key: `local:${info.id}`, notice } });
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: current.name, kind: current.kind });
-  current.notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t('app.switchedXlsx') : switchedNotice(to);
-  if (!keepBook && !toWorkbook && (await liveLost)) current.notice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
 }
 
 /**
@@ -4184,9 +4191,9 @@ async function convertToPicture(to: 'png' | 'jpeg' | 'webp'): Promise<void> {
     const latest = openTicket();
     const bytes = await encodeCanvas(canvas, to);
     if (!latest()) return;
-    open({ kind: 'image', name, bytes: bytes.slice().buffer });
+    const notice = layout.count < pages.length ? t('app.pictureShortened', { name, count: layout.count }) : t('app.convertedToPicture', { name });
+    open({ kind: 'image', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice } });
     documentEdited(); // saved, so it is there in the library next to the document it was made from
-    current.notice = layout.count < pages.length ? t('app.pictureShortened', { name, count: layout.count }) : t('app.convertedToPicture', { name });
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
   }
@@ -4204,9 +4211,8 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
     const latest = openTicket();
     const bytes = await docWorker.convert(to);
     if (!latest()) return;
-    open({ kind: 'svg', name, bytes: bytes.slice().buffer });
+    open({ kind: 'svg', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice: t('app.convertedToDrawing', { name }) } });
     documentEdited();
-    current.notice = t('app.convertedToDrawing', { name });
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
   }
@@ -4477,7 +4483,7 @@ async function pictureAction(op: ImageOp): Promise<void> {
 // viewer over the page instead: the file stays bytes, and only the lines in view are drawn. An empty document
 // is opened under it (with the file's name) so that the rest of the app has something to stand on.
 
-async function openLarge(name: string, bytes: Uint8Array, options: { localId?: string; cloudId?: string; shared?: CloudDocument; store?: boolean } = {}): Promise<void> {
+async function openLarge(name: string, bytes: Uint8Array, options: { localId?: string; cloudId?: string; shared?: CloudDocument; store?: boolean; ask?: OpenAsk } = {}): Promise<void> {
   // A changed drawing in the text is put back in its document first, so the change is saved with it; then this opens (unless another was asked for meanwhile).
   if (embeddedDrawing?.latest != null) {
     const still = openTicket();
@@ -4494,7 +4500,7 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
   if (!latest()) return;
   openRequests++;
   // No account id is passed on: the layout worker has no document here, so it joins no room. The text editor joins its own (`joinTextRoom`).
-  const { opening } = beginOpen({ kind: 'txt', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared });
+  const { opening } = beginOpen({ kind: 'txt', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, ask: options.ask });
   docWorker.close();
   spellDialog.sendLive(); // what is underlined, and the person's words: the worker holds them for text files too
   startIgnored(opening);
@@ -4507,7 +4513,9 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
   loaded = true;
   documentReady();
   loadingScreen.hide();
-  setStatus(notice || t('app.ready', { name }));
+  // What the open was asked to say (a conversion's notice) goes first.
+  setStatus([opening.notice, notice].filter(Boolean).join(' ') || t('app.ready', { name }));
+  opening.notice = undefined;
   const jump = opening.asked.jump;
   opening.asked = { key: opening.asked.key };
   if (jump && jump.source === viewDocKey) goToHit(jump);
@@ -4647,7 +4655,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   openRequests++;
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && sheetRoomHandle ? current.room : null;
-  const { opening } = beginOpen({ kind: options.delimited ?? 'xlsx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null });
+  const { opening } = beginOpen({ kind: options.delimited ?? 'xlsx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
   docWorker.close();
   sheetImageFor = opening;
   // A workbook opens at its first cell, at 100%: not where the last document was.
@@ -4669,7 +4677,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   loaded = true;
   documentReady();
   loadingScreen.hide();
-  setStatus(t('app.ready', { name }));
+  sayReady(opening, name);
   focusInput();
   // A workbook that came from somewhere is kept in this browser at once, as a document is.
   if (!options.localId && !options.shared) documentEdited();
@@ -4689,7 +4697,7 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   openRequests++;
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && sheetRoomHandle ? current.room : null;
-  const { opening } = beginOpen({ kind: 'pptx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null });
+  const { opening } = beginOpen({ kind: 'pptx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
   docWorker.close();
   await slidesView.open(name, bytes);
   // Another document was opened while the deck was read.
@@ -4709,7 +4717,7 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   loaded = true;
   documentReady();
   loadingScreen.hide();
-  setStatus(t('app.ready', { name }));
+  sayReady(opening, name);
   focusInput();
   syncPagesPanel();
   requestRender();
@@ -4825,7 +4833,7 @@ async function openDocumentLink(title: string, section = ''): Promise<void> {
     if (headings.length) {
       const jump: Jump = { source, find: '', place: { headings } };
       // Already open: the caret moves there, with nothing opened again.
-      if (source === (asked.key ?? viewDocKey) && loaded) {
+      if (source === (openingKey ?? viewDocKey) && loaded) {
         goToHit(jump);
         focusInput();
         return;
@@ -7838,7 +7846,7 @@ function listedDocuments(): ListedDocument[] {
   const own = new Set(library.entries.flatMap((e) => (e.cloud ? [e.cloud.id] : [])));
   // The one already open (or on its way) stays as it is: opening it again would only reload it.
   const opening = (source: string, name: string, isOpen: boolean) => () => {
-    if (source === (asked.key ?? viewDocKey) || isOpen) return;
+    if (source === (openingKey ?? viewDocKey) || isOpen) return;
     newDocumentFolder = null;
     showLoading(name);
     openSource(source);
@@ -7911,7 +7919,7 @@ async function openVaultLink(text: string): Promise<void> {
   }
   const source = sourceOf(entry);
   const jump: Jump = { source, find: '', ...(place && { place }) };
-  if (source === (asked.key ?? viewDocKey) && loaded) {
+  if (source === (openingKey ?? viewDocKey) && loaded) {
     goToHit(jump);
     focusInput();
     return;
@@ -8606,7 +8614,7 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
   loaded = true;
   documentReady();
   loadingScreen.hide();
-  setStatus(t('app.ready', { name }));
+  sayReady(opening, name);
   // Too big to keep, opened from the computer: said once, so nobody looks for it in Files later.
   if (opening.inPlace && !options.vaultPath) say(t('media.playsInPlace', { name }));
   focusInput();
@@ -8624,7 +8632,7 @@ function openMediaFile(file: File): void {
 }
 
 /** A vault file too big to keep (listed in Files as on this computer only): played through the desktop shell's ranged address. */
-async function openVaultMedia(path: string): Promise<void> {
+async function openVaultMedia(path: string, ask: OpenAsk = { key: `vault:${path}` }): Promise<void> {
   const name = path.slice(path.lastIndexOf('/') + 1);
   const kind = sourceFromFile(name, new ArrayBuffer(0))?.kind;
   const bridge = desktopBridge();
@@ -8634,7 +8642,7 @@ async function openVaultMedia(path: string): Promise<void> {
   if (!latest()) return;
   if (url === null) return reportOpenFailure(t('media.updateApp', { name }));
   const entry = library.entries.find((e) => e.vault?.path === path);
-  openMedia(name, kind, { url, size: entry?.size ?? 0 }, { vaultPath: path });
+  openMedia(name, kind, { url, size: entry?.size ?? 0 }, { vaultPath: path, ask });
 }
 
 /**
@@ -8902,7 +8910,7 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
     loaded = true;
     documentReady();
     loadingScreen.hide();
-    // A page a conversion made says what the conversion left out (set once the open had started, see convertTo).
+    // A page a conversion made says what the conversion left out (handed to the open, see convertTo).
     const notice = opening.notice;
     opening.notice = undefined;
     setStatus(notice ?? t('app.ready', { name }));
@@ -8941,8 +8949,7 @@ async function setHtmlView(view: 'page' | 'document' | 'source'): Promise<void> 
   if (!id) return;
   const key = library.entries.find((e) => e.local?.id === id)?.key ?? id;
   pageView.memory.setView(key, view);
-  asked = { key: null, htmlView: { key, view } };
-  await openLocal(id);
+  await openLocal(id, { key: `local:${id}`, htmlView: { key, view } });
 }
 
 

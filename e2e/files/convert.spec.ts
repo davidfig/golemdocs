@@ -72,6 +72,12 @@ test('the notice after a conversion says what the new format leaves out', { tag:
   await expect.poll(() => status(app.page)).toContain('Now shown as PDF, which can’t be edited.');
 });
 
+test('a workbook made by converting says so once it has opened, though it opens after a wait', async ({ app }) => {
+  await blankWith(app, 'Some text');
+  await convertTo(app, 'Excel Workbook (.xlsx)', 'Excel Workbook');
+  await expect.poll(() => status(app.page)).toMatch(/^Now editing as an Excel Workbook: the document’s first table is its sheet\./);
+});
+
 test('the Document format chip converts too', async ({ app }) => {
   await blankWith(app, 'Selector text');
   const box = app.page.getByRole('button', { name: 'Document format', exact: true });

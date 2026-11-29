@@ -95,11 +95,16 @@ every step the app behaves exactly as before; the full e2e suite runs before the
 
 **A. Ground work, before any session exists**
 
-1. **Open options instead of hand-off globals.** Done: callers hand `openSource(source, step, { jump, moment, picture })` what the
-   open is for, `beginOpen` takes it into the document as `OpenDocument.asked`, and a notice for when it has loaded is
-   `OpenDocument.notice`; the globals `wantedDocKey`, `pendingJump`, `pendingMoment`, `pendingPicture`, `pickedHtmlView` and
-   `pendingNotice` are gone. Left as they are: `newDocumentFolder` (where File › New puts a document: the app's, later the pane's),
-   `pendingView` (moves to the view in step 12) and `openTicket` (one for the app until there are several panes to open in).
+1. **Open options instead of hand-off globals.** Done: what an open is for (`OpenAsk`: its source, a jump, a media moment, an edited
+   picture, a picked HTML view, a notice to say once loaded) travels with it, never through a global: callers hand it to
+   `openSource(source, step, ask)`, which passes it down through `openLocal`, `openCloud`, `openShared` and `openVaultMedia` (each
+   defaulting to its own source, so opening again in place keeps it) as `OpenOptions.ask`, and `beginOpen` takes it into the document
+   as `OpenDocument.asked` and `OpenDocument.notice`. So an open that fails or is overtaken leaves nothing for the next one, and a
+   notice reaches a document that opens after a wait (a workbook, a deck, text). `openingKey` is only what is on its way, for the
+   "already open" checks; it is cleared when an open begins or fails. The globals `wantedDocKey`, `pendingJump`, `pendingMoment`,
+   `pendingPicture`, `pickedHtmlView` and `pendingNotice` are gone. Left as they are: `newDocumentFolder` (where File › New puts a
+   document: the app's, later the pane's), `pendingView` (moves to the view in step 12) and `openTicket` (one for the app until
+   there are several panes to open in).
 2. **One "which editor" switch.** Done: `kindEngine()` is the editor holding the document (text, sheet, slides, media, page view;
    null for the layout worker's), used by `chromeHost.engine` and `editingState`, and `editorBytes(purpose)` / `editorSave` give its
    bytes for `saveInBrowser`, `upload`, `newInSharedFolder` and `download`. Left as they were, since each differs per editor on

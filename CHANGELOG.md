@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- Converting a document to an Excel workbook or a PowerPoint deck now says what changed once it has opened, as other conversions do, rather than only that it is ready.
 - Pressing Tab in the Overview moves to its next control instead of typing a tab into the document.
 - Tools › Options › View shows the toolbars as they are after Customize changes them, and the keyboard goes back to Options when Customize closes.
 - In a book read in Flow view, the place you are reading stays where it was on screen when the text flows again (after a window resize, say), instead of jumping to the top.

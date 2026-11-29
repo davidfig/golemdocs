@@ -114,7 +114,8 @@ every step the app behaves exactly as before; the full e2e suite runs before the
    document; marking every open one is stage 3's), `pagehide` / `visibilitychange` (they save, which is the session's, step 9) and
    the settings applied live (they act on the editors, step 11).
 5. **Reset what `beginOpen` misses** (`sourceBar`, `panelStrip`, `panelCamera`, `spellMenuAt`, `headingWaiting`, `outlineAsked`):
-   harmless today, bugs with two documents.
+   harmless today, bugs with two documents. Done: a heading still awaited is answered with none, and an outline answer for the
+   document before is dropped.
 
 **B. The session ★**
 

@@ -814,6 +814,14 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   renderer.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
   keepHeldAt = null;
   outlineJump = null;
+  // What was asked of the document before, or shown for it, isn't this one's: a heading still awaited is none, the outline's
+  // headings and the slide strip are asked for again, and a spelling menu waiting for its answer doesn't open.
+  for (const answer of headingWaiting.splice(0)) answer(null);
+  outlineAsked = null;
+  panelStrip = null;
+  panelCamera = '';
+  spellMenuAt = null;
+  sourceBar = null;
   grid = options.grid ?? false;
   gridState.columns = expectedPages = 0;
   loaded = false;

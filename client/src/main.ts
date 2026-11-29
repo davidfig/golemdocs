@@ -303,8 +303,17 @@ let session = new DocumentSession(
   },
   noDocument(),
 );
-// What shows a selection, and what waits for one, hears of each the session takes.
-session.onSelectionChanged((update) => showSelection(update));
+/** Every document session open: one per document pane (one today). */
+const sessions = (): DocumentSession[] => [session];
+/**
+ * The active document: the document pane last clicked or typed in (docs/panes-stage-2.md, "Side panes"). The chrome, the window
+ * title, the status bar, the ruler, the dialogs and Pages, Outline, Comments and Layers follow it. One session today.
+ */
+const activeSession = (): DocumentSession => session;
+// What shows a selection, and what waits for one, hears of each the active session takes (another pane's goes unshown).
+session.onSelectionChanged((update, from) => {
+  if (from === activeSession()) showSelection(update);
+});
 session.view.camera.scrollPastEnd = scrollPastEndOn();
 onScrollPastEndChange(() => {
   session.view.camera.scrollPastEnd = scrollPastEndOn();
@@ -1404,7 +1413,7 @@ function describeRoom(state: RoomState): string {
  * Every document open here: one today (`session.doc`), each pane's once there are several (docs/panes-stage-2.md). What the app checks
  * about all of them (unsaved edits before an update, the vault's copies, live blocks) asks this rather than `session.doc`.
  */
-const openDocuments = (): OpenDocument[] => [session.doc];
+const openDocuments = (): OpenDocument[] => sessions().map((s) => s.doc);
 
 /** Others may be editing the open document with this person now (a room). */
 const sharedLive = (): boolean => session.doc.room?.mode === 'shared';
@@ -5458,33 +5467,34 @@ function render(): void {
     frames.record(end, end - start);
     if (debugFlags().fps) flashRenderLight();
   }
+  const active = activeSession();
   chrome.update({
-    documentName: session.doc.name,
-    nothingOpen: !!session.doc.none,
-    people: session.doc.room?.people.some((p) => !p.me) ? session.doc.room.people.filter((p) => !p.me) : NO_PEOPLE,
+    documentName: active.doc.name,
+    nothingOpen: !!active.doc.none,
+    people: active.doc.room?.people.some((p) => !p.me) ? active.doc.room.people.filter((p) => !p.me) : NO_PEOPLE,
     renamable: renamable(),
-    kind: textView.active ? 'largetext' : session.embeddedDrawing ? 'svg' : session.doc.kind,
-    pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!session.selectedPicture,
-    zoom: session.view.camera.zoom,
+    kind: textView.active ? 'largetext' : active.embeddedDrawing ? 'svg' : active.doc.kind,
+    pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!active.selectedPicture,
+    zoom: active.view.camera.zoom,
     pagesPanel: paneOpen('pages'),
     filesPanel: paneOpen('files'),
     footer: footerOn,
     toolbars: toolbarsOn,
     rulerVisible: rulerOn,
     collapsePages,
-    format: sheetView.active ? sheetView.formatState() : slidesView.active ? slidesView.formatState() : session.selectionFormat,
+    format: sheetView.active ? sheetView.formatState() : slidesView.active ? slidesView.formatState() : active.selectionFormat,
     ...editingState(),
-    formMode: session.annotating ? session.formMode : null,
-    painting: session.painting,
+    formMode: active.annotating ? active.formMode : null,
+    painting: active.painting,
     draw: { ...drawStyle, tool: drawLayer.tool, hasSelection: drawLayer.selection.length > 0, layers: paneOpen('layers') },
     vector: vector ? vector.state(paneOpen('layers')) : { ...DEFAULT_STATE.vector, layers: paneOpen('layers') },
     media: mediaState(),
     slidesMaster: slidesView.active && slidesView.masterView,
-    inTable: session.inTable,
+    inTable: active.inTable,
     formattingMarks,
-    markdownSource: session.markdownSource !== null,
+    markdownSource: active.markdownSource !== null,
     htmlView: htmlViewNow(),
-    viewMode: session.view.grid ? 'grid' : viewMode,
+    viewMode: active.view.grid ? 'grid' : viewMode,
   });
   placeOverlays(session);
   // A pane's having something to show may have changed (Pages for a document with pages, Layers for a picture).
@@ -7522,10 +7532,10 @@ async function renameListed(entry: LibraryEntry, name: string): Promise<void> {
 }
 
 /** The open document's ids: in this browser, and in the account (its own copy's, or one shared with this user). */
-const openDocumentIds = (): { localId: string | null; cloudId: string | null } => ({
-  localId: session.doc.localId,
-  cloudId: session.doc.shared?.id ?? library.local.find((d) => d.id === session.doc.localId)?.cloudId ?? null,
-});
+const openDocumentIds = (): { localId: string | null; cloudId: string | null } => {
+  const doc = activeSession().doc;
+  return { localId: doc.localId, cloudId: doc.shared?.id ?? library.local.find((d) => d.id === doc.localId)?.cloudId ?? null };
+};
 
 const dashboard = new Dashboard(document.body, {
   ...libraryHost,

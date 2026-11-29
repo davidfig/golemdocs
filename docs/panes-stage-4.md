@@ -62,7 +62,11 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    size) instead of being given the canvas and camera once. Unit tests and targeted e2e specs wait for another session's e2e run to
    free the machine.
 2. **The active session, with one session.** `activeSession()` (the one there is); selection listeners hear only it; the chrome's
-   state, `kindEngine`, `editingState`, `openDocuments()` and `openDocumentIds()` go through it.
+   state, `kindEngine`, `editingState`, `openDocuments()` and `openDocumentIds()` go through it. Done: `sessions()` (every session; one) and
+   `activeSession()` (the document pane last clicked or typed in; the one there is); selection listeners are told which session a
+   selection is from, and `showSelection` runs only for the active one; the chrome's state built each frame, `openDocumentIds()`
+   (Files and the dashboard) and `openDocuments()` go through them. `kindEngine` and `editingState` ask the singleton editors, so
+   they follow the active session with the editors (step 8).
 3. **The document pane's DOM from a template.** Its ids (`#document`, `#viewport`, `#ruler`, `#vruler`) become classes on a
    pane's own copy; `s.viewport` replaces the 22 lookups by id. The canvas and the textarea stay where they are.
 

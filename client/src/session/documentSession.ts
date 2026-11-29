@@ -176,7 +176,7 @@ export class DocumentSession implements PaneSession {
   canRedo = false;
   /** Twips, for the Tabs dialog. Word's default until the document has said. */
   defaultTabStop = 720;
-  private selectionListeners: ((update: SelectionUpdate) => void)[] = [];
+  private selectionListeners: ((update: SelectionUpdate, from: DocumentSession) => void)[] = [];
 
   /** The save scheduled for once editing pauses. */
   autosaveTimer = 0;
@@ -341,14 +341,14 @@ export class DocumentSession implements PaneSession {
     this.canUndo = update.canUndo;
     this.canRedo = update.canRedo;
     if (update.documentInfo) this.defaultTabStop = update.documentInfo.defaultTabStop;
-    for (const listener of this.selectionListeners) listener(update);
+    for (const listener of this.selectionListeners) listener(update, this);
   }
 
   /**
    * Calls `listener` with each selection the worker gives this session, once the session has taken it. The panels, dialogs and the
    * caret listen here; once there are several sessions, they listen to the active one only (docs/panes-stage-2.md).
    */
-  onSelectionChanged(listener: (update: SelectionUpdate) => void): void {
+  onSelectionChanged(listener: (update: SelectionUpdate, from: DocumentSession) => void): void {
     this.selectionListeners.push(listener);
   }
 

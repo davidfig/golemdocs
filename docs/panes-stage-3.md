@@ -47,7 +47,8 @@ from an inventory of the code after stage 2 (line numbers drift; names don't).
 
 ## The moves, in order
 
-Each step is one commit, its tests passing, merged the same day where it can be. Nothing a person sees changes: steps 1–8 work
+Each step is one commit, its tests passing (the type-check, the unit tests and the e2e specs for what it touched; the full suite
+runs before the merge to `main`, together with stage 2 and stage 4's first steps, decided with David). Nothing a person sees changes: steps 1–8 work
 with the one document pane there is, and steps 9–10 ship with stage 4.
 
 **A. The worker and the channel**

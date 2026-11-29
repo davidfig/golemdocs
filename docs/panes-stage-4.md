@@ -45,7 +45,9 @@ This plan comes from an inventory of the code after stage 3 (line numbers drift;
 
 ## The moves, in order
 
-Each step leaves the app working with one document pane, its tests passing; the full e2e suite runs before each ★.
+Each step leaves the app working with one document pane. Testing (decided with David, 2026-11-29): each step gets the type-check,
+the unit tests and the e2e specs for what it touched; the full e2e suite runs once after steps 4–5 (every frame and every click go
+through them) and once before each merge to `main`, which takes stages 2, 3 and this stage's finished steps together.
 
 **A. Passing the session instead of reading it**
 

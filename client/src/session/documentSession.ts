@@ -8,6 +8,7 @@ import { QuietRunner } from '../quietRunner.ts';
 import type { BookReading } from '../reading.ts';
 import type { SheetRoom } from '../sheet/sheetSync.ts';
 import type { TextRoom } from '../textEditor/view.ts';
+import type { TextEditor } from '../textEditor/handle.ts';
 import type { Scene } from '../vector/model.ts';
 import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
@@ -103,6 +104,15 @@ export function noDocument(): OpenDocument {
   return { localId: null, journal: null, unsavedSince: 0, builtIn: false, room: null, roomRequested: false, ignored: { words: [], rules: [] }, shared: null, newFolder: null, name: '', kind: 'docx', asked: { key: null } };
 }
 
+/**
+ * A document pane's editors (docs/panes-stage-4.md, step 8): built once for the pane, on its viewport and camera, and handed from
+ * session to session with the pane's view. One by one they move here from `main.ts`'s singletons, which are the first pane's.
+ */
+export interface PaneEditors {
+  /** The large-text editor (plain text files, a Markdown document's source). */
+  text?: TextEditor;
+}
+
 /** What the page gives a session for showing it in a document pane: where it is drawn, and how it takes the keyboard. */
 export interface SessionView {
   readonly id: string;
@@ -135,6 +145,8 @@ export class DocumentSession implements PaneSession {
   readonly view: DocumentView;
   /** What the layout worker is asked about this document (the pane's channel). */
   readonly channel: LayoutChannel;
+  /** The pane's editors, handed to the next session in the pane. */
+  editors: PaneEditors = {};
 
   /** Its pages in display order. */
   pages: GpuPage[] = [];
@@ -283,6 +295,7 @@ export class DocumentSession implements PaneSession {
   next(doc: OpenDocument, keep: { pages: boolean; picture: boolean }): DocumentSession {
     const next = new DocumentSession(this.host, doc, this);
     next.selectionListeners = this.selectionListeners;
+    next.editors = this.editors;
     next.textRoomHandle = this.textRoomHandle;
     next.sheetRoomHandle = this.sheetRoomHandle;
     next.sheetRoomDoc = this.sheetRoomDoc;

@@ -363,9 +363,11 @@ onSurfaces(
  */
 function activate(s: DocumentSession): void {
   if (s === session || !paneSessions.has(s.id)) return;
-  const usesEditors = (x: DocumentSession): boolean => x.annotating || FORMATS[x.doc.kind] === undefined || (x === firstSession() && (kindEngine() !== null || isPicture() || isDrawing() || x.embeddedDrawing !== null));
+  const usesEditors = (x: DocumentSession): boolean =>
+    x.annotating || x.embeddedDrawing !== null || PICTURE_KINDS.includes(x.doc.kind) || VECTOR_KINDS.includes(x.doc.kind) || (x === firstSession() && (sheetView.active || slidesView.active || mediaView.active || pageView.active));
   if (usesEditors(session) || usesEditors(s)) return;
   session = s;
+  if (s.editors.text) textView = s.editors.text;
   s.viewport.append(input);
   if (s.lastSelection) showSelection(s.lastSelection);
   pagesPanel.setPages(s.pages);
@@ -1537,10 +1539,10 @@ function pagesInReach(): GpuPage[] {
 /** Positions pages; places the camera the first time, and keeps a grid fitted while it grows. */
 function arrange(s: DocumentSession = session): void {
   // A big text file draws itself, on this camera: the empty document under it must not move it.
-  if (s.id === 'main' && textView.active) return;
+  if (s.editors.text?.active) return;
   const aspect = s.view.width / Math.max(1, s.view.height);
-  const joined = pagesJoined();
-  const gap = reflowing() || joined ? 0 : PAGE_GAP;
+  const joined = pagesJoined(s);
+  const gap = reflowing(s) || joined ? 0 : PAGE_GAP;
   // Hiding the space between pages hides the margins at each seam too, as Word does; the document's own top and bottom keep theirs.
   for (let i = 0; i < s.pages.length; i++) s.pages[i].shown = joined ? joinedBand(i, s.pages.length, s.pages[i].bodyBand, s.pages[i].height) : null;
   if (s.view.grid) s.view.bounds = arrangeGrid(s.pages, s.expectedPages, aspect, gap, s.view.gridState);
@@ -1554,30 +1556,30 @@ function arrange(s: DocumentSession = session): void {
 }
 
 /** The pages touch: the space between them is hidden (Print layout only). */
-function pagesJoined(): boolean {
-  return collapsePages && wordView();
+function pagesJoined(s: DocumentSession = session): boolean {
+  return collapsePages && wordView(s);
 }
 
 /** Flow view is on, and applies to this document (not a PDF's own pages, a picture or the page grid). */
-function reflowing(): boolean {
-  return viewMode === 'flow' && !session.annotating && !isPicture() && !isDrawing() && !session.view.grid;
+function reflowing(s: DocumentSession = session): boolean {
+  return viewMode === 'flow' && !s.annotating && !isPicture(s) && !isDrawing(s) && !s.view.grid;
 }
 
 /** Flow view: the width in points the text should fill at the current zoom. */
-function reflowTarget(): number | null {
-  return reflowing() ? Math.round(session.view.width / (session.view.camera.zoom * CSS_PX_PER_POINT)) : null;
+function reflowTarget(s: DocumentSession = session): number | null {
+  return reflowing(s) ? Math.round(s.view.width / (s.view.camera.zoom * CSS_PX_PER_POINT)) : null;
 }
 
 
 /** Tells the worker the width to lay out at when it has changed (a resize or zoom), once things settle, and Flow's options when they change. */
 function syncReflow(immediate = false, s: DocumentSession = session): void {
-  const target = reflowTarget();
+  const target = reflowTarget(s);
   const { lineLength, pageBreaks } = flowOptions();
   const flow = `${lineLength}/${pageBreaks}`;
   if (target === s.view.reflowSent && (flow === s.view.flowSent || target === null)) return;
   const send = (): void => {
     const was = s.view.reflowSent;
-    s.view.reflowSent = reflowTarget();
+    s.view.reflowSent = reflowTarget(s);
     s.view.flowSent = flow;
     // Flow's width changes under a document already laid out in Flow: the reader's place is kept where it is on screen.
     const view = was !== null && s.view.reflowSent !== null && s.loaded && !s.keepPages ? readingPoint() : undefined;
@@ -1606,13 +1608,15 @@ function readingPoint(): { page: number; x: number; y: number; screen: number } 
 }
 
 /** Focus mode is on and applies here (Flow view on a document of text). */
-const focusing = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().focus;
+/** A pane's document is held by an editor of its own (a text file, a workbook, a deck), not laid out as pages. */
+const editorHolds = (s: DocumentSession): boolean => !!s.editors.text?.active || (s === firstSession() && (sheetView.active || slidesView.active));
+const focusing = (s: DocumentSession = session): boolean => reflowing(s) && !editorHolds(s) && flowOptions().focus;
 /** Typewriter scrolling is on and applies here. */
-const typewriting = (): boolean => reflowing() && !textView.active && !sheetView.active && !slidesView.active && flowOptions().typewriter;
+const typewriting = (s: DocumentSession = session): boolean => reflowing(s) && !editorHolds(s) && flowOptions().typewriter;
 
 /** Tells the worker whether selections should carry the paragraph's band (focus mode), and stops fading when it is off. */
 function syncFocus(s: DocumentSession = session): void {
-  const on = focusing();
+  const on = focusing(s);
   if (!on) s.view.focusBand = null;
   if (on === s.view.focusSent) return;
   s.view.focusSent = on;
@@ -1620,7 +1624,7 @@ function syncFocus(s: DocumentSession = session): void {
 }
 
 /** Word's page view (not reflowed text, a grid or a picture). */
-const wordView = (): boolean => !reflowing() && !session.view.grid && !isPicture() && !isDrawing();
+const wordView = (s: DocumentSession = session): boolean => !reflowing(s) && !s.view.grid && !isPicture(s) && !isDrawing(s);
 
 /** Gray kept beside a page that was zoomed to fit the screen's width. */
 const PAGE_FIT_MARGIN_PX = 16;
@@ -1638,20 +1642,20 @@ function placeCamera(s: DocumentSession = session): void {
     return;
   }
   const saved = s.view.pendingView?.camera;
-  if (saved && saved.reflow === reflowing() && !s.view.grid) {
+  if (saved && saved.reflow === reflowing(s) && !s.view.grid) {
     s.view.camera.zoom = Math.min(Math.max(saved.zoom, s.view.camera.minZoom), s.view.camera.maxZoom);
     s.view.camera.x = saved.x;
     s.view.camera.y = saved.y;
     s.view.viewRestored = true;
     return;
   }
-  if (reflowing()) {
+  if (reflowing(s)) {
     // Flow view: the text fills the window from the top, at the zoom the user has (clampView centres it).
     s.view.camera.x = s.view.bounds.x;
     s.view.camera.y = s.view.bounds.y;
   } else if (s.view.grid) {
     s.view.camera.fit(s.view.bounds, s.view.width, s.view.height);
-  } else if (isPicture() || isDrawing()) {
+  } else if (isPicture(s) || isDrawing(s)) {
     // A picture or drawing: the whole page in view.
     s.view.camera.fit(s.view.bounds, s.view.width, s.view.height, 32);
   } else {
@@ -4141,9 +4145,9 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
 // name. Undo and redo keep the earlier pictures, since the editor's own history is of text.
 
 const PICTURE_HISTORY = 12;
-const isPicture = (): boolean => PICTURE_KINDS.includes(session.doc.kind);
+const isPicture = (s: DocumentSession = session): boolean => PICTURE_KINDS.includes(s.doc.kind);
 /** A vector drawing is open: a page showing it, looked at as a whole like a picture. */
-const isDrawing = (): boolean => VECTOR_KINDS.includes(session.doc.kind);
+const isDrawing = (s: DocumentSession = session): boolean => VECTOR_KINDS.includes(s.doc.kind);
 
 // --- A picture of the text, edited in the image editor -------------------------------------------------------------
 // The document is saved and put away, the picture opens as a picture of its own (which is never saved), and Done opens the
@@ -5360,7 +5364,7 @@ function clampView(s: DocumentSession = session): void {
   const width = s.view.width;
   const height = s.view.height;
   // A big text file and a workbook run from their top-left corner however short or narrow they are.
-  if (textView.active) s.view.camera.clampToStart(textView.bounds(), width, height);
+  if ((s.editors.text ?? textView).active) s.view.camera.clampToStart((s.editors.text ?? textView).bounds(), width, height);
   else if (mediaView.active) return;
   else if (sheetView.active) s.view.camera.clampToStart(sheetView.bounds(), width, height);
   else if (slidesView.active) s.view.camera.clamp(slidesView.bounds(), width, height, 48);
@@ -5369,7 +5373,7 @@ function clampView(s: DocumentSession = session): void {
     // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the middle; Camera.clampFlow).
     if (renderer.flat) {
       if (s.view.pendingView) s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - width / (s.view.camera.zoom * CSS_PX_PER_POINT) / 2;
-      else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd || typewriting(), typewriting()); // typewriter scrolling centres the first and last lines too
+      else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd || typewriting(s), typewriting(s)); // typewriter scrolling centres the first and last lines too
     } else if (!s.view.pendingView) s.view.camera.clamp(s.view.bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }
@@ -5604,13 +5608,14 @@ function drawView(session: DocumentSession): FrameStats {
   renderer.images = session.images;
   renderer.blanks = session.view.gridState.blanks;
   renderer.focusBand = session.view.focusBand;
-  renderer.flat = reflowing();
+  renderer.flat = reflowing(session);
   // A lone page has no seam to hide: it keeps its shadow like any page.
-  renderer.joined = pagesJoined() && session.pages.length > 1;
-  if (editors && textView.active) {
+  renderer.joined = pagesJoined(session) && session.pages.length > 1;
+  const text = session.editors.text;
+  if (text?.active) {
     // A big text file: its own bounds, from the top-left corner however short or narrow it is, and drawn by the large-text editor.
     clampView(session);
-    const frame = textView.draw(pagesDark(), caretOn && document.hasFocus(), forcedColors(), at);
+    const frame = text.draw(pagesDark(), caretOn && document.hasFocus(), forcedColors(), at);
     stats = { pages: frame?.chunks ?? 0, visiblePages: frame?.chunks ?? 0, glyphs: frame?.glyphs ?? 0, drawCalls: frame?.drawCalls ?? 0 };
   } else if (editors && mediaView.active) {
     // Audio or video: the viewer covers the document area with its own elements; nothing is drawn under it.
@@ -7952,20 +7957,26 @@ function showWatch(): void {
 // Cropping a picture (see ui/cropLayer.ts).
 const cropLayer = new CropLayer(session.viewport, { camera: session.view.camera, page: () => session.pages[0] });
 // Text files too big to be documents (see textEditor/view.ts).
-const textView: TextEditor = new TextEditor(session.viewport, {
-  camera: session.view.camera,
-  gl,
-  atlases,
-  fontBase: FONT_BASE,
-  locale: getLocale,
-  render: () => requestRender(),
-  viewKey: (e) => viewKey(e),
-  spell: {
-    enabled: (name) => (isProseName(name) ? spellDialog.liveChecks : null),
-    check: (texts, sample, what, at) => worker.spellText(texts, sample, what, at),
-    redraw: () => requestRender(),
-  },
-});
+/** A document pane's large-text editor (plain text files, a Markdown source), on its viewport and camera. */
+function makeTextEditor(viewport: HTMLElement, camera: Camera): TextEditor {
+  return new TextEditor(viewport, {
+    camera,
+    gl: gl!,
+    atlases,
+    fontBase: FONT_BASE,
+    locale: getLocale,
+    render: () => requestRender(),
+    viewKey: (e) => viewKey(e),
+    spell: {
+      enabled: (name) => (isProseName(name) ? spellDialog.liveChecks : null),
+      check: (texts, sample, what, at) => worker.spellText(texts, sample, what, at),
+      redraw: () => requestRender(),
+    },
+  });
+}
+/** The active pane's text editor: each document pane has its own (`DocumentSession.editors.text`); `activate` switches it. */
+let textView: TextEditor = makeTextEditor(session.viewport, session.view.camera);
+firstSession().editors.text = textView;
 /** The text editor as the chrome sees it (see documentEngine.ts). */
 const textEngine: DocumentEngine = {
   get canUndo() {
@@ -9670,6 +9681,7 @@ registerDocumentPane({
       // The active pane closed: the first one has the keyboard again.
       const first = firstSession();
       session = first;
+      textView = first.editors.text!;
       first.viewport.append(input);
       if (first.lastSelection) showSelection(first.lastSelection);
       pagesPanel.setPages(first.pages);
@@ -9693,6 +9705,7 @@ function makePaneSession(): DocumentSession {
     noDocument(),
   );
   s.images = new ImageRenderer(gl!, { bytes: (part) => s.channel.media(part) }, assetLoaded, requestRender);
+  s.editors.text = makeTextEditor(dom.viewport, s.view.camera);
   s.view.camera.scrollPastEnd = scrollPastEndOn();
   listenToView(surface, () => s);
   listenOnSurface(surface);

@@ -131,6 +131,14 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    own pages, a drawing being edited in place). The test pane is now an editable copy that nothing saves (`inPlace`): typing in
    either pane goes to its own document.
 
+   The editors, one by one, into `DocumentSession.editors` (`PaneEditors`, handed from session to session in the pane): the
+   large-text editor first. `makeTextEditor(viewport, camera)` builds one for a pane; the global `textView` is the active pane's
+   (`activate` switches it), so the code that acts on the active document is unchanged, while what walks every pane (`drawView`,
+   `clampView`, `arrange`) asks the pane's own. The helpers that decide how a pane draws (`reflowing`, `reflowTarget`, `wordView`,
+   `pagesJoined`, `focusing`, `typewriting`, `isPicture`, `isDrawing`) take the session: the first pane was being told the active
+   one's Flow width. Checked: a 150,000-line text file opens in the second pane with its own editor and takes typing there, while
+   the first pane keeps its document, each flowing at its own width.
+
 **D. Opening and saving per pane ★**
 
 10. **Opening into a pane.** `OpenOptions.pane`; a ticket per pane in place of `openTicket`; `beginOpen` split into the session's

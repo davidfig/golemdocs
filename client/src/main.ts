@@ -370,6 +370,15 @@ function useEditorsOf(s: DocumentSession): void {
   pictureFrame = e.frame ?? pictureFrame;
   watchBanner = e.watch ?? watchBanner;
   cropLayer = e.crop ?? cropLayer;
+  drawLayer = e.draw ?? drawLayer;
+  pictureLayers = e.pictureLayers ?? pictureLayers;
+  vector = e.vector ?? null;
+  // The Layers pane shows the active document's list only.
+  for (const other of sessions()) {
+    if (other === s) continue;
+    other.editors.pictureLayers?.setVisible(false);
+    other.editors.vector?.position(false);
+  }
 }
 
 /**
@@ -380,7 +389,7 @@ function useEditorsOf(s: DocumentSession): void {
 function activate(s: DocumentSession): void {
   if (s === session || !paneSessions.has(s.id)) return;
   const usesEditors = (x: DocumentSession): boolean =>
-    x.annotating || x.embeddedDrawing !== null || PICTURE_KINDS.includes(x.doc.kind) || VECTOR_KINDS.includes(x.doc.kind) || (x === session && audioEditor !== null);
+    x.annotating || (x === session && audioEditor !== null);
   if (usesEditors(session) || usesEditors(s)) return;
   session = s;
   useEditorsOf(s);
@@ -5593,6 +5602,11 @@ function render(): void {
     viewMode: active.view.grid ? 'grid' : viewMode,
   });
   placeOverlays(session);
+  for (const other of sessions()) {
+    if (other === session) continue;
+    other.editors.draw?.position();
+    other.editors.vector?.position(false);
+  }
   // A pane's having something to show may have changed (Pages for a document with pages, Layers for a picture).
   paneSystem?.refresh();
   commentsPanel.position();
@@ -9008,17 +9022,20 @@ Object.assign(window, {
 });
 
 // The vector editor (see ui/vectorSession.ts): a chunk of its own, fetched when the first drawing is opened.
+/** The active pane's vector editor, once that pane has shown a drawing (each pane loads its own: `DocumentSession.editors.vector`). */
 let vector: VectorSession | null = null;
-let vectorLoading: Promise<VectorSession> | null = null;
 
+/** The active pane's vector editor, loaded (on its viewport, camera and surface) the first time that pane shows a drawing. */
 async function loadVector(): Promise<VectorSession> {
-  vectorLoading ??= import('./ui/vectorSession.ts').then(({ createVectorSession }) => {
-    vector = createVectorSession({
-      camera: session.view.camera,
-      canvas: session.surface,
-      viewport: session.viewport,
+  const s = session;
+  s.editors.vectorLoading ??= import('./ui/vectorSession.ts').then(({ createVectorSession }) => {
+    const made = createVectorSession({
+      camera: s.view.camera,
+      canvas: s.surface,
+      viewport: s.viewport,
       layersParent: layersBody,
-      page: () => (session.embeddedDrawing ? embeddedRect() : session.pages[0]),
+      isActive: () => activeSession() === s,
+      page: () => (s.embeddedDrawing ? embeddedRect(s) : s.pages[0]),
       changed: () => requestRender(),
       // The editor changed the drawing: its file is opened in place of the open one (the same saved document, the same name), then saved soon.
       // A drawing edited together sends each change to the room as changes to its nodes, and undoes through the room.
@@ -9044,21 +9061,23 @@ async function loadVector(): Promise<VectorSession> {
       focusEditor: focusInput,
       toggleLayers,
     });
-    return vector;
+    s.editors.vector = made;
+    if (s === session) vector = made;
+    return made;
   });
-  return vectorLoading;
+  return s.editors.vectorLoading;
 }
 
 
 /** Where the embedded drawing is, in points of the view. */
-function embeddedRect(): { x: number; y: number; width: number; height: number } | undefined {
-  const e = session.embeddedDrawing;
+function embeddedRect(s: DocumentSession = session): { x: number; y: number; width: number; height: number } | undefined {
+  const e = s.embeddedDrawing;
   if (!e) return undefined;
-  let page = session.pagesById.get(e.page);
+  let page = s.pagesById.get(e.page);
   let image = page?.images.find((i) => i.svg === e.svg);
   if (!image) {
     // The pages were laid out again: it is on another one.
-    page = session.pages.find((p) => p.images.some((i) => i.svg === e.svg));
+    page = s.pages.find((p) => p.images.some((i) => i.svg === e.svg));
     image = page?.images.find((i) => i.svg === e.svg);
     if (page) e.page = page.id;
   }
@@ -9176,17 +9195,23 @@ function toggleLayers(): void {
 }
 
 // Drawing on a picture (see ui/drawLayer.ts).
-const drawLayer: DrawLayer = new DrawLayer(session.viewport, {
-  camera: session.view.camera,
-  canvas: session.surface,
-  page: () => session.pages[0],
-  style: () => drawStyle,
-  setStyle: (change) => setDrawStyle(change),
-  sample: async (at): Promise<string | null> => samplePicture(await session.channel.pictureBase(), drawLayer.shapes, at),
-  changed: () => requestRender(),
-  shapesChanged: changeShapes,
-  undo: () => stepShapes('undo'),
-});
+function makeDrawLayer(viewport: HTMLElement, camera: Camera, surface: HTMLElement, of: () => DocumentSession): DrawLayer {
+  const made: DrawLayer = new DrawLayer(viewport, {
+    camera,
+    canvas: surface,
+    page: () => of().pages[0],
+    style: () => drawStyle,
+    setStyle: (change) => setDrawStyle(change),
+    sample: async (at): Promise<string | null> => samplePicture(await of().channel.pictureBase(), made.shapes, at),
+    changed: () => requestRender(),
+    shapesChanged: changeShapes,
+    undo: () => stepShapes('undo'),
+  });
+  return made;
+}
+/** The active pane's Draw layer (each pane has its own: `DocumentSession.editors.draw`). */
+let drawLayer = makeDrawLayer(session.viewport, session.view.camera, session.surface, firstSession);
+firstSession().editors.draw = drawLayer;
 
 /** The shapes drawn over the picture changed (from `base`, when drawn here): the worker keeps them, and the picture is saved with them. */
 function changeShapes(shapes: Shape[], base?: Shape[]): void {
@@ -9201,11 +9226,15 @@ function stepShapes(direction: 'undo' | 'redo'): void {
 }
 
 // The picture's shapes as layers in a list beside it (see ui/pictureLayersPanel.ts); it shares the vector panel's open or closed setting.
-const pictureLayers = new PictureLayersPanel(layersBody, drawLayer, {
-  focusEditor: focusInput,
-  background: () => void pictureAction('background'),
-  canvasSize: () => void pictureAction('canvasSize'),
-});
+const makePictureLayers = (draw: DrawLayer): PictureLayersPanel =>
+  new PictureLayersPanel(layersBody, draw, {
+    focusEditor: focusInput,
+    background: () => void pictureAction('background'),
+    canvasSize: () => void pictureAction('canvasSize'),
+  });
+/** The active pane's picture layers list; the other panes' are hidden, so the Layers pane shows the active document. */
+let pictureLayers = makePictureLayers(drawLayer);
+firstSession().editors.pictureLayers = pictureLayers;
 
 // The thumbnails of the pages beside the document; for a PDF's pages, drag them into order or delete them (see ui/pagesPanel.ts).
 // A deck's slides are its pages here: the slide strip, where slides are put in order and deleted too.
@@ -9771,6 +9800,9 @@ function makePaneSession(): DocumentSession {
     watch: makeWatchBanner(dom.viewport),
     crop: makeCropLayer(dom.viewport, s.view.camera, () => s),
   });
+  s.editors.draw = makeDrawLayer(dom.viewport, s.view.camera, surface, () => s);
+  s.editors.pictureLayers = makePictureLayers(s.editors.draw);
+  s.editors.pictureLayers.setVisible(false);
   s.view.camera.scrollPastEnd = scrollPastEndOn();
   listenToView(surface, () => s);
   listenOnSurface(surface);

@@ -149,7 +149,14 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    session (`makeSelectionHandles`... `makeCropLayer`). `useEditorsOf(s)` points every one of these globals at the active pane's, for
    `activate` and for closing the active pane. Left as one for the app until the Layers pane can follow the active document: the
    vector editor (it listens for keys on `document` all the time), the Draw layer, the form layer and the PDF tools (they share the
-   Layers pane, or listen on `window`), so pictures, drawings and a PDF's own pages still keep the keyboard in their pane.
+   Layers pane, or listen on `window`), so pictures, drawings and a PDF's own pages still keep the keyboard in their pane. Then the
+   Layers pane follows the active document: each pane has its own Draw layer and picture layers list (`makeDrawLayer`,
+   `makePictureLayers`) and loads its own vector editor the first time it shows a drawing (`loadVector`, `editors.vectorLoading`),
+   all putting their lists in the one Layers pane; `useEditorsOf` hides every list but the active pane's, and each frame keeps the
+   other panes' drawings and Draw layers following their own cameras. The vector editor, which listens for keys on `document` all
+   the time, acts on them only while its pane is the active one (`VectorEditorHost.isActive`). Checked: a picture in one pane and a
+   drawing in the other, the Layers pane showing whichever was clicked last. Left: the form layer and the PDF tools (a PDF's own
+   pages still keep the keyboard in their pane), and the address, which still follows any pane's open (step 10).
 
 **D. Opening and saving per pane ★**
 

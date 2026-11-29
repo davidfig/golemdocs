@@ -17,6 +17,8 @@ import { isShapeId, type ShapeId } from '../vector/shapes.ts';
 
 export interface VectorSessionHost {
   camera: Camera;
+  /** Its document pane is the active one: only then do keys reach its editor. */
+  isActive?(): boolean;
   /** The view's surface (where the document shows, taking the pointer; the drawing canvas lies under the panes). */
   canvas: HTMLElement;
   /** The element the drawing is painted in, and the one the layers panel goes in. */
@@ -80,6 +82,7 @@ export function createVectorSession(host: VectorSessionHost): VectorSession {
   let reopening: Promise<void> = Promise.resolve();
   const editor: VectorEditor = new VectorEditor({
     canvas: host.canvas,
+    isActive: host.isActive,
     layer,
     changed: (scene, base) => {
       if (!embedded && host.sceneCommitted?.(scene, base)) return;

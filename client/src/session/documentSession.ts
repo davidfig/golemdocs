@@ -20,6 +20,9 @@ import type { PointerLayer } from '../ui/pointerLayer.ts';
 import type { PictureFrame } from '../ui/pictureFrame.ts';
 import type { WatchBanner } from '../ui/watchBanner.ts';
 import type { CropLayer } from '../ui/cropLayer.ts';
+import type { DrawLayer } from '../ui/drawLayer.ts';
+import type { PictureLayersPanel } from '../ui/pictureLayersPanel.ts';
+import type { VectorSession } from '../ui/vectorSession.ts';
 import type { Scene } from '../vector/model.ts';
 import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
@@ -139,6 +142,12 @@ export interface PaneEditors {
   frame?: PictureFrame;
   watch?: WatchBanner;
   crop?: CropLayer;
+  /** Drawing on a picture, and the picture's shapes as a list in the Layers pane (only the active pane's list shows). */
+  draw?: DrawLayer;
+  pictureLayers?: PictureLayersPanel;
+  /** The vector editor (drawings), loaded the first time the pane shows one; its list goes in the Layers pane too. */
+  vector?: VectorSession;
+  vectorLoading?: Promise<VectorSession>;
 }
 
 /** What the page gives a session for showing it in a document pane: where it is drawn, and how it takes the keyboard. */

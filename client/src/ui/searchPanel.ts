@@ -1,4 +1,4 @@
-// Edit › Search All Documents (Ctrl/Cmd+Shift+F): finds words and #tags in every document the person
+// Edit › Search All Documents (Ctrl/Cmd+Shift+F), the Search pane (see docs/panes.md): finds words and #tags in every document the person
 // has, this browser's copies, the account's and what others shared. Results come from the indexes
 // kept for each document (../search/searchLibrary.ts), so typing is answered at once; documents not
 // indexed yet are done in the background and the results fill in as they are.
@@ -8,7 +8,6 @@ import type { IndexProgress, SearchHit, SearchResult, SearchableDocument } from 
 import { h } from './dom.ts';
 import { highlightPieces } from '../search/highlight.ts';
 import { fileIcon } from './fileIcons.ts';
-import { dialogTitleBar } from './popup.ts';
 import './searchPanel.css';
 
 export interface SearchPanelHost {
@@ -22,6 +21,8 @@ export interface SearchPanelHost {
   /** Opens the document of a result at the paragraph that matched, finding `find` there. */
   open(hit: SearchHit, find: string): void;
   focusEditor(): void;
+  /** Brings the Search pane forward (or adds it), so that it shows. */
+  reveal(): void;
 }
 
 /** How long after typing a search is made. */
@@ -30,24 +31,42 @@ const MAX_SHOWN = 60;
 const MAX_TAGS = 60;
 
 export class SearchPanel {
-  private dialog: HTMLDialogElement | null = null;
+  readonly el = h('div', { class: 'wm-search' });
+  private readonly input = h('input', { class: 'wm-input wm-search-input', attrs: { type: 'text', placeholder: t('panels.search.placeholder'), 'aria-label': t('panels.search.placeholder'), autocomplete: 'off', spellcheck: 'false' } });
   private runQuery: ((text: string) => void) | null = null;
+  /** Whether it is on the screen: it looks the documents up again each time it comes into view. */
+  private visible = false;
+  private start: (() => void) | null = null;
 
-  constructor(private readonly host: SearchPanelHost) {}
+  constructor(private readonly host: SearchPanelHost) {
+    this.build();
+  }
 
-  /** Opens the panel (or, if open, puts `query` in it). */
+  /** Shows the pane, puts `query` in it (when given) and gives it the keyboard. */
   show(query = ''): void {
-    if (this.dialog?.open) {
-      this.runQuery?.(query);
-      return;
-    }
-    const { host } = this;
-    const input = h('input', { class: 'wm-input wm-search-input', attrs: { type: 'text', placeholder: t('panels.search.placeholder'), 'aria-label': t('panels.search.placeholder'), autocomplete: 'off', spellcheck: 'false' } });
+    this.host.reveal();
+    this.runQuery?.(query);
+  }
+
+  /** Gives the search box the keyboard. */
+  focus(): boolean {
+    this.input.focus();
+    this.input.select();
+    return document.activeElement === this.input;
+  }
+
+  setVisible(visible: boolean): void {
+    if (visible === this.visible) return;
+    this.visible = visible;
+    if (visible) this.start?.();
+  }
+
+  private build(): void {
+    const { host, input } = this;
     const status = h('div', { class: 'wm-search-status', attrs: { role: 'status', 'aria-live': 'polite' } });
-    const list = h('div', { class: 'wm-search-list', attrs: { role: 'listbox' } });
-    const dialog = h('dialog', { class: 'wm-dialog wm-search', attrs: { 'aria-label': t('panels.search.title') } });
-    dialog.append(dialogTitleBar(t('panels.search.title'), () => dialog.close()), h('div', { class: 'wm-search-body' }, input, status, list));
-    this.dialog = dialog;
+    const list = h('div', { class: 'wm-search-list', attrs: { role: 'listbox', 'aria-label': t('panels.search.title') } });
+    this.el.append(h('div', { class: 'wm-search-body' }, input, status, list));
+    const pane = this.el;
 
     let docs: SearchableDocument[] = [];
     let ready = false;
@@ -73,7 +92,6 @@ export class SearchPanel {
       // What to find in the document: the first tag, else the first match as the document spells it (accents and case as written).
       const spelled = highlightPieces(hit.text ?? '', query?.words ?? []).find((p) => p.kind === 'match')?.text;
       const find = query?.tags[0] ? `#${query.tags[0]}` : (spelled ?? query?.words[0] ?? '');
-      dialog.close();
       host.open(hit, find);
     };
     const snippet = (hit: SearchHit): HTMLElement => {
@@ -157,7 +175,7 @@ export class SearchPanel {
       if (text) input.value = text;
       input.focus();
       input.select();
-      void run();
+      if (ready) void run();
     };
 
     input.addEventListener('input', () => {
@@ -165,9 +183,10 @@ export class SearchPanel {
       timer = setTimeout(() => void render(), TYPING_DELAY_MS);
     });
     // Keys stay in the panel: the document's handlers listen on the window.
-    dialog.addEventListener('keydown', (e) => {
+    pane.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'ArrowDown') setActive(active + 1);
+      if (e.key === 'Escape') host.focusEditor();
+      else if (e.key === 'ArrowDown') setActive(active + 1);
       else if (e.key === 'ArrowUp') setActive(active - 1);
       else if (e.key === 'Enter' && rows[active]) open(rows[active].hit);
       else return;
@@ -175,38 +194,30 @@ export class SearchPanel {
     });
     // Updates while indexing: each document done may add a result (kept calm: one render per animation frame at most).
     let queued = false;
-    const stop = host.onProgress((p) => {
+    host.onProgress((p) => {
       progress = p;
-      if (queued) return;
+      if (queued || !this.visible) return;
       queued = true;
       requestAnimationFrame(() => {
         queued = false;
-        if (dialog.open) void render();
+        if (this.visible) void render();
       });
     });
-    dialog.addEventListener('close', () => {
-      stop();
-      window.clearTimeout(timer);
-      generation++;
-      dialog.remove();
-      this.dialog = null;
-      this.runQuery = null;
-      host.focusEditor();
-    });
-
-    document.body.append(dialog);
-    dialog.showModal();
-    input.value = query;
-    input.focus();
-    input.select();
-    void (async () => {
-      await render();
-      docs = await host.documents();
-      ready = true;
-      await render();
-      // Documents with no index yet are done now, and the results fill in as they are.
-      await host.sync(docs);
-      if (dialog.open) await render();
-    })();
+    // Each time it comes into view, what is searched is looked up again (documents come and go) and brought up to date.
+    let starting = false;
+    this.start = () => {
+      if (starting) return;
+      starting = true;
+      void (async () => {
+        await render();
+        docs = await host.documents();
+        ready = true;
+        await render();
+        // Documents with no index yet are done now, and the results fill in as they are.
+        await host.sync(docs);
+        starting = false;
+        if (this.visible) await render();
+      })();
+    };
   }
 }

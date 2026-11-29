@@ -12,9 +12,8 @@
 // Thumbnails are drawn lazily, only for the items there are.
 
 import { t } from '../i18n/index.ts';
-import { CLOSE_ICON, h, iconButton, toggleClass } from './dom.ts';
+import { h, toggleClass } from './dom.ts';
 import { dropSlot, moveTarget } from './pageOrder.ts';
-import { makeResizable } from './sidebarResize.ts';
 import { itemTops, itemsBetween } from './thumbList.ts';
 import './pagesPanel.css';
 
@@ -32,7 +31,6 @@ export interface PagesPanelHost {
   /** Page `index` is dragged to `to`, an index of the new order. */
   move(index: number, to: number): void;
   remove(index: number): void;
-  close(): void;
   /** Gives the keyboard back to the document. */
   focusEditor(): void;
 }
@@ -89,12 +87,10 @@ export class PagesPanel {
   private dragFrom = -1;
   private dropAt: { item: Item; after: boolean } | null = null;
 
-  constructor(parent: HTMLElement, private readonly host: PagesPanelHost) {
+  constructor(private readonly host: PagesPanelHost) {
     this.el.hidden = true;
-    const close = iconButton('wm-pages-close', CLOSE_ICON, t('panels.pages.close'));
-    close.addEventListener('click', () => host.close());
     this.list.append(this.sizer);
-    this.el.append(h('header', { class: 'wm-pages-bar' }, h('h2', { text: t('panels.pages.label') }), close), this.list);
+    this.el.append(this.list);
     // Keys typed here stay here: the document's handlers listen on the window, and would take Delete and the arrows as edits.
     this.el.addEventListener('keydown', (e) => this.key(e));
     this.list.addEventListener('dragover', (e) => this.dragOver(e));
@@ -105,9 +101,6 @@ export class PagesPanel {
     this.list.addEventListener('scroll', () => this.placeSoon(), { passive: true });
     // A wider panel has wider thumbnails (so every item moves), a taller one shows more of them.
     new ResizeObserver(() => this.relayout()).observe(this.list);
-    parent.append(this.el);
-    // A wider panel has bigger thumbnails: they are drawn again at the new size once the dragging pauses.
-    makeResizable(this.el, { key: 'word.pagesWidth', min: 120, max: 480, initial: 168, changed: () => this.refresh() });
   }
 
   get visible(): boolean {

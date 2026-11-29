@@ -11,7 +11,8 @@ const cards = (page: Page) => dashboard(page).locator('article.wm-card');
 const sidebar = (page: Page) => page.locator('.wm-files');
 const trashEntry = (page: Page) => sidebar(page).getByRole('button', { name: 'Trash', exact: true });
 const trashTree = (page: Page) => sidebar(page).getByRole('tree', { name: 'Trash' });
-const back = (page: Page) => sidebar(page).getByRole('button', { name: 'Back to Files' });
+// Back is one of the Files pane's own buttons, in its bar.
+const back = (page: Page) => page.getByRole('button', { name: 'Back to Files' });
 const trashed = (page: Page) => sidebar(page).locator('.wm-files-trashed');
 const confirm = (page: Page) => page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
 
@@ -29,7 +30,7 @@ async function guestWithDocument(browser: Browser, words: string): Promise<{ pag
 /** Shows the Files sidebar (a new browser context may already show it: it is open by default in a wide window). */
 async function showSidebar(app: App): Promise<void> {
   await app.ready();
-  if (!(await sidebar(app.page).isVisible())) await app.menu('View', 'Files Sidebar');
+  if (!(await sidebar(app.page).isVisible())) await app.menu('Window', 'Files Sidebar');
   await expect(sidebar(app.page)).toBeVisible();
 }
 
@@ -93,7 +94,8 @@ test('Trash is pinned below the Files tree, opens in its place, restores from it
   // Opened from the keyboard: Trash takes the tree's place, with the keyboard on what was deleted.
   await trashEntry(page).focus();
   await page.keyboard.press('Enter');
-  await expect(sidebar(page).getByRole('heading', { name: 'Trash' })).toBeVisible();
+  // The pane's title says so.
+  await expect(page.getByRole('tab', { name: 'Trash', exact: true })).toBeVisible();
   await expect(tree).toBeHidden();
   await expect(trashEntry(page)).toBeHidden();
   await expect(trashed(page)).toHaveCount(1);
@@ -114,7 +116,7 @@ test('Trash is pinned below the Files tree, opens in its place, restores from it
   // Escape goes back to the documents, with the keyboard on Trash.
   await page.keyboard.press('Escape');
   await expect(tree).toBeVisible();
-  await expect(sidebar(page).getByRole('heading', { name: 'Files' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Files', exact: true })).toBeVisible();
   await expect(sidebar(page).locator('.wm-files-file')).toHaveCount(1);
   await expect(trashEntry(page)).toBeFocused();
   await sidebar(page).screenshot({ path: test.info().outputPath('trash-sidebar-closed.png') });
@@ -170,7 +172,7 @@ test('Empty Trash counts the documents off in a progress card, and a document fr
   // File › Trash, with File › Open closed and no sidebar: Trash in File › Open.
   await page.keyboard.press('Escape');
   await expect(dashboard(page)).toBeHidden();
-  if (await sidebar(page).isVisible()) await app.menu('View', 'Files Sidebar');
+  if (await sidebar(page).isVisible()) await app.menu('Window', 'Files Sidebar');
   await app.menu('File', 'Trash');
   await expect(dashboard(page)).toBeVisible();
   await expect(cards(page)).toHaveCount(1);

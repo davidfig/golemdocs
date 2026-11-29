@@ -14,9 +14,7 @@ export const panels = {
   'panels.pages.label': 'Pages',
   'panels.pages.page': 'Page {number}',
   'panels.pages.delete': 'Delete page {number}',
-  'panels.pages.close': 'Close',
   'panels.outline.label': 'Outline',
-  'panels.outline.close': 'Close',
   'panels.outline.empty': 'No headings yet. Paragraphs in a Heading style show here.',
   'panels.files.label': 'Files',
   'panels.files.empty': 'No documents yet. Drop files or folders here to add them.',
@@ -26,7 +24,6 @@ export const panels = {
   'panels.files.openItem': 'Open',
   'panels.files.openFolder': 'Open folder',
   'panels.files.closeFolder': 'Close folder',
-  'panels.resize': 'Resize sidebar',
 
   // Status bar (View > Status Bar)
   'panels.footer.page': 'Page {current} of {count}',

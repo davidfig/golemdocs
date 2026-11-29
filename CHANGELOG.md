@@ -1,9 +1,19 @@
 # What’s New in Golem Docs
 
-## 0.53.1 - Unreleased
+## 0.54.0 - Unreleased
+
+### Added
+
+- Panes: the document and the panels beside it (Files, Pages, Outline, Comments, Search and Layers) are now panes you can arrange as you like. Drag a pane's tab onto the edge of another pane to put it beside it, or onto another pane's tabs to stack the two as tabs. Drag the line between two panes to resize them; double-click it to make them even. Your layout is kept on each computer. The document shows no tab of its own while it is alone in its place, since the window's title already names it. Showing a pane from the Window menu brings it forward when it is behind another tab. A pane's tab shows a hand when you point at it, since that is where you drag the pane from. While you drag a pane, the box shows it where and as big as it will be. Dropping a pane at the bottom of another (Files, say) puts it underneath; drop it onto the status bar to run it along the bottom of the window.
+- A new Window menu shows and hides the panes, and has Split Right, Split Down, Move Pane Left, Right, Up and Down, Move Next To (put a pane beside any other, on the side you choose, or with it as a tab), Swap With (trade places with another pane, such as the one above or below), Next Pane, Previous Pane, Maximize Pane, Even Out Panes and Close Pane, so everything can be done from the keyboard too. Each pane has the same commands in its own menu, from the button at the right of its tab or a right-click on the tab.
+- Clicking anywhere in a pane gives it the keyboard, so the arrow keys move through its files or pages straight away. With the keyboard, F6 goes from pane to pane, the arrow keys choose a pane's tab (Delete closes it), and the arrow keys move a focused divider (Enter evens out the two sides). A screen reader hears when a pane opens, closes or moves.
+- On a phone or a narrow window one pane shows at a time; choose which from the list at the top.
 
 ### Changed
 
+- Files Sidebar, Page Sidebar and Outline have moved from the View menu to the Window menu.
+- Edit › Search All Documents opens in a pane beside the document instead of a dialog, so its results stay in view while you work.
+- Comments, the Pages sidebar and the Layers panel can be moved and resized like any other pane.
 - In Flow view the text starts at the top of the window, with a little space above it, instead of letting you scroll it halfway down the window (typewriter scrolling still can, to keep the first line in the middle).
 
 ### Fixed

@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': 'Queste forme non possono essere combinate: devono essere forme dello stesso gruppo e deve restare qualcosa.',
   'vector.clipFailed': 'Una maschera di ritaglio richiede una forma sopra almeno un altro oggetto, tutti nello stesso gruppo.',
   'vector.layers': 'Livelli',
-  'vector.layersClose': 'Chiudi i livelli',
   'vector.layersCollapse': 'Comprimi',
   'vector.layersExpand': 'Espandi',
   'vector.layerShow': 'Mostra',

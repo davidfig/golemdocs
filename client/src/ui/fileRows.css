@@ -132,15 +132,18 @@ details[open] > .wm-files-row > .wm-files-twist svg {
   outline-offset: -2px;
 }
 
-/* A phone: the sidebar lies over the document rather than squeezing it to a strip beside it, wide enough for a name to be read (its width
-   dragged on a computer is not kept here), and it is put away once a document is opened from it (main.ts). */
+/* A phone: a shared folder's sidebar lies over the document rather than squeezing it to a strip beside it, wide enough for a name to be
+   read. In the app the Files pane fills the window on a phone instead (one pane at a time, panes/paneSystem.ts). Rows are taller for a finger. */
 @media (max-width: 720px) {
-  .wm-files {
+  .wm-files:not(.wm-pane > .wm-files) {
     position: absolute;
     inset: 0 auto 0 0;
     z-index: 9;
     width: min(88vw, 340px) !important;
     box-shadow: 0 0 24px var(--wm-shadow-strong);
+  }
+
+  .wm-files {
     font-size: 15px;
   }
 

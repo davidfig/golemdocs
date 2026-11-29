@@ -1,0 +1,280 @@
+/* The pane system (see panes/paneSystem.ts): frames, tab bars and dividers placed absolutely in the workspace. */
+
+.wm-panes {
+  position: relative;
+  overflow: hidden;
+}
+
+.wm-pane,
+.wm-pane-header,
+.wm-pane-divider,
+.wm-pane-drop {
+  position: absolute;
+  box-sizing: border-box;
+}
+
+.wm-pane {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--wm-face);
+  color: var(--wm-text);
+}
+
+.wm-pane[hidden],
+.wm-pane-header[hidden],
+.wm-pane-divider[hidden],
+.wm-pane-drop[hidden],
+.wm-pane-actions[hidden],
+.wm-pane-switcher[hidden] {
+  display: none;
+}
+
+/* What a pane shows fills it. The Files tree has a width of its own where it is not a pane (a shared folder's page). */
+.wm-pane > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.wm-pane > .wm-files {
+  width: auto;
+  border: 0;
+}
+
+/* The tab bar: one tab is the pane's title; several are tabs to choose between. */
+.wm-pane-header {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 4px 0 0;
+  border-bottom: 1px solid var(--wm-toolbar-border);
+  background: var(--wm-face);
+  color: var(--wm-text);
+  font: 12px/1.2 var(--wm-font);
+  user-select: none;
+}
+
+.wm-pane-tabs {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+.wm-pane-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.wm-pane-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  max-width: 220px;
+  padding: 0 4px 0 10px;
+  border-right: 1px solid var(--wm-toolbar-border);
+  color: var(--wm-muted);
+  /* A tab is what you drag a pane by: the hand says so (grabbing once it moves, .wm-pane-dragging). */
+  cursor: grab;
+  touch-action: none;
+}
+
+.wm-pane-tab[aria-selected='true'] {
+  color: var(--wm-text);
+  background: var(--wm-field-bg);
+  box-shadow: inset 0 -2px 0 var(--wm-border);
+}
+
+.wm-pane-active .wm-pane-tab[aria-selected='true'] {
+  box-shadow: inset 0 -2px 0 var(--wm-accent);
+}
+
+.wm-pane-tab:focus-visible {
+  outline: 2px solid var(--wm-accent-ring);
+  outline-offset: -2px;
+}
+
+/* A group of one: its tab is its title, with nothing to choose. */
+.wm-pane-single .wm-pane-tab {
+  flex: 0 1 auto;
+  min-width: 0;
+  border-right: 0;
+  font-weight: 600;
+}
+
+.wm-pane-single .wm-pane-tab[aria-selected='true'] {
+  background: none;
+  box-shadow: none;
+}
+
+.wm-pane-tab-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wm-pane-single .wm-pane-tab-close {
+  display: none;
+}
+
+.wm-pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The small buttons of a pane's bar: its own actions, its menu, close. */
+.wm-pane-button,
+.wm-pane-tab-close {
+  display: flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.wm-pane-tab-close {
+  width: 16px;
+  height: 16px;
+  visibility: hidden;
+}
+
+.wm-pane-tab:hover .wm-pane-tab-close,
+.wm-pane-tab[aria-selected='true'] .wm-pane-tab-close {
+  visibility: visible;
+}
+
+.wm-pane-button[hidden] {
+  display: none;
+}
+
+.wm-pane-button svg,
+.wm-pane-tab-close svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wm-pane-button:hover,
+.wm-pane-tab-close:hover {
+  background: var(--wm-hot);
+}
+
+.wm-pane-button:focus-visible {
+  outline: 2px solid var(--wm-accent-ring);
+  outline-offset: -2px;
+}
+
+/* A divider: a thin line, with room either side to grab it. */
+.wm-pane-divider {
+  z-index: 3;
+  background: var(--wm-border);
+  background-clip: content-box;
+  cursor: row-resize;
+  touch-action: none;
+  padding: 1.5px 0;
+}
+
+.wm-pane-divider-row {
+  cursor: col-resize;
+  padding: 0 1.5px;
+}
+
+.wm-pane-divider:hover,
+.wm-pane-divider:focus-visible,
+.wm-pane-resizing {
+  padding: 0;
+  background: var(--wm-hot-border);
+  outline: none;
+}
+
+/* Where a dragged tab would go. */
+.wm-pane-drop {
+  z-index: 4;
+  border: 2px solid var(--wm-accent);
+  border-radius: var(--wm-radius, 3px);
+  background: color-mix(in srgb, var(--wm-accent) 18%, transparent);
+  pointer-events: none;
+}
+
+.wm-pane-dragging,
+.wm-pane-dragging * {
+  cursor: grabbing !important;
+}
+
+.wm-pane-ghost {
+  position: fixed;
+  z-index: 1000;
+  padding: 3px 8px;
+  border: 1px solid var(--wm-menu-border);
+  border-radius: var(--wm-radius, 3px);
+  background: var(--wm-menu-bg);
+  color: var(--wm-text);
+  box-shadow: var(--wm-float-shadow);
+  font: 12px/1.2 var(--wm-font);
+  pointer-events: none;
+}
+
+/* A narrow window: one pane at a time, the others chosen here. */
+.wm-pane-switcher {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--wm-toolbar-border);
+  background: var(--wm-face);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-pane-drop {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .wm-pane-divider {
+    background: CanvasText;
+  }
+
+  .wm-pane-divider:hover,
+  .wm-pane-divider:focus-visible,
+  .wm-pane-resizing {
+    background: Highlight;
+  }
+
+  .wm-pane-tab[aria-selected='true'] {
+    box-shadow: inset 0 -2px 0 CanvasText;
+  }
+
+  .wm-pane-active .wm-pane-tab[aria-selected='true'] {
+    box-shadow: inset 0 -2px 0 Highlight;
+  }
+
+  .wm-pane-drop {
+    border-color: Highlight;
+    background: none;
+  }
+
+  .wm-pane-ghost {
+    border-color: CanvasText;
+  }
+}

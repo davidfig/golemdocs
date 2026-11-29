@@ -14,7 +14,7 @@ for (const [name, buffer] of [['photo.png', buildPng(40, 30)], ['dot.svg', Buffe
     await waitForSaved(page, 'Document1.docx');
     await importFile(app, { name, buffer });
     await waitForSaved(page, name);
-    await app.menu('View', 'Files Sidebar');
+    await app.menu('Window', 'Files Sidebar');
     await row(page, 'Document1').click();
     await expect.poll(() => app.text()).toContain('A document');
     const box = (await page.locator('#viewport canvas').first().boundingBox())!;
@@ -36,7 +36,7 @@ test('a picture that was cropped in the picture tools can be dragged in too', as
   await app.menu('Picture', 'Crop…');
   await page.locator('.wm-crop').getByRole('button', { name: 'Crop', exact: true }).click();
   await waitForSaved(page, 'edited.jpg');
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   await row(page, 'Document1').click();
   await expect.poll(() => app.text()).toContain('A document');
   const box = (await page.locator('#viewport canvas').first().boundingBox())!;
@@ -56,7 +56,7 @@ test('a HEIC photo, cropped, can be dragged in too', async ({ app, page }) => {
   await app.menu('Picture', 'Crop…');
   await page.locator('.wm-crop').getByRole('button', { name: 'Crop', exact: true }).click();
   await waitForSaved(page, 'edited.jpg');
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   await row(page, 'Document1').click();
   await expect.poll(() => app.text()).toContain('A document');
   const box = (await page.locator('#viewport canvas').first().boundingBox())!;

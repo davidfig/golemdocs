@@ -68,6 +68,8 @@ import { desktopBridge, desktopMenu, isDesktopApp, showInFileManagerLabel } from
 import { anyLocked, isUnlocked } from '../encryption/session.ts';
 import { decryptDocuments, documentItems, encryptDocuments, lockNow, showUnlock } from '../encryption/ui.ts';
 import { NativeMenuSync } from '../desktop/nativeMenu.ts';
+import { paneCommands, windowMenu } from '../panes/commands.ts';
+import type { PaneSystem } from '../panes/paneSystem.ts';
 import './ui.css';
 
 export interface ChromeOptions {
@@ -83,6 +85,8 @@ export interface ChromeOptions {
   appName?: string;
   /** What can change between frames and decides whether a command may run (what can be undone, what is selected), read just before one does. */
   liveState?: () => Partial<ChromeState>;
+  /** The pane system, for the Window menu's commands (null until it is made). */
+  panes?: () => PaneSystem | null;
 }
 
 const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
@@ -162,6 +166,7 @@ export class Chrome {
     this.appName = options.appName ?? 'Golem Docs';
     this.registry = new CommandRegistry({ host, state: () => this.state, showUnimplemented: options.showUnimplemented ?? false, freshen: options.liveState && (() => this.update(options.liveState!())) });
     this.registerCommands();
+    this.registry.add(...paneCommands(options.panes ?? (() => null)));
     this.defineControls();
     this.layout = loadLayout((id) => this.controls.has(id) || this.registry.has(id));
 
@@ -1018,10 +1023,7 @@ export class Chrome {
           cmd('view.fillForm'),
           cmd('view.editForm'),
           sep,
-          cmd('view.pagesPanel'),
-          cmd('view.outline'),
           cmd('slides.notes'),
-          cmd('view.filesPanel'),
           cmd('view.footer'),
           sep,
           sub(
@@ -1425,6 +1427,10 @@ export class Chrome {
           cmd('vector.selectAfterPencil'),
           cmd('vector.selectAll'),
         ],
+      },
+      {
+        label: t('panes.menu.window'),
+        items: windowMenu(this.options.panes ?? (() => null)),
       },
       {
         label: t('chrome.menu.help'),

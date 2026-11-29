@@ -20,7 +20,8 @@ export interface VectorSessionHost {
   canvas: HTMLCanvasElement;
   /** The element the drawing is painted in, and the one the layers panel goes in. */
   viewport: HTMLElement;
-  workspace: HTMLElement;
+  /** Where its layers panel goes: the Layers pane (see docs/panes.md). */
+  layersParent: HTMLElement;
   /** The drawing's page: where it is, in points. */
   page(): { x: number; y: number; width: number; height: number } | undefined;
   /** Something changed that needs the view drawn again. */
@@ -102,7 +103,7 @@ export function createVectorSession(host: VectorSessionHost): VectorSession {
         focusEditor: host.focusEditor,
       }),
     );
-  const panel = new LayersPanel(host.workspace, editor, { close: host.toggleLayers, focusEditor: host.focusEditor, canvasSize: openCanvas, fitCanvas: () => editor.fitPage(0) });
+  const panel = new LayersPanel(host.layersParent, editor, { focusEditor: host.focusEditor, canvasSize: openCanvas, fitCanvas: () => editor.fitPage(0) });
   const options = new ToolOptions(host.viewport, host.focusEditor);
 
   return {

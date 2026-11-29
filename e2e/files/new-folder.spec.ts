@@ -20,8 +20,9 @@ async function name(page: Page, text: string): Promise<void> {
 
 test('the bar’s button makes a folder at the top level, then inside the folder picked', async ({ app, page }) => {
   await app.goto('?doc=welcome');
-  await app.menu('View', 'Files Sidebar');
-  const button = panel(page).locator('.wm-files-bar').getByRole('button', { name: 'New folder' });
+  await app.menu('Window', 'Files Sidebar');
+  // In the Files pane's bar.
+  const button = page.locator('.wm-pane-header', { has: page.getByRole('tab', { name: 'Files', exact: true }) }).getByRole('button', { name: 'New folder' });
   await expect(button).toBeVisible();
 
   await button.click();
@@ -49,7 +50,7 @@ test('File › New Folder opens the sidebar when it is shut, and a browser shows
 
 test('right-click menus put New folder with the new documents, ahead of Import', async ({ app, page }) => {
   await app.goto('?doc=welcome');
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
   const labels = await page.getByRole('menu').getByRole('menuitem').allTextContents();
   const at = (label: string) => labels.findIndex((l) => l.startsWith(label));

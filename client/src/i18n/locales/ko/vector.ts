@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': '이 도형들은 결합할 수 없습니다. 같은 그룹의 도형이어야 하며 결과가 남아야 합니다.',
   'vector.clipFailed': '클리핑 마스크에는 같은 그룹 안에서 다른 개체 위에 있는 도형이 필요합니다.',
   'vector.layers': '레이어',
-  'vector.layersClose': '레이어 닫기',
   'vector.layersCollapse': '접기',
   'vector.layersExpand': '펼치기',
   'vector.layerShow': '표시',

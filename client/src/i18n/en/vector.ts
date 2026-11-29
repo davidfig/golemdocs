@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': 'Those shapes can’t be combined: they must be shapes in the same group, and something has to be left of them.',
   'vector.clipFailed': 'A clipping mask needs a shape on top of at least one other object, all in the same group.',
   'vector.layers': 'Layers',
-  'vector.layersClose': 'Close the layers',
   'vector.layersCollapse': 'Collapse',
   'vector.layersExpand': 'Expand',
   'vector.layerShow': 'Show',

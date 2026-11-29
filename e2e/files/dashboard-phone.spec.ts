@@ -89,17 +89,18 @@ test('Up and the phone’s Back go up a folder, and Back at the top closes the s
   await expect.poll(() => page.title()).toContain('Plan');
 });
 
-test('the Files sidebar lies over the document on a phone, and opening a document from it puts it away', async ({ app, page }) => {
+test('on a phone the Files pane takes the whole window, and opening a document from it shows the document', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await addDocument(page, 'Plan.md');
   await addDocument(page, 'Second.md');
   await page.evaluate(() => (window as unknown as { golem: { commands: { run(id: string): Promise<unknown> } } }).golem.commands.run('view.filesPanel'));
   const sidebar = page.locator('.wm-files');
   await expect(sidebar).toBeVisible();
-  // Over the document, not beside it: the document keeps the window's whole width.
-  expect((await sidebar.boundingBox())!.width).toBeGreaterThan(300);
-  expect((await page.locator('#viewport').boundingBox())!.width).toBe(page.viewportSize()!.width);
+  // One pane at a time on a phone: Files has the window's whole width, and the document waits behind it.
+  expect((await sidebar.boundingBox())!.width).toBe(page.viewportSize()!.width);
+  await expect(page.locator('#viewport')).toBeHidden();
   await sidebar.locator('.wm-files-file', { hasText: 'Plan' }).click();
   await expect(sidebar).toBeHidden();
+  await expect(page.locator('#viewport')).toBeVisible();
   await expect.poll(() => page.title()).toContain('Plan');
 });

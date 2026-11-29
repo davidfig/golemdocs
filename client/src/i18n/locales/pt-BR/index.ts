@@ -24,6 +24,7 @@ import { paragraph } from './paragraph.ts';
 import { pasteSpecial } from './pasteSpecial.ts';
 import { properties } from './properties.ts';
 import { panels } from './panels.ts';
+import { panes } from './panes.ts';
 import { picture } from './picture.ts';
 import { spelling } from './spelling.ts';
 import { table } from './table.ts';
@@ -34,4 +35,4 @@ import { pages } from './pages.ts';
 import { pageSetup } from './pageSetup.ts';
 import { wordCount } from './wordCount.ts';
 
-export const messages: Partial<Messages> = { ...a11y, ...a11ySheet, ...app, ...chrome, ...columns, ...dialogs, ...encryption, ...history, ...textEditor, ...sheet, ...shapes, ...slides, ...link, ...live, ...scripts, ...math, ...media, ...menus, ...panels, ...picture, ...spelling, ...table, ...vault, ...vector, ...viewer, ...wordCount, ...pages, ...pageSetup, ...properties, ...pasteSpecial, ...format, ...paragraph };
+export const messages: Partial<Messages> = { ...a11y, ...a11ySheet, ...app, ...chrome, ...columns, ...dialogs, ...encryption, ...history, ...textEditor, ...sheet, ...shapes, ...slides, ...link, ...live, ...scripts, ...math, ...media, ...menus, ...panels, ...panes, ...picture, ...spelling, ...table, ...vault, ...vector, ...viewer, ...wordCount, ...pages, ...pageSetup, ...properties, ...pasteSpecial, ...format, ...paragraph };

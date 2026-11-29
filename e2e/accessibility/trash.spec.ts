@@ -14,7 +14,7 @@ test('a deleted document is reached, opened and closed again with the keyboard a
   await app.type('read me first');
   await waitForSaved(page);
   const sidebar = page.locator('.wm-files');
-  if (!(await sidebar.isVisible())) await app.menu('View', 'Files Sidebar');
+  if (!(await sidebar.isVisible())) await app.menu('Window', 'Files Sidebar');
   const tree = sidebar.getByRole('tree', { name: 'Files' });
   const doc = tree.getByRole('treeitem', { name: /Document1/ });
   await doc.focus();

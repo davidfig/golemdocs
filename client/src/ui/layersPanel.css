@@ -1,12 +1,16 @@
 /* The layers panel (see layersPanel.ts): the drawing's shapes as a list to the right of the editor. It borrows the pages panel's header. */
 
+.wm-layers-host {
+  display: flex;
+  flex-direction: column;
+}
+
 .wm-layers {
   display: flex;
-  flex: none;
+  flex: 1;
   flex-direction: column;
+  min-height: 0;
   box-sizing: border-box;
-  width: 220px;
-  border-left: 1px solid var(--wm-border);
   background: var(--wm-face);
   color: var(--wm-text);
   font: 12px/1.4 var(--wm-font);

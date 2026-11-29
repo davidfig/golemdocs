@@ -1,161 +1,99 @@
-// Where the chat panel sits until panes land (docs/panes.md): docked on the right of the workspace, beside whatever is open, with a
-// handle on its left edge to size it. Temporary by design: the pane system replaces this file with the Chat and Chats pane kinds, and
-// nothing else knows how the panel is placed. Small and always loaded; the panel itself (chat/entry.ts) is fetched the first time
-// it is shown.
+// The AI chat as a pane (docs/panes.md): the Chat pane kind, shown beside the document by default and moved, sized, stacked and
+// reached by F6 like any other pane. Small and always loaded; the panel itself (chat/entry.ts) is fetched the first time a chat
+// pane is made, from Window › Chat, File › New Chat, a conversation opened from the vault, or a layout that had it.
 
 import type { ChatController, ChatHost } from './view.ts';
-import type { Region } from '../ui/focusRegions.ts';
+import { t } from '../i18n/index.ts';
+import { registerPaneKind } from '../panes/kinds.ts';
+import type { PaneSystem } from '../panes/paneSystem.ts';
 
-const OPEN_KEY = 'golem.chatDock';
-const WIDTH_KEY = 'golem.chatDock.width';
-const MIN = 300;
-const INITIAL = 420;
-const STEP = 16;
+/** The pane kind's id. */
+export const CHAT_PANE = 'chat';
 
-export interface ChatDockApp {
-  /** The panes' area (`#workspace`): the dock goes on its right, in a row made around it the first time the chat is shown. */
-  workspace: HTMLElement;
-  /** What the panel is given of the app (all but closing, which the dock does). */
-  host: Omit<ChatHost, 'close'>;
-  /** The dock was shown or hidden (View › Chat's tick). */
-  changed(open: boolean): void;
-  /** Words for the resize handle. */
-  resizeLabel(): string;
+export interface ChatPaneApp {
+  /** What the panel is given of the app. */
+  host: ChatHost;
+  /** The pane system, once made. */
+  panes(): PaneSystem | null;
 }
 
-export interface ChatDock {
+export interface ChatPane {
+  /** A chat pane is in the layout (Window › Chat's tick). */
   readonly open: boolean;
+  /** Window › Chat: shows the pane with the keyboard in its composer, or closes it. */
   toggle(): void;
-  /** Shows the dock (and its panel) without moving the keyboard to it. */
-  show(): Promise<ChatController>;
   /** File › New Chat. */
   newChat(): Promise<void>;
-  /** A conversation file opened from the vault: shown in the dock, beside what is open. */
+  /** A conversation file opened from the vault: shown in the chat pane, beside what is open. */
   openChat(key: string, text: string): Promise<void>;
   refresh(): void;
-  /** Its F6 stop, while shown. */
-  region(): Region | null;
   state(): ReturnType<ChatController['state']> | null;
 }
 
-export function chatDock(app: ChatDockApp): ChatDock {
+export function chatPane(app: ChatPaneApp): ChatPane {
   let controller: ChatController | null = null;
   let loading: Promise<ChatController> | null = null;
-  let dock: HTMLElement | null = null;
-  let open = false;
 
-  const remember = (key: string, value: string) => {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      // Storage unavailable: it lasts for this session only.
-    }
-  };
-
+  // One panel, kept when its pane is closed, so a reply still coming goes on and the chat is as it was when shown again.
   const load = (): Promise<ChatController> =>
-    (loading ??= import('./entry.ts').then(({ ChatController }) => {
-      controller = new ChatController({ ...app.host, close: () => setOpen(false) });
-      dock = document.createElement('div');
-      dock.className = 'wm-chat-dock';
-      dock.hidden = true;
-      dock.append(resizer(dock), controller.el);
-      // The pane system places its panes absolutely inside the workspace, so the dock goes beside it rather than in it.
-      const row = document.createElement('div');
-      row.className = 'wm-chat-row';
-      app.workspace.replaceWith(row);
-      row.append(app.workspace, dock);
-      return controller;
-    }));
+    (loading ??= import('./entry.ts').then(({ ChatController }) => (controller = new ChatController(app.host))));
 
-  function setOpen(to: boolean): void {
-    if (open === to) return;
-    open = to;
-    remember(OPEN_KEY, to ? 'on' : 'off');
-    if (dock) dock.hidden = !to;
-    if (to) controller?.shown();
-    window.dispatchEvent(new Event('resize')); // the document area is narrower or wider: it is laid out again
-    app.changed(to);
-  }
+  registerPaneKind({
+    id: CHAT_PANE,
+    title: () => t('panes.kind.chat'),
+    min: { width: 300, height: 200 },
+    size: 420,
+    single: true,
+    // The panel is its own landmark (an aside named Chat panel).
+    unnamed: true,
+    // Only on a computer that can chat (the desktop app): elsewhere a kept pane takes no room.
+    available: () => app.host.llm() !== null,
+    home: [{ beside: 'document', edge: 'right' }],
+    create: async () => {
+      const chat = await load();
+      return {
+        el: chat.el,
+        focus: () => {
+          chat.focus();
+          return true;
+        },
+        setVisible: (visible) => {
+          if (visible) chat.shown();
+        },
+      };
+    },
+  });
 
+  /** Shows the pane (made where it was last, or beside the document) and its panel. */
   async function show(): Promise<ChatController> {
-    const chat = await load();
-    setOpen(true);
-    return chat;
+    app.panes()?.show(CHAT_PANE, { focus: false });
+    return load();
   }
 
-  function resizer(panel: HTMLElement): HTMLElement {
-    const handle = document.createElement('div');
-    handle.className = 'wm-chat-dock-resizer';
-    handle.setAttribute('role', 'separator');
-    handle.setAttribute('aria-orientation', 'vertical');
-    handle.setAttribute('tabindex', '0');
-    handle.setAttribute('aria-label', app.resizeLabel());
-    handle.title = app.resizeLabel();
-    let width = Number(localStorage.getItem(WIDTH_KEY)) || INITIAL;
-    const set = (to: number, keep: boolean) => {
-      width = Math.round(Math.max(MIN, Math.min(window.innerWidth * 0.7, to)));
-      panel.style.width = `${width}px`;
-      handle.setAttribute('aria-valuenow', String(width));
-      if (keep) {
-        remember(WIDTH_KEY, String(width));
-        window.dispatchEvent(new Event('resize'));
-      }
-    };
-    set(width, false);
-    // Dragged left, the panel grows: its handle is on its left edge.
-    let from: { x: number; width: number } | null = null;
-    handle.addEventListener('pointerdown', (e) => {
-      from = { x: e.clientX, width };
-      handle.setPointerCapture(e.pointerId);
-      handle.classList.add('wm-resizing');
-      e.preventDefault();
-    });
-    handle.addEventListener('pointermove', (e) => {
-      if (from) set(from.width - (e.clientX - from.x), false);
-    });
-    const end = () => {
-      if (!from) return;
-      from = null;
-      handle.classList.remove('wm-resizing');
-      set(width, true);
-    };
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
-    handle.addEventListener('dblclick', () => set(INITIAL, true));
-    handle.addEventListener('keydown', (e) => {
-      const step = e.key === 'ArrowLeft' ? STEP : e.key === 'ArrowRight' ? -STEP : 0;
-      if (!step) return;
-      e.preventDefault();
-      e.stopPropagation();
-      set(width + step, true);
-    });
-    return handle;
-  }
-
-  // Open when last left open, on a computer that can chat.
-  if (app.host.llm() && localStorage.getItem(OPEN_KEY) === 'on') void show();
+  /** The keyboard to the composer, once the panel is in its pane (the pane system waits for a view still loading). */
+  const focus = () => void app.panes()?.focus(CHAT_PANE);
 
   return {
     get open() {
-      return open;
+      return app.panes()?.has(CHAT_PANE) ?? false;
     },
     toggle() {
-      if (open) setOpen(false);
-      else void show().then((chat) => chat.focus());
+      const panes = app.panes();
+      if (!panes) return;
+      panes.toggle(CHAT_PANE);
+      if (panes.showing(CHAT_PANE)) focus();
     },
-    show,
     async newChat() {
       const chat = await show();
       chat.newChat();
-      chat.focus();
+      focus();
     },
     async openChat(key, text) {
       const chat = await show();
       await chat.open(key, text);
-      chat.focus();
+      focus();
     },
     refresh: () => controller?.refresh(),
-    region: () => (open && dock && controller ? { el: dock, focus: () => (controller!.focus(), true) } : null),
     state: () => controller?.state() ?? null,
   };
 }

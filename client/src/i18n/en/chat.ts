@@ -5,7 +5,6 @@ export const chat = {
   'chat.newTip': 'Start a conversation with an AI model',
   'chat.newTitle': 'New chat',
   'chat.panel': 'Chat panel',
-  'chat.closePanel': 'Close chat panel',
   'chat.rename': 'Rename',
   'chat.renameLabel': 'Chat name',
   'chat.panelMenu': '&Chat',

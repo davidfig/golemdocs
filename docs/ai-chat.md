@@ -71,21 +71,22 @@ The file is the record; the prompt is rebuilt from it each turn.
 | Markdown in replies | `client/src/chat/markdown.ts` | A small, escaping Markdown-to-DOM renderer for replies (paragraphs, headings, lists, quotes, code, emphasis, links); pure, tested |
 | Chat panel | `client/src/chat/view.ts`, `entry.ts` | The claude.ai-style panel (`ChatController`), its own lazily loaded chunk with `chat.css` |
 | Chat list | `client/src/chat/list.ts` | The chats, newest first, the one shown marked; the panel's drop-down today, the Chats pane later |
-| Dock | `client/src/chat/mount.ts` | Places the panel on the right of `#workspace` with a resize handle, keeps it open or shut and its width; temporary, until panes |
+| Pane | `client/src/chat/mount.ts` | The Chat pane kind (`chat`): registers it with the pane system, makes the one `ChatController` when a pane first needs it, and shows the pane for Window › Chat, File › New Chat and a conversation opened from the vault |
 | Options › AI | `client/src/ui/aiOptions.ts` (a tab of `optionsDialog.ts`, desktop only) | Adding a provider: Anthropic with a key, or an OpenAI-compatible address with an optional key |
 | Host | `client/src/chat/host.ts` (`chatHost`, `ChatDocument`) | What the panel is given of the app: reads and saves chats in the vault, gives the tools the vault (`vaultText`, `editVaultText`), finds a chat's project, and reaches the open document only through `ChatDocument` (its kind, text, selection, and for a formatted document its outline, select, paste and delete; for a text file, Replace), so nothing else of the chat knows which editor shows it |
-| Wiring | `client/src/main.ts` (`openChatDocument`, `chatHost`, `chatDock`, `openConversation`) | Builds the `ChatDocument` from the editor that is showing, hands `chatHost` the library, opens a conversation file in the panel (leaving the document open), File › New Chat and View › Chat (`newChat`, `toggleChat` in `chromeHost.ts`), the F6 stop, `window.chatView.state()` and `.file()` |
+| Wiring | `client/src/main.ts` (`openChatDocument`, `chatHost`, `chatPane`, `openConversation`) | Builds the `ChatDocument` from the editor that is showing, hands `chatHost` the library, opens a conversation file in the panel (leaving the document open), File › New Chat and Window › Chat (`newChat`, `toggleChat` in `chromeHost.ts`), `window.chatView.state()` and `.file()` |
 
 ## The panel
 
-The chat is a panel docked on the right of the window, beside whatever document is open, so a chat and a document are read side by
-side. View › Chat (⌘⇧K) shows and hides it; File › New Chat shows it with an empty chat. Its left edge is a handle that sizes it (drag,
-arrow keys, double-click for the usual width), and it stays open, at its width, from one start to the next. Opening a conversation file
-from the vault shows it in the panel and leaves the document where it was.
+The chat is a pane ([panes.md](panes.md)), the Chat kind, first shown on the right of the document, so a chat and a document are
+read side by side. Like any pane it can be moved, stacked as a tab, sized by its divider (pointer or arrow keys) and reached with F6,
+and the layout keeps it from one start to the next. Window › Chat (⌘⇧K) shows and hides it, and its header's close button closes
+it; File › New Chat shows it with an empty chat. Opening a conversation file from the vault shows it in the pane and leaves the
+document where it was. It is a single pane holding one `ChatController`, kept while the pane is closed, so a reply still coming
+goes on. In a browser, where the app can't reach a model, a kept chat pane is dormant and takes no room.
 
-**Temporary placement.** The dock (`chat/mount.ts`) is all that knows where the panel sits. The pane system ([panes.md](panes.md))
-replaces it with the Chat and Chats pane kinds, built from the same `ChatController` and `ChatList`; "the document beside the
-chat" becomes the document pane last worked in, which `main.ts` hands `chatHost` as its `openDocument`. Nothing else changes.
+**Still to come:** several chat panes at once (one conversation each) and a Chats pane for the list, built from the same
+`ChatController` and `ChatList`.
 
 Laid out like claude.ai:
 

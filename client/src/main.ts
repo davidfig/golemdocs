@@ -176,7 +176,7 @@ import type { AudioEditor } from './media/edit/audioEditor.ts';
 import { MediaViewer, spokenTime, type CaptionTrack } from './media/viewer.ts';
 import type { PageController, PageHost, PageResults } from './pages/controller.ts';
 import { isConversation, isConversationFile } from './chat/conversation.ts';
-import { chatDock } from './chat/mount.ts';
+import { CHAT_PANE, chatPane } from './chat/mount.ts';
 import { chatHost, isChatEntry, type ChatDocument } from './chat/host.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
@@ -316,8 +316,6 @@ try {
 }
 if (formattingMarks) worker.setMarks(true);
 
-/** The chat panel is shown (chat/mount.ts). */
-let chatOpen = false;
 // The panes beside the document (Files, Pages, Outline, Comments, Search, Layers) are the pane system's (see docs/panes.md):
 // which are open, where and how big, kept per device. It is made once the panels exist (near the end of this file).
 let paneSystem: PaneSystem | null = null;
@@ -5731,7 +5729,7 @@ function render(): void {
     zoom: camera.zoom,
     pagesPanel: paneOpen('pages'),
     filesPanel: paneOpen('files'),
-    chatPanel: chatOpen,
+    chatPanel: paneOpen(CHAT_PANE),
     footer: footerOn,
     toolbars: toolbarsOn,
     rulerVisible: rulerOn,
@@ -9085,15 +9083,8 @@ const { host: chatHostApp, readChat } = chatHost({
   copy: (text) => void copyText(text),
 });
 
-const chats = chatDock({
-  workspace: document.getElementById('workspace')!,
-  resizeLabel: () => t('panes.resize', { first: t('panes.kind.document'), second: t('chat.panel') }),
-  changed: (open) => {
-    chatOpen = open;
-    chrome.update({ chatPanel: open });
-  },
-  host: chatHostApp,
-});
+// The chat is a pane (Window › Chat): registered here, made by the pane system when a layout has it.
+const chats = chatPane({ host: chatHostApp, panes: () => paneSystem });
 
 /** A conversation file opened from the vault: shown in the chat panel, and the document that was open stays open. */
 function openConversation(options: OpenOptions, text: string): void {
@@ -9927,8 +9918,7 @@ function focusRegions(): Region[] {
   const panel = (el: HTMLElement): Region => ({ el, focus: () => focusFirst(el) });
   // The notes at the bottom of the window (a new version, reload, sign-in ran out), while they show (ui/notice.ts).
   const notices = [...document.querySelectorAll<HTMLElement>('.wm-notice:not([hidden])')].map(panel);
-  const chatRegion = chats.region();
-  return [...chrome.regions(), ...(paneSystem?.regions() ?? documentRegions()), ...(chatRegion ? [chatRegion] : []), panel(footer.el), ...notices];
+  return [...chrome.regions(), ...(paneSystem?.regions() ?? documentRegions()), panel(footer.el), ...notices];
 }
 
 // --- Panes (see docs/panes.md) -------------------------------------------------------------------------------
@@ -10047,7 +10037,7 @@ paneSystem = new PaneSystem({
   storageKey: 'word.panes',
   initial: initialPanes,
   changed: () => {
-    chrome.update({ filesPanel: paneOpen('files'), pagesPanel: paneOpen('pages') });
+    chrome.update({ filesPanel: paneOpen('files'), pagesPanel: paneOpen('pages'), chatPanel: paneOpen(CHAT_PANE) });
     requestRender();
   },
 });

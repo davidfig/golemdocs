@@ -3,7 +3,7 @@
 // starts a new one and closes the panel; under it, the conversation and the composer. Each chat is a conversation file written back
 // whole after each turn, apart from the open document; the model is reached through the shell (llmBridge), never from the page.
 
-import { h, iconButton, smallIcon, CLOSE_ICON } from '../ui/dom.ts';
+import { h, iconButton, smallIcon } from '../ui/dom.ts';
 import { choiceButton } from '../ui/dropdown.ts';
 import { announce } from '../ui/announce.ts';
 import { t, type MessageKey } from '../i18n/index.ts';
@@ -39,8 +39,6 @@ export interface ChatHost {
   save(text: string, key: string | null, title: string, folder?: string): Promise<string>;
   /** Renames a chat's file to `title` (never over another file in its folder). Resolves with its new file name, or null if it can't be. */
   rename(key: string, title: string): Promise<string | null>;
-  /** Closes the panel. */
-  close(): void;
   /** Tools › Options on its AI tab. */
   options(): void;
   copy(text: string): void;
@@ -216,8 +214,6 @@ export class ChatController {
     const newChat = iconButton('wm-chat-icon', NEW_ICON, t('chat.new'));
     newChat.classList.add('wm-chat-new');
     newChat.addEventListener('click', () => this.newChat());
-    const close = iconButton('wm-chat-icon', CLOSE_ICON, t('chat.closePanel'));
-    close.addEventListener('click', () => host.close());
     this.recents = new ChatList((key) => void this.open(key));
     this.recents.el.hidden = true;
     // Rename, at the top of the drop-down (as claude.ai has it under a chat's name); double-click or F2 on the name does it too.
@@ -284,7 +280,7 @@ export class ChatController {
     this.el = h(
       'aside',
       { class: 'wm-chat-panel', attrs: { 'aria-label': t('chat.panel') } },
-      h('header', { class: 'wm-chat-head' }, this.pick, newChat, close),
+      h('header', { class: 'wm-chat-head' }, this.pick, newChat),
       this.recents.el,
       this.log,
       h('div', { class: 'wm-chat-bottom' }, this.greeting, composer, this.note),

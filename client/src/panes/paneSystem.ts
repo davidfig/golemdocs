@@ -86,7 +86,8 @@ interface Frame {
   kind: PaneKind;
   el: HTMLElement;
   view: PaneView | null;
-  loading: boolean;
+  /** Its view being made (a kind that loads its code first): what waits for the view waits for this. */
+  loading: Promise<void> | null;
   visible: boolean;
   size: string;
 }
@@ -618,15 +619,18 @@ export class PaneSystem {
     if (!kind.unnamed) el.setAttribute('role', 'region');
     el.hidden = true;
     this.options.root.append(el);
-    const frame: Frame = { ref: pane, kind, el, view: null, loading: false, visible: false, size: '' };
+    const frame: Frame = { ref: pane, kind, el, view: null, loading: null, visible: false, size: '' };
     // A kind made at once (Files, Pages, the document) is put in its frame now, so the app can reach its view before it shows.
     void this.make(frame);
     return frame;
   }
 
-  private async make(frame: Frame): Promise<void> {
-    if (frame.view || frame.loading) return;
-    frame.loading = true;
+  private make(frame: Frame): Promise<void> {
+    if (frame.view) return Promise.resolve();
+    return (frame.loading ??= this.build(frame));
+  }
+
+  private async build(frame: Frame): Promise<void> {
     const id = frame.ref.id;
     const host = {
       id,
@@ -646,7 +650,7 @@ export class PaneSystem {
     };
     const made = frame.kind.create(host, frame.ref.state);
     const view = made instanceof Promise ? await made : made;
-    frame.loading = false;
+    frame.loading = null;
     frame.view = view;
     if (view.el.parentElement !== frame.el) frame.el.append(view.el);
     view.setVisible?.(frame.visible);

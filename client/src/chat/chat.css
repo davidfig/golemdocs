@@ -1,54 +1,13 @@
-/* The AI chat (chat/view.ts) in its dock on the right of the workspace (chat/mount.ts), until panes land (docs/panes.md). Laid out
+/* The AI chat (chat/view.ts), shown in its pane (chat/mount.ts, docs/panes.md). Laid out
    like claude.ai: the chat's name with its list under it, the conversation, the composer under it (in the middle of an empty chat).
    Colours are the theme's, so dark and high contrast follow. */
-
-/* The workspace and the dock side by side, in the workspace's place. */
-.wm-chat-row {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
-.wm-chat-row > #workspace {
-  min-width: 0;
-}
-
-.wm-chat-dock {
-  position: relative;
-  flex: none;
-  display: flex;
-  min-width: 0;
-  border-left: 1px solid var(--wm-toolbar-border);
-  background: var(--wm-field-bg);
-}
-
-.wm-chat-dock[hidden] {
-  display: none;
-}
-
-/* The handle on the dock's left edge: dragged left, the dock grows. */
-.wm-chat-dock-resizer {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -3px;
-  z-index: 3;
-  width: 6px;
-  cursor: col-resize;
-  touch-action: none;
-}
-
-.wm-chat-dock-resizer:hover,
-.wm-chat-dock-resizer.wm-resizing,
-.wm-chat-dock-resizer:focus-visible {
-  outline: none;
-  background: var(--wm-accent);
-}
 
 .wm-chat-panel {
   position: relative;
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  background: var(--wm-field-bg);
   display: flex;
   flex-direction: column;
   color: var(--wm-text);
@@ -64,7 +23,7 @@
   stroke-linejoin: round;
 }
 
-/* --- The header: the chat's name (opening the list), New Chat, Close --------------------------------------------------------- */
+/* --- The header: the chat's name (opening the list), New Chat --------------------------------------------------------- */
 
 .wm-chat-head {
   flex: none;
@@ -657,11 +616,6 @@ button.wm-chat-chip:hover {
   }
   .wm-chat-item.current {
     outline: 1px solid Highlight;
-  }
-  .wm-chat-dock-resizer:hover,
-  .wm-chat-dock-resizer.wm-resizing,
-  .wm-chat-dock-resizer:focus-visible {
-    background: Highlight;
   }
   .wm-chat-thinking {
     background: CanvasText;

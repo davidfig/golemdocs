@@ -6,7 +6,6 @@ export const chat: Partial<Messages> = {
   "chat.newTip": "Начать разговор с моделью ИИ",
   "chat.newTitle": "Новый чат",
   "chat.panel": "Панель чата",
-  "chat.closePanel": "Закрыть панель чата",
   "chat.rename": "Переименовать",
   "chat.renameLabel": "Название чата",
   "chat.panelMenu": "&Чат",

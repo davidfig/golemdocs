@@ -201,7 +201,7 @@ How it differs from the plan above, and the rules it keeps:
 - **A pane closed and shown again** comes back where it was: the system remembers the group it was stacked in, or the pane it was
   beside, the side and its size (`places`). A kind with no remembered place goes to its first `home` that exists.
 - **Pane kinds in stage 1**: document (fixed, cannot be closed), Files, Pages, Outline, Comments, Search (Search All Documents, no
-  longer a dialog) and Layers (the picture tools' and the vector editor's panels in one pane). Their own close buttons, headers and
+  longer a dialog), Layers and Chat (`chat/mount.ts`, one chat for now; see [ai-chat.md](ai-chat.md)) (the picture tools' and the vector editor's panels in one pane). Their own close buttons, headers and
   resize handles are gone (`ui/sidebarResize.ts` is removed); a pane's own buttons (Files' Back, New Folder, Collapse) go in its
   header as `actions`.
 - **Kept per device** in `localStorage` under `word.panes` (`{ version: 1, layout, places }`), not in `SYNCED_KEYS`. The first time,

@@ -782,7 +782,7 @@ test('with no model set up, the chat says so and Set Up opens Options on its AI 
   await expect(context).toHaveValue('32768');
 });
 
-test('Window › Chat shows and hides the panel, ⌘⇧K too; it is named, sized from the keyboard, and an F6 stop', async ({ app, page }) => {
+test('Window › Chat shows and hides the chat pane, ⌘⇧K too; it is named, sized from the keyboard, and an F6 stop', async ({ app, page }) => {
   await shell(page, { providers: [LOCAL], replies: [] });
   await app.goto('?doc=welcome');
   const panel = page.getByRole('complementary', { name: 'Chat panel' });
@@ -790,12 +790,12 @@ test('Window › Chat shows and hides the panel, ⌘⇧K too; it is named, sized
   await expect(panel).toBeVisible();
   const box = panel.getByRole('textbox', { name: 'Message' });
   await expect(box).toBeFocused();
-  // The handle on its left edge: Left widens it.
-  const handle = page.getByRole('separator', { name: 'Resize Document and Chat panel' }).and(page.locator('.wm-chat-dock-resizer'));
-  const width = Number(await handle.getAttribute('aria-valuenow'));
-  await handle.focus();
+  // A pane beside the document: its divider, moved left from the keyboard, widens it.
+  expect((await page.evaluate(() => window.golem.panes.list())).find((p) => p.kind === 'chat')).toBeTruthy();
+  const width = (await panel.boundingBox())!.width;
+  await page.getByRole('separator', { name: /^Resize .* and Chat$/ }).focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(handle).toHaveAttribute('aria-valuenow', String(width + 16));
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBeGreaterThan(width);
   // F6 leaves the chat and comes back to it.
   await box.focus();
   await page.keyboard.press('F6');
@@ -815,8 +815,10 @@ test('Window › Chat shows and hides the panel, ⌘⇧K too; it is named, sized
   await expect(panel).toBeHidden();
   await page.keyboard.press('ControlOrMeta+Shift+K');
   await expect(panel).toBeVisible();
-  await panel.getByRole('button', { name: 'Close chat panel' }).click();
+  // The pane's header closes it, and the layout keeps it closed.
+  await page.getByRole('button', { name: 'Close Chat' }).click();
   await expect(panel).toBeHidden();
+  expect((await page.evaluate(() => window.golem.panes.list())).find((p) => p.kind === 'chat')).toBeUndefined();
 });
 
 test('in a browser, the chat is not offered', async ({ app }) => {
@@ -825,6 +827,6 @@ test('in a browser, the chat is not offered', async ({ app }) => {
   await expect(app.page.getByRole('menu').getByRole('menuitem', { name: /^New Audio Recording/ })).toBeVisible();
   await expect(app.page.getByRole('menu').getByRole('menuitem', { name: /^New Chat/ })).toHaveCount(0);
   await app.page.keyboard.press('Escape');
-  await app.menubar.getByRole('menuitem', { name: /^View$/ }).click();
+  await app.menubar.getByRole('menuitem', { name: /^Window$/ }).click();
   await expect(app.page.getByRole('menu').getByRole('menuitemcheckbox', { name: /^Chat(\s|$)/ })).toHaveCount(0);
 });

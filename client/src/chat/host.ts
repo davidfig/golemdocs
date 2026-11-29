@@ -91,7 +91,7 @@ export const isChatEntry = (e: LibraryEntry): boolean => /\.md$/i.test(e.name) &
 const sameFile = (a: LibraryEntry, b: LibraryEntry | undefined): boolean => !!a.local && a.local.id === b?.local?.id;
 
 /** The chat's host and the pieces of it the app uses too. */
-export function chatHost(app: ChatApp): { host: Omit<ChatHost, 'close'>; readChat(key: string): Promise<string | null> } {
+export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string): Promise<string | null> } {
   const { library } = app;
   const vaultPath = (e: LibraryEntry): string => [...folderPath(library.folders, folderOf(e, library.folders)).map((f) => f.name), e.name].join('/');
 
@@ -257,7 +257,7 @@ export function chatHost(app: ChatApp): { host: Omit<ChatHost, 'close'>; readCha
     return name;
   };
 
-  const host: Omit<ChatHost, 'close'> = {
+  const host: ChatHost = {
     llm: () => app.llm(),
     user: () => app.user(),
     chats: () => library.entries.filter(isChatEntry).map((e) => ({ key: e.key, name: e.name, updated: e.local?.updatedAt ?? e.cloud?.updatedAt ?? 0 })),

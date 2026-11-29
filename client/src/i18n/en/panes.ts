@@ -5,6 +5,7 @@ export const panes = {
   'panes.kind.comments': 'Comments',
   'panes.kind.search': 'Search',
   'panes.kind.layers': 'Layers',
+  'panes.kind.chat': 'Chat',
   'panes.tabs': 'Panes in this group',
   'panes.menu': 'Pane menu',
   'panes.close': 'Close pane',

@@ -368,16 +368,17 @@ export class CommentsPanel {
       item.top = Math.max(item.desired ?? BAR, bottom);
       bottom = item.top + item.height + GAP;
     }
-    // The open card stays beside its text: the ones above it move up out of its way.
+    // The open card stays beside its text: the ones above it move up out of its way, but not under the bar while their own
+    // text is still in view (it couldn't be clicked there); when there isn't room, the open card comes down as little as it must.
     const at = order.findIndex((item) => item.active && item.desired !== null);
     if (at >= 0 && order[at].top > Math.max(order[at].desired!, BAR)) {
       order[at].top = Math.max(order[at].desired!, BAR);
       for (let i = at - 1; i >= 0; i--) {
         const limit = order[i + 1].top - GAP - order[i].height;
         if (order[i].top <= limit) break;
-        order[i].top = limit;
+        order[i].top = Math.max(limit, Math.min(order[i].desired ?? BAR, BAR));
       }
-      for (let i = at + 1; i < order.length; i++) order[i].top = Math.max(order[i].top, order[i - 1].top + order[i - 1].height + GAP);
+      for (let i = 1; i < order.length; i++) order[i].top = Math.max(order[i].top, order[i - 1].top + order[i - 1].height + GAP);
     }
     const viewport = this.el.clientHeight || Infinity;
     for (const item of items) {

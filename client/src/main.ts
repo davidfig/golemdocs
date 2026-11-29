@@ -789,8 +789,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   // The session's picture textures, which the one renderer draws with: clear() drops the old document's and any loads still under way.
   session.images?.clear();
   session.images ??= new ImageRenderer(gl!, { bytes: (part) => docWorker.media(part) }, assetLoaded, requestRender);
-  renderer.images = session.images;
-  renderer.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
+  session.view.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
   session.view.keepHeldAt = null;
   session.view.outlineJump = null;
   // What was asked of the document before, or shown for it, isn't this one's: a heading still awaited is none, the outline's
@@ -1549,7 +1548,7 @@ const typewriting = (): boolean => reflowing() && !textView.active && !sheetView
 /** Tells the worker whether selections should carry the paragraph's band (focus mode), and stops fading when it is off. */
 function syncFocus(): void {
   const on = focusing();
-  if (!on) renderer.focusBand = null;
+  if (!on) session.view.focusBand = null;
   if (on === session.view.focusSent) return;
   session.view.focusSent = on;
   docWorker.setFocusBand(on);
@@ -5171,7 +5170,7 @@ function showSelection(update: SelectionUpdate): void {
       requestCaretRender();
     }, CARET_BLINK_MS);
   }
-  renderer.focusBand = focusing() ? (update.band ?? null) : null;
+  session.view.focusBand = focusing() ? (update.band ?? null) : null;
   outlinePanel.setCaret(update.at ? update.at.focus[0] : null);
   if (session.view.outlineJump !== null && update.focus && update.at?.focus[0] === session.view.outlineJump) {
     // A heading chosen in the outline: it goes near the top of the window, with what follows it below.
@@ -5516,6 +5515,10 @@ function drawView(session: DocumentSession): FrameStats {
   let stats: FrameStats;
   syncReflow();
   syncFocus();
+  // The renderer is the app's: what it draws with is the session's, given on each draw (each pane's, once there are several).
+  renderer.images = session.images;
+  renderer.blanks = session.view.gridState.blanks;
+  renderer.focusBand = session.view.focusBand;
   renderer.flat = reflowing();
   // A lone page has no seam to hide: it keeps its shadow like any page.
   renderer.joined = pagesJoined() && session.pages.length > 1;

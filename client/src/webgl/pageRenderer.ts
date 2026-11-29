@@ -27,6 +27,13 @@ export interface FrameStats {
  * Draws the pages overlapping the view, layer by layer across pages: sheets, images behind
  * text, shading, inline images, text, then lines (underlines, borders).
  */
+/** Where a view's rectangle starts on the canvas (device pixels from its top-left), and the canvas's height (GL counts from the bottom). */
+export interface PaneOrigin {
+  x: number;
+  y: number;
+  canvasHeight: number;
+}
+
 export class PageRenderer {
   private readonly sheets: RectRenderer;
   private readonly rects: RectBatchRenderer;
@@ -59,9 +66,16 @@ export class PageRenderer {
    */
   focusBand: readonly { page: number; top: number; bottom: number }[] | null = null;
 
-  /** `darkPages`: dark sheets with light letters (View › Color Scheme › Dark Pages); pictures of pages leave it off. */
-  render(camera: Camera, pages: readonly GpuPage[], selection?: SelectionLayer, caretVisible = true, darkPages = false): FrameStats {
+  /**
+   * `darkPages`: dark sheets with light letters (View › Color Scheme › Dark Pages); pictures of pages leave it off. `at`: where the
+   * view's rectangle (the camera's size) starts on the canvas, in device pixels from its top-left, and the canvas's height: a
+   * document pane drawn on the one canvas with others (docs/panes-stage-3.md); left out, the view is the whole canvas.
+   */
+  render(camera: Camera, pages: readonly GpuPage[], selection?: SelectionLayer, caretVisible = true, darkPages = false, at?: PaneOrigin): FrameStats {
     const gl = this.gl;
+    // GL counts from the bottom of the canvas.
+    const originX = at?.x ?? 0;
+    const originY = at ? at.canvasHeight - at.y - camera.height : 0;
     this.rects.darkPages = darkPages;
     this.text.darkPages = darkPages;
     this.rects.forced = this.text.forced = this.forced;
@@ -85,12 +99,18 @@ export class PageRenderer {
       if (page.x < right && page.x + page.width > left && shownBottom(page) > top) this.visible.push(page);
     }
 
-    gl.viewport(0, 0, camera.width, camera.height);
+    gl.viewport(originX, originY, camera.width, camera.height);
     // Flow view has no pages to see: the whole window is the page's colour, above the start and past the end of the text too.
     const flatRgb = this.forced ? this.forced.page : darkPages ? DARK_PAGE_RGB : 0xffffff;
     const [r, g, b] = this.flat ? [((flatRgb >> 16) & 0xff) / 255, ((flatRgb >> 8) & 0xff) / 255, (flatRgb & 0xff) / 255] : this.deskColor();
     gl.clearColor(r, g, b, 1);
+    // Only the view's rectangle is cleared: other panes on the canvas keep what they drew.
+    if (at) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(originX, originY, camera.width, camera.height);
+    }
     gl.clear(gl.COLOR_BUFFER_BIT);
+    if (at) gl.disable(gl.SCISSOR_TEST);
 
     // Sheets, snapped to whole device pixels so their edges stay crisp at any zoom.
     const sheets: Page[] = this.visible.slice();
@@ -124,7 +144,7 @@ export class PageRenderer {
         const y0 = Math.max(0, Math.round((shownTop(page) - top) * scale));
         const y1 = Math.min(camera.height, Math.round((shownBottom(page) - top) * scale));
         if (y1 <= y0) continue;
-        gl.scissor(0, camera.height - y1, camera.width, y1 - y0);
+        gl.scissor(originX, originY + camera.height - y1, camera.width, y1 - y0);
         this.visible.length = 0;
         this.visible.push(page);
         const drawn = this.content(camera, selection, caretVisible);

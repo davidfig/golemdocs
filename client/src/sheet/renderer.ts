@@ -7,6 +7,7 @@
 import type { CellIcon } from './protocol.ts';
 import { GlyphList, RectList, isInvisible, packColor } from '@golemdocs/layout';
 import { CSS_PX_PER_POINT, Camera } from '../view/camera.ts';
+import type { PaneOrigin } from '../webgl/pageRenderer.ts';
 import { DARK_PAGES_GLSL, createProgram, setForcedUniforms, uniforms, type ForcedColors } from '../webgl/program.ts';
 import { SYNTHETIC_EMBOLDEN, SYNTHETIC_SKEW } from '../webgl/gpuPage.ts';
 import { RectBatch, RectBatchRenderer } from '../webgl/shapes/rectBatch.ts';
@@ -141,6 +142,8 @@ export const FILL_HANDLE = 6;
 
 export interface SheetFrame {
   camera: Camera;
+  /** Where the view starts on the canvas, when it shares the canvas with other panes (see `PageRenderer.render`); else the whole canvas. */
+  at?: PaneOrigin;
   /** CSS pixels of the canvas covered by bars at its top and bottom: the sheet is drawn between them. */
   top: number;
   bottom: number;
@@ -289,6 +292,9 @@ export class SheetRenderer {
   headerWidth = 0;
   /** The last frame's top inset (CSS pixels): regions are relative to it. */
   private top = 0;
+  /** Where the view starts on the canvas this frame, in device pixels from its bottom-left. */
+  private originX = 0;
+  private originY = 0;
   /** The system's high contrast colours for this frame (null: the sheet's own). */
   private forced: ForcedColors | null = null;
 
@@ -520,11 +526,20 @@ export class SheetRenderer {
     this.forced = frame.forced ?? null;
     this.text.forced = this.rects.forced = this.overview.forced = this.forced;
 
+    // Where the view is on the canvas, in device pixels from its bottom-left (GL's way round).
+    this.originX = frame.at?.x ?? 0;
+    this.originY = frame.at ? frame.at.canvasHeight - frame.at.y - camera.height : 0;
     gl.disable(gl.SCISSOR_TEST);
-    gl.viewport(0, 0, camera.width, camera.height);
+    gl.viewport(this.originX, this.originY, camera.width, camera.height);
     const desk = this.forced ? this.forced.page : darkDesk ? 0x1e1f22 : 0xe8e8e8;
     gl.clearColor(((desk >> 16) & 255) / 255, ((desk >> 8) & 255) / 255, (desk & 255) / 255, 1);
+    // Only the view is cleared: other panes on the canvas keep what they drew.
+    if (frame.at) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(this.originX, this.originY, camera.width, camera.height);
+    }
     gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.SCISSOR_TEST);
 
     // The row header is as wide as the last row number in view needs.
     const lastRowInView = Math.min(MAX_ROWS - 1, g.rows.endAt(camera.y + g.frozenHeight + cssHeight / scale));
@@ -699,7 +714,7 @@ export class SheetRenderer {
       this.drawRects(view, over);
     }
 
-    gl.viewport(0, 0, camera.width, camera.height);
+    gl.viewport(this.originX, this.originY, camera.width, camera.height);
     gl.disable(gl.SCISSOR_TEST);
     this.headers(frame, regions, scale, cssWidth, cssHeight);
 
@@ -726,8 +741,8 @@ export class SheetRenderer {
 
   private viewport(region: Region, canvasHeight: number, dpr: number): void {
     const gl = this.gl;
-    const x = Math.round(region.x * dpr);
-    const y = Math.round((canvasHeight - this.top - region.y - region.height) * dpr);
+    const x = this.originX + Math.round(region.x * dpr);
+    const y = this.originY + Math.round((canvasHeight - this.top - region.y - region.height) * dpr);
     const w = Math.max(1, Math.round(region.width * dpr));
     const h = Math.max(1, Math.round(region.height * dpr));
     gl.viewport(x, y, w, h);

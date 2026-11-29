@@ -52,6 +52,8 @@ export class DocumentView {
   flowSent = '';
   /** Focus mode's band as last told to the worker. */
   focusSent = false;
+  /** Focus mode: the paragraph being written (the rest is faded), from the last selection; null when none. */
+  focusBand: readonly { page: number; top: number; bottom: number }[] | null = null;
 
   /** The page of `pages` at a point of the view (CSS pixels from its top-left), or the nearest one, and the point on it. */
   pageAt(pages: readonly GpuPage[], cssX: number, cssY: number): { page: GpuPage; x: number; y: number } | null {

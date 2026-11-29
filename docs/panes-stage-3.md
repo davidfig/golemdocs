@@ -80,7 +80,12 @@ with the one document pane there is, and steps 9–10 ship with stage 4.
 
 4. **Renderers draw in a rectangle.** `PageRenderer.render` takes an optional pane rectangle (viewport, scissor and clear inside
    it; the whole canvas by default, so the viewer and thumbnails are unchanged); `LineRenderer` and `SheetRenderer` take an origin
-   and stop turning the scissor test off. The per-session state (`flat`, `joined`, `blanks`, `focusBand`, `images`) is set per draw.
+   and stop turning the scissor test off. The per-session state (`flat`, `joined`, `blanks`, `focusBand`, `images`) is set per draw. Done:
+   `PageRenderer.render(..., at)`, the sheet renderer's `SheetFrame.at` and the large-text renderer's `DrawState.at` (a
+   `PaneOrigin`: the view's top-left on the canvas in device pixels, and the canvas's height) put the viewport and every scissor
+   at the pane and clear only its rectangle; left out, they draw on the whole canvas as before, so the viewer and thumbnails are
+   unchanged. `drawView` gives the renderer the session's pictures, grid blanks and focus band (`DocumentView.focusBand`, from the
+   selection) on each draw, with `flat` and `joined` as before. Nothing passes `at` until step 5.
 5. **One canvas for the workspace.** The canvas moves out of `#viewport` to lie under every pane frame in `#workspace`, sized to it;
    each `DocumentView` is sized by its own viewport, and `render` calls `drawView` for each visible document pane with its
    rectangle. With one pane, nothing looks different.

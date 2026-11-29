@@ -3396,12 +3396,12 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     const open = openDocOf(entry) !== null;
     const say = (problem: (typeof report.problems)[number]) => t(`live.error.${problem.code}`, { source: problem.code === 'missing' ? (problem.detail ?? problem.source) : problem.source, detail: problem.detail ?? '' });
     if (open) {
-      liveProblems.clear();
-      liveForeign.clear();
-      for (const problem of report.problems) liveProblems.set(problem.source, say(problem));
-      for (const problem of report.problems) if (problem.code === 'foreign') liveForeign.add(problem.source);
+      session.liveProblems.clear();
+      session.liveForeign.clear();
+      for (const problem of report.problems) session.liveProblems.set(problem.source, say(problem));
+      for (const problem of report.problems) if (problem.code === 'foreign') session.liveForeign.add(problem.source);
       liveCard.refresh();
-      if (liveForeign.size) void askToMakeMine(entry, [...liveForeign]);
+      if (session.liveForeign.size) void askToMakeMine(entry, [...session.liveForeign]);
       // A block showing a script not allowed on this device: asked once, as a phone app asks (docs/live-blocks.md §8).
       for (const problem of report.problems.filter((p) => p.code === 'notAllowed'))
         void scriptsApp.askForBlock(problem.source.split(/[?#]/)[0].trim()).then((ok) => ok && liveKeeper.check(entry.key, { force: true }));
@@ -3412,7 +3412,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     // Told when it is about the document in front of the person; a block keeps its last result meanwhile.
     if (open) {
       setStatus(t('live.notUpdated', { name: entry.name, problem: say(problem) }));
-      liveProblemTold = true;
+      session.liveProblemTold = true;
     }
   },
 });
@@ -3498,17 +3498,15 @@ const liveCard = new LiveCard({
     if (path) void scriptsApp.act(path, 'button').catch((e: unknown) => reportError((e as Error).message));
   },
   // Someone else's document: their devices keep its blocks up to date, as only they have what the blocks read.
-  problem: (source) => liveProblems.get(source) ?? (session.doc.shared ? t('live.card.keptBy', { owner: sharedOwner(session.doc.shared.id) }) : null),
+  problem: (source) => session.liveProblems.get(source) ?? (session.doc.shared ? t('live.card.keptBy', { owner: sharedOwner(session.doc.shared.id) }) : null),
   canUpdate: () => !session.doc.shared,
   // Anyone who can edit the document may turn a block into what it shows (the worker refuses where it is read-only).
   stop: (source) => docWorker.command({ kind: 'stopLive', source }),
   canStop: () => FORMATS[session.doc.kind].editable && session.doc.shared?.role !== 'viewer' && session.doc.room?.role !== 'viewer',
-  isForeign: (source) => liveForeign.has(source),
+  isForeign: (source) => session.liveForeign.has(source),
   makeMine: (source) => void makeLiveMine(source),
 });
 
-/** The open document's blocks someone else made (live/owner.ts), by source, from the last check. */
-const liveForeign = new Set<string>();
 /** Documents whose blocks someone else made that have been asked about on this page (asked once). */
 const foreignAsked = new Set<string>();
 
@@ -3517,9 +3515,9 @@ async function makeLiveMine(source?: string): Promise<void> {
   await saveNow();
   const entry = session.doc.localId ? library.entries.find((e) => e.local?.id === session.doc.localId) : undefined;
   if (!entry) return;
-  liveProblemTold = false;
+  session.liveProblemTold = false;
   const updated = await liveKeeper.check(entry.key, { force: true, adopt: source ?? true });
-  if (!liveProblemTold) setStatus(updated ? t('live.card.updated') : t('live.card.notNow'));
+  if (!session.liveProblemTold) setStatus(updated ? t('live.card.updated') : t('live.card.notNow'));
   focusInput();
 }
 
@@ -3536,10 +3534,6 @@ function sharedOwner(id: string): string {
   const owner = library.shared.find((d) => d.id === id)?.owner;
   return owner?.name ?? owner?.email ?? t('live.card.theOwner');
 }
-/** Why each of the open document's blocks could not be updated, by source, from the last check (shown on its card). */
-const liveProblems = new Map<string, string>();
-/** Whether a problem with the open document's blocks was just told (Update Now then doesn't say all is well over it). */
-let liveProblemTold = false;
 
 /**
  * File › Live PDF Copy (docs/live-blocks.md §3): a PDF of the open document beside it in its folder, written again whenever
@@ -3585,15 +3579,15 @@ async function updateLiveNow(source: string): Promise<void> {
   await saveNow();
   const entry = session.doc.localId ? library.entries.find((e) => e.local?.id === session.doc.localId) : undefined;
   if (!entry) return;
-  liveProblemTold = false;
+  session.liveProblemTold = false;
   const updated = await liveKeeper.check(entry.key, { force: true });
-  if (!liveProblemTold) setStatus(updated ? t('live.card.updated') : t('live.card.notNow'));
+  if (!session.liveProblemTold) setStatus(updated ? t('live.card.updated') : t('live.card.notNow'));
   focusInput();
 }
 
 /** Opening a document checks its live blocks (docs/live-blocks.md §6, rule 2). */
 function checkLive(localId: string, opened = true): void {
-  liveProblems.clear();
+  session.liveProblems.clear();
   const entry = library.entries.find((e) => e.local?.id === localId);
   // Just put in this browser (opened from the account, say), and not listed yet: checked once it is.
   if (!entry) {

@@ -182,6 +182,13 @@ export class DocumentSession implements PaneSession {
   /** A newer version of a watched document is being opened. */
   watchedOpening = false;
 
+  /** Its blocks someone else made (live/owner.ts), by source, from the last check. */
+  readonly liveForeign = new Set<string>();
+  /** Why each of its blocks could not be updated, by source, from the last check (shown on its card). */
+  readonly liveProblems = new Map<string, string>();
+  /** Whether a problem with its blocks was just told (Update Now then doesn't say all is well over it). */
+  liveProblemTold = false;
+
   constructor(
     private readonly view: SessionView,
     public doc: OpenDocument,

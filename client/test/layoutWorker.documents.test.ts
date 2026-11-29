@@ -1,11 +1,11 @@
 // The layout worker keeps several documents open at once, by the number the page gives each (docs/panes-stage-3.md, step 1): an
 // open names the document it replaces, or replaces every other one when it names none (a page with one document); close, leave
-// and reflow name their document, or act on every one; a read-only open leaves the others' ignored words alone; and each document
-// keeps a Flow width of its own (step 2).
+// and reflow name their document, or act on every one; each document keeps a Flow width of its own (step 2); and each keeps the
+// words ignored in it (docs/panes-stage-4.md, step 11).
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { bytes, decode, posted, send, startWorker, stopWorker, waitFor } from './workerHarness.ts';
+import { bytes, decode, posted, run, send, startWorker, stopWorker, waitFor } from './workerHarness.ts';
 
 before(startWorker);
 after(stopWorker);
@@ -97,4 +97,25 @@ test('two documents keep Flow widths of their own, and one sent to every documen
   assert.equal(left.pages[0]!.width, 400);
   assert.equal(right.pages[0]!.width, 400);
   send({ type: 'reflow', width: null });
+});
+
+test('a word ignored in one document is still a mistake in another open beside it, and a new open starts with none ignored', async () => {
+  send({ type: 'open', doc: 120, source: md('Plain zorbleflux here.\n'), replaces: -1 });
+  await waitFor('done', (m) => m.doc === 120);
+  send({ type: 'open', doc: 121, source: md('Also zorbleflux here.\n'), replaces: -1 });
+  await waitFor('done', (m) => m.doc === 121);
+  const mistake = async (doc: number) => (await run(doc, { kind: 'spellNext', from: 'documentStart', grammar: false })).spell?.issue?.text ?? null;
+  assert.equal(await mistake(120), 'zorbleflux');
+  assert.equal(await mistake(121), 'zorbleflux');
+  // Ignore All in the first.
+  await run(120, { kind: 'spellIgnored', words: ['zorbleflux'], rules: [] });
+  assert.equal(await mistake(120), null);
+  assert.equal(await mistake(121), 'zorbleflux', 'the other document ignores nothing');
+  // Checked in turn, each keeps its own.
+  assert.equal(await mistake(120), null);
+  // Opened again in place of the second, the document starts with nothing ignored.
+  send({ type: 'open', doc: 122, source: md('Again zorbleflux.\n'), replaces: 121 });
+  await waitFor('done', (m) => m.doc === 122);
+  assert.equal(await mistake(122), 'zorbleflux');
+  assert.equal(await mistake(120), null);
 });

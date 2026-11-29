@@ -359,7 +359,7 @@ const SETTINGS_COMMANDS = new Set<WireCommand['kind']>(['spellWords', 'spellIgno
 /** The settings commands with no document open (see `close`): they change what the worker does for the next one, and for plain text files. */
 function applySettings(wire: WireCommand): void {
   if (wire.kind === 'spellWords') void acceptSpelling(wire.words ?? []);
-  else if (wire.kind === 'spellIgnored') ignoreSpelling(wire.words, wire.rules);
+  else if (wire.kind === 'spellIgnored') unopenedIgnored = ignoreSpelling(wire.words, wire.rules);
   else if (wire.kind === 'spellCheck') {
     live.spelling = wire.spelling;
     live.grammar = wire.grammar;
@@ -481,6 +481,8 @@ class OpenDocument {
   private search: SelectionUpdate['search'] | null = null;
   /** What the last Spelling and Grammar step found, sent with the next selection. */
   private spell: SelectionUpdate['spell'] | null = null;
+  /** The words and rules ignored in this document (the page sends them once it is open, and after each Ignore All or Ignore Rule). */
+  private ignored: Ignored = { words: new Set<string>(), rules: new Set<string>() };
   /** Check-as-you-type is waiting for the dictionary to load. */
   /** The languages whose dictionaries the squiggles are waiting for. */
   private loadingMarks = new Set<SpellLanguage>();
@@ -873,6 +875,7 @@ class OpenDocument {
     const [index, offset] = at.focus;
     const paragraph = editor.paragraphs()[index];
     if (!paragraph) return null;
+    useIgnored(this.ignored);
     const issue = issuesOf(paragraph, documentLanguageOf(editor), () => undefined).find((i) => i.start <= offset && offset <= i.end);
     return issue ? { kind: issue.kind, text: issue.text, paragraph: index, start: issue.start } : null;
   }
@@ -2295,6 +2298,7 @@ class OpenDocument {
         this.sendSelection();
       }, SPELL_SETTLE_MS - sinceTyped + 20);
     const documentLang = documentLanguageOf(editor);
+    useIgnored(this.ignored);
     const viewPages = this.viewPages;
     const pages = viewPages && this.session ? this.session.displayPages.slice(viewPages.from, viewPages.to) : undefined;
     const marks = editor.marks((paragraph) =>
@@ -2346,6 +2350,7 @@ class OpenDocument {
     const language = hit && check && paragraphLanguageOf(hit.paragraph, documentLang);
     const dictionary = language && language !== 'none' ? await loadDictionary(language) : null;
     this.spell = { issue: null, menu: true };
+    useIgnored(this.ignored); // after the wait for the dictionary, when another document may have checked
     if (hit && dictionary) {
       const issue = issuesOf(hit.paragraph, documentLang, () => undefined).find((i) => i.start <= hit.offset && (hover ? hit.offset < i.end : hit.offset <= i.end));
       if (issue) {
@@ -2402,12 +2407,13 @@ class OpenDocument {
     for (const language of new Set(languages)) if (language !== 'none') dictionaries.set(language, await loadDictionary(language));
     if (this.closed) return;
     this.spell = { issue: null };
+    useIgnored(this.ignored);
     for (let k = origin.paragraph; k < list.length; k++) {
       const language = languages[k - origin.paragraph];
       const dictionary = language === 'none' ? undefined : dictionaries.get(language);
       if (!dictionary) continue;
       const text = paragraphText(list[k]);
-      const issue = findIssues(text, { dictionary, grammar: grammar && language === 'en', ignoredRules: spelling.rules }).find((i) => k > origin.paragraph || i.start >= origin.offset);
+      const issue = findIssues(text, { dictionary, grammar: grammar && language === 'en', ignoredRules: ignoring?.rules }).find((i) => k > origin.paragraph || i.start >= origin.offset);
       if (!issue) continue;
       this.spell = { issue: describeIssue(text, issue, dictionary) };
       editor.apply({ kind: 'select', paragraph: k, from: issue.start, to: issue.end });
@@ -2527,7 +2533,7 @@ class OpenDocument {
     if (wire.kind === 'goToPlace') return this.goToPlace(wire.text, wire.headings);
     if (wire.kind === 'spellWords') return acceptSpelling(wire.words ?? []).then(() => this.sendSelection());
     if (wire.kind === 'spellIgnored') {
-      ignoreSpelling(wire.words, wire.rules);
+      this.ignored = ignoreSpelling(wire.words, wire.rules);
       return this.sendSelection();
     }
     if (wire.kind === 'spellCheck') {
@@ -2868,8 +2874,28 @@ const SPELL_SETTLE_MS = 1000;
 /** A word counts as just finished when the caret is within this many characters after it (a space, or a space and a mark). */
 const SPELL_FINISHED_REACH = 2;
 
-/** Words the user added to the dictionary (for every document), and the words and grammar rules ignored in the open document. */
-const spelling = { words: new Set<string>(), ignoredWords: new Set<string>(), rules: new Set<string>() };
+/** The words and grammar rules ignored in one document (Ignore All, Ignore Rule). */
+interface Ignored {
+  words: Set<string>;
+  rules: Set<string>;
+}
+/** Words the user added to the dictionary, for every document. */
+const spelling = { words: new Set<string>() };
+/**
+ * What is ignored with no document open here: a plain text file's, checked through `spellText`. Each open document keeps its own
+ * (`OpenDocument.ignored`, docs/panes-stage-4.md step 11).
+ */
+let unopenedIgnored: Ignored = { words: new Set<string>(), rules: new Set<string>() };
+/** The ignored words and rules the dictionaries hold now: each check first takes those of what it checks (`useIgnored`). */
+let ignoring: Ignored | null = null;
+
+/** Checks from here on are of text with these ignored: the dictionaries take its words, unless they already have them. */
+function useIgnored(ignored: Ignored): void {
+  if (ignoring === ignored) return;
+  ignoring = ignored;
+  const words = [...ignored.words];
+  for (const dictionary of loadedDictionaries.values()) dictionary.setIgnored(words);
+}
 /** What is underlined as the user types. */
 const live = { spelling: true, grammar: true, autoFormat: true, autoCorrect: { ...AUTOCORRECT_DEFAULTS }, replacements: new Map<string, string>() };
 
@@ -2929,7 +2955,7 @@ function issuesOf(paragraph: Parameters<typeof paragraphText>[0], documentLang: 
 
 /** What is wrong in a text, with the dictionary of its language (the grammar rules are English). */
 function checkText(text: string, language: SpellLanguage, dictionary: Dictionary, what: { spelling: boolean; grammar: boolean }): TextIssue[] {
-  return findIssues(text, { dictionary, grammar: what.grammar && language === 'en', ignoredRules: spelling.rules }).filter((i) => what.spelling || i.kind !== 'spelling');
+  return findIssues(text, { dictionary, grammar: what.grammar && language === 'en', ignoredRules: ignoring?.rules }).filter((i) => what.spelling || i.kind !== 'spelling');
 }
 
 /** Answers a `spellText`: the lines are checked in their own languages (the file's, unless a line says another), once the dictionaries are in. */
@@ -2945,6 +2971,8 @@ async function spellText(message: Extract<ToWorker, { type: 'spellText' }>): Pro
       loading = true;
     }
   }
+  // A plain text file has no document here: what is ignored in it is what was sent with none open.
+  useIgnored(unopenedIgnored);
   const issuesAt = (index: number): { issues: TextIssue[]; dictionary: Dictionary | null } => {
     const language = languages[index];
     const dictionary = language === 'none' ? null : (loadedDictionaries.get(language) ?? null);
@@ -2994,7 +3022,7 @@ async function readDictionary(language: SpellLanguage): Promise<Dictionary> {
   const decoder = new TextDecoder(affixEncoding(affix));
   const dictionary = Dictionary.parse(decoder.decode(affix), decoder.decode(await dic.arrayBuffer()), { smallWords: language === 'en' ? ENGLISH_SMALL_WORDS : undefined });
   dictionary.accept(...APP_WORDS[language], ...spelling.words);
-  dictionary.setIgnored([...spelling.ignoredWords]);
+  dictionary.setIgnored([...(ignoring?.words ?? [])]);
   loadedDictionaries.set(language, dictionary);
   return dictionary;
 }
@@ -3007,13 +3035,11 @@ async function acceptSpelling(words: string[]): Promise<void> {
   // A dictionary still being read takes them when it is done (it reads `spelling.words`).
 }
 
-/** What is ignored in the open document, instead of what was ignored in the one before. */
-function ignoreSpelling(words: string[], rules: string[]): void {
-  spelling.ignoredWords = new Set(words);
-  spelling.rules = new Set(rules);
+/** What is ignored from now on in a document (or, with none, in a plain text file): a new set, so it is taken at the next check. */
+function ignoreSpelling(words: string[], rules: string[]): Ignored {
   spellVersion++;
-  for (const dictionary of loadedDictionaries.values()) dictionary.setIgnored(words);
-  // A dictionary still being read takes them when it is done (it reads `spelling.ignoredWords`).
+  // A dictionary still being read takes the words of what is checked when it is done (it reads `ignoring`).
+  return { words: new Set(words), rules: new Set(rules) };
 }
 
 /** The documents open here, by the number the page gave each (docs/panes-stage-3.md: one per document pane). */
@@ -3049,9 +3075,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
   entry.viewOnly = readOnly;
   documents.set(doc, entry);
   latest = entry;
-  // What was ignored in the document before is not ignored in this one (the page sends its own once it is open). A document opened
-  // to read beside another leaves that one's alone: the ignored words are the shared dictionary's until each document has its own.
-  if (!readOnly) ignoreSpelling([], []);
+  // It starts with nothing ignored (`OpenDocument.ignored`): the page sends what is ignored in it once it is open.
   if (carried) entry.takeRoom(carried);
   // It could not keep it (it was being handed over): the page joins again once the document is next saved.
   else if (keepRoom) post({ type: 'roomGone', doc });

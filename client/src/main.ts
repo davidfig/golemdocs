@@ -364,6 +364,15 @@ onSurfaces(
 );
 
 /** The active pane's editors and overlays become the ones `textView`, `sheetView`... and `cropLayer` name (each pane has its own). */
+/**
+ * A session's own editors, for what is done to it whether or not its pane has the keyboard (saving it, docs/panes-stage-4.md step
+ * 11). The page view is the first pane's only.
+ */
+function editorsOf(s: DocumentSession): { text: TextEditor; sheet: SheetEditor; slides: SlidesEditor; media: MediaViewer; page: typeof pageView | null } {
+  const e = s.editors;
+  return { text: e.text ?? textView, sheet: e.sheet ?? sheetView, slides: e.slides ?? slidesView, media: e.media ?? mediaView, page: s === firstSession() ? pageView : null };
+}
+
 function useEditorsOf(s: DocumentSession): void {
   const e = s.editors;
   textView = e.text ?? textView;
@@ -523,16 +532,16 @@ let openingKey: string | null = null;
 const viewMemoryKey = (localId: string | null | undefined, source: string | null): string | null => (localId ? `local:${localId}` : source);
 
 /** The caret is in text that a click can put it back in (not a picture, a grid or a PDF's own pages). */
-const textCaret = (): boolean => !session.view.grid && !session.annotating && !isPicture() && !isDrawing();
+const textCaret = (s: DocumentSession = session): boolean => !s.view.grid && !s.annotating && !isPicture(s) && !isDrawing(s);
 
 /** Remembers where the open document is scrolled to, its zoom, caret and selection, so opening it again returns there. */
-function rememberView(): void {
-  const key = viewMemoryKey(session.doc.localId, session.viewKey);
-  if (!key || !session.loaded || !session.view.cameraPlaced) return;
+function rememberView(s: DocumentSession = session): void {
+  const key = viewMemoryKey(s.doc.localId, s.viewKey);
+  if (!key || !s.loaded || !s.view.cameraPlaced) return;
   const view: SavedView = {};
-  if (!session.view.grid) view.camera = { x: session.view.camera.x, y: session.view.camera.y, zoom: session.view.camera.zoom, reflow: reflowing() };
-  const at = session.selection.at;
-  if (at && textCaret()) view.selection = { anchor: at.anchor, focus: at.focus };
+  if (!s.view.grid) view.camera = { x: s.view.camera.x, y: s.view.camera.y, zoom: s.view.camera.zoom, reflow: reflowing(s) };
+  const at = s.selection.at;
+  if (at && textCaret(s)) view.selection = { anchor: at.anchor, focus: at.focus };
   if (view.camera || view.selection) saveView(key, view);
 }
 
@@ -1034,7 +1043,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (format === 'txt' && !options.asDocument && !options.pictureEdit) void migrateText(s.doc, docName, options);
       if (outdated) opening.notice = outdatedPages();
       spellDialog.sendLive();
-      startIgnored(s.doc);
+      startIgnored(s.doc, s);
       s.channel.command({ kind: 'autoFormat', on: autoFormatOn() });
       s.channel.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() });
       s.channel.command({ kind: 'liveOwner', owner: liveOwner() });
@@ -1092,7 +1101,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
         checkLive(s.doc.localId);
       }
       // A file the person added is kept in the document store as soon as it is open, edited or not.
-      else if (options.store && opening === session.doc) documentEdited();
+      else if (options.store && opening === s.doc) documentEdited(s);
     },
     journal(seq, ops) {
       const journal = opening.journal;
@@ -1100,7 +1109,8 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       const blocked = journal.blocked;
       const kept = ops ? journal.add(seq, ops) : (journal.barrier(seq), false);
       // What can't be kept is only safe once saved. Later edits count on the usual autosave.
-      if (!kept && !blocked && opening === session.doc) void saveInBrowser();
+      // Its pane's document, whichever pane has the keyboard now.
+      if (!kept && !blocked && opening === s.doc) void saveInBrowser(s);
     },
     selection(update) {
       s.takeSelection(update);
@@ -1113,8 +1123,9 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     },
     roomReplace() {
       const doc = s.doc;
-      if (doc.localId && doc.unsavedSince === 0) void openLocal(doc.localId);
-      else if (doc.shared && !doc.shared.dirty) void openShared(doc.shared.id);
+      // Opened again in its own pane.
+      if (doc.localId && doc.unsavedSince === 0) void openLocal(doc.localId, { key: `local:${doc.localId}`, pane: s.id });
+      else if (doc.shared && !doc.shared.dirty) void openShared(doc.shared.id, { key: `shared:${doc.shared.id}`, pane: s.id });
     },
     roomState(state) {
       roomStateChanged(state);
@@ -1534,12 +1545,15 @@ const openDocuments = (): OpenDocument[] => sessions().map((s) => s.doc);
 const sharedLive = (): boolean => session.doc.room?.mode === 'shared';
 
 
+// Every pane's document is kept and leaves its room, not only the one with the keyboard.
 window.addEventListener('pagehide', () => {
-  rememberView();
-  void session.reading?.send(true);
-  void session.docWords?.flush(true);
-  saveIfEdited();
-  session.channel.leave();
+  for (const s of sessions()) {
+    rememberView(s);
+    void s.reading?.send(true);
+    void s.docWords?.flush(true);
+    saveIfEdited(s);
+    s.channel.leave();
+  }
   letPageGo();
 });
 // Back from the back/forward cache: the room was left on the way out (above), so edits here would
@@ -1855,58 +1869,61 @@ let savesInFlight = 0;
 
 
 /** Schedules a save for once editing pauses. */
-function documentEdited(): void {
-  if (session.doc.inPlace) return;
-  session.thumbnailQuiet.touch();
-  if (session.doc.detour) {
+function documentEdited(s: DocumentSession = session): void {
+  if (s.doc.inPlace) return;
+  s.thumbnailQuiet.touch();
+  if (s.doc.detour) {
     if (pictureDetour) pictureDetour.edited = true;
     return;
   }
-  if (session.doc.shared) return sharedEdited();
+  if (s.doc.shared) return sharedEdited(s);
   const now = performance.now();
-  if (!session.doc.unsavedSince) session.doc.unsavedSince = now;
-  clearTimeout(session.autosaveTimer);
-  const wait = appInstalling ? 0 : Math.min(AUTOSAVE_DELAY_MS, session.doc.unsavedSince + AUTOSAVE_MAX_WAIT_MS - now);
-  session.autosaveTimer = window.setTimeout(() => {
+  if (!s.doc.unsavedSince) s.doc.unsavedSince = now;
+  clearTimeout(s.autosaveTimer);
+  const wait = appInstalling ? 0 : Math.min(AUTOSAVE_DELAY_MS, s.doc.unsavedSince + AUTOSAVE_MAX_WAIT_MS - now);
+  // The session edited, whichever pane has the keyboard when the pause comes.
+  s.autosaveTimer = window.setTimeout(() => {
     pageTask('autosave');
-    void saveInBrowser();
+    void saveInBrowser(s);
   }, Math.max(0, wait));
 }
 
 /** Saves now if there are unsaved edits (another document is opening, or the page is going away). */
-function saveIfEdited(): void {
-  session.thumbnailQuiet.flush(); // the document may be about to go: its last save's thumbnail is drawn from what is on screen
+function saveIfEdited(s: DocumentSession = session): void {
+  s.thumbnailQuiet.flush(); // the document may be about to go: its last save's thumbnail is drawn from what is on screen
   // What is being recorded is part of the document (shared or not: it marks it edited now), and a lossy file's edits are kept here.
-  if (audioEditor?.recording) void audioEditor.finishRecording();
-  if (session.doc.shared) {
-    if (session.doc.shared.dirty) void uploadShared();
+  // The audio editor is only ever the active pane's.
+  const audio = s === session ? audioEditor : null;
+  if (audio?.recording) void audio.finishRecording();
+  if (s.doc.shared) {
+    if (s.doc.shared.dirty) void uploadShared(s);
     return;
   }
-  audioEditor?.flushDraft();
-  if (session.doc.unsavedSince) void saveInBrowser();
+  audio?.flushDraft();
+  if (s.doc.unsavedSince) void saveInBrowser(s);
 }
 
 // A shared document has no copy in this browser. When this user is the only one editing it, the
 // document goes to the cloud a moment after each edit; while several people edit, the server saves.
 
-function sharedEdited(): void {
-  const shared = session.doc.shared!;
-  if (shared.role === 'viewer' || session.doc.room?.mode === 'shared' || session.doc.room?.mode === 'offline') return;
+function sharedEdited(s: DocumentSession = session): void {
+  const shared = s.doc.shared!;
+  if (shared.role === 'viewer' || s.doc.room?.mode === 'shared' || s.doc.room?.mode === 'offline') return;
   shared.dirty = true;
-  clearTimeout(session.sharedTimer);
-  session.sharedTimer = window.setTimeout(() => void uploadShared(), UPLOAD_DELAY_MS);
+  clearTimeout(s.sharedTimer);
+  s.sharedTimer = window.setTimeout(() => void uploadShared(s), UPLOAD_DELAY_MS);
   showSync();
   chrome.accountChanged();
 }
 
-async function uploadShared(): Promise<void> {
-  const doc = session.doc;
+async function uploadShared(s: DocumentSession = session): Promise<void> {
+  const doc = s.doc;
   const shared = doc.shared;
   // A new document in a shared folder has no id until it is made there (`newInSharedFolder`): its edits wait for that.
   if (!shared || !shared.dirty || shared.uploading || !shared.id) return;
   // Someone else holds it: never sent over theirs (it can't be changed here meanwhile).
   if (doc.room?.watching || doc.room?.catchingUp) return;
-  clearTimeout(session.sharedTimer);
+  clearTimeout(s.sharedTimer);
   shared.dirty = false;
   shared.uploading = true;
   shared.error = null;
@@ -1914,7 +1931,7 @@ async function uploadShared(): Promise<void> {
   try {
     // No name: only the owner renames it (`fileName()` would also be the next document's, if one is
     // being opened). The whole document goes, so what it is edited as (Markdown...) is kept.
-    const bytes = (await editorBytes('stored')) ?? (await session.channel.save());
+    const bytes = (await editorBytes('stored', s)) ?? (await s.channel.save());
     if (bytes.length >= CHUNK_MIN_FILE) {
       // A big document goes as chunks, and after the first save of this session only those that changed.
       const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
@@ -1942,18 +1959,20 @@ async function uploadShared(): Promise<void> {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden') return lookForLaterReading();
-  void session.reading?.send(true);
-  rememberView();
-  saveIfEdited();
+  for (const s of sessions()) {
+    void s.reading?.send(true);
+    rememberView(s);
+    saveIfEdited(s);
+  }
   liveChecks.flush();
   void saving.then(() => liveKeeper.flush()).then(() => flushUploads()); // the page may be closing: don't wait for the pause
 });
 
 /** The open document's id in this browser, saving it first if it has unsaved edits or was never saved. */
-function saveNow(): Promise<string | null> {
-  const doc = session.doc;
+function saveNow(s: DocumentSession = session): Promise<string | null> {
+  const doc = s.doc;
   if (doc.shared) return Promise.resolve(null); // no copy in this browser
-  return doc.unsavedSince || (!doc.localId && !doc.builtIn) ? saveInBrowser() : saving.then(() => doc.localId);
+  return doc.unsavedSince || (!doc.localId && !doc.builtIn) ? saveInBrowser(s) : saving.then(() => doc.localId);
 }
 
 /** What is kept for a saved copy from before the page last went away, and what to do with it. Null, as nearly always, when nothing is. */
@@ -2169,8 +2188,11 @@ function rereadSpelling(): void {
 
 /** What is ignored in the open document, with what came from the account: saving it later without that would take it out of the account too. */
 function rereadIgnored(): void {
-  startIgnored(session.doc);
-  textView.spellReset();
+  // Every pane's document: each keeps its own in the layout worker.
+  for (const s of sessions()) {
+    startIgnored(s.doc, s);
+    editorsOf(s).text.spellReset();
+  }
 }
 
 /** The status bar, toolbars, ruler and formatting marks, as saved. */
@@ -2482,9 +2504,9 @@ function rejoinWhenBack(doc: OpenDocument): void {
 }
 
 /** Makes reloading the page reopen this document. */
-function rememberInUrl(doc: string): void {
-  session.viewKey ??= doc; // a new document, saved for the first time
-  if (session.id !== firstSession().id) return rememberPaneDoc(session.id, doc);
+function rememberInUrl(doc: string, s: DocumentSession = session): void {
+  s.viewKey ??= doc; // a new document, saved for the first time
+  if (s.id !== firstSession().id) return rememberPaneDoc(s.id, doc);
   const params = new URLSearchParams(location.search);
   params.set('doc', doc);
   setUrl(params);
@@ -2527,7 +2549,11 @@ async function copyDocumentLiveLink(): Promise<void> {
   await writeClipboardRich(`![[${source}]]`, `<div data-golem-live="${attr}"><p></p></div>`);
 }
 
-const fileName = () => (textView.active ? textFileNameOf(textView.fileName) : session.doc.kind === 'txt' && hasExtension(session.doc.name) ? session.doc.name : session.doc.kind === 'xlsx' && /\.(xlsx|xlsm|xltx|xltm)$/i.test(session.doc.name) ? session.doc.name : session.doc.kind === 'pptx' && /\.(pptx|pptm|potx|potm|ppsx|ppsm)$/i.test(session.doc.name) ? session.doc.name : isMediaName(session.doc.name) || session.doc.kind === 'page' ? session.doc.name : stem(session.doc.name) + FORMATS[session.doc.kind].extensions[0]);
+const fileName = (s: DocumentSession = session): string => {
+  const text = editorsOf(s).text;
+  const { kind, name } = s.doc;
+  return text.active ? textFileNameOf(text.fileName) : kind === 'txt' && hasExtension(name) ? name : kind === 'xlsx' && /\.(xlsx|xlsm|xltx|xltm)$/i.test(name) ? name : kind === 'pptx' && /\.(pptx|pptm|potx|potm|ppsx|ppsm)$/i.test(name) ? name : isMediaName(name) || kind === 'page' ? name : stem(name) + FORMATS[kind].extensions[0];
+};
 const returnTo = (params: Record<string, string>) => `${location.pathname}?${new URLSearchParams(params)}`;
 
 /** File ▸ Download All: every document saved in this browser (or the account's copies), as one ZIP. */
@@ -2717,29 +2743,30 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
  * Renders the first page as this saved copy's thumbnail (for the dashboard, and for the cloud
  * copy). Never fails the save: without a thumbnail the dashboard just shows a blank page.
  */
-async function makeThumbnail(info: SavedInfo): Promise<void> {
-  if (pageView.active) return;
+async function makeThumbnail(info: SavedInfo, s: DocumentSession = session): Promise<void> {
+  const { text: textEditor, sheet, slides, media, page: pageEditor } = editorsOf(s);
+  if (pageEditor?.active) return;
   // A video's is a frame a little way in; audio's its waveform.
-  if (mediaView.active) {
-    const blob = await mediaView.thumbnail(audioEditor?.peaks()).catch(() => null);
+  if (media.active) {
+    const blob = await media.thumbnail((s === session ? audioEditor : null)?.peaks()).catch(() => null);
     if (blob) await saveThumbnail(info.id, blob, info.updatedAt).catch(() => undefined);
     return;
   }
   // A workbook's is the top left of its active sheet (see sheet/thumbnail.ts).
-  if (sheetView.active || slidesView.active) {
-    const blob = await (sheetView.active ? sheetView.thumbnail() : slidesView.thumbnail()).catch(() => null);
+  if (sheet.active || slides.active) {
+    const blob = await (sheet.active ? sheet.thumbnail() : slides.thumbnail()).catch(() => null);
     if (blob) await saveThumbnail(info.id, blob, info.updatedAt).catch(() => undefined);
     return;
   }
-  const page = session.pages[0];
-  const text = textView.active;
+  const page = s.pages[0];
+  const text = textEditor.active;
   // A Markdown document's source is not what it looks like: its thumbnail is made once it is shown formatted again.
-  if (session.markdownSource) return;
+  if (s.markdownSource) return;
   if (!text && (!page || !gl)) return;
   try {
     // A text file has no page: its first lines are drawn on one.
-    if (!text) await session.shelf.bring(page!);
-    const blob = text ? await textThumbnail(textView.headLines()) : await capturePageThumbnail(gl!, renderer, page!, paintEdits);
+    if (!text) await s.shelf.bring(page!);
+    const blob = text ? await textThumbnail(textEditor.headLines()) : await capturePageThumbnail(gl!, renderer, page!, paintEdits);
     if (blob) await saveThumbnail(info.id, blob, info.updatedAt);
   } catch {
     // no thumbnail this time
@@ -2767,20 +2794,23 @@ function backfillThumbnail(id: string): void {
 let cleared = false;
 
 /** Saves the open document in this browser. Returns its id, or null if that failed. */
-function saveInBrowser(): Promise<string | null> {
-  clearTimeout(session.autosaveTimer);
-  if (cleared || session.doc.detour || session.doc.inPlace) return Promise.resolve(null);
+function saveInBrowser(s: DocumentSession = session): Promise<string | null> {
+  clearTimeout(s.autosaveTimer);
+  if (cleared || s.doc.detour || s.doc.inPlace) return Promise.resolve(null);
   // What is on screen doesn't have the merge yet: saved now, it would go over it.
-  if (session.doc.merging) return session.doc.merging.then(() => saveInBrowser());
-  const doc = session.doc;
+  if (s.doc.merging) return s.doc.merging.then(() => saveInBrowser(s));
+  const doc = s.doc;
   doc.unsavedSince = 0;
-  const name = fileName();
+  const name = fileName(s);
+  // The session its pane shows by the time the save is written (each open in a pane makes it a new one): whether the document is
+  // still there to show what saving did.
+  const shown = paneOf(s);
   // Asked for now, while the worker (or the large-text editor) still has this document.
   // A Markdown document shown as its source is saved as the document with the source merged in, never as the bare text.
-  const source = session.markdownSource?.doc === doc ? session.markdownSource : null;
-  const editor = source ? null : editorSave('stored');
-  const marked = source || editor ? null : session.channel.saveMarked();
-  const bytes = source ? sourceMerged(source, textView.snapshot()!) : (editor?.bytes ?? marked!.then((saved) => saved.bytes));
+  const source = s.markdownSource?.doc === doc ? s.markdownSource : null;
+  const editor = source ? null : editorSave('stored', s);
+  const marked = source || editor ? null : s.channel.saveMarked();
+  const bytes = source ? sourceMerged(source, editorsOf(s).text.snapshot()!) : (editor?.bytes ?? marked!.then((saved) => saved.bytes));
   bytes.catch(() => {}); // handled below, once earlier saves are written
   const done = saving.then(async () => {
     const created = !doc.localId;
@@ -2813,16 +2843,18 @@ function saveInBrowser(): Promise<string | null> {
           .catch(() => undefined);
       doc.localId = info.id;
       // A page opened from the computer and kept here: what is known of it (it came from outside) goes with its new key.
-      if (doc === session.doc && pageView.active) pageView.keyed(info.id);
+      const page = editorsOf(shown()).page;
+      if (doc === shown().doc && page?.active) page.keyed(info.id);
       rememberIgnored(doc);
-      if (doc === session.doc) {
+      if (doc === shown().doc) {
+        const now = shown();
         // Drawing it stalls the GPU, so it waits for a pause in typing. If the document is gone by then, opening it again draws it (backfillThumbnail).
-        session.thumbnailQuiet.run(() => {
-          if (session.doc === doc) session.thumbnailDrawing = traced('thumbnail', () => makeThumbnail(info));
+        now.thumbnailQuiet.run(() => {
+          if (shown().doc === doc) now.thumbnailDrawing = traced('thumbnail', () => makeThumbnail(info, now));
         });
-        rememberInUrl(`local:${info.id}`);
-        // Signed in, the button at the top right says how saving is going.
-        if (!owner) setStatus(t('app.savedInBrowser', { name: info.name }));
+        rememberInUrl(`local:${info.id}`, now);
+        // Signed in, the button at the top right says how saving is going; the status bar is the active document's.
+        if (!owner && now === session) setStatus(t('app.savedInBrowser', { name: info.name }));
       }
       // Shown at once wherever the library is (a new document, or a later save's new order).
       library.putLocal(info);
@@ -2851,7 +2883,7 @@ function saveInBrowser(): Promise<string | null> {
       return info.id;
     } catch (e) {
       if (!doc.unsavedSince) doc.unsavedSince = performance.now(); // still unsaved: the next edit tries again
-      if (doc === session.doc) reportError((e as DOMException).name === 'QuotaExceededError' ? t('textEditor.quota') : t('app.saveFailed', { message: (e as Error).message }));
+      if (doc === shown().doc) reportError((e as DOMException).name === 'QuotaExceededError' ? t('textEditor.quota') : t('app.saveFailed', { message: (e as Error).message }));
       return null;
     }
   });
@@ -7446,13 +7478,13 @@ function ignoredKeys(doc: OpenDocument): string[] {
   return [...(cloudId ? [`cloud:${cloudId}`] : []), ...(doc.localId ? [`local:${doc.localId}`] : [])];
 }
 
-/** A document has opened: what was ignored in it before is ignored again (the layout worker forgot the last document's). */
-function startIgnored(doc: OpenDocument): void {
+/** A document has opened: what was ignored in it before is ignored again (the layout worker keeps each document's, from nothing). */
+function startIgnored(doc: OpenDocument, s: DocumentSession = session): void {
   doc.ignored = ignoredKeys(doc).reduce((all, key) => {
     const saved = loadIgnored(key);
     return withIgnored(all, saved.words, saved.rules);
   }, doc.ignored);
-  send({ kind: 'spellIgnored', ...doc.ignored });
+  send({ kind: 'spellIgnored', ...doc.ignored }, s);
 }
 
 /** Writes what is ignored in the document where it is kept (once it has an id to be kept under). */
@@ -8293,29 +8325,33 @@ function kindEngine(): DocumentEngine | null {
  * itself: `session.channel.save()`, `saveMarked()`, `convert()`). `stored` is as it is kept here (a workbook with its grid's layout, a page
  * as it came), `file` as it is downloaded. Asked for now, while that editor still has the document.
  */
-function editorBytes(purpose: 'stored' | 'file'): Promise<Uint8Array> | null {
-  return editorSave(purpose)?.bytes ?? null;
+function editorBytes(purpose: 'stored' | 'file', s: DocumentSession = session): Promise<Uint8Array> | null {
+  return editorSave(purpose, s)?.bytes ?? null;
 }
 
 /** `editorBytes`, with the workbook's memory image when it is a workbook (kept with the file it was made from). */
-function editorSave(purpose: 'stored' | 'file'): { bytes: Promise<Uint8Array>; image?: Promise<Uint8Array> } | null {
-  if (textView.active) {
-    const text = traced('snapshot', () => textView.snapshot());
+function editorSave(purpose: 'stored' | 'file', s: DocumentSession = session): { bytes: Promise<Uint8Array>; image?: Promise<Uint8Array> } | null {
+  const { text: textEditor, sheet, slides, page } = editorsOf(s);
+  if (textEditor.active) {
+    const text = traced('snapshot', () => textEditor.snapshot());
     return text ? { bytes: Promise.resolve(text) } : null;
   }
-  const sheet = sheetView.save();
-  if (sheet) return { bytes: sheet.then((saved) => (purpose === 'file' ? saved.file : saved.stored)), image: sheet.then((saved) => saved.image, () => new Uint8Array(0)) };
+  const saved = sheet.save();
+  if (saved) return { bytes: saved.then((saved) => (purpose === 'file' ? saved.file : saved.stored)), image: saved.then((saved) => saved.image, () => new Uint8Array(0)) };
   // Audio and video are kept as the files themselves; a page shown as a page is never changed here, so it is kept as it came.
-  const bytes = slidesView.save() ?? mediaBytes() ?? (purpose === 'stored' && pageView.active && pageView.stored ? Promise.resolve(pageView.stored) : null);
+  const bytes = slides.save() ?? mediaBytes(s) ?? (purpose === 'stored' && page?.active && page.stored ? Promise.resolve(page.stored) : null);
   return bytes ? { bytes } : null;
 }
 
-function mediaBytes(): Promise<Uint8Array<ArrayBuffer>> | null {
-  if (!mediaView.active || !session.mediaInput?.blob) return null;
-  const input = session.mediaInput;
-  if (audioEditor?.dirty && !audioEditor.lossy) {
-    const type = mediaMime(mediaView.name);
-    return audioEditor.save().then((bytes) => {
+function mediaBytes(s: DocumentSession = session): Promise<Uint8Array<ArrayBuffer>> | null {
+  const { media } = editorsOf(s);
+  if (!media.active || !s.mediaInput?.blob) return null;
+  const input = s.mediaInput;
+  // The audio editor is only ever the active pane's.
+  const audio = s === session ? audioEditor : null;
+  if (audio?.dirty && !audio.lossy) {
+    const type = mediaMime(media.name);
+    return audio.save().then((bytes) => {
       // What plays when editing is done, unless it was edited again (that is saved, and kept, later).
       input.edited = new Blob([bytes], { type });
       return bytes;
@@ -9849,6 +9885,10 @@ registerDocumentPane({
     // Closed: nothing opens in it again after a restart.
     rememberPaneDoc(id, null);
     openRequests.delete(id);
+    // What it has unsaved is kept first: the bytes are asked for now, while the worker and the pane's editors still have them
+    // (the worker answers a request sent before the document is closed).
+    rememberView(s);
+    saveIfEdited(s);
     if (s === session) {
       // The active pane closed: the first one has the keyboard again.
       const first = firstSession();

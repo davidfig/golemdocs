@@ -197,6 +197,22 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
     active session's.
 11. **Saving and rooms per session.** The save and room functions take a session; `pagehide` and `visibilitychange` save and leave
     every session; each "still current" check reviewed as "still open" or "the active one"; ignored words per document.
+    Done: saving takes the session it saves (`documentEdited`, `saveIfEdited`, `saveInBrowser`, `saveNow`, `sharedEdited`,
+    `uploadShared`, `editorSave`, `editorBytes`, `fileName`, `makeThumbnail`, `rememberView`, `rememberInUrl`; the active one by
+    default), reading that session's own editors (`editorsOf`; the audio editor and the page view are only ever the active or first
+    pane's). The autosave timer keeps the session that was edited: before, a pause that came after a click into another pane saved
+    that pane's document instead (`e2e/panes/document-panes.spec.ts`). What a save then shows (the thumbnail, the address or the
+    pane's memory, the status) goes to the session its pane shows by then (`paneOf`), the status only when that is the active one.
+    `pagehide` and `visibilitychange` remember the view, save and (on `pagehide`) leave the room of every session, and closing a
+    pane saves its document first (the worker answers a request sent before the document closes). The words and rules ignored in
+    a document are the document's in the layout worker (`OpenDocument.ignored`, starting empty; the dictionaries take a document's
+    before checking its text, `useIgnored`), and a plain text file's are those sent with no document open; ignored words that
+    change on another device reach every pane's document. The "still current" checks (`session.doc === doc`, 88 of them) stay "the
+    active one", since the work after them acts on the active session: work for a document whose pane lost the keyboard meanwhile
+    is dropped, as it was for a document closed meanwhile. The ones in an open's own callbacks take the pane's session: storing a
+    file just opened, saving what the journal can't keep, and a room putting a newer copy in place (opened again in its own pane).
+    Left for step 12: the room handles for text files and workbooks (`leaveTextRoom`, `leaveSheetRoom`) and the others' pointers
+    are still the active pane's.
 12. **Open to everyone.** The second pane takes every format, editable; `golem.doc.in(paneId)` asks that pane's session; e2e specs
     for each kind of document in a second pane, for typing in each pane, and for the accessibility path; the CHANGELOG line, and the
     marketing site's panes section if it shows them.

@@ -110,4 +110,28 @@ test.describe('Several document panes', () => {
     await expect(page).toHaveTitle(/^Side D/);
     expect(await titles(page)).toEqual(['Side D.md']);
   });
+
+  test('what is typed in a pane is saved to its document after the pause, even once another pane has the keyboard', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side E');
+    await row(page, 'Side E').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side E.md']);
+    await app.idle();
+    const savedAt = (): Promise<number> => page.evaluate(() => (window as unknown as { library: { local: { name: string; updatedAt: number }[] } }).library.local.find((d) => d.name === 'Side E.md')?.updatedAt ?? 0);
+    const before = await savedAt();
+    await page.keyboard.type('Typed in the side ');
+    // Before the pause that saves it, the first pane takes the keyboard.
+    await clickPane(page, 0);
+    await expect.poll(async () => (await documentPanes(page))[0]!.active).toBe(true);
+    await expect.poll(savedAt, { timeout: 10_000 }).toBeGreaterThan(before);
+    // Nothing else was saved in its place (the welcome document, which wasn't edited, has no copy).
+    expect(await page.evaluate(() => (window as unknown as { library: { local: { name: string }[] } }).library.local.filter((d) => d.name.startsWith('Welcome')).length)).toBe(0);
+    // After a reload, the side pane's document has it.
+    await page.reload();
+    await app.ready();
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side E.md']);
+    await clickPane(page, 1);
+    await expect.poll(async () => (await documentPanes(page))[1]!.active).toBe(true);
+    await app.idle();
+    expect(await app.text()).toContain('Typed in the side');
+  });
 });

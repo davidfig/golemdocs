@@ -3,7 +3,10 @@
 
 import { splitFrontMatter } from '../formats/frontMatter.ts';
 
-/** `summary` is a summary of every turn before it, written when the chat grew too long for its model (context.ts). */
+/**
+ * `summary` is written when the chat grew too long for its model (context.ts): notes on the turns since the summary before it
+ * (`NOTES_SPEAKER`), or one summary of every turn before it (`SUMMARY_SPEAKER`).
+ */
 export type Role = 'user' | 'assistant' | 'summary';
 
 export interface Turn {
@@ -21,8 +24,10 @@ export interface Conversation {
 }
 
 export const CONVERSATION_KIND = 'conversation';
-/** A summary turn's heading (a reserved speaker, in English in every language, like the front matter's keys). */
+/** A summary turn's heading (a reserved speaker, in English in every language, like the front matter's keys): it stands for every turn before it. */
 export const SUMMARY_SPEAKER = 'Summary of earlier messages';
+/** The heading of notes on the turns since the summary or notes before them, added to those rather than rewriting them. */
+export const NOTES_SPEAKER = 'Notes on earlier messages';
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const TURN_HEADING = /^## +(.+?)\s*#*\s*$/;
@@ -95,7 +100,7 @@ export function parseConversation(markdown: string): Conversation {
     if (heading) {
       close();
       const speaker = heading[1].trim();
-      turns.push({ role: speaker === user ? 'user' : speaker === SUMMARY_SPEAKER ? 'summary' : 'assistant', speaker, text: '' });
+      turns.push({ role: speaker === user ? 'user' : speaker === SUMMARY_SPEAKER || speaker === NOTES_SPEAKER ? 'summary' : 'assistant', speaker, text: '' });
       lines = [];
     } else if (lines) lines.push(line);
   }

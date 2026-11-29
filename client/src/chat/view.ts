@@ -8,8 +8,8 @@ import { choiceButton } from '../ui/dropdown.ts';
 import { announce } from '../ui/announce.ts';
 import { t, type MessageKey } from '../i18n/index.ts';
 import { LlmError, ShellTooOldError, type LlmBridge, type LlmProvider } from '../desktop/bridge.ts';
-import { addUsage, nestHeadings, newConversation, parseConversation, SUMMARY_SPEAKER, TITLE_REQUEST, titleFrom, titleFromReply, writeConversation, type Conversation, type Role } from './conversation.ts';
-import { chatRequest, DEFAULT_CONTEXT, documentBudget, documentSystem, estimateTokens, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryRequest, withSelection } from './context.ts';
+import { addUsage, nestHeadings, newConversation, NOTES_SPEAKER, parseConversation, SUMMARY_SPEAKER, TITLE_REQUEST, titleFrom, titleFromReply, writeConversation, type Conversation, type Role } from './conversation.ts';
+import { chatRequest, DEFAULT_CONTEXT, documentBudget, documentSystem, estimateTokens, foldRequest, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from './context.ts';
 import { contextSize } from './contextSetting.ts';
 import { failureDetail, failureKind, modelIds, requestBody, StreamReader, type ChatMessage, type ChatRequest, type StepMessage, type StreamEvent, type ToolCall, type ToolResult, type WireMessage } from './providers.ts';
 import { CHAT_TOOLS, changes, chatTitle, declined, delegated, HELPER_TOOLS, MAX_STEPS, previewChange, projectSystem, modelProse, replyMessages, replyPieces, runTool, toolLine, toolsSystem, withoutToolLines, type ChangePreview, type ReplyPiece, type ToolHost, type ToolOutcome } from './tools.ts';
@@ -799,7 +799,7 @@ export class ChatController {
       this.drawStreaming(streaming, el.querySelector<HTMLElement>('.wm-chat-reply')!);
       if (s === this.session) this.scrollToEnd();
     };
-    const sent = chatRequest(s.conversation.turns);
+    const sent = chatRequest(s.conversation.turns, context);
     const system = joined(fixed, sent.system ?? '');
     // Earlier replies with their tool steps as the calls they were (`replyMessages`), or, to a model without tools, without them.
     const history = withDocument(
@@ -1003,9 +1003,9 @@ export class ChatController {
   }
 
   /**
-   * Summarises the chat's older turns when its next request would not fit `context` tokens: the summary is written into the chat
-   * (and its file) before the turns kept as they are, and stands in for everything before it from then on. Shown in the reply's
-   * place while it is written; Stop ends it, and nothing is kept.
+   * Summarises the chat's older turns when its next request would not fit `context` tokens: notes on them are written into the chat
+   * (and its file) before the turns kept as they are, added to the notes before them; when the notes have outgrown their share, a
+   * summary combining them follows. Shown in the reply's place while they are written; Stop ends it, and nothing is kept.
    */
   private async compact(s: Session, llm: LlmBridge, provider: LlmProvider, model: string, context: number, streaming: Streaming, extra: number): Promise<'ok' | 'stopped' | { error: string }> {
     const turns = s.conversation.turns;
@@ -1014,15 +1014,15 @@ export class ChatController {
     const status = h('p', { class: 'wm-chat-status', text: t('chat.summarising') });
     streaming.el.prepend(status);
     if (s === this.session) announce(t('chat.summarising'));
-    let summary = plan.previous;
     const usage = { input: 0, output: 0 };
-    for (const chunk of summaryChunks(turns, plan, context)) {
+    /** One request for notes or a summary: what the model wrote, or why there is none. */
+    const write = async (request: { system?: string; messages: ChatMessage[] }): Promise<string | 'stopped' | { error: string }> => {
       const reader = new StreamReader(provider.kind);
       let text = '';
       let error: string | null = null;
       streaming.id = crypto.randomUUID();
       try {
-        const body = requestBody(provider.kind, { model, ...summaryRequest(summary, chunk), maxTokens: Math.min(2048, replyReserve(context)) });
+        const body = requestBody(provider.kind, { model, ...request, maxTokens: Math.min(2048, replyReserve(context)) });
         const code = await llm.stream(provider.id, body, streaming.id, (line) => {
           for (const event of reader.read(line)) {
             if (event.kind === 'text') text += event.text;
@@ -1039,12 +1039,32 @@ export class ChatController {
       }
       if (streaming.stopped) return 'stopped';
       const written = summaryFromReply(text);
-      if (error || !written) return { error: t('chat.failed.summary', { detail: error ?? '' }).trim() };
-      summary = written;
+      return error || !written ? { error: t('chat.failed.summary', { detail: error ?? '' }).trim() } : written;
+    };
+    // Each piece gets notes of its own, written with the notes so far beside it.
+    let previous = plan.previous;
+    const notes: string[] = [];
+    for (const chunk of summaryChunks(turns, plan, context)) {
+      const written = await write(summaryRequest(previous, chunk));
+      if (typeof written !== 'string') return written;
+      notes.push(written);
+      previous = previous ? `${previous}\n\n${written}` : written;
+    }
+    if (!notes.length) {
+      status.remove();
+      return 'ok';
+    }
+    turns.splice(plan.to, 0, { role: 'summary', speaker: NOTES_SPEAKER, text: nestHeadings(notes.join('\n\n')) });
+    // Notes grown past their share are combined into one summary after them. Failing that, the notes stand as they are.
+    if (needsFold(turns, context)) {
+      const folded = await write(foldRequest(summaryNotes(turns)));
+      if (folded === 'stopped') {
+        turns.splice(plan.to, 1);
+        return 'stopped';
+      }
+      if (typeof folded === 'string') turns.splice(plan.to + 1, 0, { role: 'summary', speaker: SUMMARY_SPEAKER, text: nestHeadings(folded) });
     }
     status.remove();
-    if (!summary) return 'ok';
-    turns.splice(plan.to, 0, { role: 'summary', speaker: SUMMARY_SPEAKER, text: nestHeadings(summary) });
     addUsage(s.conversation.meta, usage);
     this.write(s);
     if (s === this.session) this.render();

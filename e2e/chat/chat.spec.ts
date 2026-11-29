@@ -202,20 +202,22 @@ test('a chat grown too long for its model has its earlier messages summarised: t
     await box.press('Enter');
     await expect.poll(turns).toHaveLength(i === 2 ? 7 : (i + 1) * 2);
   }
-  // The summary went in before the turns kept as they are, and every turn is still there.
+  // The notes went in before the turns kept as they are, and every turn is still there.
   expect(await turns()).toEqual(['user', 'assistant', 'user', 'assistant', 'summary', 'user', 'assistant']);
   const bodies = (await page.evaluate(() => window.__llm.bodies)).map((b) => JSON.parse(b));
   const last = bodies[bodies.length - 1];
   expect(last.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining('They talked about **cats**.') });
+  // What the person wrote in the summarised turns still goes, as they wrote it.
+  expect(last.messages[0].content).toMatch(/in their own words \(oldest first\):\n\n- one\n- two$/);
   expect(last.messages.slice(1)).toEqual([{ role: 'user', content: 'three' }]);
-  await expect.poll(() => page.evaluate(() => window.chatView.file())).toMatch(/## Summary of earlier messages\n\n- They talked about \*\*cats\*\*\.\n\n## /);
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toMatch(/## Notes on earlier messages\n\n(- They talked about \*\*cats\*\*\.\n\n?)+## /);
   expect(await page.evaluate(() => window.chatView.file())).toContain('Reply 1.');
   // Shown as a folded marker that opens on the summary.
   const marker = panel.locator('details.wm-chat-summary');
   await expect(marker.getByText('Earlier messages summarised')).toBeVisible();
-  await expect(marker.locator('strong')).toBeHidden();
+  await expect(marker.locator('strong').first()).toBeHidden();
   await marker.getByText('Earlier messages summarised').click();
-  await expect(marker.locator('strong')).toHaveText('cats');
+  await expect(marker.locator('strong').first()).toHaveText('cats');
 });
 
 test('the open document goes with each message, and a selection is quoted in the next one; either can be left out', async ({ app, page }) => {

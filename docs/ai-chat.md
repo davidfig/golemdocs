@@ -105,8 +105,8 @@ ones (`wm-button`, `iconButton`, `choiceButton`, `wm-input`).
 ## Sending a turn
 
 1. The person's turn is added to the conversation and the file is saved (and named, if it's the first).
-2. The request is built from the conversation: every turn, or, once the chat has been summarised, the latest summary (as the system
-   prompt) and the turns after it. If that would not fit the model's context window, the older turns are summarised first (see
+2. The request is built from the conversation: every turn, or, once the chat has been summarised, its notes and the person's earlier
+   messages (as the system prompt) and the turns after them. If that would not fit the model's context window, the older turns are summarised first (see
    *Long chats*).
 3. `llm_stream` runs it through the shell; each streamed event comes back on the request's channel and is parsed by `providers.ts`.
 4. If the model called tools, each is run (see *Tools*), their results are sent back with the request so far, and the model is asked
@@ -210,14 +210,24 @@ A model reads only so much at once (its context window), so a long chat is short
 - **Budget.** A reply keeps a quarter of the window, up to 8k tokens (`replyReserve`; sent as Anthropic's `max_tokens`); the request
   gets the rest. Tokens are estimated from the text (`estimateTokens`: about 3.5 characters a token, a token per CJK character),
   cautiously, so a chat is summarised a little early rather than refused.
-- **Summarising.** When the next request would not fit, `planCompaction` keeps the latest turns as they are (up to a third of the room,
-  always the last, starting with one of the person's) and the model summarises the turns before them, together with the previous
-  summary if there is one. A history too long for one request is summarised in pieces, each folded into the summary so far
-  (`summaryChunks`). Each piece is sent as one transcript message, followed by `SUMMARY_REQUEST`.
-- **In the file.** The summary is a turn of its own, `## Summary of earlier messages` (`SUMMARY_SPEAKER`, role `summary`), placed
-  before the turns it did not cover. From then on it stands in for every turn above it; the turns themselves stay in the file, so
-  nothing is lost and an agent or a later milestone can still read them. The panel shows it as a folded divider, "Earlier messages
-  summarised", that opens on the summary.
+- **Notes, added rather than rewritten.** When the next request would not fit, `planCompaction` keeps the latest turns as they are (up
+  to a third of the room, always the last, starting with one of the person's) and the model writes notes on the turns before them,
+  with the notes so far beside it (`SUMMARY_REQUEST`: only what is new). A history too long for one request is taken in pieces, each
+  with notes of its own (`summaryChunks`), sent as one transcript message. The earlier notes are never rewritten: a model asked to
+  rewrite its whole summary again and again shortens it until details are lost (ACE's "context collapse"; see the vault note
+  *Chat Context and Compaction for Golem Docs*).
+- **Combined when they grow.** Once the notes since the last summary pass a quarter of the room (`needsFold`), the model combines
+  them into one summary (`foldRequest`, `FOLD_REQUEST`: later notes win). That is the only rewrite, and it is rare. If it fails, the
+  notes stand as they are.
+- **The person's own words.** The system prompt gives the notes (`summaryNotes`: the latest summary and the notes after it), then
+  what the person wrote in the summarised turns, as written (`earlierRequests`: without quoted selections, each cut to about 200
+  tokens, the newest that fit a sixth of the room). Models lose requirements given over several turns, and a summary can drop or
+  blur them; stating them again in one place brings much of that back (Laban et al. 2025).
+- **In the file.** Notes are a turn of their own, `## Notes on earlier messages` (`NOTES_SPEAKER`), placed before the turns they did not
+  cover; a combined summary is `## Summary of earlier messages` (`SUMMARY_SPEAKER`), right after the notes it combines, and stands in
+  for every turn above it. Both have role `summary`. A chat summarised before notes existed has a single summary, read the same way.
+  The turns themselves stay in the file, so nothing is lost and an agent or a later milestone can still read them. The panel shows
+  each as a folded divider, "Earlier messages summarised", that opens on the notes.
 - While it is written, the reply's place says "Summarising earlier messages…"; Stop ends it and keeps nothing. If the model still
   answers that the request is too long (the estimate was off), the chat is summarised once more against half the window and asked
   again; after that, the failure is shown.

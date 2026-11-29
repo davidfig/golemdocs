@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addUsage, isConversation, isConversationFile, nestHeadings, titleFromReply, newConversation, parseConversation, SUMMARY_SPEAKER, titleFrom, writeConversation } from '../src/chat/conversation.ts';
-import { chatRequest, cutToTokens, documentBudget, documentSystem, estimateTokens, latestSummary, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryRequest, withSelection } from '../src/chat/context.ts';
+import { addUsage, isConversation, isConversationFile, nestHeadings, NOTES_SPEAKER, titleFromReply, newConversation, parseConversation, SUMMARY_SPEAKER, titleFrom, writeConversation } from '../src/chat/conversation.ts';
+import { chatRequest, cutToTokens, documentBudget, documentSystem, earlierRequests, estimateTokens, foldRequest, latestSummary, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from '../src/chat/context.ts';
 import { failureDetail, failureKind, modelIds, requestBody, StreamReader } from '../src/chat/providers.ts';
 import { inline, parseMarkdown, settledLength } from '../src/chat/markdown.ts';
 
@@ -287,7 +287,7 @@ test('long chats: tokens are estimated cautiously, with a token for each CJK cha
 test('long chats: a chat that fits is sent whole; one that does not has its older turns summarised', () => {
   const turns = longChat(4, 100);
   assert.equal(planCompaction(turns, 200_000), null);
-  assert.equal(chatRequest(turns).messages.length, 8);
+  assert.equal(chatRequest(turns, 200_000).messages.length, 8);
   const plan = planCompaction(turns, 1024)!;
   assert.ok(plan);
   assert.equal(plan.from, 0);
@@ -296,19 +296,55 @@ test('long chats: a chat that fits is sent whole; one that does not has its olde
   assert.equal(plan.previous, null);
 });
 
-test('long chats: a summary stands in for every turn before it, and is folded into the next one', () => {
+test('long chats: a summary stands in for every turn before it; the person\'s earlier messages still go, as they wrote them', () => {
   const turns = longChat(4, 100);
   turns.splice(4, 0, { role: 'summary', speaker: SUMMARY_SPEAKER, text: 'They talked about **cats**.' } as never);
-  const sent = chatRequest(turns);
+  const sent = chatRequest(turns, 8192);
   assert.match(sent.system!, /They talked about \*\*cats\*\*\./);
   assert.deepEqual(
     sent.messages.map((m) => m.role),
     ['user', 'assistant', 'user', 'assistant'],
   );
+  // The two messages the person wrote before the summary, in order, and nothing the model wrote.
+  assert.deepEqual(earlierRequests(turns, 10_000), [turns[0].text.trim(), turns[2].text.trim()]);
+  assert.ok(sent.system!.indexOf(turns[2].text.trim()) > sent.system!.indexOf('cats'));
+  assert.ok(!sent.system!.includes(turns[1].text.trim()));
   assert.equal(latestSummary(turns), 4);
   const plan = planCompaction([...turns, ...longChat(3, 100)], 1024)!;
   assert.equal(plan.from, 5);
   assert.equal(plan.previous, 'They talked about **cats**.');
+});
+
+test('long chats: the person\'s earlier messages are kept to their share, newest first, each cut short; a quoted selection is left out', () => {
+  const said = (text: string) => ({ role: 'user' as const, speaker: 'David', text });
+  const turns = [said('> a quoted passage\n\nMake it **shorter**.'), turn('assistant', 'Done.'), said('word '.repeat(2000)), turn('assistant', 'Ok.'), said('Last thing.'), { role: 'summary' as const, speaker: NOTES_SPEAKER, text: 'Notes.' }];
+  const all = earlierRequests(turns, 10_000);
+  assert.equal(all[0], 'Make it **shorter**.');
+  assert.ok(estimateTokens(all[1]) <= 210 && all[1].endsWith('…'), 'a long message is cut');
+  assert.equal(all[2], 'Last thing.');
+  // A small share keeps the newest that fit.
+  assert.deepEqual(earlierRequests(turns, 20), ['Last thing.']);
+  assert.deepEqual(earlierRequests(turns.slice(0, 5), 10_000), [], 'nothing summarised, nothing to repeat');
+});
+
+test('long chats: each compaction adds notes on its own turns, and a summary combining them stands in for all before it', () => {
+  const notes = (text: string) => ({ role: 'summary' as const, speaker: NOTES_SPEAKER, text });
+  const fold = (text: string) => ({ role: 'summary' as const, speaker: SUMMARY_SPEAKER, text });
+  const turns = [...longChat(1, 50), notes('First notes.'), ...longChat(1, 50), notes('Second notes.'), ...longChat(1, 50)];
+  assert.deepEqual(summaryNotes(turns), ['First notes.', 'Second notes.']);
+  const sent = chatRequest(turns, 8192).system!;
+  assert.ok(sent.indexOf('First notes.') < sent.indexOf('Second notes.'));
+  assert.equal(planCompaction([...turns, ...longChat(3, 100)], 1024)!.previous, 'First notes.\n\nSecond notes.');
+  // A combined summary replaces the notes before it; notes after it add to it.
+  const folded = [...turns, fold('All of it.'), ...longChat(1, 50), notes('Third notes.')];
+  assert.deepEqual(summaryNotes(folded), ['All of it.', 'Third notes.']);
+  assert.ok(!chatRequest(folded, 8192).system!.includes('First notes.'));
+  // Combined once the notes outgrow a quarter of the room.
+  assert.equal(needsFold(turns, 8192), false);
+  assert.equal(needsFold([...turns, notes('word '.repeat(2000))], 8192), true);
+  const asked = foldRequest(['First notes.', 'Second notes.']);
+  assert.equal(asked.messages.length, 1);
+  assert.match(asked.messages[0].content, /^<notes>\nFirst notes\.\n\n---\n\nSecond notes\.\n<\/notes>/);
 });
 
 test('long chats: a single message too long to summarise around is sent as it is', () => {
@@ -330,11 +366,19 @@ test('long chats: a long history is summarised in pieces that each fit', () => {
 });
 
 test('long chats: the summary turn is kept in the file under its own heading', () => {
-  const file = writeConversation({ meta: new Map([['kind', 'conversation'], ['user', 'David']]), turns: [turn('user', 'Hi'), { role: 'summary', speaker: SUMMARY_SPEAKER, text: 'Notes' }, turn('user', 'Again')] });
-  assert.match(file, /## Summary of earlier messages\n\nNotes/);
+  const file = writeConversation({
+    meta: new Map([['kind', 'conversation'], ['user', 'David']]),
+    turns: [turn('user', 'Hi'), { role: 'summary', speaker: NOTES_SPEAKER, text: 'Some notes' }, { role: 'summary', speaker: SUMMARY_SPEAKER, text: 'Notes' }, turn('user', 'Again')],
+  });
+  assert.match(file, /## Notes on earlier messages\n\nSome notes\n\n## Summary of earlier messages\n\nNotes/);
   assert.deepEqual(
-    parseConversation(file).turns.map((t) => t.role),
-    ['user', 'summary', 'user'],
+    parseConversation(file).turns.map((t) => [t.role, t.speaker]),
+    [
+      ['user', 'David'],
+      ['summary', NOTES_SPEAKER],
+      ['summary', SUMMARY_SPEAKER],
+      ['user', 'David'],
+    ],
   );
   assert.equal(summaryFromReply('<think>hmm</think>\n- a\n- b'), '- a\n- b');
 });

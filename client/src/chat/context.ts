@@ -1,9 +1,11 @@
 // Keeping a long chat inside its model's context window (docs/ai-chat.md). Pure: estimates a request's size in tokens and decides
-// what is sent. While a chat fits, every turn is sent as it is. When the next request would not fit, the older turns are summarised
-// by the model, and the summary (a turn of its own in the file, `## Summary of earlier messages`) stands in for every turn before it
-// from then on. The file keeps every turn: only what is sent is shortened.
+// what is sent. While a chat fits, every turn is sent as it is. When the next request would not fit, the model writes notes on the
+// older turns (a turn of its own in the file, `## Notes on earlier messages`), added to the notes before them rather than
+// rewriting them; once the notes outgrow their share, they are combined into one summary (`## Summary of earlier messages`), which
+// stands in for every turn before it. What the person wrote in the summarised turns still goes, as they wrote it. The file keeps
+// every turn: only what is sent is shortened.
 
-import type { Turn } from './conversation.ts';
+import { NOTES_SPEAKER, type Turn } from './conversation.ts';
 import type { ChatMessage } from './providers.ts';
 
 /** Context windows when the person has not set one: Anthropic's models take 200k tokens; a local model is often set up far smaller. */
@@ -31,38 +33,108 @@ export function estimateTokens(text: string): number {
 /** A message's tokens, with a few for its framing. */
 const messageTokens = (text: string) => estimateTokens(text) + 4;
 
-/** How the summary is sent: as the system prompt, before the turns kept as they are. */
-export function summarySystem(summary: string): string {
-  return `${SUMMARY_PREAMBLE}\n\n${summary}`;
+/**
+ * How the summary is sent: as the system prompt, before the turns kept as they are. The notes in order, then what the person asked
+ * for in the turns they replace, as they wrote it: models follow requirements stated in one place far better than ones spread over a
+ * conversation, and a summary can drop or blur them (Laban et al. 2025, in the vault's research notes).
+ */
+export function summarySystem(notes: readonly string[], requests: readonly string[] = []): string {
+  const asked = requests.length ? `\n\n${REQUESTS_PREAMBLE}\n\n${requests.map((r) => `- ${r.replace(/\s*\n\s*/g, ' ')}`).join('\n')}` : '';
+  return `${SUMMARY_PREAMBLE}\n\n${notes.join('\n\n')}${asked}`;
 }
-const SUMMARY_PREAMBLE = 'The earlier part of this conversation has been summarised to save space. Summary of the earlier messages:';
+const SUMMARY_PREAMBLE = 'The earlier part of this conversation has been summarised to save space. Notes on the earlier messages:';
+const REQUESTS_PREAMBLE = 'What the person wrote in those earlier messages, in their own words (oldest first):';
 
-/** Asks the model to summarise (sent after the turns to summarise, and the summary before them, if any). */
+/** Asks the model for notes on a part of the chat (sent after those turns, with the notes before them, if any). */
 export const SUMMARY_REQUEST =
-  'Summarise the conversation above (and the summary of what came before it, if there is one), so that it can continue without the earlier messages. Keep every fact, decision, name, number, ' +
-  'question still open and piece of code that may matter later, and what the person wants and prefers. Leave out greetings and ' +
-  'repetition. Write it as notes in Markdown, in the language of the conversation, without any preamble.';
+  'Write notes on the conversation above, so that it can continue without these messages. Notes on what came before it, if any, are kept as they are: add only what is new here, without repeating them. ' +
+  'Keep every fact, decision, name, number, date, question still open and piece of code that may matter later, and what the person wants and prefers. ' +
+  'Leave out greetings and repetition. Write it as notes in Markdown, in the language of the conversation, without any preamble.';
 
-/** Where the turns that are sent start: after the latest summary, or at the start. */
+/** Asks the model to combine the notes so far into one summary. */
+export const FOLD_REQUEST =
+  'Combine the notes above, oldest first, into one set of notes that stands for all of them. Keep every fact, decision, name, number, date, question still open and piece of code; ' +
+  'where a later note changes an earlier one, keep the later. Leave out only repetition. Write it as notes in Markdown, in the language of the notes, without any preamble.';
+
+/** Where the turns that are sent start: after the latest summary or notes, or at the start. */
 export function latestSummary(turns: readonly Turn[]): number {
   for (let i = turns.length - 1; i >= 0; i--) if (turns[i].role === 'summary') return i;
   return -1;
 }
 
+/** The notes sent for the summarised turns, oldest first: the latest summary of everything before it, and the notes after it. */
+export function summaryNotes(turns: readonly Turn[]): string[] {
+  let from = 0;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i].role === 'summary' && turns[i].speaker !== NOTES_SPEAKER) {
+      from = i;
+      break;
+    }
+  }
+  return turns
+    .slice(from)
+    .filter((t) => t.role === 'summary')
+    .map((t) => t.text.trim());
+}
+
+/** The most of one earlier message that is repeated: about a short paragraph. */
+const REQUEST_MAX = 200;
+
+/**
+ * What the person wrote in the turns the notes stand for, as they wrote it (each cut to a short paragraph, without the selection it
+ * quoted), the newest that fit in `budget` tokens, oldest first.
+ */
+export function earlierRequests(turns: readonly Turn[], budget: number): string[] {
+  const said = turns
+    .slice(0, Math.max(0, latestSummary(turns)))
+    .filter((t) => t.role === 'user')
+    .map((t) => splitSelection(t.text).message.trim())
+    .filter(Boolean)
+    .map((message) => {
+      const { text, cut } = cutToTokens(message, REQUEST_MAX);
+      return cut ? `${text.trimEnd()} …` : text;
+    });
+  const kept: string[] = [];
+  let used = 0;
+  for (let i = said.length - 1; i >= 0; i--) {
+    const n = messageTokens(said[i]);
+    if (used + n > budget) break;
+    kept.unshift(said[i]);
+    used += n;
+  }
+  return kept;
+}
+
 const asMessages = (turns: readonly Turn[]): ChatMessage[] => turns.filter((t) => t.role !== 'summary').map((t) => ({ role: t.role as ChatMessage['role'], content: t.text }));
 
-/** The request for a chat as it stands: its latest summary (if any) as the system prompt, and every turn after it. */
-export function chatRequest(turns: readonly Turn[]): { system?: string; messages: ChatMessage[] } {
+/**
+ * The request for a chat as it stands in a window of `context` tokens: its notes (if any) and the person's earlier messages (up to a
+ * sixth of the room) as the system prompt, and every turn after the notes.
+ */
+export function chatRequest(turns: readonly Turn[], context: number): { system?: string; messages: ChatMessage[] } {
   const at = latestSummary(turns);
   const messages = asMessages(turns.slice(at + 1));
-  return at >= 0 ? { system: summarySystem(turns[at].text), messages } : { messages };
+  if (at < 0) return { messages };
+  const room = context - replyReserve(context);
+  return { system: summarySystem(summaryNotes(turns), earlierRequests(turns, Math.floor(room / 6))), messages };
+}
+
+/** Whether the notes have outgrown their share (a quarter of the room), so they are combined into one summary. */
+export function needsFold(turns: readonly Turn[], context: number): boolean {
+  const notes = summaryNotes(turns);
+  return notes.length > 1 && notes.reduce((n, text) => n + messageTokens(text), 0) > Math.floor((context - replyReserve(context)) / 4);
+}
+
+/** The request that combines the notes so far into one summary. */
+export function foldRequest(notes: readonly string[]): { messages: ChatMessage[] } {
+  return { messages: [{ role: 'user', content: `<notes>\n${notes.join('\n\n---\n\n')}\n</notes>\n\n${FOLD_REQUEST}` }] };
 }
 
 export function requestTokens(request: { system?: string; messages: readonly ChatMessage[] }): number {
   return (request.system ? messageTokens(request.system) : 0) + request.messages.reduce((n, m) => n + messageTokens(m.content), 0);
 }
 
-/** What to summarise before the next request: `turns[from, to)`, folded into the summary `previous` (if any). */
+/** What to summarise before the next request: `turns[from, to)`, after the notes `previous` (if any). */
 export interface Compaction {
   from: number;
   to: number;
@@ -76,7 +148,7 @@ export interface Compaction {
  */
 export function planCompaction(turns: readonly Turn[], context: number, extra = 0): Compaction | null {
   const room = context - replyReserve(context) - extra;
-  if (requestTokens(chatRequest(turns)) <= room) return null;
+  if (requestTokens(chatRequest(turns, context)) <= room) return null;
   const at = latestSummary(turns);
   const from = at + 1;
   const keepBudget = Math.floor(room / 3);
@@ -85,12 +157,12 @@ export function planCompaction(turns: readonly Turn[], context: number, extra = 
   while (to - 1 >= from && kept + messageTokens(turns[to - 1].text) <= keepBudget) kept += messageTokens(turns[--to].text);
   while (to > from && turns[to].role !== 'user') to--;
   if (to <= from) return null;
-  return { from, to, previous: at >= 0 ? turns[at].text : null };
+  return { from, to, previous: at >= 0 ? summaryNotes(turns.slice(0, from)).join('\n\n') : null };
 }
 
 /**
- * The summary requests for a compaction, in order: the turns to summarise are cut into pieces that each fit the room, and each
- * piece is summarised together with the summary so far, so a history of any length is folded in step by step.
+ * The requests for notes on a compaction's turns, in order: the turns are cut into pieces that each fit the room, and each piece
+ * gets notes of its own, written with the notes so far beside it, so a history of any length is taken in step by step.
  */
 export function summaryChunks(turns: readonly Turn[], plan: Compaction, context: number): Turn[][] {
   const room = context - replyReserve(context) - messageTokens(SUMMARY_REQUEST);
@@ -116,13 +188,13 @@ export function summaryChunks(turns: readonly Turn[], plan: Compaction, context:
 }
 
 /**
- * One summary request: the summary so far as the system prompt, and one message holding the piece as a transcript (each turn under
- * its side's name, so a piece may start with either side) followed by the request to summarise.
+ * One request for notes: the notes so far as the system prompt, and one message holding the piece as a transcript (each turn under
+ * its side's name, so a piece may start with either side) followed by the request for notes on it.
  */
 export function summaryRequest(previous: string | null, chunk: readonly Turn[]): { system?: string; messages: ChatMessage[] } {
   const transcript = chunk.map((turn) => `${turn.role === 'user' ? 'Person' : 'Assistant'}:\n${turn.text}`).join('\n\n---\n\n');
   const messages: ChatMessage[] = [{ role: 'user', content: `<conversation>\n${transcript}\n</conversation>\n\n${SUMMARY_REQUEST}` }];
-  return previous ? { system: summarySystem(previous), messages } : { messages };
+  return previous ? { system: summarySystem([previous]), messages } : { messages };
 }
 
 // --- The open document -------------------------------------------------------------------------------------------------------

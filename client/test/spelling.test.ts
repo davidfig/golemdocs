@@ -20,6 +20,9 @@ test('the dictionary expands affixes and is case-aware', () => {
   assert.ok(!dictionary.check('paris'), 'a name needs its capital');
   assert.ok(!dictionary.check('helo'));
   assert.ok(!dictionary.check('unhappyness'));
+  for (const word of ["yesterday's", 'tomorrow’s', "YESTERDAY'S", "Yesterday's"]) assert.ok(dictionary.check(word), `any correct word takes 's: ${word}`);
+  assert.ok(!dictionary.check("yesterdy's"), 'a misspelled word with an s is still misspelled');
+  assert.ok(!dictionary.check("'s"));
   dictionary.accept('Golemdocs');
   assert.ok(dictionary.check('golemdocs'), 'user words are accepted in any case');
 });
@@ -115,6 +118,7 @@ test('the dictionaries understand their languages: elisions, compounds, long fla
   const de = load('de');
   for (const word of ['Haustür', 'Hausschlüssel', 'Arbeitszimmer', 'Straße', 'Größe', 'Dokument', 'Dokumente']) assert.ok(de.check(word), word);
   for (const word of ['Hasu', 'Tüer', 'Dokumnet']) assert.ok(!de.check(word), word);
+  assert.ok(!de.check("Haus's"), 'only a dictionary with an \'s rule takes it on any word');
   assert.equal(de.suggest('Hasu')[0], 'Haus');
   const fr = load('fr');
   for (const word of ["l'homme", "d'autres", "qu'il", 'être', 'ouvrent', 'élève']) assert.ok(fr.check(word), word);

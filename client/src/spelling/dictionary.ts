@@ -69,6 +69,8 @@ export class Dictionary {
   private special: Record<string, string> = {};
   private compoundMin = 3;
   private compounds = false;
+  /** The language makes a possessive by adding 's (English): any correct word takes it, as some entries lack the flag. */
+  private possessive = false;
   /** Short words that may stand alone when a misspelling is split in two (English only). */
   private smallWords: ReadonlySet<string> = new Set();
 
@@ -156,6 +158,7 @@ export class Dictionary {
     out.compoundMin = Math.max(compoundMin, 3);
     out.compounds = !!(special.COMPOUNDFLAG || special.COMPOUNDBEGIN || special.COMPOUNDMIDDLE || special.COMPOUNDEND);
     if (options.smallWords) out.smallWords = options.smallWords;
+    out.possessive = rules.some((rule) => !rule.prefix && !rule.strip && rule.add === "'s");
     for (const rule of rules) {
       const index = rule.prefix ? out.prefixes : out.suffixes;
       const list = index.byAdd.get(rule.add);
@@ -301,6 +304,8 @@ export class Dictionary {
   check(word: string): boolean {
     const w = word.replace(/’/g, "'");
     if (this.find(w) || this.extra.has(w.toLowerCase()) || this.ignored.has(w.toLowerCase())) return true;
+    // "yesterday's": the dictionary lists yesterday without its possessive.
+    if (this.possessive && w.length > 3 && /'s$/i.test(w) && this.check(w.slice(0, -2))) return true;
     if (isAllCaps(w)) {
       const lower = w.toLowerCase();
       return !!(this.find(lower) || this.find(capitalize(lower)) || this.compound(lower));

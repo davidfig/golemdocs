@@ -2,7 +2,7 @@
 
 import { expect, test } from './fixtures';
 import { menuRow, openMenu } from '../shell/helpers';
-import { dropFileOn, dropFilesOn, formatLabel, importFile, moveTo, status, text, waitForOpen, waitForSaved } from './helpers';
+import { dropFileOn, dropFilesOn, formatLabel, importFile, moveTo, openFilesTreeMenu, status, text, waitForOpen, waitForSaved } from './helpers';
 
 const panel = (page: import('@playwright/test').Page) => page.locator('.wm-files');
 const row = (page: import('@playwright/test').Page, name: string) => panel(page).locator('.wm-files-file', { hasText: name });
@@ -94,7 +94,7 @@ test('right click makes a folder, renames it, and deletes it with what is in it'
   await waitForSaved(page, file.name);
   await app.menu('Window', 'Files Sidebar');
 
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Notes');
   await page.keyboard.press('Enter');
@@ -128,7 +128,7 @@ test('right click offers the types used last, and New on the toolbar makes and s
   await expect(newButton.locator('.wm-file-icon svg')).toHaveCount(1);
 
   await app.menu('Window', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   const rows = page.locator('.wm-popup-menu').first().getByRole('menuitem');
   await expect(rows.nth(0)).toHaveText('New Markdown (.md)');
   await expect(rows.nth(1)).toHaveText('New Plain Text (.txt)');
@@ -145,7 +145,7 @@ test('right click offers the types used last, and New on the toolbar makes and s
 test('collapse all closes every folder', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await app.menu('Window', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Notes');
   await page.keyboard.press('Enter');
@@ -168,7 +168,7 @@ test('collapse all closes every folder', async ({ app, page }) => {
 test('a file dropped from the computer goes in the folder it is dropped on, or the one of the document it is dropped on', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await app.menu('Window', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Notes');
   await page.keyboard.press('Enter');
@@ -198,7 +198,7 @@ test('a file dropped from the computer goes in the folder it is dropped on, or t
 test('several files dropped on a folder together are imported into it, without opening any', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await app.menu('Window', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Inbox');
   await page.keyboard.press('Enter');
@@ -216,7 +216,7 @@ test('several files dropped on a folder together are imported into it, without o
 test('one row of the tree is in the tab order, it follows the focus, and Left goes to the folder a row is in', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await app.menu('Window', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Box');
   await page.keyboard.press('Enter');

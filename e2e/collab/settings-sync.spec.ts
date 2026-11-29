@@ -185,7 +185,7 @@ test('a view mode from the account leaves a picture where it is', async ({ brows
   await person.context.close();
 });
 
-test('the language showing can be chosen again after the account saved another for the next load', async ({ browser }) => {
+test('the language showing can be chosen again after the account saved another for the next load', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'language-back');
   const { app, page } = person;
   await app.goto('?doc=welcome');

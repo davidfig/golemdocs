@@ -1,0 +1,168 @@
+# Panes, stage 2: the document session
+
+Stage 2 of [panes.md](panes.md) pulls everything `client/src/main.ts` holds about the one open document into a `DocumentSession`,
+with no change in what people see. It is the riskiest stage: `main.ts` is about 10,000 lines built around one document, and other
+work changes it every day. This is the plan, from an inventory of `main.ts` and of the modules around it (line numbers are as of
+the `panes` branch and will drift; names won't).
+
+## What there is
+
+Three kinds of state live side by side at the top of `main.ts`:
+
+- **Document** (one per open document): `current` (the `OpenDocument`, about 315 uses), `pages` / `pagesById` (about 170), `selection`
+  (the caret and highlights), `loaded`, `annotating`, `formMode`, `comments`, `canUndo` / `canRedo`, `selectionFormat` and the other
+  selection facts, the room handles, live-block problems, picture, Draw and drawing undo, `markdownSource`, `embeddedDrawing`, audio
+  editing, book reading, word counts and history, and the timers that belong to them (autosave, shared upload, footer, reading).
+- **View** (one per pane showing a document, and two for the same document in two panes in stage 6): `camera` (about 150 uses),
+  `bounds`, `grid` / `gridState`, `cameraPlaced`, `userMoved`, `keepHeldAt`, `pendingView`, `keepCamera`, the reading place, the
+  reflow width last sent, hover, presses, drags and touch gestures. Most of it reads the window's size from `canvas.clientWidth` /
+  `clientHeight`, which stands in for "the view's size" everywhere.
+- **App** (one for the app): the canvas, GL context, glyph atlases and renderer program, the textarea, the account, library, uploads
+  queue, vault, chrome, dialogs, the pane system, settings, and the `saving` chain that serializes every write to browser storage.
+
+Several things are **mixed** and need splitting rather than moving: `beginOpen` (the reset for a new document), `open` (a dispatcher
+by format plus the worker's callbacks for the document), `applySelection` (document state, then the app's dialogs, then the view),
+`render` (the app's frame, then the document, then the view), `chromeHost` (about 120 callbacks, half reading the document),
+`saveInBrowser`, `upload` and `syncStatus` (the account's queue with special cases for the open document), and the live-block keeper's
+callbacks (`isOpenEntry` branches).
+
+### Seams it can grow from
+
+- `interface OpenDocument` and `current`, written only by `beginOpen`. Async work already captures it and checks `doc === current`
+  (dozens of places), which is the identity a session needs.
+- `beginOpen` resets almost everything per document in one place: it is close to the session's field list.
+- The worker callbacks in `open()` already close over `opening`: they are the session's channel from the worker.
+- The room functions already take `doc: OpenDocument`; `pictureSizes`, `sheetImageFor`, `readyWaiters` and the live-block maps are
+  already keyed by document or entry.
+- `send` is the one funnel for document commands and `focusInput` the one funnel for focus.
+- `rememberView` / `SavedView` already save and restore a view per document: the template for a per-pane view.
+- The overlay editors (text, sheet, slides, media, page, vector) are classes given `camera` and `gl` through their dependencies, so
+  each session can build its own.
+- In the worker, the per-document class `OpenDocument` already holds nearly all of a document, and every message about a document
+  carries a `doc` number. Only the dispatch (`let current`) is single.
+
+### What makes it hard
+
+1. **Closing is opening.** `closeDocument` is `openSource('none')`, and `beginOpen` tears the old document down interleaved with
+   setting up the next (it saves the old one first, relying on the worker not having switched yet).
+2. **Hand-offs through globals.** A caller sets `pendingJump`, `pendingNotice`, `pendingView`, `pendingMoment`, `pickedHtmlView`,
+   `pendingPicture`, `newDocumentFolder` or `wantedDocKey`, and the next open reads it. `openTicket` makes "the latest open wins"
+   app-wide.
+3. **"Still current" means two things.** Each `x === current` check has to become "is this session still alive" or "is it the active
+   one"; choosing wrong drops work done for a background document.
+4. **One of each overlay**, built once on `#viewport` with the global camera: the editors, the form, PDF text and edit layers, crop,
+   Draw, the picture frame, selection handles, others' pointers. Some are lazy singletons (`pageController`, `vector`).
+5. **The app checks one document**: the desktop updater's `busy()`, the vault's `openLocalId`, `openDocumentIds` (Files, File › Open,
+   rename, Show in Finder), `pagehide` / `pageshow` / `visibilitychange`, settings applied live (`SETTING_APPLIED`).
+6. **Worker calls don't name the document** (`worker.goTo`, `save`, `convert`, `textAt`...): they act on the worker's one document.
+7. **Start-up order.** `beginOpen` refers to consts defined 8,000 lines later; it only works because the first open is the last thing
+   the file does.
+8. **The e2e hooks and `window.golem`** read the globals (`window.pages`, `loaded`, `camera`, the editors).
+9. **Conflicts.** Renaming `current` and `pages` touches hundreds of lines that other sessions edit too.
+
+## Decisions to make first
+
+- **The textarea: one, moved to the active session** (recommended) rather than one per session. Only one document has the keyboard at
+  a time; the caret mirror, IME placement and the keydown filter (`e.target.id === 'input'`) stay as they are and follow the active
+  session.
+- **The `saving` chain stays the app's.** Writes to browser storage are serialized anyway, and sign-out, clear and opening already wait
+  for it. Each session keeps its own autosave timer and dirty state.
+- **Flow / Print and Page Grid**: Flow and Print are an app setting today and Page Grid lasts until the next open. Make both a property
+  of the view (so two panes can differ), with the setting as the default for a new view. Stage 2 only moves them onto the view.
+- **Focus mode and typewriter scrolling**: per view, like Flow.
+- **Pointer gestures** (presses, drags, touches, the wheel): one at a time, so the app keeps one, with the view it started in captured
+  at pointer down.
+
+## Side panes when several documents are open
+
+Stage 2 has one document, so nothing changes yet; these rules are what the session and its `selectionChanged` event are shaped for.
+
+- **The active document** is the document pane that last had the keyboard or a click. Going into a side pane (Files, Pages) does not
+  change it, so Pages keeps showing the document you were in while you use it.
+- **Files and Search are the app's**, not a document's: they never swap. Files marks every open document, the active one most
+  strongly. Opening a file or a search hit puts it in the active document pane (and, later, another pane by a modifier or Open to
+  the Side).
+- **Pages, Outline, Comments and Layers follow the active document**: moving to another document pane swaps their content, keeping
+  each document's scroll and selection in them. A pane with nothing to show for that document (Layers beside a Word document) takes
+  no room, as now.
+- **Pinning** a Pages or Outline pane to one document (so two documents each have their own beside them) can come later, as a
+  pane state; nothing in stage 2 rules it out.
+
+## The moves, in order
+
+Each step is one commit, merged to main the same day its tests pass, so no branch lives long enough to drift from `main.ts`. After
+every step the app behaves exactly as before; the full e2e suite runs before the big ones (marked ★).
+
+**A. Ground work, before any session exists**
+
+1. **Open options instead of hand-off globals.** `open(source, { jump, notice, view, moment, htmlView, picture, folder })`; the
+   callers pass them, and the globals go. `openTicket` becomes per caller (one ticket for now).
+2. **One "which editor" switch.** A `kindEngine()` that returns the active editor for the document (page, text, sheet, slides, media,
+   page view), and a `bytes(purpose)` on it, replacing the same `textView.active ? … : sheetView.active ? …` chain in `editingState`,
+   `chromeHost.engine`, `bounds`, `showFind`, `saveInBrowser`, `newInSharedFolder`, `download`, `convertTo` and `print`.
+3. **Every worker call about the document through one object** (`docWorker`, still the one `LayoutClient`), so stage 3 can add the
+   session's channel in one place.
+4. **"Every open document" asked in one place.** `openDocuments()` (one today) used by the updater's `busy()`, the vault,
+   `openDocumentIds`, `isOpenEntry` / `openSize`, the page-lifecycle handlers and the settings applied live.
+5. **Reset what `beginOpen` misses** (`sourceBar`, `panelStrip`, `panelCamera`, `spellMenuAt`, `headingWaiting`, `outlineAsked`):
+   harmless today, bugs with two documents.
+
+**B. The session ★**
+
+6. **`DocumentSession` class in `client/src/session/`, holding the `OpenDocument`.** `current` becomes `session.doc` (a mechanical
+   rename, done and merged in one go to keep the conflict window short). A `let session` global points at the one session.
+7. **Pages and layout:** `pages`, `pagesById`, `expectedPages`, `keepPages`, `annotating`, `formMode`, `loaded`, the shelf's pages,
+   the renderer's images, and `applyLayout`, move in; the worker callbacks object becomes the session's `fromWorker`.
+8. **Selection:** `selection`, the selection facts, `comments`, undo flags and `applySelection`'s document part move in. The rest of
+   `applySelection` becomes a `selectionChanged` event that the dialogs and panels listen to only for the active session.
+9. **Saving and rooms:** the autosave, shared and thumbnail timers, `documentEdited`, `saveIfEdited`, `saveInBrowser`'s document part,
+   the room handles and their join and leave functions, `watchedNext` / `watchedOpening`.
+10. **Everything else per document**, a group per commit: live blocks (`liveProblems`, `liveForeign`, `liveProblemTold`), pictures and
+    drawings (picture, Draw and drawing undo, `baseFor`, `embeddedDrawing`), Markdown source, audio and media, book reading, word
+    counts and history.
+11. **The editors and overlays are built by the session** (one session, so still one of each), each given the session's camera
+    rather than the global.
+
+The AI chat (`client/src/chat/host.ts`) reaches the document only through `openChatDocument()` in `main.ts`, the one place that
+looks at which editor is active. When the session exists, build it from `activeSession()`; nothing else of the chat's changes.
+
+**C. The view ★**
+
+12. **`DocumentView`** holding the camera, `bounds`, the grid, `cameraPlaced`, `userMoved`, `keepHeldAt`, `pendingView`, the reading
+    place and the reflow width last sent, with `clampView`, `reveal`, `pageAt`, `arrange`, `placeCamera` and the reading functions as
+    its methods. Its size comes from its rectangle (the document pane's frame), not from `canvas.clientWidth`.
+13. **`render` split** into the app's frame (scheduling, stats, chrome) and `view.draw()` (the document, its overlays, the caret mirror),
+    called for the one view.
+
+**D. Opening and closing ★**
+
+14. **Closing apart from opening.** `beginOpen` becomes `session.dispose()` (save, leave rooms, close editors, free pages) and
+    `new DocumentSession(...)`. Nothing open is a session of its own kind, so close is no longer an open.
+15. **Session made after everything it uses**, so the start-up order no longer depends on the first open being last.
+
+**E. Tests and automation**
+
+16. **`window.golem.doc` and the e2e hooks follow the active session**, with `golem.doc.in(paneId)` ready for stage 3.
+
+## For stage 3, found on the way
+
+These are outside stage 2 but shape it:
+
+- **The worker** needs a `Map<doc, OpenDocument>` instead of `let current` (about 30 lookups in `handle()`), a `doc` on `close`,
+  `leave` and `reflow`, and `open(..., replaces)` to hand over a room. `LayoutClient` splits into a shared connection and a handle per
+  session. About two days.
+- **Flow's width is a global in `@golemdocs/layout`** (`reflow.ts`): two Flow panes of different widths would lay each other out wrong.
+- **Ignored words live in the shared dictionary**, so Ignore in one document would leak into another, and opening any document clears
+  every document's spelling cache (`spellVersion`).
+- **PDF page ids start at 0 in each document**, so anything shared between sessions and keyed by page id must be per session.
+- **Drawing in a rectangle:** the shaders already work in the camera's size, so a pane needs `gl.viewport` at its origin, a scissor
+  around it and a clear inside it. Every absolute `gl.scissor` and full clear changes (`PageRenderer`, `LineRenderer`), and the sheet
+  renderer must stop turning the scissor test off.
+- **Global key listeners** in the vector editor, the form layer and the PDF edit tools would fire for every session that has one.
+- **The embeddable viewer** (`viewer/viewer.ts`) also uses `LayoutClient`, `PageRenderer` and the read-only open, and must keep
+  working.
+
+## Size
+
+Steps 1–5: about two days. Steps 6–11: about a week, most of it in 8 (selection) and 11 (overlays). Steps 12–13: two or three days.
+Steps 14–16: two days. In all, close to the 1–2 weeks the stage was given.

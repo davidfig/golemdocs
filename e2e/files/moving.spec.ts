@@ -230,7 +230,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       await expect(card(page, 'alpha')).toHaveCount(0);
     });
 
-    test('a document whose upload has not answered yet shows once, and moving it meanwhile keeps it where it was put', async ({ browser, baseURL }) => {
+    test('a document whose upload has not answered yet shows once, and moving it meanwhile keeps it where it was put', { tag: '@heavy' }, async ({ browser, baseURL }) => {
       const { page, app } = await start(engine, browser, baseURL, []);
       // The account has the document, and the answer saying so is still on its way.
       let answer = () => {};

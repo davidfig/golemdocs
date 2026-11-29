@@ -35,7 +35,7 @@ async function another(browser: Browser, email: string, options: Parameters<Brow
   return { context, page, app: new App(page) };
 }
 
-test('a setting made on one computer is there on the next, and the status bar is one of them', async ({ browser }) => {
+test('a setting made on one computer is there on the next, and the status bar is one of them', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'settings');
   await person.app.blank();
   await expect(person.page.locator('#footer')).toBeVisible();

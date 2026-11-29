@@ -39,7 +39,7 @@ test.describe('Word history', () => {
     await expect(count(app).getByRole('radio', { name: 'Table' })).toHaveAttribute('aria-checked', 'true');
   });
 
-  test('the status bar counts what the dialog says: the words written today, then the whole document again', async ({ app, page }) => {
+  test('the status bar counts what the dialog says: the words written today, then the whole document again', { tag: '@heavy' }, async ({ app, page }) => {
     await app.blank();
     await app.type('one two three');
     await expect(page.locator('#footer')).toContainText('3 words');

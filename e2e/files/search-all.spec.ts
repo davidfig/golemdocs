@@ -1,10 +1,10 @@
-// Edit ▸ Search All Documents (Ctrl/Cmd+Shift+F): finds words and #tags in every saved document.
+// Edit › Search All Documents (Ctrl/Cmd+Shift+F): finds words and #tags in every saved document, in a pane beside the document.
 
 import type { Page } from '@playwright/test';
 import { MOD, expect, test, type App } from './fixtures';
 import { importFile, text } from './helpers';
 
-const panel = (page: Page) => page.locator('dialog.wm-search');
+const panel = (page: Page) => page.locator('.wm-pane .wm-search');
 const input = (page: Page) => panel(page).getByRole('textbox', { name: 'Search words or #tags in every document' });
 const rows = (page: Page) => panel(page).locator('.wm-search-row');
 
@@ -92,9 +92,10 @@ test('choosing a result opens that document', async ({ app, page }) => {
   await input(page).fill('roses');
   await expect(rows(page)).toHaveCount(1);
   await input(page).press('Enter');
-  await expect(panel(page)).toHaveCount(0);
   await app.ready();
   await expect.poll(() => app.text()).toContain('Plant roses along the fence');
+  // The results stay beside the document.
+  await expect(panel(page)).toBeVisible();
 });
 
 test('the Documents screen finds documents by what is in them too', async ({ app, page }) => {

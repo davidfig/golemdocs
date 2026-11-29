@@ -45,7 +45,7 @@ async function start(engine: 'chromium' | 'webkit', chromium: Browser, baseURL: 
   const page = await context.newPage();
   const app = new App(page);
   await app.goto('?doc=welcome');
-  if (!(await sidebar(page).isVisible())) await app.menu('View', 'Files Sidebar');
+  if (!(await sidebar(page).isVisible())) await app.menu('Window', 'Files Sidebar');
   await expect(sidebar(page)).toBeVisible();
   for (const name of docs) {
     await importFile(app, text(name, 'words'));

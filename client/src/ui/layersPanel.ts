@@ -48,7 +48,7 @@ export class LayersPanel {
   constructor(
     parent: HTMLElement,
     private readonly editor: VectorEditor,
-    private readonly host: { close(): void; focusEditor(): void; canvasSize(): void; fitCanvas(): void },
+    private readonly host: { focusEditor(): void; canvasSize(): void; fitCanvas(): void },
   ) {
     const adapter: LayerAdapter = {
       rows: () => this.rows(),
@@ -73,7 +73,6 @@ export class LayersPanel {
         { icon: LAYER_ICONS.trash, label: t('vector.delete'), run: () => editor.delete() },
       ],
       top: () => this.canvasRow(),
-      close: host.close,
       focusEditor: host.focusEditor,
     };
     this.tree = new LayerTree(parent, adapter);

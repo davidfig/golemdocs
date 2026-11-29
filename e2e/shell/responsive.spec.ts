@@ -9,7 +9,7 @@ const noHorizontalScroll = (page: Page) => page.evaluate(() => document.document
 test.describe('desktop layout', () => {
   test('shows the menu titles and both toolbars, no hamburger', async ({ app, page }) => {
     await app.goto('?doc=welcome');
-    for (const title of ['File', 'Edit', 'View', 'Insert', 'Format', 'Tools', 'Table', 'Help']) await expect(menuTitle(app, title)).toBeVisible();
+    for (const title of ['File', 'Edit', 'View', 'Insert', 'Format', 'Tools', 'Table', 'Window', 'Help']) await expect(menuTitle(app, title)).toBeVisible();
     await expect(hamburger(page)).toBeHidden();
     await expect(page.getByRole('toolbar', { name: 'Standard' })).toBeVisible();
     await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();

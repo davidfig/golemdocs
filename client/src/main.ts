@@ -222,6 +222,10 @@ import type { AudioOp, MediaOp } from './ui/actions.ts';
 import { h, isFormField, modalOpen, stripMnemonic } from './ui/dom.ts';
 import { ScreenReaderSupport } from './screenReaderSupport.ts';
 import { cycleRegions, focusFirst, type Region } from './ui/focusRegions.ts';
+import { PaneSystem } from './panes/paneSystem.ts';
+import { registerPaneKind, type PaneHost, type PaneKind, type PaneView } from './panes/kinds.ts';
+import { registerDocumentPane, type DocumentSession } from './panes/documentPane.ts';
+import type { Layout } from './panes/layout.ts';
 import { caretBlinks, caretPoints, forcedColors, onAccessibilityChange, rereadCaretOptions } from './ui/accessibilityOptions.ts';
 import { rereadScreenReader, screenReaderOn } from './ui/screenReader.ts';
 import { announce } from './ui/announce.ts';
@@ -301,29 +305,15 @@ try {
 }
 if (formattingMarks) worker.setMarks(true);
 
-// The pages panel (View > Page Sidebar): remembered in this browser.
-const PAGES_KEY = 'word.pagesPanel';
-/** What the user chose (null: never chosen, so it is open when the window is wide enough for it and the page, closed on a phone). */
-let pagesChoice: boolean | null = null;
-try {
-  const saved = localStorage.getItem(PAGES_KEY);
-  pagesChoice = saved === 'on' ? true : saved === 'off' ? false : null;
-} catch {
-  // Storage unavailable: the panel follows the default.
-}
-const roomForPages = matchMedia('(min-width: 900px)');
-const pagesOpen = (): boolean => pagesChoice ?? roomForPages.matches;
-
-// The files sidebar (View > Files Sidebar): open by default in a window wide enough for it beside the page sidebar,
-// closed otherwise (a phone); a choice is remembered in this browser.
-const FILES_KEY = 'word.filesPanel';
-let filesOpen = matchMedia('(min-width: 1100px)').matches;
-try {
-  const saved = localStorage.getItem(FILES_KEY);
-  if (saved === 'on' || saved === 'off') filesOpen = saved === 'on';
-} catch {
-  // Storage unavailable: it follows the default.
-}
+// The panes beside the document (Files, Pages, Outline, Comments, Search, Layers) are the pane system's (see docs/panes.md):
+// which are open, where and how big, kept per device. It is made once the panels exist (near the end of this file).
+let paneSystem: PaneSystem | null = null;
+/** Whether a pane of `kind` is in the layout (View › Files is checked). */
+const paneOpen = (kind: string): boolean => paneSystem?.has(kind) ?? false;
+/** Whether a pane of `kind` is on the screen now. */
+const paneShowing = (kind: string): boolean => paneSystem?.showing(kind) ?? false;
+/** The Layers pane's body: the picture's layers panel and the drawing's (made with the vector editor) both go in it. */
+const layersBody = h('div', { class: 'wm-layers-host' });
 
 // The status bar (View > Status Bar): on until turned off, then remembered in this browser.
 const FOOTER_KEY = 'word.footer';
@@ -5687,8 +5677,8 @@ function render(): void {
     kind: textView.active ? 'largetext' : embeddedDrawing ? 'svg' : current.kind,
     pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!selectedPicture,
     zoom: camera.zoom,
-    pagesPanel: pagesOpen() && !textView.active && !sheetView.active,
-    filesPanel: filesOpen,
+    pagesPanel: paneOpen('pages'),
+    filesPanel: paneOpen('files'),
     footer: footerOn,
     toolbars: toolbarsOn,
     rulerVisible: rulerOn,
@@ -5697,8 +5687,8 @@ function render(): void {
     ...editingState(),
     formMode: annotating ? formMode : null,
     painting,
-    draw: { ...drawStyle, tool: drawLayer.tool, hasSelection: drawLayer.selection.length > 0, layers: layersOpen },
-    vector: vector ? vector.state(layersOpen) : { ...DEFAULT_STATE.vector, layers: layersOpen },
+    draw: { ...drawStyle, tool: drawLayer.tool, hasSelection: drawLayer.selection.length > 0, layers: paneOpen('layers') },
+    vector: vector ? vector.state(paneOpen('layers')) : { ...DEFAULT_STATE.vector, layers: paneOpen('layers') },
     media: mediaState(),
     slidesMaster: slidesView.active && slidesView.masterView,
     inTable,
@@ -5713,6 +5703,8 @@ function render(): void {
   pointerLayer.position();
   selectionHandles.position();
   pictureFrame.position();
+  // A pane's having something to show may have changed (Pages for a document with pages, Layers for a picture).
+  paneSystem?.refresh();
   commentsPanel.position();
   screenReader.render({ x: camera.x, y: camera.y, scale: camera.zoom * CSS_PX_PER_POINT, width: canvas.clientWidth, height: canvas.clientHeight }, textView.active ? [] : pages);
   syncPagesPanel();
@@ -5721,10 +5713,10 @@ function render(): void {
   updateRuler();
   cropLayer.position();
   drawLayer.position();
-  pictureLayers.setVisible(layersOpen && isPicture() && loaded);
-  vector?.position(layersOpen);
+  const layersShown = paneShowing('layers');
+  pictureLayers.setVisible(layersShown && isPicture() && loaded);
+  vector?.position(layersShown);
   // The layers panel takes room from the view: a drawing still fitted to the window is fitted again.
-  const layersShown = (layersOpen && !!vector?.editor.active) || (layersOpen && isPicture() && loaded);
   if (layersShown !== layersWereShown) {
     layersWereShown = layersShown;
     if ((isDrawing() || isPicture()) && loaded && !userMoved) placeCamera();
@@ -6581,12 +6573,7 @@ function goToPage(index: number): void {
 }
 
 function togglePagesPanel(): void {
-  pagesChoice = !pagesOpen();
-  try {
-    localStorage.setItem(PAGES_KEY, pagesChoice ? 'on' : 'off');
-  } catch {
-    // Storage unavailable: the choice lasts for this session only.
-  }
+  paneSystem?.toggle('pages');
   requestRender();
 }
 
@@ -7058,7 +7045,11 @@ const chromeHost = createChromeHost({
   annotating: () => annotating,
   setFormMode,
   author: commentAuthor,
-  startComment: () => commentsPanel.startDraft(),
+  startComment: () => {
+    commentsPanel.startDraft();
+    // The pane may only now have something to show: once it is drawn, the new box gets the keyboard.
+    paneSystem?.show('comments', { focus: true });
+  },
   selectedText: () => selection.text,
   selectedHtml,
   copyPicture: (cut) => !textView.active && copySelectedPicture(cut),
@@ -7113,7 +7104,7 @@ function editingState(): Pick<ChromeState, 'canUndo' | 'canRedo' | 'hasSelection
   };
 }
 
-const chrome = mountChrome(document.getElementById('chrome')!, { host: chromeHost, isAdmin: () => signedIn?.isAdmin === true, showUnimplemented: import.meta.env.DEV, liveState: editingState });
+const chrome = mountChrome(document.getElementById('chrome')!, { host: chromeHost, isAdmin: () => signedIn?.isAdmin === true, showUnimplemented: import.meta.env.DEV, liveState: editingState, panes: () => paneSystem });
 
 // Edit ▸ Find, Replace and Go To.
 const findDialog = new FindDialog(document.body, {
@@ -7233,7 +7224,7 @@ const trashActions = new TrashActions({ store: trashStore, restored: () => void 
 
 /** File › Trash: Trash in the Files sidebar while it shows (and File › Open doesn't), otherwise in File › Open. */
 function showTrash(): void {
-  if (filesPanel.visible && !dashboard.visible) filesPanel.showTrash();
+  if (paneShowing('files') && !dashboard.visible) filesPanel.showTrash();
   else dashboard.showTrash();
 }
 // File ▸ Vault Folder (the desktop app only): a folder on this computer that keeps a copy of the account's documents. The sync
@@ -7501,20 +7492,13 @@ const spellMenu = new SpellMenu({
   addUserWord,
   focusEditor: focusInput,
 });
-/** File › New Folder: the Files sidebar is opened if it is shut, then a folder starts there, ready to be named. */
+/** File › New Folder: the Files pane is shown if it is not, then a folder starts there, ready to be named. */
 function newFolder(): void {
-  if (!filesOpen) toggleFilesPanel();
+  if (!paneShowing('files')) paneSystem?.show('files', { focus: false });
   filesPanel.newFolderHere();
 }
 function toggleFilesPanel(): void {
-  filesOpen = !filesOpen;
-  try {
-    localStorage.setItem(FILES_KEY, filesOpen ? 'on' : 'off');
-  } catch {
-    // Storage unavailable: the choice lasts for this session only.
-  }
-  filesPanel.setVisible(filesOpen);
-  chrome.update({ filesPanel: filesOpen });
+  paneSystem?.toggle('files');
 }
 
 /** Where the menu being asked for goes, and, when the pointer only rests on the mistake, the point to select it at if a suggestion is chosen. */
@@ -8004,8 +7988,12 @@ const searchPanel = new SearchPanel({
   tags: (docs) => searchLibrary.tags(docs),
   sync: (docs) => searchLibrary.sync(docs),
   onProgress: (listener) => searchLibrary.subscribe(listener),
-  open: openSearchHit,
+  open: (hit, find) => {
+    showDocumentPane();
+    openSearchHit(hit, find);
+  },
   focusEditor: focusInput,
+  reveal: () => void paneSystem?.show('search'),
 });
 
 // The handles at the ends of a selection made with a finger (see ui/selectionHandles.ts).
@@ -9011,7 +8999,7 @@ async function loadVector(): Promise<VectorSession> {
       camera,
       canvas,
       viewport: document.getElementById('viewport')!,
-      workspace: document.getElementById('workspace')!,
+      layersParent: layersBody,
       page: () => (embeddedDrawing ? embeddedRect() : pages[0]),
       changed: () => requestRender(),
       // The editor changed the drawing: its file is opened in place of the open one (the same saved document, the same name), then saved soon.
@@ -9168,23 +9156,10 @@ async function showDrawing(): Promise<void> {
   requestRender();
 }
 
-// The drawing's shapes as a list beside it (see ui/layersPanel.ts).
-const LAYERS_KEY = 'word.layersPanel';
+// The drawing's or the picture's shapes as a list beside it: the Layers pane (see ui/layersPanel.ts, docs/panes.md).
 let layersWereShown = false;
-let layersOpen = (() => {
-  try {
-    return localStorage.getItem(LAYERS_KEY) !== 'off';
-  } catch {
-    return true;
-  }
-})();
 function toggleLayers(): void {
-  layersOpen = !layersOpen;
-  try {
-    localStorage.setItem(LAYERS_KEY, layersOpen ? 'on' : 'off');
-  } catch {
-    // Not remembered.
-  }
+  paneSystem?.toggle('layers');
   requestRender();
 }
 
@@ -9214,8 +9189,7 @@ function stepShapes(direction: 'undo' | 'redo'): void {
 }
 
 // The picture's shapes as layers in a list beside it (see ui/pictureLayersPanel.ts); it shares the vector panel's open or closed setting.
-const pictureLayers = new PictureLayersPanel(document.getElementById('workspace')!, drawLayer, {
-  close: toggleLayers,
+const pictureLayers = new PictureLayersPanel(layersBody, drawLayer, {
   focusEditor: focusInput,
   background: () => void pictureAction('background'),
   canvasSize: () => void pictureAction('canvasSize'),
@@ -9223,15 +9197,13 @@ const pictureLayers = new PictureLayersPanel(document.getElementById('workspace'
 
 // The thumbnails of the pages beside the document; for a PDF's pages, drag them into order or delete them (see ui/pagesPanel.ts).
 // A deck's slides are its pages here: the slide strip, where slides are put in order and deleted too.
-const pagesPanel = new PagesPanel(document.getElementById('workspace')!, {
+const pagesPanel = new PagesPanel({
   go: (index) => (slidesView.active ? slidesView.go(index) : goToPage(index)),
   draw: (page, width, height) => (slidesView.active ? slidesView.thumbnailPixels(slidesView.stripPages().indexOf(page as never), width, height) : thumbnailPixels(page as GpuPage, width, height)),
   move: (index, to) => (slidesView.active ? slidesView.moveSlide(index, to) : changePages(index, { op: 'move', to })),
   remove: (index) => (slidesView.active ? slidesView.deleteSlide(index) : changePages(index, { op: 'delete' })),
-  close: togglePagesPanel,
   focusEditor: focusInput,
 });
-document.getElementById('workspace')!.prepend(pagesPanel.el);
 
 // In Flow the pages panel shows the whole document as a map instead, with its headings written large (see ui/flowMap.ts).
 const flowMap = new FlowMap({
@@ -9253,16 +9225,14 @@ const flowMap = new FlowMap({
 pagesPanel.attachMap(flowMap.el);
 
 // The document's headings beside it, to see its shape and move around it (View › Outline; see ui/outlinePanel.ts).
-const outlinePanel = new OutlinePanel(document.getElementById('workspace')!, {
+const outlinePanel = new OutlinePanel({
   go: (paragraph) => {
     outlineJump = paragraph;
     send({ kind: 'select', paragraph, from: 0, to: 0 });
     focusInput();
   },
-  close: () => setFlowOption('outline', false),
   focusEditor: focusInput,
 });
-document.getElementById('workspace')!.prepend(outlinePanel.el);
 let outlineTimer = 0;
 /** When the headings were last asked for, while the answer is awaited. */
 let outlineAsked: number | null = null;
@@ -9271,9 +9241,12 @@ let outlineAsked: number | null = null;
 const outlineApplies = (): boolean =>
   !current.none && !annotating && !isPicture() && !isDrawing() && !textView.active && !sheetView.active && !slidesView.active && !mediaView.active && !pageView.active;
 
+/** The outline has something to show: it is turned on (View › Outline, a Flow option) and the document has paragraphs. */
+const outlineAvailable = (): boolean => flowOptions().outline && outlineApplies() && loaded;
+
 /** Shows the outline panel or not, as chosen and as the document allows; asks for the headings when it comes into view. */
 function syncOutlinePanel(): void {
-  const shown = flowOptions().outline && outlineApplies() && loaded;
+  const shown = paneShowing('outline') && outlineAvailable();
   if (shown === outlinePanel.visible) return;
   outlinePanel.setVisible(shown);
   if (shown) refreshOutlineSoon(0);
@@ -9333,19 +9306,21 @@ function paintEdits(ctx: CanvasRenderingContext2D, width: number, height: number
 }
 
 // The account's folders and documents as a tree, left of everything else (see ui/filesPanel.ts).
-const filesPanel = new FilesPanel(document.getElementById('workspace')!, {
+const filesPanel = new FilesPanel({
   ...libraryHost,
-  // On a phone the sidebar lies over the document: opening one puts it away, so the document shows (fileRows.css).
+  // On a phone one pane shows at a time: opening a document brings the document's forward.
   open: (entry: LibraryEntry) => {
-    if (filesOpen && narrow().matches) toggleFilesPanel();
+    showDocumentPane();
     libraryHost.open(entry);
   },
   current: openDocumentIds,
-  close: toggleFilesPanel,
   focusEditor: focusInput,
 }, library);
-document.getElementById('workspace')!.prepend(filesPanel.el);
-filesPanel.setVisible(filesOpen);
+
+/** On a narrow window (one pane at a time), the document's pane is brought forward: a document was opened from another pane. */
+function showDocumentPane(): void {
+  if (narrow().matches) paneSystem?.reveal('document', false);
+}
 
 /** A font or picture has loaded: the document redraws, and so do the thumbnails drawn without it. */
 function assetLoaded(): void {
@@ -9488,7 +9463,8 @@ function updateRuler(): void {
       margins: same ? { near: setup.left / 20, far: setup.right / 20 } : null,
       indents: rulerIndents(),
     },
-    box.left,
+    // The ruler runs the width of the document's pane, from the vertical ruler's left: the view starts that far along it.
+    box.left - document.getElementById('ruler')!.getBoundingClientRect().left,
   );
   verticalRuler.draw(
     {
@@ -9569,13 +9545,24 @@ function updateFooter(): void {
   });
 }
 
+/**
+ * The document has pages to show thumbnails of: a deck's slides, or laid-out pages (not a plain text file); in Flow, the map of
+ * them (see syncPagesPanel). While a document opens it has none yet: a panel already showing stays, empty, rather than closing and
+ * opening again.
+ */
+function pagesAvailable(): boolean {
+  if (current.none) return false;
+  if (slidesView.active) return true;
+  return !textView.active && (pages.length > 0 || (loadingScreen.visible && !pagesPanel.el.hidden));
+}
+
 /** Keeps the pages panel in step with the document: shown or not, editable or not, and marking the page in view. */
 function syncPagesPanel(): void {
   if (slidesView.active) {
     pagesPanel.setMapMode(false);
     flowMap.setVisible(false);
     // A deck: the slide strip, always in step with the slides and marking the one in hand.
-    const shown = pagesOpen() && !current.none;
+    const shown = paneShowing('pages') && pagesAvailable();
     pagesPanel.setVisible(shown);
     if (!shown) return;
     const strip = slidesView.stripPages();
@@ -9589,8 +9576,7 @@ function syncPagesPanel(): void {
     return;
   }
   panelStrip = null;
-  // While a document opens it has no pages yet: a panel already showing stays, empty, rather than closing and opening again.
-  const shown = pagesOpen() && !current.none && !textView.active && (pages.length > 0 || (loadingScreen.visible && !pagesPanel.el.hidden));
+  const shown = paneShowing('pages') && pagesAvailable();
   // In Flow the panel shows the map of the whole document instead of its pages.
   const map = shown && reflowing() && !sheetView.active && !mediaView.active && !pageView.active;
   pagesPanel.setMapMode(map);
@@ -9669,8 +9655,10 @@ function commentAuthor(): string {
   return signedIn?.name ?? signedIn?.email ?? guestName();
 }
 
-// Comments down the right of the editor, each beside its text; edits to them are ordinary (undoable) edits.
-const commentsPanel = new CommentsPanel(document.getElementById('viewport')!, {
+// Comments in their pane, beside the document by default, each level with its text; edits to them are ordinary (undoable) edits.
+/** How far the viewport's top is below the comments pane's: a place in the view, in the pane. */
+const commentsShift = (): number => document.getElementById('viewport')!.getBoundingClientRect().top - commentsPanel.el.getBoundingClientRect().top;
+const commentsPanel = new CommentsPanel({
   select: (id) => {
     send({ kind: 'selectComment', id });
     focusInput();
@@ -9682,27 +9670,20 @@ const commentsPanel = new CommentsPanel(document.getElementById('viewport')!, {
   add: (text) => send({ kind: 'addComment', text, author: commentAuthor() }),
   place: (pageId, y) => {
     const page = pagesById.get(pageId);
-    return page ? (page.y + y - camera.y) * camera.zoom * CSS_PX_PER_POINT : null;
+    return page ? (page.y + y - camera.y) * camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
   },
   placeCaret: () => {
     const caret = selection.caret;
     const page = caret && pagesById.get(caret.page);
-    return caret && page ? (page.y + caret.y - camera.y) * camera.zoom * CSS_PX_PER_POINT : null;
-  },
-  pagesRight: () => {
-    if (!pages.length) return null;
-    // Page points are the canvas's, which runs under the side panels; the comments panel is placed in the viewport.
-    const offset = canvas.getBoundingClientRect().left - document.getElementById('viewport')!.getBoundingClientRect().left;
-    return offset + (Math.max(...pages.map((p) => p.x + p.width)) - camera.x) * camera.zoom * CSS_PX_PER_POINT;
+    return caret && page ? (page.y + caret.y - camera.y) * camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
   },
   focusEditor: focusInput,
 });
 
 // --- Getting around from the keyboard (ui/focusRegions.ts) -----------------------------------------------------
 
-/** F6 and Shift+F6: the menu bar, the toolbars, the document, the side panels and the status bar, in turn. */
-function focusRegions(): Region[] {
-  const panel = (el: HTMLElement): Region => ({ el, focus: () => focusFirst(el) });
+/** The document's own F6 stops: a workbook's formula bar, cells and sheet tabs, a deck's, a player, an HTML page, or the text. */
+function documentRegions(): Region[] {
   const documentRegion: Region = {
     el: document.getElementById('viewport')!,
     focus: () => {
@@ -9710,18 +9691,6 @@ function focusRegions(): Region[] {
       return document.activeElement === input || (textView.active && document.activeElement !== document.body);
     },
   };
-  // A drawing's or a picture's layers: the tree's row with the keyboard, not the panel's close button.
-  const layers = [...document.querySelectorAll<HTMLElement>('.wm-layers')].map(
-    (el): Region => ({
-      el,
-      focus: () => {
-        const row = el.hidden ? null : el.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
-        if (!row) return focusFirst(el);
-        row.focus();
-        return document.activeElement === row;
-      },
-    }),
-  );
   // A workbook's own parts (formula bar, cells, sheet tabs) stand in for the document.
   // Audio or video: the player, its controls with it.
   const mediaRegion: Region = { el: audioEditor?.el ?? mediaView.el, focus: () => (mediaEngine.focus(), true) };
@@ -9729,11 +9698,141 @@ function focusRegions(): Region[] {
   const pageRegion: Region | null = pageView.active ? { el: pageView.view.el, focus: () => (pageView.view.focus(), true) } : null;
   // HTML Source: its Page / Source bar, then the text.
   const sourceRegion: Region | null = sourceBar?.isConnected && textView.active ? { el: sourceBar, focus: () => (sourceBar!.querySelector<HTMLElement>('[tabindex="0"]')?.focus(), true) } : null;
-  const documentRegions = sheetView.active ? sheetView.regions() : slidesView.active ? slidesView.regions() : mediaView.active ? [mediaRegion] : pageRegion ? [pageRegion] : sourceRegion ? [sourceRegion, documentRegion] : [documentRegion];
+  return sheetView.active ? sheetView.regions() : slidesView.active ? slidesView.regions() : mediaView.active ? [mediaRegion] : pageRegion ? [pageRegion] : sourceRegion ? [sourceRegion, documentRegion] : [documentRegion];
+}
+
+/** F6 and Shift+F6: the menu bar, the toolbars, each pane (the document's own stops, the side panes) and the status bar, in turn. */
+function focusRegions(): Region[] {
+  const panel = (el: HTMLElement): Region => ({ el, focus: () => focusFirst(el) });
   // The notes at the bottom of the window (a new version, reload, sign-in ran out), while they show (ui/notice.ts).
   const notices = [...document.querySelectorAll<HTMLElement>('.wm-notice:not([hidden])')].map(panel);
-  return [...chrome.regions(), ...documentRegions, ...layers, panel(commentsPanel.el), panel(filesPanel.el), { el: pagesPanel.el, focus: () => pagesPanel.focusMap() || focusFirst(pagesPanel.el) }, { el: outlinePanel.el, focus: () => outlinePanel.focus() || focusFirst(outlinePanel.el) }, panel(footer.el), ...notices];
+  return [...chrome.regions(), ...(paneSystem?.regions() ?? documentRegions()), panel(footer.el), ...notices];
 }
+
+// --- Panes (see docs/panes.md) -------------------------------------------------------------------------------
+
+// The one document session (stage 1: one document at a time), as the document pane sees it.
+const documentSession: DocumentSession = {
+  id: 'main',
+  el: document.getElementById('document')!,
+  title: () => (current.none || !current.name ? t('panes.kind.document') : current.name),
+  focus: () => {
+    focusByTap();
+    return true;
+  },
+  regions: documentRegions,
+};
+registerDocumentPane({ get: () => documentSession });
+
+const sidePane = (spec: Omit<PaneKind, 'create'> & { view: (host: PaneHost) => PaneView }): void => registerPaneKind({ ...spec, single: true, create: (host) => spec.view(host) });
+sidePane({
+  id: 'files',
+  title: () => t('panels.files.label'),
+  min: { width: 140, height: 120 },
+  size: 200,
+  home: [{ beside: 'document', edge: 'left' }],
+  view: (host) => {
+    filesPanel.titleChanged = () => host.changed();
+    return { el: filesPanel.el, actions: filesPanel.actions, title: () => filesPanel.title(), focus: () => focusFirst(filesPanel.el), setVisible: (v) => filesPanel.setVisible(v) };
+  },
+});
+sidePane({
+  id: 'pages',
+  title: () => t('panels.pages.label'),
+  min: { width: 100, height: 120 },
+  size: 168,
+  available: pagesAvailable,
+  home: [{ beside: 'document', edge: 'left' }],
+  // Shown and hidden with the document, as it draws (syncPagesPanel); a wider pane has bigger thumbnails.
+  // F6 reaches Flow's map itself when it shows.
+  view: () => ({ el: pagesPanel.el, focus: () => pagesPanel.focusMap() || focusFirst(pagesPanel.el), setVisible: () => requestRender(), resized: () => pagesPanel.refresh() }),
+});
+sidePane({
+  id: 'outline',
+  title: () => t('panels.outline.label'),
+  min: { width: 140, height: 120 },
+  size: 220,
+  available: outlineAvailable,
+  home: [{ beside: 'document', edge: 'left' }],
+  // Closing the pane turns the outline off (View › Outline is a Flow option, kept with the account).
+  closed: () => setFlowOption('outline', false),
+  view: () => ({ el: outlinePanel.el, focus: () => outlinePanel.focus() || focusFirst(outlinePanel.el), setVisible: () => syncOutlinePanel() }),
+});
+sidePane({
+  id: 'comments',
+  title: () => t('panes.kind.comments'),
+  min: { width: 200, height: 120 },
+  size: 280,
+  available: () => commentsPanel.hasContent,
+  home: [{ beside: 'document', edge: 'right' }],
+  view: () => ({ el: commentsPanel.el, title: () => commentsPanel.title(), focus: () => commentsPanel.focus() || focusFirst(commentsPanel.el), setVisible: () => requestRender(), resized: () => commentsPanel.position() }),
+});
+sidePane({
+  id: 'search',
+  title: () => t('panes.kind.search'),
+  min: { width: 220, height: 160 },
+  size: 300,
+  home: [{ beside: 'files' }, { beside: 'document', edge: 'left' }],
+  view: () => ({ el: searchPanel.el, focus: () => searchPanel.focus(), setVisible: (v) => searchPanel.setVisible(v) }),
+});
+sidePane({
+  id: 'layers',
+  title: () => t('panes.kind.layers'),
+  min: { width: 180, height: 120 },
+  size: 220,
+  available: () => (isPicture() && loaded) || !!vector?.editor.active,
+  home: [{ beside: 'document', edge: 'right' }],
+  view: () => ({
+    el: layersBody,
+    // The tree's row with the keyboard.
+    focus: () => {
+      const row = [...layersBody.querySelectorAll<HTMLElement>('.wm-layers:not([hidden]) [role="treeitem"][tabindex="0"]')][0];
+      if (!row) return focusFirst(layersBody);
+      row.focus();
+      return document.activeElement === row;
+    },
+    setVisible: () => requestRender(),
+  }),
+});
+
+/** The layout of a browser that has none yet: the panels' old settings (open or not, how wide) where it had them. */
+function initialPanes(): Layout {
+  const stored = (key: string): string | null => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  const width = (key: string, fallback: number): number => Number(stored(key)) || fallback;
+  const on = (key: string, wide: string): boolean => (stored(key) ? stored(key) === 'on' : matchMedia(wide).matches);
+  const parts: [string, number][] = [];
+  if (on('word.filesPanel', '(min-width: 1100px)')) parts.push(['files', width('word.filesWidth', 200)]);
+  parts.push(['outline', width('word.outlineWidth', 220)]);
+  if (on('word.pagesPanel', '(min-width: 900px)')) parts.push(['pages', width('word.pagesWidth', 168)]);
+  parts.push(['document', 800], ['comments', 280]);
+  if (stored('word.layersPanel') !== 'off') parts.push(['layers', 220]);
+  return {
+    type: 'split',
+    direction: 'row',
+    children: parts.map(([kind]) => ({ type: 'group', id: `g-${kind}`, panes: [{ id: kind, kind }], active: 0 })),
+    sizes: parts.map(([, size]) => size),
+  };
+}
+
+paneSystem = new PaneSystem({
+  root: document.getElementById('workspace')!,
+  storageKey: 'word.panes',
+  initial: initialPanes,
+  changed: () => {
+    chrome.update({ filesPanel: paneOpen('files'), pagesPanel: paneOpen('pages') });
+    requestRender();
+  },
+});
+// View › Outline turned on (here or on another computer): its pane comes back if it was closed.
+onFlowOptionsChange(() => {
+  if (flowOptions().outline && !paneOpen('outline')) paneSystem?.show('outline', { focus: false });
+});
 
 window.addEventListener(
   'keydown',
@@ -9789,6 +9888,7 @@ window.addEventListener('drop', (e) => {
 // The automation API (`window.golem`, see automation.ts): how agents and tests drive the app and read what it shows.
 installAutomation({
   registry: chrome.registry,
+  panes: () => paneSystem,
   wordHistory: async () => {
     const words = docWords;
     if (!words) return null;

@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': 'Эти фигуры нельзя объединить: они должны быть фигурами из одной группы, и от них должно что-то остаться.',
   'vector.clipFailed': 'Для обтравочной маски нужна фигура поверх хотя бы одного другого объекта, все в одной группе.',
   'vector.layers': 'Слои',
-  'vector.layersClose': 'Закрыть слои',
   'vector.layersCollapse': 'Свернуть',
   'vector.layersExpand': 'Развернуть',
   'vector.layerShow': 'Показать',

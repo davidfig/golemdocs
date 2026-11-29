@@ -12,9 +12,8 @@
 // Thumbnails are drawn lazily, only for the items there are.
 
 import { t } from '../i18n/index.ts';
-import { CLOSE_ICON, h, iconButton, toggleClass } from './dom.ts';
+import { h, toggleClass } from './dom.ts';
 import { dropSlot, moveTarget } from './pageOrder.ts';
-import { makeResizable } from './sidebarResize.ts';
 import { itemTops, itemsBetween } from './thumbList.ts';
 import './pagesPanel.css';
 
@@ -32,7 +31,6 @@ export interface PagesPanelHost {
   /** Page `index` is dragged to `to`, an index of the new order. */
   move(index: number, to: number): void;
   remove(index: number): void;
-  close(): void;
   /** Gives the keyboard back to the document. */
   focusEditor(): void;
 }
@@ -88,17 +86,14 @@ export class PagesPanel {
   private frame = 0;
   private dragFrom = -1;
   private dropAt: { item: Item; after: boolean } | null = null;
-  private readonly title = h('h2', { text: t('panels.pages.label') });
   /** Flow's map (flowMap.ts), shown in place of the list while `mapMode`. */
   private map: HTMLElement | null = null;
   private mapMode = false;
 
-  constructor(parent: HTMLElement, private readonly host: PagesPanelHost) {
+  constructor(private readonly host: PagesPanelHost) {
     this.el.hidden = true;
-    const close = iconButton('wm-pages-close', CLOSE_ICON, t('panels.pages.close'));
-    close.addEventListener('click', () => host.close());
     this.list.append(this.sizer);
-    this.el.append(h('header', { class: 'wm-pages-bar' }, this.title, close), this.list);
+    this.el.append(this.list);
     // Keys typed here stay here: the document's handlers listen on the window, and would take Delete and the arrows as edits.
     this.el.addEventListener('keydown', (e) => this.key(e));
     this.list.addEventListener('dragover', (e) => this.dragOver(e));
@@ -109,9 +104,6 @@ export class PagesPanel {
     this.list.addEventListener('scroll', () => this.placeSoon(), { passive: true });
     // A wider panel has wider thumbnails (so every item moves), a taller one shows more of them.
     new ResizeObserver(() => this.relayout()).observe(this.list);
-    parent.append(this.el);
-    // A wider panel has bigger thumbnails: they are drawn again at the new size once the dragging pauses.
-    makeResizable(this.el, { key: 'word.pagesWidth', min: 120, max: 480, initial: 168, changed: () => this.refresh() });
   }
 
   get visible(): boolean {
@@ -132,8 +124,7 @@ export class PagesPanel {
   /** Puts Flow's map in the panel, to be shown in place of the list (see setMapMode). */
   attachMap(map: HTMLElement): void {
     this.map = map;
-    this.list.after(map); // before the resize handle, so Tab reaches the map first
-
+    this.el.append(map);
   }
 
   /** F6 brings the keyboard here: to Flow's map when it shows (false otherwise, for the region's first control). */
@@ -148,9 +139,6 @@ export class PagesPanel {
     if (on === this.mapMode) return;
     this.mapMode = on;
     this.list.hidden = on;
-    const label = on ? t('panels.map.label') : t('panels.pages.label');
-    this.title.textContent = label;
-    this.el.setAttribute('aria-label', label);
     if (!this.idle) this.wake();
   }
 

@@ -9,6 +9,8 @@
 import type { OutlineNode } from './layout/a11y.ts';
 import type { ChromeState } from './ui/actions.ts';
 import type { Command, CommandRegistry } from './ui/commands.ts';
+import type { Edge, Layout } from './panes/layout.ts';
+import type { PaneInfo, PaneSystem } from './panes/paneSystem.ts';
 
 export const AUTOMATION_VERSION = 1;
 
@@ -37,7 +39,12 @@ export interface AutomationContext {
   storeVault: (path: string, bytes: Uint8Array) => Promise<string>;
   /** Every folder, as a path from the top (`AI/Conversations`), with its id. */
   vaultFolders: () => { id: string; path: string }[];
+  /** The pane system (see docs/panes.md). */
+  panes: () => PaneSystem | null;
 }
+
+/** Where `golem.panes.move` puts a pane: into the group of another pane (at `index`), beside it on `edge`, or along an edge of the window. */
+export type PaneTarget = { pane: string; edge?: Edge; index?: number } | { window: Edge };
 
 export interface WordHistoryInfo {
   /** Today, on this computer's calendar. */
@@ -114,6 +121,20 @@ export interface GolemAutomation {
   selection(): { text: string; caret: unknown };
   dialogs(): DialogInfo[];
   waitIdle(timeoutMs?: number): Promise<void>;
+  panes: {
+    list(): PaneInfo[];
+    layout(): Layout | null;
+    active(): string;
+    show(kind: string): string | null;
+    split(paneId: string, edge?: Edge, kind?: string): string | null;
+    move(paneId: string, target: PaneTarget): boolean;
+    focus(paneId: string): boolean;
+    close(paneId: string): boolean;
+    maximize(paneId?: string): void;
+    evenOut(): void;
+    resize(paneId: string, by: number): boolean;
+    restore(layout: Layout): boolean;
+  };
 }
 
 const HELP = `window.golem — the golemdocs automation API (version ${AUTOMATION_VERSION})
@@ -132,6 +153,15 @@ golem.vault.folders()             every folder as a path from the top, with its 
 golem.selection()                 the selected text and the caret
 golem.dialogs()                   open dialogs and cards: title, fields (label, value), buttons
 golem.waitIdle(timeoutMs?)        resolves once the document is loaded, the layout worker has caught up and a frame is drawn
+golem.panes.list()                the panes in reading order: id, kind, title, group, active, visible, rect
+golem.panes.layout()              the layout tree (splits of groups of panes), as kept on this device
+golem.panes.show(kind)            shows a pane of a kind ("files", "pages", "outline", "comments", "search", "layers"); its id
+golem.panes.split(id, edge?, kind?)  a new pane beside pane id ("right" by default): of kind, or Split Right/Down's
+golem.panes.move(id, target)      into another pane's group ({ pane, index? }), beside it ({ pane, edge }) or { window: edge }
+golem.panes.focus(id) / close(id) gives a pane the keyboard / closes it (not the document)
+golem.panes.maximize(id?) / evenOut()  Maximize Pane (again to restore) / Even Out Panes
+golem.panes.resize(id, by)        moves the divider after pane id's group by \`by\` px
+golem.panes.restore(layout)       puts back a layout read with layout()
 
 Commands run through the same checks as the menus. Read results back with outline(), text() or dialogs(); for
 anything a person does with the pointer or keys, drive the real controls (they have accessible names and roles).`;
@@ -337,6 +367,34 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
     selection: () => context.selection(),
     dialogs: () => listDialogs(),
     waitIdle,
+    panes: paneApi(context.panes),
+  };
+}
+
+function paneApi(get: () => PaneSystem | null): GolemAutomation['panes'] {
+  const panes = (): PaneSystem => {
+    const system = get();
+    if (!system) throw new Error('golem.panes: the pane system is not set up yet');
+    return system;
+  };
+  const groupOf = (paneId: string): string => {
+    const info = panes().list().find((p) => p.id === paneId);
+    if (!info) throw new Error(`golem.panes: no pane "${paneId}"; panes are ${panes().list().map((p) => p.id).join(', ')}`);
+    return info.group;
+  };
+  return {
+    list: () => get()?.list() ?? [],
+    layout: () => get()?.tree() ?? null,
+    active: () => panes().active,
+    show: (kind) => panes().show(kind),
+    split: (paneId, edge = 'right', kind) => (kind ? panes().show(kind, { besidePane: paneId, edge }) : panes().split(paneId, edge)),
+    move: (paneId, target) => ('window' in target ? panes().move(paneId, { root: target.window }) : panes().move(paneId, { group: groupOf(target.pane), edge: target.edge, index: target.index })),
+    focus: (paneId) => panes().focus(paneId),
+    close: (paneId) => panes().close(paneId),
+    maximize: (paneId) => panes().toggleMaximized(paneId),
+    evenOut: () => panes().evenOut(),
+    resize: (paneId, by) => panes().resizeBetween(paneId, by),
+    restore: (layout) => panes().restore(layout),
   };
 }
 

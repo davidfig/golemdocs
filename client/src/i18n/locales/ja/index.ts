@@ -20,6 +20,7 @@ import { math } from './math.ts';
 import { media } from './media.ts';
 import { menus } from './menus.ts';
 import { panels } from './panels.ts';
+import { panes } from './panes.ts';
 import { format } from './format.ts';
 import { paragraph } from './paragraph.ts';
 import { picture } from './picture.ts';
@@ -34,4 +35,4 @@ import { pasteSpecial } from './pasteSpecial.ts';
 import { properties } from './properties.ts';
 import { wordCount } from './wordCount.ts';
 
-export const messages: Partial<Messages> = { ...a11y, ...a11ySheet, ...app, ...chrome, ...columns, ...dialogs, ...encryption, ...history, ...textEditor, ...sheet, ...shapes, ...slides, ...link, ...live, ...scripts, ...math, ...media, ...menus, ...panels, ...picture, ...spelling, ...table, ...vault, ...vector, ...viewer, ...wordCount, ...pages, ...pageSetup, ...properties, ...pasteSpecial, ...format, ...paragraph };
+export const messages: Partial<Messages> = { ...a11y, ...a11ySheet, ...app, ...chrome, ...columns, ...dialogs, ...encryption, ...history, ...textEditor, ...sheet, ...shapes, ...slides, ...link, ...live, ...scripts, ...math, ...media, ...menus, ...panels, ...panes, ...picture, ...spelling, ...table, ...vault, ...vector, ...viewer, ...wordCount, ...pages, ...pageSetup, ...properties, ...pasteSpecial, ...format, ...paragraph };

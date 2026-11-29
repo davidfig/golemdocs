@@ -31,7 +31,7 @@ test('File › Show in Finder selects the open document\'s file in the vault', a
 
 test('the Files pane and the Documents screen show a document or a folder in Finder from their right-click menus', async ({ page, app }) => {
   await start(page, app);
-  if (!(await sidebar(page).isVisible())) await app.menu('View', 'Files Sidebar');
+  if (!(await sidebar(page).isVisible())) await app.menu('Window', 'Files Sidebar');
   const folder = sidebar(page).locator('.wm-files-folder', { hasText: "Bob's notes" });
   await expect(folder).toHaveCount(1, { timeout: 30_000 });
   await folder.click({ button: 'right' });

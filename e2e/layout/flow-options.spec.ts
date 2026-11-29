@@ -50,7 +50,7 @@ test.describe('Flow options', () => {
   test('a page break shows as a rule in Flow, and the outline goes to a heading', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await app.run('view.flow');
-    await openMenu(app, 'View');
+    await openMenu(app, 'Window');
     await menuRow(page, 'Outline').click();
     const panel = page.getByRole('complementary', { name: 'Outline' });
     await expect(panel).toBeVisible();

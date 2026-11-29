@@ -6,7 +6,7 @@
 // differ. See "Consistent UI" in AGENTS.md.
 
 import { t } from '../i18n/index.ts';
-import { CHEVRON_ICON, CLOSE_ICON, h, iconButton, PADLOCK, PADLOCK_OPEN } from './dom.ts';
+import { CHEVRON_ICON, h, iconButton, PADLOCK, PADLOCK_OPEN } from './dom.ts';
 import { showPopupMenu } from './popupMenu.ts';
 import type { PopupItem } from './popupMenu.ts';
 import './layersPanel.css';
@@ -73,7 +73,6 @@ export interface LayerAdapter {
   /** Extra controls between the list and the buttons (opacity and blend); `updated` runs after each redraw to bring them up to date. */
   extra?: HTMLElement;
   updated?(): void;
-  close(): void;
   focusEditor(): void;
 }
 
@@ -100,8 +99,6 @@ export class LayerTree {
     private readonly adapter: LayerAdapter,
   ) {
     this.el.hidden = true;
-    const close = iconButton('wm-pages-close', CLOSE_ICON, t('vector.layersClose'));
-    close.addEventListener('click', () => adapter.close());
     const bar = h('footer', { class: 'wm-layers-bar' });
     for (const button of adapter.buttons) {
       const el = iconButton('wm-layers-tool', button.icon, button.label);
@@ -111,7 +108,7 @@ export class LayerTree {
       });
       bar.append(el);
     }
-    this.el.append(h('header', { class: 'wm-pages-bar' }, h('h2', { text: t('vector.layers') }), close), this.list, ...(adapter.extra ? [adapter.extra] : []), bar);
+    this.el.append(this.list, ...(adapter.extra ? [adapter.extra] : []), bar);
     this.el.addEventListener('keydown', (e) => e.stopPropagation());
     this.list.addEventListener('keydown', (e) => this.keydown(e));
     parent.append(this.el);

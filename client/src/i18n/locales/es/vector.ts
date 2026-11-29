@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': 'Esas formas no se pueden combinar: deben ser formas del mismo grupo y debe quedar algo de ellas.',
   'vector.clipFailed': 'Una máscara de recorte necesita una forma encima de al menos otro objeto, todos en el mismo grupo.',
   'vector.layers': 'Capas',
-  'vector.layersClose': 'Cerrar las capas',
   'vector.layersCollapse': 'Contraer',
   'vector.layersExpand': 'Expandir',
   'vector.layerShow': 'Mostrar',

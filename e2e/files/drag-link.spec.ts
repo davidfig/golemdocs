@@ -19,7 +19,7 @@ test('a document dropped on a Markdown note becomes a link to it, and a plain te
     await importFile(app, file);
     await waitForSaved(page, file.name);
   }
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
 
   // beta.md is open: drop alpha on its page.
   const at = await onPage(page);

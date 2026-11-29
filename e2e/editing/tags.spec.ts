@@ -5,11 +5,11 @@ import { test, expect } from '../files/fixtures';
 import { importFile, text } from '../files/helpers';
 import { IS_MAC, clickAt, lineGaps } from './helpers';
 
-const panel = (page: Page) => page.locator('dialog.wm-search');
+const panel = (page: Page) => page.locator('.wm-pane .wm-search');
 const input = (page: Page) => panel(page).getByRole('textbox', { name: 'Search words or #tags in every document' });
 const rows = (page: Page) => panel(page).locator('.wm-search-row');
 
-test('Ctrl/Cmd+click on a #tag opens Search All Documents on it, listing only the tagged documents; Escape returns to the editor', async ({ app, page }) => {
+test('Ctrl/Cmd+click on a #tag opens Search All Documents on it, listing only the tagged documents in its pane; Escape returns to the editor', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   const other = text('other.md', '# Other\n\nNothing tagged in here.\n');
   await importFile(app, other);
@@ -23,7 +23,7 @@ test('Ctrl/Cmd+click on a #tag opens Search All Documents on it, listing only th
   const gaps = await lineGaps(app, typed.length);
   // A plain click only places the caret.
   await clickAt(app, gaps[9]);
-  await expect(panel(page)).toHaveCount(0);
+  await expect(panel(page)).toBeHidden();
   await page.waitForTimeout(600); // not a double click
   // "Plan " is 5 characters; the tag is the next 8 (the shortcut keeps the text): click inside it.
   await clickAt(app, gaps[9], { modifiers: [IS_MAC ? 'Meta' : 'Control'] });
@@ -32,8 +32,8 @@ test('Ctrl/Cmd+click on a #tag opens Search All Documents on it, listing only th
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first()).not.toContainText('other.md');
   await page.keyboard.press('Escape');
-  await expect(panel(page)).toHaveCount(0);
-  // The keyboard is back in the document.
+  // The keyboard is back in the document; the results stay beside it.
+  await expect(panel(page)).toBeVisible();
   await expect(app.editor).toBeFocused();
   await page.keyboard.press('End');
   await page.keyboard.type('!');

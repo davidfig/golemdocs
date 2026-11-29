@@ -30,7 +30,7 @@ async function encryptFolder(page: Page, name: string): Promise<void> {
 test('an encrypted folder decrypted into the vault: readable there, changes reach the account encrypted, and Lock takes it out', { tag: '@heavy' }, async ({ page, app }) => {
   await vaultShell(page, { 'Taxes/Return.md': '# Return\n\nThe secret number is 42.\n' });
   await app.goto('?doc=welcome');
-  if (!(await sidebar(page).isVisible())) await app.menu('View', 'Files Sidebar');
+  if (!(await sidebar(page).isVisible())) await app.menu('Window', 'Files Sidebar');
   await expect(sidebar(page).locator('.wm-files-folder', { hasText: 'Taxes' })).toHaveCount(1, { timeout: 30_000 });
 
   // Encrypted, the folder leaves the vault: its file goes, and a note stands in for it.
@@ -82,7 +82,7 @@ const sealedDocs = async (page: Page) => (await cloudDocs(page)).map((d) => ({ .
 test('in a folder decrypted into the vault: a document moved in is encrypted, one moved out stays encrypted, and Lock leaves nothing behind', { tag: '@heavy' }, async ({ page, app }) => {
   await vaultShell(page, { 'Taxes/Return.md': '# Return\n\nThe secret number is 42.\n', 'Plain.md': '# Plain\n\nNot secret yet.\n' });
   await app.goto('?doc=welcome');
-  if (!(await sidebar(page).isVisible())) await app.menu('View', 'Files Sidebar');
+  if (!(await sidebar(page).isVisible())) await app.menu('Window', 'Files Sidebar');
   await expect(sidebar(page).locator('.wm-files-folder', { hasText: 'Taxes' })).toHaveCount(1, { timeout: 30_000 });
   await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(2);
   await encryptFolder(page, 'Taxes');
@@ -121,7 +121,7 @@ test('in a folder decrypted into the vault: a document moved in is encrypted, on
 test('a vault in a synced folder is refused, saying which service', async ({ page, app }) => {
   await vaultShell(page, { 'Taxes/Return.md': '# Return\n' }, { root: '/Users/someone/Library/CloudStorage/Dropbox/Vault' });
   await app.goto('?doc=welcome');
-  if (!(await sidebar(page).isVisible())) await app.menu('View', 'Files Sidebar');
+  if (!(await sidebar(page).isVisible())) await app.menu('Window', 'Files Sidebar');
   await expect(sidebar(page).locator('.wm-files-folder', { hasText: 'Taxes' })).toHaveCount(1, { timeout: 30_000 });
   await encryptFolder(page, 'Taxes');
   await sidebar(page).locator('.wm-files-folder', { hasText: 'Taxes' }).click({ button: 'right' });
@@ -143,7 +143,7 @@ test('in a browser there is no vault, so no Decrypt into vault folder', { tag: '
   await field.fill('Taxes');
   await field.press('Enter');
   await page.keyboard.press('Escape');
-  if (!(await sidebar(page).isVisible())) await app.menu('View', 'Files Sidebar');
+  if (!(await sidebar(page).isVisible())) await app.menu('Window', 'Files Sidebar');
   await encryptFolder(page, 'Taxes');
   await sidebar(page).locator('.wm-files-folder', { hasText: 'Taxes' }).click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Decrypt folder…' })).toHaveCount(1);

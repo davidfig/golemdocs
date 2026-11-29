@@ -60,7 +60,7 @@ test.describe('comments panel', () => {
     await selectForward(app, 5);
     await page.keyboard.press(`${MOD}+Alt+m`);
     await expect(page.locator('.wm-comment-draft textarea')).toBeVisible();
-    await expect(page.locator('.wm-comments-bar h2')).toHaveText('Comments (0)');
+    await expect(commentsTitle(page)).toHaveText('Comments (0)');
   });
 
   test('a signed-out guest comments as "Guest NNN"', async ({ browser }) => {

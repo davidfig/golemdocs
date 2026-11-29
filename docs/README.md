@@ -42,6 +42,7 @@ Start with the [architecture overview](architecture.md): the goals, the packages
 | [html-pages.md](html-pages.md) | Plan: HTML pages that run in the app in a sandbox, embed parts of other documents by live-block addresses, and can be shared; own and foreign pages and what each may do |
 | [panes.md](panes.md) | The pane system: splits, tabbed groups, moving and resizing panes, pane kinds; stage 1 built, then several documents at once in stages |
 | [panes-stage-2.md](panes-stage-2.md) | Stage 2 of the panes: what `main.ts` holds per document, per view and for the app, and the steps that move it into a `DocumentSession` |
+| [panes-stage-3.md](panes-stage-3.md) | Stage 3 of the panes: a second document pane beside the first, for reading; the worker's documents by number, drawing in a pane's rectangle, the active document |
 | [folder-sharing.md](folder-sharing.md) | Plan: sharing a folder to view or edit, by email or public link, with links working inside it and copies in the recipient's vault |
 | [encrypted-folders.md](encrypted-folders.md) | Encrypting documents and folders you have: sealed in the browser with per-item keys, synced as blobs, unlocked per session with a key the person keeps |
 | [localization.md](localization.md) | Strings, languages, spelling dictionaries, adding a language |

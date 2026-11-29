@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': 'Ces formes ne peuvent pas être combinées : ce doivent être des formes du même groupe, et il doit en rester quelque chose.',
   'vector.clipFailed': 'Un masque d’écrêtage demande une forme au-dessus d’au moins un autre objet, tous dans le même groupe.',
   'vector.layers': 'Calques',
-  'vector.layersClose': 'Fermer les calques',
   'vector.layersCollapse': 'Réduire',
   'vector.layersExpand': 'Développer',
   'vector.layerShow': 'Afficher',

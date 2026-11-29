@@ -236,16 +236,17 @@ test('zoom shows as a whole percentage, with a decimal below 10%', () => {
   assert.equal(zoomPercent(0.002), 0.2);
 });
 
-test('Flow: the text can be moved from its start halfway down the view to its end halfway up, and is never centred', () => {
-  // A view 600 points tall over text from 0 to 2000.
-  assert.equal(clampFlowAxis(0, 0, 2000, 600, true), 0, 'at the top, where it starts');
-  assert.equal(clampFlowAxis(-1000, 0, 2000, 600, true), -300, 'the start comes down at most to the middle');
-  assert.equal(clampFlowAxis(5000, 0, 2000, 600, true), 1700, 'the end goes up at most to the middle');
-  assert.equal(clampFlowAxis(5000, 0, 2000, 600, false), 1400, 'without scrolling past the end, the end stays at the bottom');
-  // Shorter than the view: it stays where it is put, from the top, rather than being centred.
-  assert.equal(clampFlowAxis(0, 0, 200, 600, true), 0);
-  assert.equal(clampFlowAxis(-150, 0, 200, 600, true), -150);
-  assert.equal(clampFlowAxis(100, 0, 200, 600, false), 0, 'not past its start without scrolling past the end');
+test('Flow: the text starts at the top of the view, its end may come up to the middle, and it is never centred', () => {
+  // A view 600 points tall over text from 0 to 2000, 18 points of padding above it.
+  assert.equal(clampFlowAxis(0, 0, 2000, 600, true, 18), 0, 'at the top, where it starts');
+  assert.equal(clampFlowAxis(-1000, 0, 2000, 600, true, 18), -18, 'the start comes down only by the padding');
+  assert.equal(clampFlowAxis(-1000, 0, 2000, 600, true, 300), -300, 'typewriter scrolling lets the start come down to the middle');
+  assert.equal(clampFlowAxis(5000, 0, 2000, 600, true, 18), 1700, 'the end goes up at most to the middle');
+  assert.equal(clampFlowAxis(5000, 0, 2000, 600, false, 18), 1400, 'without scrolling past the end, the end stays at the bottom');
+  // Shorter than the view: it stays at the top rather than being centred.
+  assert.equal(clampFlowAxis(0, 0, 200, 600, true, 18), 0);
+  assert.equal(clampFlowAxis(-150, 0, 200, 600, true, 18), -18);
+  assert.equal(clampFlowAxis(100, 0, 200, 600, false, 18), 0, 'not past its start without scrolling past the end');
 });
 
 test('Flow: clampFlow centres the column across the view', () => {
@@ -259,7 +260,10 @@ test('Flow: clampFlow centres the column across the view', () => {
   camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, cssWidth, cssHeight);
   const viewWidth = cssWidth / CSS_PX_PER_POINT;
   assert.equal(camera.x, 250 - viewWidth / 2);
-  assert.equal(camera.y, -cssHeight / CSS_PX_PER_POINT / 2);
+  assert.equal(camera.y, -24 / CSS_PX_PER_POINT, 'the start sits just below the top, by the padding');
+  camera.y = -5000;
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, cssWidth, cssHeight, true, true);
+  assert.equal(camera.y, -cssHeight / CSS_PX_PER_POINT / 2, 'with typewriter scrolling, down to the middle');
 });
 
 test('Flow: typewriter scrolling lets the end come up to the middle even without scrolling past the end', () => {

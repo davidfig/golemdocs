@@ -820,10 +820,24 @@ class OpenDocument {
     return [...bands.values()];
   }
 
-  /** The document's headings for the outline panel, or null when the open document has none to give (a PDF's pages). */
-  headingsForPanel(): A11yHeading[] | null {
-    if (this.annotator || !this.editor || !this.document || this.closed) return null;
-    return this.headingList();
+  /**
+   * The document's headings for the outline panel, or null when the open document has none to give (a PDF's pages). With `places`,
+   * each says where its first line is laid out (Flow's map writes them there); one not laid out yet has none.
+   */
+  headingsForPanel(places = false): A11yHeading[] | null {
+    const { editor, session } = this;
+    if (this.annotator || !editor || !this.document || this.closed) return null;
+    const list = this.headingList();
+    if (!places || !session) return list;
+    const paragraphs = editor.paragraphs();
+    return list.map((heading) => {
+      const paragraph = paragraphs[heading.paragraph];
+      const page = paragraph && session.pageOf(paragraph);
+      const line = page?.lines.find((l) => l.paragraph === paragraph);
+      if (page && line) return { ...heading, page: page.id, y: line.y };
+      const found = paragraph && session.linesOf(paragraph)[0];
+      return found ? { ...heading, page: found.page.id, y: found.line.y } : heading;
+    });
   }
 
   /** The text around the caret for the hidden textarea (Screen Reader Mode). */
@@ -3494,7 +3508,7 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       post({ type: 'outline', request: message.request, nodes: current?.doc === message.doc ? current.outline() : null });
       break;
     case 'headings':
-      post({ type: 'headings', request: message.request, headings: current?.doc === message.doc ? current.headingsForPanel() : null });
+      post({ type: 'headings', request: message.request, headings: current?.doc === message.doc ? current.headingsForPanel(message.places) : null });
       break;
     case 'ping':
       post({ type: 'pong', request: message.request });

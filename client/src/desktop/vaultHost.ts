@@ -172,10 +172,10 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
 
 /**
  * The host of the vault at `root` for the signed-in account, or (null) for the documents saved in this browser. Signed in, what the
- * sync sends or fetches is kept as this browser's copy too, except for the document open in the editor (`open`, its id in this
+ * sync sends or fetches is kept as this browser's copy too, except for the documents open in an editor (`open`, their ids in this
  * browser): the page puts the new content into that one itself, once the sync is done (see `VaultHooks.changed`).
  */
-export function realHost(root: string, disk: DesktopBridge, codec: VaultCodec, account: string | null, open: () => string | null = () => null): VaultHost {
+export function realHost(root: string, disk: DesktopBridge, codec: VaultCodec, account: string | null, open: () => string[] = () => []): VaultHost {
   const keep: KeepCopy = async (cloud, bytes) => {
     if (account) await keepSyncedCopy(cloud, bytes, account, open());
   };

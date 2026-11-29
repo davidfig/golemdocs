@@ -1,6 +1,6 @@
 # Panes and several documents at once
 
-Plan, 2026-11-28, not started. Golem Docs gets a pane system: the window is split into any number of panes, side by side and one
+Plan, 2026-11-28. Stage 1 is built (see [Stage 1, as built](#stage-1-as-built)); stages 2 to 6 are still to do. Golem Docs gets a pane system: the window is split into any number of panes, side by side and one
 above another, each resizable and movable. A pane holds anything the app shows: a document of any kind, an AI chat, the list of
 chats, Files, the Pages thumbnails, Comments, Search. Every panel the app has today becomes a pane kind, so one component serves
 everywhere it appears, and the same document can sit beside a chat, another document, or its own thumbnails.
@@ -37,9 +37,9 @@ A tree, kept per device:
 
 ```ts
 type Layout = Split | Group;
-interface Split { kind: 'split'; direction: 'row' | 'column'; children: Layout[]; sizes: number[] /* fractions */ }
-interface Group { kind: 'group'; id: string; panes: PaneRef[]; active: number }
-interface PaneRef { kind: string /* 'document' | 'chat' | 'chats' | 'files' | 'pages' | 'comments' | 'search' ... */; state: unknown }
+interface Split { type: 'split'; direction: 'row' | 'column'; children: Layout[]; sizes: number[] /* px each child wants */ }
+interface Group { type: 'group'; id: string; panes: PaneRef[]; active: number }
+interface PaneRef { id: string; kind: string /* 'document' | 'files' | 'pages' | 'outline' | 'comments' | 'search' | 'layers' ... */; state?: unknown }
 ```
 
 - **A group is a stack of panes with tabs**, as in VS Code: a group of one shows no tab bar, just a slim header with the pane's title
@@ -86,7 +86,7 @@ interface Pane<S> {
 | Chat | `chat/view.ts`, built as a panel on the M1 branch | any number; each its own conversation |
 | Chats | the chat list from `chat/view.ts` | opens a chat in the chat pane last used, or a new one |
 | Files | `ui/filesPanel.ts` | opens a document in the last document pane |
-| Pages | `ui/pagesPanel.ts` | thumbnails of the active document |
+| Overview (`pages`) | `ui/pagesPanel.ts`, `ui/flowMap.ts` | thumbnails of the active document's pages; in Flow view, a map of the whole document |
 | Comments | `ui/commentsPanel.ts` | of the active document |
 | Search | `ui/searchPanel.ts` | Search All; results open in the last document pane |
 | Layers | `ui/layersPanel.ts`, `ui/pictureLayersPanel.ts` | of the active picture or drawing |
@@ -138,7 +138,7 @@ Each stage ships on its own, behind the full e2e suite, with the app working as 
 | | Stage | What changes for people | Size |
 | --- | --- | --- | --- |
 | 1 | **Pane layout, one document.** The layout tree, dividers, groups with tabs, moving, the commands, F6, kept per device. Pane kinds: the document area (as one pane, holding today's single document), Chat, Chats, Files, Pages, Comments, Search. `sidebarResize.ts` and the panels' own toggles go. | Chats beside the document, any number of them; panels moved and sized anywhere | 1–2 weeks |
-| 2 | **`DocumentSession` extracted.** Pure refactor: one session, everything per-document moved into it. No behaviour change. | Nothing | 1–2 weeks; the riskiest |
+| 2 | **`DocumentSession` extracted** ([plan](panes-stage-2.md)). Pure refactor: one session, everything per-document moved into it. No behaviour change. | Nothing | 1–2 weeks; the riskiest |
 | 3 | **Drawing several sessions** on the one canvas, by pane rectangle; the worker's map of documents. A second document pane opens read-only. | Two documents side by side, the second for reading | 1 week |
 | 4 | **Editing in any pane**: the overlay editors per session (text, sheet, slides, media, page), selection, undo, find, rooms and autosave per session. | Edit any document in any pane | 1–2 weeks |
 | 5 | **Memory limits**: textures given back for hidden panes, documents closed past the limit and reopened when shown. | Many documents open without slowing down | days |
@@ -156,10 +156,69 @@ against the session interface from the start, with one session behind it.
 - **Worker contention** with several large documents. Measured in stage 3; the second worker is ready as a fallback.
 - **The older shell** (`desktop/`) is unaffected: panes are page code only.
 
-## Questions for David
+## Stage 1, as built
 
-1. **Tabs in a group** (recommended, as above), or one pane per split only?
-2. **Phones**: one pane at a time with a switcher, as proposed?
-3. **The same document twice** (stage 6): needed early, or last as planned?
-4. **A Window menu**, or the pane commands under View?
-5. **Stage 1 first, now**, so chats sit beside documents within a couple of weeks, while stages 2 onward are planned in detail?
+The code is in `client/src/panes/`:
+
+| File | What it does |
+| --- | --- |
+| `layout.ts` | The tree and every change to it, pure (tested in `client/test/paneLayout.test.ts`): `insert`, `move`, `remove`, `activate`, `resize`, `evenOut`, `normalize`, `parse` (a saved layout is checked: unknown kinds and duplicates are dropped), and `place`, which turns the tree and the workspace's box into a rectangle per group and per divider |
+| `kinds.ts` | The registry: `registerPaneKind` with a `PaneKind` (`id`, `title`, `min`, `size`, `grows`, `single`, `fixed`, `available`, `home`, `create`, `closed`). `create` gets a `PaneHost` and returns a `PaneView` (`el`, `actions`, `title`, `focus`, `regions`, `setVisible`, `resized`, `dispose`). Chat and Chats register here later, with no change to the core |
+| `paneSystem.ts` | `PaneSystem`: draws the groups, tab bars and dividers in `#workspace`; dragging tabs, dividers, the keyboard, the pane menu, maximizing, the narrow-window switcher, F6 regions and saving the layout |
+| `documentPane.ts` | The document pane, written against `DocumentSession` / `DocumentSessions` with one session (`main`) behind it until stage 2 |
+| `commands.ts` | The Window menu's commands (`window.*`) and the menu itself |
+| `panes.css` | Frames, tab bars, dividers, the drop indicator, the switcher; forced colours and reduced motion |
+
+How it differs from the plan above, and the rules it keeps:
+
+- **Sizes are pixels, not fractions**: each child of a split asks for a width (or height); what is left over, or missing, goes to the
+  groups that grow (the document's), so side panes keep their size as the window changes. With no growing group, every child
+  grows in proportion. A pane is never made smaller than its kind's `min`.
+- **Frames are never moved in the DOM** once made: each is absolutely placed in `#workspace`, so the WebGL canvas, an HTML page's
+  frame and a playing video are never reparented. For reading order (and F6) the other frames are put before or after the document's.
+- **A pane can be dormant**: a kind's `available()` says whether it has anything to show (Overview only beside a document with pages, in any view; Comments
+  only when there are comments, Layers only for a picture or drawing, Outline only when Window › Outline is on). A group whose panes
+  are all dormant takes no room and keeps its place for when they come back.
+- **Showing a pane from the menu** (Window › Files Sidebar, Overview, Comments...; `PaneSystem.toggle`): a pane on the screen is
+  closed; one open but out of sight (behind another tab, or with another group maximized) is brought forward; a dormant one is
+  kept, taking no room until it has something to show.
+- **Headers**: a group of several panes shows its tabs; a group of one shows its title as a single tab. With only one pane in the
+  window (or on a narrow window) there is no header at all, so the app with only the document open looks as it did. The document
+  (a kind with `titledByWindow`) alone in its group has no header either, since the window's title already names it; it gets one
+  when it shares its group with other tabs, or when another document is showing beside it.
+- **Drop targets**: over a group, its tab bar stacks; the quarter of it nearest an edge splits there; the middle stacks. The
+  window's own sides take only their outermost 6 px (and, at the bottom, the status bar below the panes), so a group reaching
+  the window's edge (Files down to the bottom) keeps its own edge there.
+- **The drop box**: while a tab is dragged, the box shows where the pane will be and how big: beside a group or along the
+  window's edge, its own rect in the layout the drop would make (`layoutAfter`, placed as `draw` places); onto tabs, the group it
+  joins.
+- **Moving without dragging**: Move Pane Left/Right/Up/Down step into the neighbouring group; Move Next To › a pane › a side (or As a
+  Tab) puts it straight beside any other pane (`PaneSystem.nextToChoices`, shared by the Window menu and each pane's menu). Along a
+  split, a pane put beside another asks for its own size and neither is halved: the document takes up the difference.
+- **Swapping**: Swap With › a pane trades two panes' places (`layout.swap`, `PaneSystem.swapChoices`). Two panes alone in their
+  groups trade whole groups, and along one split each takes its size with it (Files above Pages becomes Pages above Files, each as
+  tall as before); across splits each keeps the room of its place. Panes among tabs trade places in the tab stacks.
+- **A pane closed and shown again** comes back where it was: the system remembers the group it was stacked in, or the pane it was
+  beside, the side and its size (`places`). A kind with no remembered place goes to its first `home` that exists.
+- **Pane kinds in stage 1**: document (fixed, cannot be closed), Files, Pages, Outline, Comments, Search (Search All Documents, no
+  longer a dialog) and Layers (the picture tools' and the vector editor's panels in one pane). Their own close buttons, headers and
+  resize handles are gone (`ui/sidebarResize.ts` is removed); a pane's own buttons (Files' Back, New Folder, Collapse) go in its
+  header as `actions`.
+- **Kept per device** in `localStorage` under `word.panes` (`{ version: 1, layout, places }`), not in `SYNCED_KEYS`. The first time,
+  the layout is built from the old `word.filesPanel`, `word.pagesPanel` and `word.layersPanel` choices and widths.
+- **Narrow windows** (`narrow()` from `ui/popup.ts`) show the active pane alone, with a list at the top (`choiceButton`) to pick
+  another; opening a document from Files or Search shows the document.
+- **Automation**: `window.golem.panes` has `list`, `layout`, `active`, `show`, `split`, `move`, `focus`, `close`, `maximize`,
+  `evenOut`, `resize` and `restore` (see [automation](architecture/automation.md)). The e2e specs are `e2e/panes/panes.spec.ts` and
+  `e2e/accessibility/panes.spec.ts`.
+
+## Decisions
+
+David's answers to the plan's open questions (2026-11-28):
+
+1. **Tabs in a group**: yes. A group stacks panes as tabs; a group of one shows a slim header instead of a tab bar.
+2. **Phones and narrow windows**: one pane at a time with a switcher, the layout kept for when the window is wide again.
+3. **The same document twice**: last, as planned (stage 6). Until then, opening a document that is already open focuses its pane.
+4. **Menus**: a new Window menu holds the pane commands.
+5. **Stage 1 first, now**: yes. The pane system is split off from the AI chat work (the `worktree-local-brain-sync` branch) and lands
+   first; Chat and Chats become pane kinds on top of it afterwards.

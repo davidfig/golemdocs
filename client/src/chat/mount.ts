@@ -13,7 +13,7 @@ const INITIAL = 420;
 const STEP = 16;
 
 export interface ChatDockApp {
-  /** The row the document area is in (`#workspace`): the dock goes at its right end. */
+  /** The panes' area (`#workspace`): the dock goes on its right, in a row made around it the first time the chat is shown. */
   workspace: HTMLElement;
   /** What the panel is given of the app (all but closing, which the dock does). */
   host: Omit<ChatHost, 'close'>;
@@ -59,7 +59,11 @@ export function chatDock(app: ChatDockApp): ChatDock {
       dock.className = 'wm-chat-dock';
       dock.hidden = true;
       dock.append(resizer(dock), controller.el);
-      app.workspace.append(dock);
+      // The pane system places its panes absolutely inside the workspace, so the dock goes beside it rather than in it.
+      const row = document.createElement('div');
+      row.className = 'wm-chat-row';
+      app.workspace.replaceWith(row);
+      row.append(app.workspace, dock);
       return controller;
     }));
 

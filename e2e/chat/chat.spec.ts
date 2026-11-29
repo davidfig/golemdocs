@@ -1,5 +1,5 @@
 // The AI chat (docs/ai-chat.md) in the desktop app, with a stand-in shell: the chat panel docked beside the open document (File › New
-// Chat, View › Chat), a turn sent and its reply streamed in, the conversation kept as Markdown in AI/Conversations, a reply that keeps
+// Chat, Window › Chat), a turn sent and its reply streamed in, the conversation kept as Markdown in AI/Conversations, a reply that keeps
 // coming while another chat is shown, Stop, failures, the state with no model set up, and the keyboard.
 
 import type { Page } from '@playwright/test';
@@ -120,7 +120,7 @@ test('File › New Chat opens the chat beside the document: the reply streams in
   await expect(panel.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'Say hi to the team' })).toHaveAttribute('aria-current', 'true');
   // In the Files sidebar it shows as a chat, and its menu can open it as a document instead.
   await page.keyboard.press('Escape');
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   const row = page.getByRole('treeitem', { name: /^Say hi to the team( \d+)? \(chat\)$/ }).first();
   // Tests running at once each make AI/Conversations for their first chat, so there may be several: each is opened.
   for (const name of ['AI', 'Conversations']) {
@@ -782,16 +782,16 @@ test('with no model set up, the chat says so and Set Up opens Options on its AI 
   await expect(context).toHaveValue('32768');
 });
 
-test('View › Chat shows and hides the panel, ⌘⇧K too; it is named, sized from the keyboard, and an F6 stop', async ({ app, page }) => {
+test('Window › Chat shows and hides the panel, ⌘⇧K too; it is named, sized from the keyboard, and an F6 stop', async ({ app, page }) => {
   await shell(page, { providers: [LOCAL], replies: [] });
   await app.goto('?doc=welcome');
   const panel = page.getByRole('complementary', { name: 'Chat panel' });
-  await app.menu('View', 'Chat');
+  await app.menu('Window', 'Chat');
   await expect(panel).toBeVisible();
   const box = panel.getByRole('textbox', { name: 'Message' });
   await expect(box).toBeFocused();
   // The handle on its left edge: Left widens it.
-  const handle = page.getByRole('separator', { name: 'Resize sidebar' }).and(page.locator('.wm-chat-dock-resizer'));
+  const handle = page.getByRole('separator', { name: 'Resize Document and Chat panel' }).and(page.locator('.wm-chat-dock-resizer'));
   const width = Number(await handle.getAttribute('aria-valuenow'));
   await handle.focus();
   await page.keyboard.press('ArrowLeft');

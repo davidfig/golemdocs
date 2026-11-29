@@ -36,7 +36,7 @@ export const chrome: Partial<Messages> = {
   'chrome.view.fillForm': 'フォームに入力(&F)',
   'chrome.view.editForm': 'PDF を編集(&E)',
   'chrome.view.grid': 'ページ グリッド(&G)',
-  'chrome.view.pagesPanel': 'ページ サイドバー(&B)',
+  'chrome.view.pagesPanel': '全体表示(&V)',
   'chrome.view.filesPanel': 'ファイル サイドバー(&L)',
   'chrome.view.ruler': 'ルーラー(&R)',
   'chrome.view.collapsePages': 'ページ間の余白を隠す',

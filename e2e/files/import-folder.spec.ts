@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from './fixtures';
-import { status } from './helpers';
+import { openFilesTreeMenu, status } from './helpers';
 
 /** A folder on disk: `Project/top.txt`, `Project/Docs/plan.md`, `Project/Docs/Deep/q1.txt`. */
 function makeFolder(): { root: string; folder: string } {
@@ -24,7 +24,7 @@ test('File > Import Folder imports a folder with its subfolders', async ({ app, 
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), app.menu('File', 'Import Folder…')]);
     await chooser.setFiles(folder);
     await expect.poll(() => status(page)).toBe('Imported documents: 3');
-    await app.menu('View', 'Files Sidebar');
+    await app.menu('Window', 'Files Sidebar');
     await expect(page.locator('.wm-files').getByText('Project', { exact: true })).toBeVisible();
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -48,8 +48,8 @@ test('the Files sidebar right-click menu has Import folder', async ({ app, page 
   const { root, folder } = makeFolder();
   try {
     await app.goto('?doc=welcome');
-    await app.menu('View', 'Files Sidebar');
-    await page.locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+    await app.menu('Window', 'Files Sidebar');
+    await openFilesTreeMenu(page.locator('.wm-files-tree'));
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Import folder' }).click()]);
     await chooser.setFiles(folder);
     await expect.poll(() => status(page)).toBe('Imported documents: 3');

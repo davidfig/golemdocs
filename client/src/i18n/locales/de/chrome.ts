@@ -36,7 +36,7 @@ export const chrome: Partial<Messages> = {
   'chrome.view.fillForm': '&Formular ausfüllen',
   'chrome.view.editForm': 'PDF &bearbeiten',
   'chrome.view.grid': 'Seitenras&ter',
-  'chrome.view.pagesPanel': '&Seitenleiste',
+  'chrome.view.pagesPanel': 'Ü&bersicht',
   'chrome.view.filesPanel': '&Dateileiste',
   'chrome.view.ruler': 'Li&neal',
   'chrome.view.collapsePages': 'Abstand zwischen Seiten ausblenden',

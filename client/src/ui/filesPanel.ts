@@ -14,7 +14,7 @@ import { t } from '../i18n/index.ts';
 import type { LibraryStore } from '../libraryStore.ts';
 import type { LibraryEntry } from '../sync.ts';
 import type { User } from '../auth.ts';
-import { chevronIcon, CLOSE_ICON, h, iconButton, isFileDrag, PADLOCK, PADLOCK_OPEN, smallIcon, toggleClass } from './dom.ts';
+import { chevronIcon, h, iconButton, isFileDrag, PADLOCK, PADLOCK_OPEN, smallIcon, toggleClass } from './dom.ts';
 import { setDocumentDrag } from './documentDrag.ts';
 import { fileIcon, setFileName, splitExtension } from './fileIcons.ts';
 import { renamedFileName } from '../documentName.ts';
@@ -25,7 +25,6 @@ import { onContextMenu } from './contextMenu.ts';
 import { showInFileManagerLabel } from '../desktop/bridge.ts';
 import { newMenuItems } from './newKinds.ts';
 import type { DocumentKind } from './actions.ts';
-import { makeResizable } from './sidebarResize.ts';
 import { parseFilesView, ScrollRestore, type FilesView } from './scrollRestore.ts';
 import { iconElement } from './icons.ts';
 import type { TrashActions } from './trashActions.ts';
@@ -67,7 +66,6 @@ export interface FilesPanelHost {
   current(): { localId: string | null; cloudId: string | null };
   /** The trash, shown as the tree's last entry. */
   trash: TrashActions;
-  close(): void;
   focusEditor(): void;
 }
 
@@ -89,12 +87,11 @@ export class FilesPanel {
   private readonly tree = h('div', { class: 'wm-files-tree', attrs: { role: 'tree', 'aria-label': t('panels.files.label') } });
   private readonly empty = h('p', { class: 'wm-files-empty', text: t('panels.files.empty') });
   private readonly notice = h('p', { class: 'wm-files-notice', attrs: { role: 'status' } });
-  private readonly title = h('h2', { text: t('panels.files.label') });
   /** Back from Trash to the documents. */
-  private readonly back = iconButton('wm-files-close', 'M7.5 2L3.5 6l4 4', t('panels.files.backToFiles'));
-  private readonly collapse = iconButton('wm-files-close', 'M4 1.5H10.5V8M1.5 4H8V10.5H1.5ZM3.5 7.25H6', t('panels.files.collapseAll'));
+  private readonly back = iconButton('wm-pane-button', 'M7.5 2L3.5 6l4 4', t('panels.files.backToFiles'));
+  private readonly collapse = iconButton('wm-pane-button', 'M4 1.5H10.5V8M1.5 4H8V10.5H1.5ZM3.5 7.25H6', t('panels.files.collapseAll'));
   /** A folder with a plus: File › New Folder, in the folder of the row last picked. */
-  private readonly addFolder = iconButton('wm-files-close', 'M1.5 2.5H4.5L5.5 3.5H10.5V10H1.5ZM6 5V8.5M4.25 6.75H7.75', t('panels.dashboard.newFolder'));
+  private readonly addFolder = iconButton('wm-pane-button', 'M1.5 2.5H4.5L5.5 3.5H10.5V10H1.5ZM6 5V8.5M4.25 6.75H7.75', t('panels.dashboard.newFolder'));
   /** Trash, below the tree. */
   private readonly trashEntry = h('button', { class: 'wm-files-trash-entry', attrs: { type: 'button' }, title: t('trash.note') }, iconElement('trash'), h('span', { class: 'wm-files-name', text: t('trash.title') }));
   /** What was deleted, shown in place of the tree while Trash is open. */
@@ -121,8 +118,10 @@ export class FilesPanel {
   private trashRestore = new ScrollRestore(null);
 
   /** `library`: the documents and folders, the same copy the Documents screen shows. */
+  /** Its pane's title: Files, or Trash while Trash is open. */
+  private heading = t('panels.files.label');
+
   constructor(
-    parent: HTMLElement,
     private readonly host: FilesPanelHost,
     private readonly library: LibraryStore,
   ) {
@@ -142,18 +141,21 @@ export class FilesPanel {
     }
     this.inTrash = this.loadView().trash;
     // The collapse button is a stacked box with a minus: the usual sign for closing every folder in a tree.
-    const close = iconButton('wm-files-close', CLOSE_ICON, t('panels.files.close'));
-    close.addEventListener('click', () => host.close());
     this.collapse.addEventListener('click', () => this.collapseAll());
     this.addFolder.addEventListener('click', () => this.newFolderHere());
     this.back.addEventListener('click', () => this.leaveTrash());
+    // The pane's bar holds these buttons, outside the panel: Escape on one does what it does in the panel.
+    for (const button of [this.back, this.addFolder, this.collapse])
+      button.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') this.key(e);
+      });
     this.back.hidden = true;
     this.trashView.hidden = true;
     this.trashEntry.addEventListener('click', () => this.enterTrash());
     onContextMenu(this.trashEntry, (e) => this.menuAt(e.clientX, e.clientY, [{ label: t('panels.files.openItem'), run: () => this.enterTrash() }, this.host.trash.emptyItem()], this.trashEntry));
     this.makeTrashTarget(this.trashEntry);
     this.emptyTrash.addEventListener('click', () => void this.host.trash.emptyAll());
-    this.el.append(h('header', { class: 'wm-files-bar' }, this.back, this.title, this.addFolder, this.collapse, close), this.notice, this.empty, this.tree, this.trashView, this.trashEntry);
+    this.el.append(this.notice, this.empty, this.tree, this.trashView, this.trashEntry);
     this.notice.hidden = true;
     // Right click, or a long press on a touch screen.
     onContextMenu(this.el, (e) => {
@@ -179,8 +181,16 @@ export class FilesPanel {
         if (!restore().pending && this.visible) this.saveView();
       });
     }
-    parent.append(this.el);
-    makeResizable(this.el, { key: 'word.filesWidth', min: 140, max: 480, initial: 200 });
+  }
+
+  /** Buttons for its pane's bar: back from Trash, New Folder, Collapse All. */
+  get actions(): HTMLElement[] {
+    return [this.back, this.addFolder, this.collapse];
+  }
+
+  /** Its pane's title. */
+  title(): string {
+    return this.heading;
   }
 
   get visible(): boolean {
@@ -402,8 +412,15 @@ export class FilesPanel {
     this.back.hidden = !trash;
     this.collapse.hidden = trash;
     this.addFolder.hidden = trash;
-    this.title.textContent = trash ? t('trash.title') : t('panels.files.label');
+    const heading = trash ? t('trash.title') : t('panels.files.label');
+    if (heading !== this.heading) {
+      this.heading = heading;
+      this.titleChanged?.();
+    }
   }
+
+  /** Called when its title changes (Files or Trash), for its pane's header. */
+  titleChanged: (() => void) | null = null;
 
   /** What was deleted, newest first, with what to say when there is nothing (or it is still being listed). */
   private renderTrash(): void {

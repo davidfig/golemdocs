@@ -22,6 +22,7 @@ import { menus } from './menus.ts';
 import { pages } from './pages.ts';
 import { pageSetup } from './pageSetup.ts';
 import { panels } from './panels.ts';
+import { panes } from './panes.ts';
 import { format } from './format.ts';
 import { paragraph } from './paragraph.ts';
 import { pasteSpecial } from './pasteSpecial.ts';
@@ -35,7 +36,7 @@ import { vector } from './vector.ts';
 import { viewer } from './viewer.ts';
 import { wordCount } from './wordCount.ts';
 
-export const catalogs = [a11y, a11ySheet, app, chat, chrome, columns, dialogs, encryption, history, textEditor, sheet, shapes, slides, link, live, math, media, menus, pages, pageSetup, panels, format, paragraph, pasteSpecial, picture, properties, scripts, spelling, table, vault, vector, viewer, wordCount] as const;
+export const catalogs = [a11y, a11ySheet, app, chat, chrome, columns, dialogs, encryption, history, textEditor, sheet, shapes, slides, link, live, math, media, menus, pages, pageSetup, panels, panes, format, paragraph, pasteSpecial, picture, properties, scripts, spelling, table, vault, vector, viewer, wordCount] as const;
 
 export const en = Object.assign({}, ...catalogs) as UnionToIntersection<(typeof catalogs)[number]>;
 

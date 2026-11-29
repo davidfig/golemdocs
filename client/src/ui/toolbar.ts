@@ -11,6 +11,7 @@ import { ICONS, iconElement } from './icons.ts';
 import { closePopup, narrow, openPopup, popupOpenFor } from './popup.ts';
 import { toolbarTitle } from './toolbarLayout.ts';
 import { lastNewKind, newKindIconElement, newKindLabel, newKindOrder } from './newKinds.ts';
+import { searchFilter } from './searchFilter.ts';
 import { toolbarKeys } from './focusRegions.ts';
 
 export interface Control {
@@ -252,7 +253,14 @@ export function newButton(registry: CommandRegistry): Control {
       });
       list.append(row);
     }
+    // The types are many: a box at the top finds one by typing, and has the keyboard as the list opens.
+    const search = searchFilter({ placeholder: t('panels.dashboard.searchTypes'), list, rowSelector: '[role="option"]', escape: () => closePopup() });
+    list.prepend(search.el);
     openPopup(el, list);
+    if (narrow().matches) return;
+    // Searching leaves fewer rows: the list keeps the width it opened with.
+    list.style.width = `${list.offsetWidth}px`;
+    search.input.focus({ preventScroll: true });
   };
   // On a phone there is no arrow to hit: the button itself lists the types, in a sheet.
   main.addEventListener('click', () => (narrow().matches ? listKinds() : registry.execute(command)));

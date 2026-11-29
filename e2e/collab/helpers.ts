@@ -225,7 +225,8 @@ export async function documentWithComments(app: App, two = false): Promise<void>
 export const commentTexts = (page: Page): Promise<string[]> =>
   page.locator('.wm-comments .wm-comment:not(.wm-comment-draft)').evaluateAll((cards) => cards.map((c) => c.querySelector('.wm-comment-entry p')?.textContent ?? ''));
 
-export const commentsTitle = (page: Page) => page.locator('.wm-comments-bar h2');
+// The Comments pane's title, with the count, is its tab in the pane's header.
+export const commentsTitle = (page: Page) => page.locator('.wm-pane-tab[data-pane="comments"] .wm-pane-tab-label');
 
 /**
  * Waits until the save indicator says the open document is saved to the account, and the account

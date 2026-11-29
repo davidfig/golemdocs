@@ -34,9 +34,23 @@ textarea {
   font-family: inherit;
 }
 
-/* The pages panel (see ui/pagesPanel.ts) beside the document. */
+/* The panes (see panes/paneSystem.ts): the document's and the others, placed by the pane system. */
 #workspace {
   position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The document pane: the ruler above, the vertical ruler and the view below it. */
+#document {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--wm-desk, #e5e5e5);
+}
+
+#documentRow {
   display: flex;
   flex: 1;
   min-height: 0;

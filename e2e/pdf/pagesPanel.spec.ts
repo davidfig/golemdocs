@@ -28,7 +28,7 @@ async function pageTexts(app: App): Promise<string[]> {
   return out;
 }
 
-test.describe('Page Sidebar', () => {
+test.describe('Overview', () => {
   // These are about the sidebar, which is open by default when the window has room: start from that, not from the suite's closed one.
   test.use({ sidebarDefault: true });
 
@@ -43,7 +43,7 @@ test.describe('Page Sidebar', () => {
     test('it is open by default when the window has room, until chosen otherwise', async ({ app, page }) => {
       await app.blank();
       await expect(panel(app)).toBeVisible();
-      await app.menu('View', 'Page Sidebar');
+      await app.menu('Window', 'Overview');
       await expect(panel(app)).toBeHidden();
       await page.reload();
       await app.ready();
@@ -51,16 +51,16 @@ test.describe('Page Sidebar', () => {
     });
   });
 
-  test('View ▸ Page Sidebar pulls the panel out beside the document, with a thumbnail per page', async ({ app }) => {
+  test('Window › Overview pulls the panel out beside the document, with a thumbnail per page', async ({ app }) => {
     await openPdf(app, threePages());
     // Open by default when the window has room.
     await expect(panel(app)).toBeVisible();
     await expect(app.page.locator('.wm-pages-item')).toHaveCount(3);
     const beside = (await app.canvas.boundingBox())!.width;
-    await app.menu('View', 'Page Sidebar');
+    await app.menu('Window', 'Overview');
     await expect(panel(app)).toBeHidden();
     expect((await app.canvas.boundingBox())!.width).toBeGreaterThan(beside);
-    await app.menu('View', 'Page Sidebar');
+    await app.menu('Window', 'Overview');
     await expect(panel(app)).toBeVisible();
     // The thumbnails are drawn (a page is white; text makes some pixels dark).
     await expect
@@ -87,7 +87,7 @@ test.describe('Page Sidebar', () => {
     await app.page.reload();
     await app.ready();
     await expect(panel(app)).toBeVisible();
-    await panel(app).getByRole('button', { name: 'Close' }).click();
+    await app.page.getByRole('button', { name: 'Close Overview' }).click();
     await expect(panel(app)).toBeHidden();
   });
 
@@ -110,12 +110,12 @@ test.describe('Page Sidebar', () => {
     expect(await app.page.evaluate(() => (window as unknown as { __panelHidden: boolean }).__panelHidden)).toBe(false);
   });
 
-  test('dragging the panel\'s edge resizes it, and the thumbnails with it', async ({ app }) => {
+  test('dragging the divider beside it resizes it, and the thumbnails with it', async ({ app }) => {
     await app.goto('?doc=welcome');
     await expect(panel(app)).toBeVisible();
     const thumb = app.page.locator('.wm-pages-thumb').first();
     const before = (await thumb.boundingBox())!.width;
-    const edge = (await panel(app).getByRole('separator').boundingBox())!;
+    const edge = (await app.page.getByRole('separator', { name: 'Resize Overview and Welcome to Golem Docs' }).boundingBox())!;
     await app.page.mouse.move(edge.x + edge.width / 2, edge.y + 100);
     await app.page.mouse.down();
     await app.page.mouse.move(edge.x + edge.width / 2 + 100, edge.y + 100, { steps: 4 });

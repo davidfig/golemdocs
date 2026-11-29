@@ -36,7 +36,7 @@ export const chrome: Partial<Messages> = {
   'chrome.view.fillForm': '&Preencher Formulário',
   'chrome.view.editForm': '&Editar PDF',
   'chrome.view.grid': '&Grade de Página',
-  'chrome.view.pagesPanel': 'Barra &Lateral de Páginas',
+  'chrome.view.pagesPanel': 'Visão &Geral',
   'chrome.view.filesPanel': 'Barra Lateral de Arqui&vos',
   'chrome.view.ruler': '&Régua',
   'chrome.view.collapsePages': 'Ocultar espaço entre páginas',

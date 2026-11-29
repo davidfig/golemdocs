@@ -1,13 +1,10 @@
-/* The pages panel (see pagesPanel.ts): a column of page thumbnails left of the editor. The outline panel wears the same frame. */
+/* The pages panel (see pagesPanel.ts): a column of page thumbnails, the Pages pane. The outline panel looks the same. */
 
 .wm-pages,
 .wm-outline {
   display: flex;
-  flex: none;
   flex-direction: column;
   box-sizing: border-box;
-  width: 168px; /* until resized (see sidebarResize.ts) */
-  border-right: 1px solid var(--wm-border);
   background: var(--wm-face);
   color: var(--wm-text);
   font: 12px/1.4 var(--wm-font);
@@ -16,46 +13,6 @@
 .wm-pages[hidden],
 .wm-outline[hidden] {
   display: none;
-}
-
-.wm-pages-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  padding: 4px 6px 4px 10px;
-  border-bottom: 1px solid var(--wm-toolbar-border);
-}
-
-.wm-pages-bar h2 {
-  flex: 1;
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.wm-pages-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-}
-
-.wm-pages-close svg {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-}
-
-.wm-pages-close:hover {
-  background: var(--wm-hot);
 }
 
 .wm-pages-list {
@@ -198,4 +155,127 @@ html[data-pages='dark'] .wm-pages-thumb {
 
 .wm-pages-single .wm-pages-delete {
   display: none !important;
+}
+
+/* --- Flow's map (see flowMap.ts): the whole document in one shrunken column, in place of the list in Flow view. --------------- */
+
+.wm-flowmap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.wm-flowmap[hidden] {
+  display: none;
+}
+
+/* Drawn over the pictures (an inset shadow on the map itself would show only below them). */
+.wm-flowmap:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 2px var(--wm-hot-border);
+  pointer-events: none;
+}
+
+/* Everything that moves as the map scrolls with the document. */
+.wm-flowmap-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  will-change: transform;
+}
+
+.wm-flowmap-piece {
+  position: absolute;
+  left: 0;
+  display: block;
+  width: 100%;
+  background: #fff;
+}
+
+/* Dark Pages: a piece not drawn yet is the dark sheet's color (DARK_PAGE_RGB in webgl/program.ts), not white. */
+html[data-pages='dark'] .wm-flowmap-piece {
+  background: #28292d;
+}
+
+/* The part of the document in view. */
+.wm-flowmap-view {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  border-block: 1px solid var(--wm-hot-border);
+  background: color-mix(in srgb, var(--wm-hot-border) 14%, transparent);
+  cursor: grab;
+}
+
+.wm-flowmap-dragging .wm-flowmap-view {
+  background: color-mix(in srgb, var(--wm-hot-border) 24%, transparent);
+  cursor: grabbing;
+}
+
+/* A heading, written large enough to read over the shrunken text. Heights match labelHeight in flowMap.ts. */
+/* As wide as its text, so the document shows beside a short one. */
+.wm-flowmap-label {
+  position: absolute;
+  left: 4px;
+  box-sizing: border-box;
+  max-width: calc(100% - 8px);
+  padding: 0 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--wm-face) 88%, transparent);
+  color: var(--wm-text);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.wm-flowmap-label:hover {
+  background: var(--wm-hot);
+}
+
+.wm-flowmap-level1 {
+  height: 19px;
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.wm-flowmap-level2 {
+  height: 17px;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.wm-flowmap-level3 {
+  height: 16px;
+  font-size: 12px;
+  font-weight: normal;
+  line-height: 16px;
+}
+
+@media (forced-colors: active) {
+  .wm-flowmap-view {
+    border: 2px solid Highlight;
+    background: transparent;
+  }
+
+  .wm-flowmap-label {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .wm-flowmap:focus-visible::after {
+    box-sizing: border-box;
+    box-shadow: none;
+    border: 2px solid Highlight;
+  }
 }

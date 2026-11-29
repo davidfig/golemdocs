@@ -10,11 +10,14 @@ import type { ChromeState } from './actions.ts';
 /** The gap kept beside the title, and the least room worth showing it in. */
 const GAP = 12;
 const MIN_WIDTH = 72;
-/** Room for the field's padding and border around the text, plus a few pixels' slack: the field and the measuring span round
- *  the text's width differently, and with none to spare a name that just fits is cut short with "…". */
-const PADDING = 18 + 4;
-/** While editing, the field is this much wider than the name, so there is room to type and it is easy to find. */
-const EDIT_SLACK = 20;
+/** Room for the field's padding (3px a side) and border around the text, plus a pixel: the field and the measuring span round
+ *  the text's width differently, and with none to spare a name that just fits is cut short with "…". The caret after the last
+ *  letter sits in the right padding, so the field is the same width whether or not the name is being edited. */
+const PADDING = 6 + 2 + 1;
+/** While renaming, the field is never narrower than this, so it stays easy to see and click even with the name erased. */
+const EDIT_MIN = 48;
+/** How far the format chip tucks under the end of the name's field (ui.css, `.wm-doctitle-meta`'s negative margin). */
+const META_TUCK = 4;
 /** The people editing together: each avatar's diameter, how far the next starts, and the gap after the title. */
 const AVATAR = 18;
 const STEP = 12;
@@ -31,8 +34,6 @@ export class DocumentTitle {
   private shown = '';
   private editing = false;
   private fits = true;
-  /** Where the field's left edge sat when not editing: it stays there while typing, so the text does not shift. */
-  private restLeft = 0;
   private readonly presence: HTMLDivElement;
   private people: People = [];
   /** How many avatars the presence is built with (the rest are the "…"), and for whom; to rebuild only on a change. */
@@ -142,7 +143,8 @@ export class DocumentTitle {
     // The format and save indicator come first: without room for them as well, the name gives way. (Shown to be measured.)
     this.el.hidden = false;
     const metaWidth = Math.ceil(this.meta.offsetWidth);
-    const named = this.input.value !== '';
+    // A name erased while renaming is still being typed: the field stays.
+    const named = this.editing || this.input.value !== '';
     const nameRoom = room - metaWidth - PEOPLE_GAP;
     this.fits = named && nameRoom >= MIN_WIDTH;
     this.el.hidden = !named || room < metaWidth;
@@ -155,22 +157,23 @@ export class DocumentTitle {
       return;
     }
     this.measure.textContent = this.input.value;
-    const titleWidth = Math.min(nameRoom, Math.ceil(this.measure.offsetWidth) + PADDING);
+    const textWidth = Math.ceil(this.measure.getBoundingClientRect().width) + PADDING;
+    const titleWidth = Math.min(nameRoom, this.editing ? Math.max(EDIT_MIN, textWidth) : textWidth);
     const shown = this.showPeople(nameRoom - Math.min(titleWidth, TITLE_MIN) - PEOPLE_GAP);
-    const beside = metaWidth + PEOPLE_GAP + (shown ? shown + PEOPLE_GAP : 0);
-    const rest = left + GAP + (room - Math.min(room, titleWidth + beside)) / 2 - origin;
-    if (!this.editing) this.restLeft = rest;
-    const start = this.editing ? this.restLeft : rest;
-    const roomFrom = this.editing ? room - (start - (left + GAP - origin)) : room;
-    let width = this.editing ? Math.min(roomFrom, titleWidth + EDIT_SLACK + beside) : Math.min(room, titleWidth + beside);
+    const beside = metaWidth - META_TUCK + (shown ? PEOPLE_GAP + shown : 0);
+    let width = Math.min(room, titleWidth + beside);
     this.el.style.width = `${width}px`;
     // The field has the last word: if its text still overflows (the span measured it short), widen by what is cut off.
     const cut = this.input.scrollWidth - this.input.clientWidth;
-    if (!this.editing && cut > 0) {
+    if (cut > 0) {
       width = Math.min(room, width + cut);
       this.el.style.width = `${width}px`;
     }
-    this.el.style.left = this.editing ? `${start}px` : `${left + GAP + (room - width) / 2 - origin}px`;
+    // A letter typed before the field widened may have scrolled the text: once it all fits, it starts at the left again.
+    if (this.input.scrollWidth <= this.input.clientWidth) this.input.scrollLeft = 0;
+    // Centred, while renaming too: the field grows on both sides as the name is typed, so what shows is where the name will
+    // sit once renamed, and Enter moves nothing.
+    this.el.style.left = `${left + GAP + (room - width) / 2 - origin}px`;
   }
 
   /** Draws the avatars that fit in `space` pixels (all of them, or some and a "…"); returns the width used. */

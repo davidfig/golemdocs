@@ -10,13 +10,13 @@ export const panels = {
   'panels.billing.earlier': 'Earlier months',
   'panels.billing.month': '{month}: {total}',
 
-  // Pages panel (View > Page Sidebar)
-  'panels.pages.label': 'Pages',
+  // Overview pane (Window > Overview): the pages, or in Flow the map of the document
+  'panels.pages.label': 'Overview',
+  'panels.pages.list': 'Pages',
   'panels.pages.page': 'Page {number}',
   'panels.pages.delete': 'Delete page {number}',
-  'panels.pages.close': 'Close',
+  'panels.pages.map': 'Document overview',
   'panels.outline.label': 'Outline',
-  'panels.outline.close': 'Close',
   'panels.outline.empty': 'No headings yet. Paragraphs in a Heading style show here.',
   'panels.files.label': 'Files',
   'panels.files.empty': 'No documents yet. Drop files or folders here to add them.',
@@ -28,7 +28,6 @@ export const panels = {
   'panels.files.chatItem': '{name} (chat)',
   'panels.files.openFolder': 'Open folder',
   'panels.files.closeFolder': 'Close folder',
-  'panels.resize': 'Resize sidebar',
 
   // Status bar (View > Status Bar)
   'panels.footer.page': 'Page {current} of {count}',
@@ -100,6 +99,7 @@ export const panels = {
   'panels.dashboard.newBlankLabel': 'New document',
   'panels.dashboard.newBlank': 'New document',
   'panels.dashboard.newKind': 'New {type}',
+  'panels.dashboard.searchTypes': 'Search types',
   'panels.dashboard.importLabel': 'Import a file from this computer',
   'panels.dashboard.importFolderLabel': 'Import a folder from this computer',
   'panels.dashboard.import': 'Import file',

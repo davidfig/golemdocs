@@ -30,7 +30,6 @@ const BLEND_KEYS: Record<Blend, MessageKey> = {
 };
 
 export interface PictureLayersHost {
-  close(): void;
   focusEditor(): void;
   /** The Background row: the picture's own canvas and what is behind it. */
   background(): void;
@@ -88,7 +87,6 @@ export class PictureLayersPanel {
       bottom: () => this.backgroundRow(),
       extra: this.properties,
       updated: () => this.showProperties(),
-      close: host.close,
       focusEditor: host.focusEditor,
     };
     this.tree = new LayerTree(parent, adapter);

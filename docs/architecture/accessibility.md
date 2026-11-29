@@ -74,7 +74,15 @@ Messages already shown in a dialog (Find's "No matches", a form's error) keep th
 
 `ui/focusRegions.ts`:
 
-- **F6 / Shift+F6** cycle between the parts of the window: menu bar, each visible toolbar, the document, the side panels (comments, files, pages, outline), the status bar and the notes at the bottom of the window while they show. `chrome.regions()` gives the menu bar and toolbars; `main.ts` adds the rest.
+- **F6 / Shift+F6** cycle between the parts of the window: menu bar, each visible toolbar, the panes in reading order (each group's tab list, then each pane's own stops: the document's ruler, page and comments, or a side pane), the status bar and the notes at the bottom of the window while they show. `chrome.regions()` gives the menu bar and toolbars, `PaneSystem.regions()` the panes, and `main.ts` the rest.
+- **Panes** (`panes/paneSystem.ts`, [panes.md](../panes.md)):
+  - Each pane is a `role="region"` named by its title. A group's tabs are a `role="tablist"` ("Panes in this group") with one Tab stop: Left, Right, Home and End move and choose, Delete closes the pane, Shift+F10 or the menu key opens the pane's menu, and Enter, Space or Escape go into the pane. Each tab's `aria-controls` names its pane (`wm-pane-<id>`).
+  - Each divider is a `role="separator"` named "Resize <first> and <second>", with `aria-orientation` and `aria-valuenow` (the first side's share). The arrow keys move it 16 px (Shift: 64), Home and End as far as it goes, Enter (or a double click) evens out the two sides.
+  - A click in a pane that leaves the keyboard nowhere (empty space under the pages or files, a button WebKit won't focus) gives
+    it to that pane's view, as F6 would, so the arrow keys work from there; a click that sends it elsewhere (opening a file) is left alone.
+  - Everything dragging does has a command: Window › Split Right/Down, Move Pane Left/Right/Up/Down, Move Next To › a pane › Left, Right, Above, Below or As a Tab (`nextToChoices`), Swap With › a pane (`swapChoices`), Next/Previous Pane, Maximize Pane, Even Out Panes, Close Pane, and the same in each pane's own menu. Escape cancels a tab being dragged.
+  - Opening, closing, moving and maximizing a pane, and going to another with Next/Previous Pane, are said through `announce()`. The dividers, the chosen tab and the drop indicator use system colours under `forced-colors`; nothing animates.
+  - Tested in `e2e/accessibility/panes.spec.ts`.
 - **Toolbars** are `role="toolbar"`. Their buttons stay out of the Tab order, because Tab in the document is a tab character.
   - The arrow keys, Home and End move between the controls.
   - Enter and Space press the focused control.

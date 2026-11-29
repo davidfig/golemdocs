@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': 'これらの図形は結合できません。同じグループ内の図形で、結果が残る必要があります。',
   'vector.clipFailed': 'クリッピングマスクには、同じグループ内の、ほかのオブジェクトの上にある図形が必要です。',
   'vector.layers': 'レイヤー',
-  'vector.layersClose': 'レイヤーを閉じる',
   'vector.layersCollapse': '折りたたむ',
   'vector.layersExpand': '展開',
   'vector.layerShow': '表示',

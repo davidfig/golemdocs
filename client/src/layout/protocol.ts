@@ -276,7 +276,8 @@ export type ToWorker =
       /** Where the reader is: a point of a page as laid out now, kept `screen` points below the top of the view through the new layout. */
       view?: { page: number; x: number; y: number; screen: number };
     }
-  | { type: 'headings'; doc: number; request: number }
+  /** The document's headings; with `places`, where each one's first line is (for Flow's map). */
+  | { type: 'headings'; doc: number; request: number; places?: boolean }
   /** Draw formatting marks (¶, dots for spaces, tab arrows) on pages laid out from now on, and lay the open document out again. */
   | { type: 'marks'; on: boolean }
   /** Screen Reader Mode: send the text around the caret with each selection (`SelectionUpdate.context`), and answer `a11yPages`. */

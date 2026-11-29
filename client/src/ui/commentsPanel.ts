@@ -1,5 +1,5 @@
-// The comments panel: the open document's comment threads down the right of the editor, each card
-// beside the text it is on. A thread is a first comment and its replies; the one the caret is in
+// The comments panel: the open document's comment threads in the Comments pane (see docs/panes.md), beside the document by
+// default, each card level with the text it is on. A thread is a first comment and its replies; the one the caret is in
 // (or that was clicked) opens to show every reply, a box to reply in, and its buttons. Writing a
 // new comment, changing one and replying happen in the panel, not in dialogs. Hidden while the
 // document has no comments and none is being written.
@@ -7,7 +7,7 @@
 import type { SelectionUpdate } from '../layout/protocol.ts';
 import { t } from '../i18n/index.ts';
 import { relativeTime } from './dashboardFormat.ts';
-import { h } from './dom.ts';
+import { CHEVRON_ICON, h, iconButton } from './dom.ts';
 import './comments.css';
 
 type CommentInfo = SelectionUpdate['comments'][number];
@@ -24,8 +24,6 @@ export interface CommentsHost {
   place(page: number, y: number): number | null;
   /** The same for the caret, where a new comment goes. */
   placeCaret(): number | null;
-  /** Where the right edge of the pages is, in CSS px from the panel's parent's left; null when there are none. */
-  pagesRight?(): number | null;
   /** Gives the keyboard back to the document. */
   focusEditor(): void;
 }
@@ -44,9 +42,6 @@ interface Item {
   active: boolean;
   top: number;
 }
-
-/** Space between the pages and the panel, when it sits beside them. */
-const BESIDE = 16;
 
 /** Space above the first card, for the bar. */
 const BAR = 34;
@@ -71,10 +66,7 @@ export class CommentsPanel {
   /** The box to put the cursor in after the next redraw. */
   private focusBox: string | null = null;
 
-  constructor(
-    parent: HTMLElement,
-    private readonly host: CommentsHost,
-  ) {
+  constructor(private readonly host: CommentsHost) {
     this.el.hidden = true;
     this.el.append(this.bar, this.list);
     // Keys typed in a comment box stay there: the document's handlers listen on the window, and
@@ -82,7 +74,16 @@ export class CommentsPanel {
     this.el.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLTextAreaElement) e.stopPropagation();
     });
-    parent.append(this.el);
+  }
+
+  /** Its pane's title, with how many comments there are. */
+  title(): string {
+    return t('panels.comments.title', { count: this.comments.length });
+  }
+
+  /** Whether there is anything to show: a comment, or one being written. */
+  get hasContent(): boolean {
+    return !this.el.hidden;
   }
 
   /** Starts a new comment: a card with a box to write in, beside the caret. */
@@ -90,6 +91,15 @@ export class CommentsPanel {
     this.drafting = true;
     this.focusBox = '';
     this.render();
+  }
+
+  /** Gives the keyboard to a new comment's box, if one is being written. */
+  focus(): boolean {
+    const box = this.list.querySelector<HTMLTextAreaElement>('.wm-comment-draft textarea');
+    if (!box || !box.checkVisibility()) return false;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+    return document.activeElement === box;
   }
 
   /** Empties the panel for another document: a half-written comment or edit belongs to the old one. */
@@ -154,8 +164,8 @@ export class CommentsPanel {
   }
 
   private buildBar(threads: Thread[]): void {
-    const previous = h('button', { text: '‹', title: t('panels.comments.previous'), attrs: { type: 'button', 'aria-label': t('panels.comments.previous') } });
-    const next = h('button', { text: '›', title: t('panels.comments.next'), attrs: { type: 'button', 'aria-label': t('panels.comments.next') } });
+    const previous = iconButton('wm-pane-button', 'M7.5 2.5L4 6l3.5 3.5', t('panels.comments.previous'));
+    const next = iconButton('wm-pane-button', CHEVRON_ICON, t('panels.comments.next'));
     const toggle = h('input', { attrs: { type: 'checkbox' } });
     toggle.checked = this.showResolved;
     const ids = threads.filter((th) => this.showResolved || !th.root.resolved).map((th) => th.root.id);
@@ -171,9 +181,7 @@ export class CommentsPanel {
       this.showResolved = toggle.checked;
       this.render();
     });
-    const total = this.comments.length;
     this.bar.replaceChildren(
-      h('h2', { text: t('panels.comments.title', { count: total }) }),
       previous,
       next,
       h('label', {}, toggle, h('span', { text: t('panels.comments.showResolved') })),
@@ -338,15 +346,6 @@ export class CommentsPanel {
   /** Puts each card beside its text, pushing them apart so none overlaps, keeping the open one on its text. */
   position(): void {
     if (this.el.hidden || !this.items.length) return;
-    // Beside the pages, as a margin of their own, when the window has room; else against the window's right edge.
-    const right = this.host.pagesRight?.() ?? null;
-    const room = this.el.parentElement?.clientWidth ?? 0;
-    const beside = right !== null && right + BESIDE + this.el.offsetWidth + 8 <= room;
-    const left = beside ? `${Math.round(right + BESIDE)}px` : '';
-    if (this.el.style.left !== left) {
-      this.el.style.left = left;
-      this.el.style.right = beside ? 'auto' : '';
-    }
     const items = this.items;
     // Refresh where each card's text is (the view moved).
     const threads = this.threads();
@@ -369,16 +368,17 @@ export class CommentsPanel {
       item.top = Math.max(item.desired ?? BAR, bottom);
       bottom = item.top + item.height + GAP;
     }
-    // The open card stays beside its text: the ones above it move up out of its way.
+    // The open card stays beside its text: the ones above it move up out of its way, but not under the bar while their own
+    // text is still in view (it couldn't be clicked there); when there isn't room, the open card comes down as little as it must.
     const at = order.findIndex((item) => item.active && item.desired !== null);
     if (at >= 0 && order[at].top > Math.max(order[at].desired!, BAR)) {
       order[at].top = Math.max(order[at].desired!, BAR);
       for (let i = at - 1; i >= 0; i--) {
         const limit = order[i + 1].top - GAP - order[i].height;
         if (order[i].top <= limit) break;
-        order[i].top = limit;
+        order[i].top = Math.max(limit, Math.min(order[i].desired ?? BAR, BAR));
       }
-      for (let i = at + 1; i < order.length; i++) order[i].top = Math.max(order[i].top, order[i - 1].top + order[i - 1].height + GAP);
+      for (let i = 1; i < order.length; i++) order[i].top = Math.max(order[i].top, order[i - 1].top + order[i - 1].height + GAP);
     }
     const viewport = this.el.clientHeight || Infinity;
     for (const item of items) {

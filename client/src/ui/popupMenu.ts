@@ -1,17 +1,23 @@
 // A small context menu at a point in the window (the files sidebar's right click). It uses the
 // look of the application's menus. It takes the keyboard when it opens, as a system menu does: Up, Down,
 // Home and End move through its rows, Enter or Space picks, Right opens a submenu and Left closes it,
-// Escape and Tab close it (and `onClose` gives the keyboard back).
+// Escape and Tab close it (and `onClose` gives the keyboard back). A long list can have a search box at its top (`search`,
+// searchFilter.ts).
 
 import { h } from './dom.ts';
 import { ICONS } from './icons.ts';
 import { tidyGroups } from './menuGroups.ts';
+import { searchFilter } from './searchFilter.ts';
 
 /**
  * A row of the menu. A row's `icon` is SVG markup, drawn in the gutter before its label. A submenu's `items` can be a promise
  * (rows still being looked up): its row is there at once, and its menu says `pending` until they arrive, then shows them in place.
+ * A submenu's `search` puts a search box at its top, with that text as its placeholder and name.
  */
-export type PopupItem = 'separator' | { label: string; run: () => void; disabled?: boolean; icon?: string } | { label: string; items: readonly PopupItem[] | Promise<readonly PopupItem[]>; pending?: string };
+export type PopupItem =
+  | 'separator'
+  | { label: string; run: () => void; disabled?: boolean; icon?: string }
+  | { label: string; items: readonly PopupItem[] | Promise<readonly PopupItem[]>; pending?: string; search?: string };
 
 let open: { close: () => void } | null = null;
 
@@ -21,11 +27,15 @@ export function closePopupMenu(): void {
 }
 
 /** A menu's rows that can be used, in order. */
-const usable = (menu: HTMLElement): HTMLElement[] => [...menu.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]')].filter((row) => row.getAttribute('aria-disabled') !== 'true');
+const usable = (menu: HTMLElement): HTMLElement[] =>
+  [...menu.querySelectorAll<HTMLElement>(':scope > [role="menuitem"]')].filter((row) => !row.hidden && row.getAttribute('aria-disabled') !== 'true');
 
-/** Gives a menu the keyboard: its first row that can be used, or the menu itself when it has none (a list still being looked up). */
+/** A menu's search box, if it has one. */
+const searchOf = (menu: HTMLElement): HTMLInputElement | null => menu.querySelector<HTMLInputElement>(':scope > .wm-search-filter > input');
+
+/** Gives a menu the keyboard: its search box, else its first row that can be used, or the menu itself when it has none (a list still being looked up). */
 export function focusMenu(menu: HTMLElement): void {
-  (usable(menu)[0] ?? menu).focus({ preventScroll: true });
+  (searchOf(menu) ?? usable(menu)[0] ?? menu).focus({ preventScroll: true });
 }
 
 /**
@@ -54,13 +64,21 @@ export function menuKeys(menu: HTMLElement): void {
   });
 }
 
+/** Puts a submenu's top level with its row, or as near as it fits in the window. */
+function placeBeside(menu: HTMLElement, row: HTMLElement): void {
+  const top = row.getBoundingClientRect().top;
+  menu.style.top = `${Math.max(2, Math.min(top, window.innerHeight - menu.getBoundingClientRect().height - 2))}px`;
+}
+
 /** Shows `items` with the top left at window point (x, y), moved to stay on screen. `onClose` runs when it goes away. */
-export function showPopupMenu(items: readonly PopupItem[], x: number, y: number, label: string, onClose?: () => void): void {
+export function showPopupMenu(items: readonly PopupItem[], x: number, y: number, label: string, onClose?: () => void, search?: string): void {
   closePopupMenu();
   const menus: HTMLElement[] = [];
   /** Builds a menu for `list`; a row with `items` opens another beside it. `depth` is how many menus are open to its left; `name` is what it is called. */
-  const build = (list: readonly PopupItem[], depth: number, name = label): HTMLElement => {
+  /** `anchor`: a submenu's row, which it is kept beside as searching shrinks it. */
+  const build = (list: readonly PopupItem[], depth: number, name = label, search?: string, anchor?: HTMLElement): HTMLElement => {
     const menu = h('div', { class: 'wm-menu wm-popup-menu', attrs: { role: 'menu', 'aria-label': name } });
+    if (search) menu.append(searchFilter({ placeholder: search, list: menu, rowSelector: '[role="menuitem"]', labelOf: (row) => row.querySelector('.label')?.textContent ?? '', typed: () => closeChildren(), filtered: () => anchor && placeBeside(menu, anchor) }).el);
     const rows: HTMLElement[] = [];
     const closeChildren = () => {
       for (const child of menus.splice(depth + 1)) child.remove();
@@ -100,7 +118,7 @@ export function showPopupMenu(items: readonly PopupItem[], x: number, y: number,
       const openChild = (keyboard = false) => {
         closeChildren();
         if (!('items' in item)) return;
-        const child = build(rowsOf ?? [{ label: item.pending ?? '', run: () => undefined, disabled: true }], depth + 1, item.label);
+        const child = build(rowsOf ?? [{ label: item.pending ?? '', run: () => undefined, disabled: true }], depth + 1, item.label, rowsOf ? item.search : undefined, el);
         if (!rowsOf) child.dataset.pending = 'true';
         // Left (or Escape) in the submenu goes back to this row.
         child.addEventListener('keydown', (e) => {
@@ -118,7 +136,9 @@ export function showPopupMenu(items: readonly PopupItem[], x: number, y: number,
         const size = child.getBoundingClientRect();
         const fitsRight = box.right + size.width <= window.innerWidth - 2;
         child.style.left = `${fitsRight ? box.right : Math.max(2, box.left - size.width)}px`;
-        child.style.top = `${Math.max(2, Math.min(box.top, window.innerHeight - size.height - 2))}px`;
+        // Searching leaves fewer rows: the submenu keeps its width.
+        if (searchOf(child)) child.style.width = `${size.width}px`;
+        placeBeside(child, el);
         child.style.zIndex = '1000';
         if (keyboard) focusMenu(child);
       };
@@ -151,16 +171,21 @@ export function showPopupMenu(items: readonly PopupItem[], x: number, y: number,
       rows.push(el);
       menu.append(el);
     }
-    menu.addEventListener('mousedown', (e) => e.preventDefault());
+    // A press keeps the keyboard where it is, except in the search box, which takes it.
+    menu.addEventListener('mousedown', (e) => {
+      if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+    });
     menu.addEventListener('contextmenu', (e) => e.preventDefault());
     menuKeys(menu);
     return menu;
   };
-  const menu = build(items, 0);
+  const menu = build(items, 0, label, search);
   menus.push(menu);
   // Keeps the browser's own menu away.
   document.body.append(menu);
   const box = menu.getBoundingClientRect();
+  // Searching leaves fewer rows: the menu keeps its width and top rather than jumping about.
+  if (search) menu.style.width = `${box.width}px`;
   menu.style.left = `${Math.max(2, Math.min(x, window.innerWidth - box.width - 2))}px`;
   menu.style.top = `${Math.max(2, Math.min(y, window.innerHeight - box.height - 2))}px`;
   menu.style.zIndex = '1000';

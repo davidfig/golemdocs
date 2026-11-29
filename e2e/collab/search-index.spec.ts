@@ -6,7 +6,7 @@ import { test, expect, App } from '../fixtures';
 import { makePdf } from '../pdf/helpers';
 import { cloudDocs, newPerson, shareWith, signInAs, uploadDoc, waitForCloudDoc, waitSaved, makeDocx, type CloudDoc, type Person } from './helpers';
 
-const panel = (page: Page) => page.locator('dialog.wm-search');
+const panel = (page: Page) => page.locator('.wm-pane .wm-search');
 const input = (page: Page) => panel(page).getByRole('textbox', { name: 'Search words or #tags in every document' });
 const rows = (page: Page) => panel(page).locator('.wm-search-row');
 
@@ -47,8 +47,9 @@ async function openPanel(app: App): Promise<void> {
 }
 
 async function closePanel(page: Page): Promise<void> {
-  await page.keyboard.press('Escape');
-  await expect(panel(page)).toHaveCount(0);
+  // Escape only goes back to the document; the pane's own close button closes it.
+  await page.getByRole('button', { name: 'Close Search' }).click();
+  await expect(panel(page)).toBeHidden();
 }
 
 /** A second computer: a fresh browser profile signed in as `person`'s account, with nothing stored. */

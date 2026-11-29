@@ -274,12 +274,12 @@ export class LayoutClient {
     });
   }
 
-  /** The open document's headings (none in tables), for the outline panel; null when it has none to give (a PDF's own pages). */
-  headings(): Promise<A11yHeading[] | null> {
+  /** The open document's headings (none in tables), for the outline panel (with `places`, where each is laid out, for Flow's map); null when it has none to give (a PDF's own pages). */
+  headings(places = false): Promise<A11yHeading[] | null> {
     const request = this.nextRequest++;
     return new Promise((resolve) => {
       this.headingRequests.set(request, resolve);
-      this.send({ type: 'headings', doc: this.doc, request });
+      this.send({ type: 'headings', doc: this.doc, request, ...(places && { places }) });
     });
   }
 

@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': '這些形狀無法組合：它們必須是同一群組中的形狀，且組合後要有剩餘部分。',
   'vector.clipFailed': '剪裁遮色片需要一個位於至少另一個物件之上的形狀，且都在同一群組中。',
   'vector.layers': '圖層',
-  'vector.layersClose': '關閉圖層',
   'vector.layersCollapse': '摺疊',
   'vector.layersExpand': '展開',
   'vector.layerShow': '顯示',

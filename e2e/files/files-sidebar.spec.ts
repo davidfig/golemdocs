@@ -1,8 +1,8 @@
-// View > Files Sidebar: the documents as a tree beside the editor.
+// Window › Files Sidebar: the documents as a tree beside the editor.
 
 import { expect, test } from './fixtures';
 import { menuRow, openMenu } from '../shell/helpers';
-import { dropFileOn, dropFilesOn, formatLabel, importFile, moveTo, status, text, waitForOpen, waitForSaved } from './helpers';
+import { dropFileOn, dropFilesOn, formatLabel, importFile, moveTo, openFilesTreeMenu, status, text, waitForOpen, waitForSaved } from './helpers';
 
 const panel = (page: import('@playwright/test').Page) => page.locator('.wm-files');
 const row = (page: import('@playwright/test').Page, name: string) => panel(page).locator('.wm-files-file', { hasText: name });
@@ -15,7 +15,7 @@ test('View opens it, it lists the documents, opens one on a click, and the choic
     await waitForSaved(page, file.name);
   }
 
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   await expect(panel(page)).toBeVisible();
   await expect(row(page, 'alpha')).toHaveCount(1);
   await expect(row(page, 'beta')).toHaveCount(1);
@@ -28,7 +28,7 @@ test('View opens it, it lists the documents, opens one on a click, and the choic
   await page.reload();
   await app.ready();
   await expect(panel(page)).toBeVisible();
-  await panel(page).getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Close Files' }).click();
   await expect(panel(page)).toBeHidden();
 });
 
@@ -43,10 +43,10 @@ test('its key opens and closes it, from the document and from the sidebar itself
   await page.keyboard.press(key);
   await expect(panel(page)).toBeHidden();
   await page.keyboard.press(key);
-  await panel(page).locator('[tabindex="0"]').first().focus();
+  await page.evaluate(() => window.golem.panes.focus('files'));
   await page.keyboard.press(key);
   await expect(panel(page)).toBeHidden();
-  await openMenu(app, 'View');
+  await openMenu(app, 'Window');
   await expect(menuRow(page, 'Files Sidebar').locator('.wm-shortcut')).toHaveText(mac ? '⌃⌘S' : 'Ctrl+Shift+L');
 });
 
@@ -57,7 +57,7 @@ test.describe('by default', () => {
   test('it is open by default in a wide window, until chosen otherwise', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await expect(panel(page)).toBeVisible();
-    await app.menu('View', 'Files Sidebar');
+    await app.menu('Window', 'Files Sidebar');
     await expect(panel(page)).toBeHidden();
     await page.reload();
     await app.ready();
@@ -71,12 +71,12 @@ test.describe('by default', () => {
   });
 });
 
-test('dragging its edge resizes it, and the width is kept', async ({ app, page }) => {
+test('dragging the divider beside it resizes it, and the width is kept', async ({ app, page }) => {
   await app.goto('?doc=welcome');
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   const width = async () => (await panel(page).boundingBox())!.width;
   expect(await width()).toBe(200);
-  const edge = (await panel(page).getByRole('separator').boundingBox())!;
+  const edge = (await page.getByRole('separator', { name: 'Resize Files and Welcome to Golem Docs' }).boundingBox())!;
   await page.mouse.move(edge.x + edge.width / 2, edge.y + 100);
   await page.mouse.down();
   await page.mouse.move(edge.x + edge.width / 2 + 80, edge.y + 100, { steps: 4 });
@@ -92,9 +92,9 @@ test('right click makes a folder, renames it, and deletes it with what is in it'
   const file = text('inside.txt', 'kept');
   await importFile(app, file);
   await waitForSaved(page, file.name);
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
 
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Notes');
   await page.keyboard.press('Enter');
@@ -127,8 +127,8 @@ test('right click offers the types used last, and New on the toolbar makes and s
   await expect(newButton).toHaveAttribute('title', /^New Markdown \(\.md\)/);
   await expect(newButton.locator('.wm-file-icon svg')).toHaveCount(1);
 
-  await app.menu('View', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await app.menu('Window', 'Files Sidebar');
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   const rows = page.locator('.wm-popup-menu').first().getByRole('menuitem');
   await expect(rows.nth(0)).toHaveText('New Markdown (.md)');
   await expect(rows.nth(1)).toHaveText('New Plain Text (.txt)');
@@ -144,8 +144,8 @@ test('right click offers the types used last, and New on the toolbar makes and s
 
 test('collapse all closes every folder', async ({ app, page }) => {
   await app.goto('?doc=welcome');
-  await app.menu('View', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await app.menu('Window', 'Files Sidebar');
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Notes');
   await page.keyboard.press('Enter');
@@ -156,7 +156,8 @@ test('collapse all closes every folder', async ({ app, page }) => {
   await expect(folder).toHaveAttribute('aria-expanded', 'true');
   await expect(row(page, 'inside')).toHaveCount(1);
 
-  await panel(page).getByRole('button', { name: 'Collapse all' }).click();
+  // Its own buttons are in its pane's bar.
+  await page.locator('.wm-pane-header', { has: page.getByRole('tab', { name: 'Files', exact: true }) }).getByRole('button', { name: 'Collapse all' }).click();
   await expect(folder).toHaveAttribute('aria-expanded', 'false');
   await expect(row(page, 'inside')).toHaveCount(0);
   // The open document is in it, but the folder stays closed until another document is opened.
@@ -166,8 +167,8 @@ test('collapse all closes every folder', async ({ app, page }) => {
 
 test('a file dropped from the computer goes in the folder it is dropped on, or the one of the document it is dropped on', async ({ app, page }) => {
   await app.goto('?doc=welcome');
-  await app.menu('View', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await app.menu('Window', 'Files Sidebar');
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Notes');
   await page.keyboard.press('Enter');
@@ -196,8 +197,8 @@ test('a file dropped from the computer goes in the folder it is dropped on, or t
 
 test('several files dropped on a folder together are imported into it, without opening any', async ({ app, page }) => {
   await app.goto('?doc=welcome');
-  await app.menu('View', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await app.menu('Window', 'Files Sidebar');
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Inbox');
   await page.keyboard.press('Enter');
@@ -214,8 +215,8 @@ test('several files dropped on a folder together are imported into it, without o
 
 test('one row of the tree is in the tab order, it follows the focus, and Left goes to the folder a row is in', async ({ app, page }) => {
   await app.goto('?doc=welcome');
-  await app.menu('View', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await app.menu('Window', 'Files Sidebar');
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill('Box');
   await page.keyboard.press('Enter');
@@ -241,7 +242,7 @@ test('a document is renamed from its menu, keeping its extension', async ({ app,
     await importFile(app, file);
     await waitForSaved(page, file.name);
   }
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   await row(page, 'alpha').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   const field = page.locator('.wm-files-rename');
@@ -262,7 +263,7 @@ test('a long press with a finger opens a row\'s menu, and lifting the finger doe
     await importFile(app, file);
     await waitForSaved(page, file.name);
   }
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   await expect(row(page, 'beta')).toHaveClass(/wm-files-current/);
   const box = (await row(page, 'alpha').boundingBox())!;
   const at = { clientX: box.x + 20, clientY: box.y + box.height / 2, pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, composed: true };
@@ -277,7 +278,7 @@ test('a long press with a finger opens a row\'s menu, and lifting the finger doe
 test('a reload puts the tree back where it was scrolled to, and keeps Trash open', async ({ app, page }) => {
   await page.setViewportSize({ width: 1280, height: 500 });
   await app.goto('?doc=welcome');
-  await app.menu('View', 'Files Sidebar');
+  await app.menu('Window', 'Files Sidebar');
   const tree = panel(page).locator('.wm-files-tree');
   await dropFilesOn(tree, Array.from({ length: 30 }, (_, i) => text(`note ${String(i).padStart(2, '0')}.txt`, `${i}`)));
   await expect.poll(() => status(page)).toContain('Imported documents: 30');
@@ -298,7 +299,7 @@ test('a reload puts the tree back where it was scrolled to, and keeps Trash open
   await page.reload();
   await app.ready();
   await expect(panel(page).getByRole('tree', { name: 'Trash' })).toBeVisible();
-  await panel(page).getByRole('button', { name: 'Back to Files' }).click();
+  await page.getByRole('button', { name: 'Back to Files' }).click();
   await expect(tree).toBeVisible();
   await expect.poll(() => tree.evaluate((el) => el.scrollTop)).toBe(scrolled);
 });

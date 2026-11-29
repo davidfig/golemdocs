@@ -36,7 +36,7 @@ export const chrome: Partial<Messages> = {
   'chrome.view.fillForm': '填写表单(&F)',
   'chrome.view.editForm': '编辑 PDF(&E)',
   'chrome.view.grid': '网格线(&G)',
-  'chrome.view.pagesPanel': '页面侧栏(&B)',
+  'chrome.view.pagesPanel': '概览(&V)',
   'chrome.view.filesPanel': '文件侧栏(&L)',
   'chrome.view.ruler': '标尺(&R)',
   'chrome.view.collapsePages': '隐藏页面之间的空白',

@@ -36,7 +36,7 @@ export const chrome: Partial<Messages> = {
   'chrome.view.fillForm': '填寫表單(&F)',
   'chrome.view.editForm': '編輯 PDF(&E)',
   'chrome.view.grid': '頁面格線(&G)',
-  'chrome.view.pagesPanel': '頁面側邊欄(&B)',
+  'chrome.view.pagesPanel': '概覽(&V)',
   'chrome.view.filesPanel': '檔案側邊欄(&L)',
   'chrome.view.ruler': '尺規(&R)',
   'chrome.view.collapsePages': '隱藏頁面之間的空白',

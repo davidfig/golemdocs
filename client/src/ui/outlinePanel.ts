@@ -1,18 +1,16 @@
 // The outline panel: the document's headings in a column beside it, indented by level (View › Outline). A click, or Enter on a
 // focused heading, puts the caret at that heading and brings it into view; the heading the caret is under is marked. The arrow
-// keys, Home and End move between headings, and Escape gives the keyboard back to the document. It wears the pages panel's
-// frame (title bar, close button, width the person drags), so the two side panels look the same.
+// keys, Home and End move between headings, and Escape gives the keyboard back to the document. It is a pane (see docs/panes.md),
+// whose title bar, close button and size are the pane system's.
 
 import { t } from '../i18n/index.ts';
-import { CLOSE_ICON, h, iconButton } from './dom.ts';
-import { makeResizable } from './sidebarResize.ts';
+import { h } from './dom.ts';
 import { headingAt, sameHeadings, type OutlineHeading } from './outlineHeadings.ts';
 import './outlinePanel.css';
 
 export interface OutlinePanelHost {
   /** Puts the caret at the start of paragraph `paragraph` and brings it into view. */
   go(paragraph: number): void;
-  close(): void;
   /** Gives the keyboard back to the document. */
   focusEditor(): void;
 }
@@ -25,15 +23,11 @@ export class OutlinePanel {
   private buttons: HTMLButtonElement[] = [];
   private current = -1;
 
-  constructor(parent: HTMLElement, private readonly host: OutlinePanelHost) {
+  constructor(private readonly host: OutlinePanelHost) {
     this.el.hidden = true;
-    const close = iconButton('wm-pages-close', CLOSE_ICON, t('panels.outline.close'));
-    close.addEventListener('click', () => host.close());
-    this.el.append(h('header', { class: 'wm-pages-bar' }, h('h2', { text: t('panels.outline.label') }), close), this.empty, this.list);
+    this.el.append(this.empty, this.list);
     // Keys typed here stay here: the document's handlers listen on the window, and would take the arrows as moving the caret.
     this.el.addEventListener('keydown', (e) => this.key(e));
-    parent.append(this.el);
-    makeResizable(this.el, { key: 'word.outlineWidth', min: 140, max: 480, initial: 220 });
   }
 
   get visible(): boolean {

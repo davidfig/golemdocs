@@ -81,5 +81,5 @@ export function recentNewKinds(): DocumentKind[] {
 /** A context menu's New rows: the types used last, each its own row, then every type in a submenu. */
 export function newMenuItems(make: (kind: DocumentKind) => void): PopupItem[] {
   const recent = recentNewKinds().map((kind): PopupItem => ({ label: t('panels.dashboard.newKind', { type: newKindLabel(kind) }), icon: newKindIcon(kind), run: () => make(kind) }));
-  return [...recent, { label: t('panels.dashboard.newBlank'), items: newKindItems(make) }];
+  return [...recent, { label: t('panels.dashboard.newBlank'), items: newKindItems(make), search: t('panels.dashboard.searchTypes') }];
 }

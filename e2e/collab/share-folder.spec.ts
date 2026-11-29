@@ -101,7 +101,7 @@ test('a folder\'s Share is in its right-click menu, both in File › Open and in
   await page.keyboard.press('Escape');
 
   // This person's context starts with the app's own default, where a wide window already shows the pane.
-  if (!(await page.locator('.wm-files').isVisible())) await owner.app.menu('View', 'Files Sidebar');
+  if (!(await page.locator('.wm-files').isVisible())) await owner.app.menu('Window', 'Files Sidebar');
   const row = page.locator('.wm-files .wm-files-folder', { hasText: 'Project' });
   await row.click({ button: 'right' });
   await expect(page.getByRole('menu').getByRole('menuitem').nth(1)).toHaveText('Share…');

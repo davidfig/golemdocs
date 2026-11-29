@@ -341,6 +341,7 @@ export class Dashboard {
         box.bottom,
         typeLabel,
         () => giveBack(typeButton),
+        t('panels.dashboard.searchTypes'),
       );
     });
     const newSplit = h('span', { class: 'wm-dash-split' }, blank, typeButton);

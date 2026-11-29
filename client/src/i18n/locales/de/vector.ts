@@ -118,7 +118,6 @@ export const vector = {
   'vector.booleanFailed': 'Diese Formen lassen sich nicht kombinieren: Sie müssen Formen in derselben Gruppe sein, und es muss etwas übrig bleiben.',
   'vector.clipFailed': 'Eine Schnittmaske braucht eine Form über mindestens einem weiteren Objekt, alle in derselben Gruppe.',
   'vector.layers': 'Ebenen',
-  'vector.layersClose': 'Ebenen schließen',
   'vector.layersCollapse': 'Zuklappen',
   'vector.layersExpand': 'Aufklappen',
   'vector.layerShow': 'Einblenden',

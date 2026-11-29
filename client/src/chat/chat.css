@@ -2,6 +2,17 @@
    like claude.ai: the chat's name with its list under it, the conversation, the composer under it (in the middle of an empty chat).
    Colours are the theme's, so dark and high contrast follow. */
 
+/* The workspace and the dock side by side, in the workspace's place. */
+.wm-chat-row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.wm-chat-row > #workspace {
+  min-width: 0;
+}
+
 .wm-chat-dock {
   position: relative;
   flex: none;

@@ -64,7 +64,7 @@ Layout turns a document model (`WordDocument` from `@golemdocs/docx`) into posit
 | `layout/src/reflow.ts`, `marks.ts`, `source.ts` | Flow width, line length (`measure`) and break rules, formatting marks, Markdown source display (module-level switches) |
 | `layout/src/fonts/`, `math/` | Font resolution and loading, equation layout |
 | `client/src/layout/layoutWorker.ts` | The worker: `OpenDocument`, `pump`, `flush`, command dispatch, spelling, save/convert |
-| `client/src/layout/layoutClient.ts` | Page-side API and listener dispatch |
+| `client/src/layout/layoutClient.ts` | The page's side: `LayoutConnection` (the worker, requests answered by number, faces, embeds), `LayoutChannel` (one document: its number, listener, Flow settings, every call about it) and `LayoutClient` (a connection with one channel and the app's calls; `channel()` gives more) |
 | `client/src/layout/protocol.ts` | `ToWorker`, `FromWorker`, `LayoutUpdate`, `SelectionUpdate` |
 | `client/src/layout/formatting.ts`, `selectionFormat.ts` | Menu/toolbar formatting actions and toolbar state |
 | `layout/src/paragraph.ts` (`BorderBox`) | A paragraph's side borders and fill are in its cached lines; its top and bottom lines, and what joins it to a neighbour with the same borders and indents, are drawn as it is placed (`placeParagraph`, `layoutBox`), which is why a change to one paragraph never leaves a stale line on the next |

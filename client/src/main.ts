@@ -108,7 +108,7 @@ import { NothingOpenScreen } from './ui/nothingOpen.ts';
 import { AltTextPopover } from './ui/altTextPopover.ts';
 import { showToast } from './ui/toast.ts';
 import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop } from './document/arrange.ts';
-import { LayoutClient } from './layout/layoutClient.ts';
+import { LayoutClient, type LayoutChannel } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
 import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
@@ -308,12 +308,12 @@ const worker = new LayoutClient((faces) => {
   for (const face of faces) atlases.define(face);
 });
 /**
- * What the worker is asked about the open document. Every such call goes through here, not `worker`, so that each document can have
- * its own channel once several are open (docs/panes-stage-2.md, step 3); `worker` is left with what is the app's: the locale, the
- * formatting marks, Screen Reader Mode, spelling and the thesaurus, copies converted from other files, and starting it early.
+ * What the worker is asked about the open document: its channel (`LayoutChannel`, docs/panes-stage-3.md, step 3). `worker` is the
+ * connection with its first channel; what is the app's (the locale, the formatting marks, Screen Reader Mode, spelling and the
+ * thesaurus, copies converted from other files, starting it early) is asked of `worker`, and every call about the document of this
+ * one. A second document pane gets a channel of its own (`worker.channel()`).
  */
-type DocumentChannel = Pick<LayoutClient, 'open' | 'openReadOnly' | 'close' | 'pointer' | 'joinRoom' | 'takeOver' | 'roomReleased' | 'leave' | 'setReflow' | 'setFocusBand' | 'command' | 'insertImage' | 'setShapes' | 'setVectorScene' | 'stepVector' | 'stepShapes' | 'putDrawing' | 'replacePicture' | 'media' | 'view' | 'linkAt' | 'textAt' | 'livePart' | 'headings' | 'outline' | 'goTo' | 'save' | 'saveMarked' | 'restoreUndo' | 'snapshot' | 'replayJournal' | 'convert' | 'pictureBase' | 'refresh' | 'a11yPages'>;
-const docWorker: DocumentChannel = worker;
+const docWorker: LayoutChannel = worker;
 await localeReady;
 worker.setLocale(getLocale());
 holdPage();

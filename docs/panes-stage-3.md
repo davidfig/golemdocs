@@ -67,7 +67,14 @@ with the one document pane there is, and steps 9–10 ship with stage 4.
    puts every document back on it. Tested in `client/test/layoutWorker.documents.test.ts` (two widths at once).
 3. **A channel per session.** `LayoutClient` splits into the connection (requests, answers, faces, embeds) and a `DocumentChannel`
    per session (its `doc`, listener, `viewSent`, accessibility pages). `LayoutClient` keeps its present API as a facade over one
-   channel, so the viewer is unchanged. `session.channel` replaces `docWorker`.
+   channel, so the viewer is unchanged. `session.channel` replaces `docWorker`. Done: `LayoutConnection` (the worker, requests and
+   their answers by number, faces, embeds, the last undo steps, which channel each document is) and `LayoutChannel` (a document's
+   number, listener, view sent, Flow settings, accessibility pages, and every call about it). `LayoutClient` is a channel with its
+   connection and the app's calls, so the app and the viewer use it as before; `client.channel()` gives another. Requests are
+   answered through one map by number, each turning the worker's answer into its own result (twelve maps before). A channel names
+   its document on `open` (`replaces`), `close`, `leave` and `reflow`, and sends its Flow settings again for each document it opens
+   (they are each document's in the worker, so a document opened after a close would otherwise lose the pane's width).
+   `docWorker` is the first channel, typed `LayoutChannel`; giving each session its pane's channel is step 7's.
 
 **B. Drawing in a rectangle ★**
 

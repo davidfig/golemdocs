@@ -47,36 +47,25 @@ export interface DocumentListener {
   vectorScene(state: { scene: Scene | null; canUndo: boolean; canRedo: boolean }): void;
 }
 
-/** The page's side of the layout worker. One document is open at a time. */
-export class LayoutClient {
-  private readonly worker: Worker;
-  private doc = 0;
-  private listener: DocumentListener | null = null;
-  private nextRequest = 1;
-  private readonly requests = new Map<number, (bytes: ArrayBuffer | null, error?: string) => void>();
-  /** What a `saved` answer said of its `seq`, for `saveMarked`. */
-  private readonly savedSeqs = new Map<number, number>();
-  /** The undo steps as of the last save, and of which document: the worker sends them only when they change. */
-  /**
-   * The last undo steps the worker sent for each recent document (it sends them only when they changed). By document, not
-   * just the open one: a save asked for just before switching documents is answered after the switch.
-   */
-  private readonly lastUndo = new Map<number, string | null>();
-  /** The undo steps sent with each save's answer, by request. */
-  private readonly savedUndo = new Map<number, string | null>();
-  private readonly savedChanges = new Map<number, number>();
-  private readonly thesaurusRequests = new Map<number, (answer: { result: LookUp | null; failed?: boolean }) => void>();
-  private readonly linkRequests = new Map<number, (found: { url: string | null; text: string; checkbox: boolean }) => void>();
-  private readonly textRequests = new Map<number, (place: [number, number] | null) => void>();
-  private readonly partRequests = new Map<number, (part: string | null) => void>();
-  private readonly outlineRequests = new Map<number, (nodes: OutlineNode[] | null) => void>();
-  private readonly headingRequests = new Map<number, (headings: A11yHeading[] | null) => void>();
-  private readonly pongs = new Map<number, () => void>();
-  private readonly spellRequests = new Map<number, (answer: { marks: TextMark[][]; issue: SpellIssue | null; loading: boolean }) => void>();
-  private readonly refreshRequests = new Map<number, (done: boolean | 'typed') => void>();
+type Answer = Extract<FromWorker, { request: number }>;
 
-  /** Takes the reading layer's pages for the open document (Screen Reader Mode: see `a11yPages`). */
-  onA11yPages: ((pages: A11yPage[], headings: A11yHeading[] | undefined) => void) | null = null;
+/**
+ * The page's connection to the layout worker: the worker itself, the requests waiting for answers (by number), the faces it sends,
+ * the embeds it asks for, and which channel each open document is (docs/panes-stage-3.md, step 3). What is about one document goes
+ * through its `LayoutChannel`; `LayoutClient` is a connection with one channel, as the app and the embeddable viewer use it.
+ */
+export class LayoutConnection {
+  private readonly worker: Worker;
+  private nextRequest = 1;
+  private nextDoc = 1;
+  private readonly answers = new Map<number, (answer: Answer) => void>();
+  /** The channel of each open document, by its number. */
+  private readonly channels = new Map<number, LayoutChannel>();
+  /**
+   * The last undo steps the worker sent for each recent document (it sends them only when they changed). By document, not just the
+   * open ones: a save asked for just before switching documents is answered after the switch.
+   */
+  readonly lastUndo = new Map<number, string | null>();
 
   /** Finds the stored document an embed (`![[Note]]`) names, as its name and bytes (set by the page, which knows what is stored). */
   embeds: ((title: string) => Promise<{ name: string; bytes: ArrayBuffer } | null>) | null = null;
@@ -84,354 +73,64 @@ export class LayoutClient {
   constructor(
     /** New faces, before any page that uses them. Called for every document, stale or not. */
     private readonly onFaces: (faces: FaceDescriptor[]) => void,
-    /**
-     * `fontBase`: where the worker loads fonts from, when not the site's own. `startWorker`: starts the worker (given its name) in
-     * place of the usual way (the embeddable viewer, whose frame may have no origin to start one from).
-     */
     options: { fontBase?: string; startWorker?: (name: string) => Worker } = {},
   ) {
     const name = layoutWorkerName(options.fontBase);
     this.worker = options.startWorker ? options.startWorker(name) : new Worker(new URL('./layoutWorkerEntry.ts', import.meta.url), { type: 'module', name });
     this.worker.onmessage = (event: MessageEvent<FromWorker>) => this.receive(event.data);
-    this.worker.onerror = (event) => this.listener?.error(event.message || t('app.workerFailed'));
+    this.worker.onerror = (event) => {
+      for (const channel of new Set(this.channels.values())) channel.workerFailed(event.message || t('app.workerFailed'));
+    };
   }
 
-  /**
-   * Tells the worker the page's language, so the errors and default names it makes are in it.
-   * Call once the language is loaded, before opening any document.
-   */
-  setLocale(locale: string): void {
-    this.send({ type: 'locale', locale });
+  /** A new document number, unique on this connection. */
+  takeDoc(): number {
+    return this.nextDoc++;
   }
 
-  /** A document is being downloaded: lets the worker fetch the default fonts meanwhile. */
-  warm(): void {
-    this.send({ type: 'warm' });
+  /** Messages about `doc` go to `channel` from now on; `before`, its document until now, is forgotten. */
+  route(doc: number, channel: LayoutChannel, before: number): void {
+    this.channels.delete(before);
+    if (doc > 0) this.channels.set(doc, channel);
   }
 
-  /** Opens a document, cancelling any layout in progress; in a collaboration room if given. */
-  /** Lets go of the open document with nothing to replace it: messages of the old one are ignored from now on. */
-  close(): void {
-    this.doc++;
-    this.listener = null;
-    this.send({ type: 'close' });
+  send(message: ToWorker, transfer: Transferable[] = []): void {
+    this.worker.postMessage(message, transfer);
   }
 
-  open(source: DocumentSource, listener: DocumentListener, room?: RoomOptions, keepRoom?: boolean, version?: number): void {
-    this.doc++;
-    this.listener = listener;
-    const transfer: Transferable[] = 'bytes' in source ? [source.bytes] : [];
-    this.send({ type: 'open', doc: this.doc, source, room, ...(keepRoom && { keepRoom }), ...(version !== undefined && { version }) }, transfer);
-  }
-
-  /** Opens a document read-only from the start (the embeddable viewer): it can be selected, searched and copied, never edited. */
-  openReadOnly(source: DocumentSource, listener: DocumentListener): void {
-    this.doc++;
-    this.listener = listener;
-    const transfer: Transferable[] = 'bytes' in source ? [source.bytes] : [];
-    this.send({ type: 'open', doc: this.doc, source, readOnly: true }, transfer);
-  }
-
-  /** Stops the worker for good (the embeddable viewer was taken down). */
-  terminate(): void {
-    this.close();
-    this.worker.terminate();
-  }
-
-  /** Tells the room where this user's mouse is (null: it left the document). */
-  pointer(pointer: Pointer | null): void {
-    this.send({ type: 'pointer', doc: this.doc, pointer });
-  }
-
-  /** The open document is now in the cloud: join its multiplayer room (it had none when it opened). */
-  joinRoom(room: RoomOptions): void {
-    this.send({ type: 'joinRoom', doc: this.doc, room });
-  }
-
-  /** Watching a document someone else holds: ask to hold it. */
-  takeOver(): void {
-    this.send({ type: 'takeOver', doc: this.doc });
-  }
-
-  /** What there was is saved (someone takes over this document): let it go. */
-  roomReleased(): void {
-    this.send({ type: 'roomReleased', doc: this.doc });
-  }
-
-  /** The page is going away: leave any collaboration room. */
-  leave(): void {
-    this.send({ type: 'leave' });
-  }
-
-  /** Show or hide formatting marks (paragraph marks, spaces, tabs) on the pages. */
-  setMarks(on: boolean): void {
-    this.send({ type: 'marks', on });
-  }
-
-  /** Screen Reader Mode: selections carry the text around the caret, and `a11yPages` is answered. */
-  setScreenReader(on: boolean): void {
-    this.send({ type: 'a11y', on });
-  }
-
-  /** Asks for the structure of these pages of the open document (and its headings), answered through `onA11yPages`. */
-  a11yPages(pages: number[], headings: boolean): void {
-    this.send({ type: 'a11yPages', doc: this.doc, pages, headings });
-  }
-
-  /**
-   * Lay pages out `width` points wide (Flow view), or at the document's own sizes (null). `measure` caps a line at that many
-   * characters of body text (null: the whole width) and `breaks` draws a rule where a page break falls; left out, they stay as they were.
-   */
-  setReflow(width: number | null, measure?: number | null, breaks?: boolean, view?: { page: number; x: number; y: number; screen: number }): void {
-    this.send({ type: 'reflow', width, ...(measure !== undefined && { measure }), ...(breaks !== undefined && { breaks }), ...(view && { view }) });
-  }
-
-  /** Focus mode: whether selections carry the band of the paragraph being written (`SelectionUpdate.band`). */
-  setFocusBand(on: boolean): void {
-    this.send({ type: 'reflow', focus: on });
-  }
-
-  command(command: WireCommand): void {
-    this.send({ type: 'command', doc: this.doc, command, sentAt: clock() });
-  }
-
-  /** Puts a picture in the open document at the caret. */
-  insertImage(bytes: Uint8Array, ext: string, width: number, height: number, description?: string): void {
-    const copy = bytes.slice().buffer;
-    this.send({ type: 'insertImage', doc: this.doc, bytes: copy, ext, width, height, description }, [copy]);
-  }
-
-  /** A picture's shapes are now these. */
-  setShapes(shapes: Shape[], base?: Shape[]): void {
-    this.send({ type: 'shapes', doc: this.doc, shapes, base });
-  }
-
-  /** A drawing edited together is now this. */
-  setVectorScene(scene: Scene, base?: Scene): void {
-    this.send({ type: 'vectorScene', doc: this.doc, scene, base });
-  }
-
-  /** Steps back over, or forward again over, the person's own changes to a drawing edited together. */
-  stepVector(action: 'undo' | 'redo'): void {
-    this.send({ type: 'vectorStep', doc: this.doc, action });
-  }
-
-  /** Steps back over, or forward again over, the person's own changes to a picture's shapes. */
-  stepShapes(action: 'undo' | 'redo'): void {
-    this.send({ type: 'shapesStep', doc: this.doc, action });
-  }
-
-  /** Puts a vector drawing (its SVG text and a picture of it) in the open document at the caret, or in place of the one whose SVG is part `replace`. */
-  putDrawing(drawing: { svg: string; png: Uint8Array; width: number; height: number; description?: string }, replace?: string): void {
-    const png = drawing.png.slice().buffer;
-    this.send({ type: 'putDrawing', doc: this.doc, svg: drawing.svg, png, width: drawing.width, height: drawing.height, description: drawing.description, replace }, [png]);
-  }
-
-  /** Shows the selected picture of the open document as other bytes (it was edited in the image editor). */
-  replacePicture(bytes: Uint8Array, ext: string, aspect: number): void {
-    const copy = bytes.slice().buffer;
-    this.send({ type: 'replacePicture', doc: this.doc, bytes: copy, ext, aspect }, [copy]);
-  }
-
-  /** An image part of the open document. */
-  media(part: string): Promise<Uint8Array> {
-    return this.request((request) => ({ type: 'media', doc: this.doc, request, part })).then((bytes) => new Uint8Array(bytes));
-  }
-
-  /** What is under a point on a page: the address of a link (null when there is none), and whether it is a check box that a click changes. */
-  /** The positions of the pages in or near the view (see the `view` message): squiggles are found on these. Sent only when they change. */
-  view(from: number, to: number): void {
-    const sent = this.viewSent;
-    if (sent.doc === this.doc && sent.from === from && sent.to === to) return;
-    this.viewSent = { doc: this.doc, from, to };
-    this.send({ type: 'view', doc: this.doc, from, to });
-  }
-  private viewSent = { doc: -1, from: -1, to: -1 };
-
-  linkAt(page: number, x: number, y: number): Promise<{ url: string | null; text: string; checkbox: boolean }> {
-    const request = this.nextRequest++;
-    return new Promise((resolve) => {
-      this.linkRequests.set(request, resolve);
-      this.send({ type: 'linkAt', doc: this.doc, request, page, x, y });
-    });
-  }
-
-  /** The text at a point on a page (the top of the view, where a book is being read): its paragraph's index among the document's, and the offset in it. */
-  textAt(page: number, x: number, y: number): Promise<[number, number] | null> {
-    const request = this.nextRequest++;
-    return new Promise((resolve) => {
-      this.textRequests.set(request, resolve);
-      this.send({ type: 'textAt', doc: this.doc, request, page, x, y });
-    });
-  }
-
-  /** The part of the document at the caret, as an address's part after `#` (Copy as Live Link), or null when there is none. */
-  livePart(): Promise<string | null> {
-    const request = this.nextRequest++;
-    return new Promise((resolve) => {
-      this.partRequests.set(request, resolve);
-      this.send({ type: 'livePart', doc: this.doc, request });
-    });
-  }
-
-  /** The open document's headings (none in tables), for the outline panel (with `places`, where each is laid out, for Flow's map); null when it has none to give (a PDF's own pages). */
-  headings(places = false): Promise<A11yHeading[] | null> {
-    const request = this.nextRequest++;
-    return new Promise((resolve) => {
-      this.headingRequests.set(request, resolve);
-      this.send({ type: 'headings', doc: this.doc, request, ...(places && { places }) });
-    });
-  }
-
-  /** The open document's paragraphs in order (the automation API's `doc.outline()`), or null when the worker has no document of paragraphs. */
-  outline(): Promise<OutlineNode[] | null> {
-    const request = this.nextRequest++;
-    return new Promise((resolve) => {
-      this.outlineRequests.set(request, resolve);
-      this.send({ type: 'outline', doc: this.doc, request });
-    });
-  }
-
-  /** Resolves once the worker has handled every message sent before this one (the automation API's `waitIdle`). */
-  ping(): Promise<void> {
-    const request = this.nextRequest++;
-    return new Promise((resolve) => {
-      this.pongs.set(request, resolve);
-      this.send({ type: 'ping', request });
-    });
-  }
-
-  /** Brings a place in the text (`textAt`'s) to the top of the view, through the layout updates' `keep`, as the pages up to it are laid out. */
-  goTo(place: [number, number]): void {
-    this.send({ type: 'goTo', doc: this.doc, place });
-  }
-
-  /** The meanings of a word in the thesaurus, or null when it doesn't have the word. Rejects when the thesaurus could not be loaded (it is tried again next time). */
-  thesaurus(word: string): Promise<LookUp | null> {
+  /** Sends a request and waits for its answer (the worker's message with the same `request` number). */
+  ask<T>(message: (request: number) => ToWorker, answered: (answer: Answer) => T, transfer: Transferable[] = []): Promise<T> {
     const request = this.nextRequest++;
     return new Promise((resolve, reject) => {
-      this.thesaurusRequests.set(request, (answer) => (answer.failed ? reject(new Error('thesaurus')) : resolve(answer.result)));
-      this.send({ type: 'thesaurus', request, word });
+      this.answers.set(request, (answer) => {
+        try {
+          resolve(answered(answer));
+        } catch (e) {
+          reject(e);
+        }
+      });
+      this.send(message(request), transfer);
     });
   }
 
-  /** The whole open document as a .wdoc; `lens` records a different format to edit it as when next opened. */
-  save(lens?: Format): Promise<Uint8Array> {
-    let request = 0;
-    return this.request((r) => {
-      request = r;
-      return { type: 'save', doc: this.doc, request: r, lens };
-    }).then((bytes) => {
-      this.savedSeqs.delete(request);
-      this.savedChanges.delete(request);
-      this.savedUndo.delete(request);
-      return new Uint8Array(bytes);
+  /** Bytes asked for (a save, an export, a picture): rejects with the worker's error, or "not open" when it sent none. */
+  askBytes(message: (request: number) => ToWorker): Promise<ArrayBuffer> {
+    return this.ask(message, (answer) => {
+      const { bytes, error } = answer as Extract<Answer, { type: 'media' | 'saved' }> & { error?: string };
+      if (!bytes) throw new Error(error ?? t('app.documentNotOpen'));
+      return bytes;
     });
   }
 
-  /** `save`, and how far through the edit journal the bytes reach. */
-  saveMarked(): Promise<{ bytes: Uint8Array; seq: number; undo: string | undefined }> {
-    let request = 0;
-    const doc = this.doc;
-    return this.request((r) => {
-      request = r;
-      return { type: 'save', doc, request: r };
-    }).then((bytes) => {
-      const seq = this.savedSeqs.get(request) ?? 0;
-      this.savedSeqs.delete(request);
-      this.savedChanges.delete(request);
-      const sent = this.savedUndo.has(request) ? this.savedUndo.get(request) : this.lastUndo.get(doc);
-      this.savedUndo.delete(request);
-      const undo = sent ?? undefined;
-      return { bytes: new Uint8Array(bytes), seq, undo };
-    });
-  }
-
-  /** Puts back undo steps kept with the copy just opened (see docs/undo-history.md). Send before `replayJournal`. */
-  restoreUndo(undo: string): void {
-    this.keepUndo(this.doc, undo);
-    this.send({ type: 'restoreUndo', doc: this.doc, undo });
-  }
-
-  private keepUndo(doc: number, undo: string | null): void {
+  keepUndo(doc: number, undo: string | null): void {
     this.lastUndo.delete(doc);
     this.lastUndo.set(doc, undo);
-    // Only the open document and the ones just left can still be saved.
-    for (const key of this.lastUndo.keys()) if (this.lastUndo.size > 3 && key !== this.doc) this.lastUndo.delete(key);
+    // Only the open documents and the ones just left can still be saved.
+    for (const key of this.lastUndo.keys()) if (this.lastUndo.size > 3 + this.channels.size && !this.channels.has(key)) this.lastUndo.delete(key);
   }
 
-  /** `save`, and how many changes the open document had had then (for a live block update made from it, `refresh`). */
-  snapshot(): Promise<{ bytes: Uint8Array; changes: number }> {
-    let request = 0;
-    return this.request((r) => {
-      request = r;
-      return { type: 'save', doc: this.doc, request: r };
-    }).then((bytes) => {
-      const changes = this.savedChanges.get(request) ?? -1;
-      this.savedChanges.delete(request);
-      this.savedSeqs.delete(request);
-      this.savedUndo.delete(request);
-      return { bytes: new Uint8Array(bytes), changes };
-    });
-  }
-
-  /** Puts edits kept from before the page last went away back into the open document. They are in turn with the commands sent after this. */
-  replayJournal(batches: Operation[][]): void {
-    this.send({ type: 'replayJournal', doc: this.doc, batches });
-  }
-
-  /** What `source` holds with those edits in it, as a .wdoc, leaving the open document alone. */
-  journalCopy(source: DocumentSource, batches: Operation[][]): Promise<Uint8Array> {
-    return this.request((request) => ({ type: 'journalCopy', request, source, batches })).then((bytes) => new Uint8Array(bytes));
-  }
-
-  /** A document that is not open exported as a file of a format (a live export); the open document doesn't change. */
-  exportCopy(source: DocumentSource, to: Format): Promise<Uint8Array> {
-    return this.request((request) => ({ type: 'exportCopy', request, source, to })).then((bytes) => new Uint8Array(bytes));
-  }
-
-  /** The open document exported as a file of a format (lossy); the open document doesn't change. */
-  convert(to: Format): Promise<Uint8Array> {
-    return this.request((request) => ({ type: 'convert', doc: this.doc, request, to })).then((bytes) => new Uint8Array(bytes));
-  }
-
-  /** The open picture's own file, without the shapes drawn over it (what a fill finds its region in). */
-  pictureBase(): Promise<Uint8Array> {
-    return this.request((request) => ({ type: 'pictureBase', doc: this.doc, request })).then((bytes) => new Uint8Array(bytes));
-  }
-
-  /**
-   * The open document's file changed outside the app: puts its new content in as edits, keeping the text at `view` (a point on a page,
-   * the top of the view) where it is. False when that can't be done: open the document again instead. 'typed' when it was edited here
-   * meanwhile: those edits win and nothing was put in.
-   */
-  refresh(source: DocumentSource, view: { page: number; x: number; y: number } | null, changes?: number, undoable = false): Promise<boolean | 'typed'> {
-    const request = this.nextRequest++;
-    return new Promise((resolve) => {
-      this.refreshRequests.set(request, resolve);
-      this.send({ type: 'refresh', doc: this.doc, request, source, view, ...(changes !== undefined && { changes }), ...(undoable && { undoable }) });
-    });
-  }
-
-  /** What is wrong in each of some lines of a plain text file, or (`at`) the problem under an offset of one of them. */
-  spellText(texts: string[], sample: string, what: { spelling: boolean; grammar: boolean }, at?: { index: number; offset: number }): Promise<{ marks: TextMark[][]; issue: SpellIssue | null; loading: boolean }> {
-    const request = this.nextRequest++;
-    return new Promise((resolve) => {
-      this.spellRequests.set(request, resolve);
-      this.send({ type: 'spellText', request, texts, sample, ...what, ...(at && { at }) });
-    });
-  }
-
-  private request(message: (request: number) => ToWorker): Promise<ArrayBuffer> {
-    const request = this.nextRequest++;
-    return new Promise((resolve, reject) => {
-      this.requests.set(request, (bytes, error) => (bytes ? resolve(bytes) : reject(new Error(error ?? t('app.documentNotOpen')))));
-      this.send(message(request));
-    });
-  }
-
-  private send(message: ToWorker, transfer: Transferable[] = []): void {
-    this.worker.postMessage(message, transfer);
+  terminate(): void {
+    this.worker.terminate();
   }
 
   private receive(message: FromWorker): void {
@@ -441,65 +140,299 @@ export class LayoutClient {
       (this.embeds?.(message.title) ?? Promise.resolve(null)).then(reply, () => reply(null));
       return;
     }
-    if (message.type === 'textAt') {
-      this.textRequests.get(message.request)?.(message.place);
-      this.textRequests.delete(message.request);
-      return;
-    }
-    if (message.type === 'livePart') {
-      this.partRequests.get(message.request)?.(message.part);
-      this.partRequests.delete(message.request);
-      return;
-    }
-    if (message.type === 'headings') {
-      this.headingRequests.get(message.request)?.(message.headings);
-      this.headingRequests.delete(message.request);
-      return;
-    }
-    if (message.type === 'outline') {
-      this.outlineRequests.get(message.request)?.(message.nodes);
-      this.outlineRequests.delete(message.request);
-      return;
-    }
-    if (message.type === 'pong') {
-      this.pongs.get(message.request)?.();
-      this.pongs.delete(message.request);
-      return;
-    }
-    if (message.type === 'linkAt') {
-      this.linkRequests.get(message.request)?.({ url: message.url, text: message.text, checkbox: message.checkbox });
-      this.linkRequests.delete(message.request);
-      return;
-    }
-    if (message.type === 'thesaurus') {
-      this.thesaurusRequests.get(message.request)?.(message);
-      this.thesaurusRequests.delete(message.request);
-      return;
-    }
-    if (message.type === 'spellText') {
-      this.spellRequests.get(message.request)?.(message);
-      this.spellRequests.delete(message.request);
-      return;
-    }
-    if (message.type === 'refreshed') {
-      this.refreshRequests.get(message.request)?.(message.typed ? 'typed' : message.ok);
-      this.refreshRequests.delete(message.request);
-      return;
-    }
-    if (message.type === 'media' || message.type === 'saved') {
-      if (message.type === 'saved' && message.seq !== undefined) this.savedSeqs.set(message.request, message.seq);
+    if ('request' in message) {
       // The worker sends the undo steps only when they have changed: the last ones are kept here for every save.
-      if (message.type === 'saved' && message.undo !== undefined) {
-        this.savedUndo.set(message.request, message.undo);
-        if (message.doc !== undefined) this.keepUndo(message.doc, message.undo);
-      }
-      if (message.type === 'saved' && message.changes !== undefined) this.savedChanges.set(message.request, message.changes);
-      this.requests.get(message.request)?.(message.bytes, message.type === 'saved' ? message.error : undefined);
-      this.requests.delete(message.request);
+      if (message.type === 'saved' && message.undo !== undefined && message.doc !== undefined) this.keepUndo(message.doc, message.undo);
+      const answered = this.answers.get(message.request);
+      this.answers.delete(message.request);
+      answered?.(message);
       return;
     }
     // Faces are registered whatever document they came with: the worker won't send them again.
     if (message.type === 'layout' && message.faces.length) this.onFaces(message.faces);
+    this.channels.get(message.doc)?.receive(message);
+  }
+}
+
+/** One document's side of the layout worker: what is opened in it, and every message about that document. One document at a time. */
+export class LayoutChannel {
+  private doc = 0;
+  private listener: DocumentListener | null = null;
+  private viewSent = { doc: -1, from: -1, to: -1 };
+  /** Flow's settings and focus mode as last set here: the pane's, sent again for each document opened in it. */
+  private flow: { width?: number | null; measure?: number | null; breaks?: boolean; focus?: boolean } = {};
+
+  /** Takes the reading layer's pages for the open document (Screen Reader Mode: see `a11yPages`). */
+  onA11yPages: ((pages: A11yPage[], headings: A11yHeading[] | undefined) => void) | null = null;
+
+  constructor(protected readonly connection: LayoutConnection) {}
+
+  /** Lets go of the open document with nothing to replace it: messages of the old one are ignored from now on. */
+  close(): void {
+    const before = this.doc;
+    this.doc = 0;
+    this.listener = null;
+    this.connection.route(0, this, before);
+    if (before > 0) this.connection.send({ type: 'close', doc: before });
+  }
+
+  /** Opens a document in place of this channel's (cancelling its layout); in a collaboration room if given. */
+  open(source: DocumentSource, listener: DocumentListener, room?: RoomOptions, keepRoom?: boolean, version?: number): void {
+    const replaces = this.begin(listener);
+    const transfer: Transferable[] = 'bytes' in source ? [source.bytes] : [];
+    this.connection.send({ type: 'open', doc: this.doc, source, room, ...(keepRoom && { keepRoom }), ...(version !== undefined && { version }), replaces }, transfer);
+    this.sendFlow();
+  }
+
+  /** Opens a document read-only from the start (the embeddable viewer): it can be selected, searched and copied, never edited. */
+  openReadOnly(source: DocumentSource, listener: DocumentListener): void {
+    const replaces = this.begin(listener);
+    const transfer: Transferable[] = 'bytes' in source ? [source.bytes] : [];
+    this.connection.send({ type: 'open', doc: this.doc, source, readOnly: true, replaces }, transfer);
+    this.sendFlow();
+  }
+
+  /** The pane's Flow settings, for the document just opened in it (they are each document's in the worker). */
+  private sendFlow(): void {
+    if (this.flow.width !== undefined || this.flow.focus !== undefined) this.connection.send({ type: 'reflow', doc: this.doc, ...this.flow });
+  }
+
+  /** A new document number for an open, routed here; the one it replaces (0: none). */
+  private begin(listener: DocumentListener): number {
+    const before = this.doc;
+    this.doc = this.connection.takeDoc();
+    this.listener = listener;
+    this.connection.route(this.doc, this, before);
+    return before;
+  }
+
+  /** The worker failed: said to this channel's document, if one is open. */
+  workerFailed(message: string): void {
+    this.listener?.error(message);
+  }
+
+  /** Tells the room where this user's mouse is (null: it left the document). */
+  pointer(pointer: Pointer | null): void {
+    this.connection.send({ type: 'pointer', doc: this.doc, pointer });
+  }
+
+  /** The open document is now in the cloud: join its multiplayer room (it had none when it opened). */
+  joinRoom(room: RoomOptions): void {
+    this.connection.send({ type: 'joinRoom', doc: this.doc, room });
+  }
+
+  /** Watching a document someone else holds: ask to hold it. */
+  takeOver(): void {
+    this.connection.send({ type: 'takeOver', doc: this.doc });
+  }
+
+  /** What there was is saved (someone takes over this document): let it go. */
+  roomReleased(): void {
+    this.connection.send({ type: 'roomReleased', doc: this.doc });
+  }
+
+  /** The page is going away: leave the document's collaboration room. */
+  leave(): void {
+    if (this.doc > 0) this.connection.send({ type: 'leave', doc: this.doc });
+  }
+
+  /** Asks for the structure of these pages of the open document (and its headings), answered through `onA11yPages`. */
+  a11yPages(pages: number[], headings: boolean): void {
+    this.connection.send({ type: 'a11yPages', doc: this.doc, pages, headings });
+  }
+
+  /**
+   * Lay pages out `width` points wide (Flow view), or at the document's own sizes (null). `measure` caps a line at that many
+   * characters of body text (null: the whole width) and `breaks` draws a rule where a page break falls; left out, they stay as they were.
+   * The document's own (each pane's width); before anything is opened here, what every document follows.
+   */
+  setReflow(width: number | null, measure?: number | null, breaks?: boolean, view?: { page: number; x: number; y: number; screen: number }): void {
+    this.flow = { ...this.flow, width, ...(measure !== undefined && { measure }), ...(breaks !== undefined && { breaks }) };
+    this.connection.send({ type: 'reflow', ...this.docField(), width, ...(measure !== undefined && { measure }), ...(breaks !== undefined && { breaks }), ...(view && { view }) });
+  }
+
+  /** Focus mode: whether selections carry the band of the paragraph being written (`SelectionUpdate.band`). */
+  setFocusBand(on: boolean): void {
+    this.flow = { ...this.flow, focus: on };
+    this.connection.send({ type: 'reflow', ...this.docField(), focus: on });
+  }
+
+  /** `doc` for a message that may name one: none while nothing is open here. */
+  private docField(): { doc?: number } {
+    return this.doc > 0 ? { doc: this.doc } : {};
+  }
+
+  command(command: WireCommand): void {
+    this.connection.send({ type: 'command', doc: this.doc, command, sentAt: clock() });
+  }
+
+  /** Puts a picture in the open document at the caret. */
+  insertImage(bytes: Uint8Array, ext: string, width: number, height: number, description?: string): void {
+    const copy = bytes.slice().buffer;
+    this.connection.send({ type: 'insertImage', doc: this.doc, bytes: copy, ext, width, height, description }, [copy]);
+  }
+
+  /** A picture's shapes are now these. */
+  setShapes(shapes: Shape[], base?: Shape[]): void {
+    this.connection.send({ type: 'shapes', doc: this.doc, shapes, base });
+  }
+
+  /** A drawing edited together is now this. */
+  setVectorScene(scene: Scene, base?: Scene): void {
+    this.connection.send({ type: 'vectorScene', doc: this.doc, scene, base });
+  }
+
+  /** Steps back over, or forward again over, the person's own changes to a drawing edited together. */
+  stepVector(action: 'undo' | 'redo'): void {
+    this.connection.send({ type: 'vectorStep', doc: this.doc, action });
+  }
+
+  /** Steps back over, or forward again over, the person's own changes to a picture's shapes. */
+  stepShapes(action: 'undo' | 'redo'): void {
+    this.connection.send({ type: 'shapesStep', doc: this.doc, action });
+  }
+
+  /** Puts a vector drawing (its SVG text and a picture of it) in the open document at the caret, or in place of the one whose SVG is part `replace`. */
+  putDrawing(drawing: { svg: string; png: Uint8Array; width: number; height: number; description?: string }, replace?: string): void {
+    const png = drawing.png.slice().buffer;
+    this.connection.send({ type: 'putDrawing', doc: this.doc, svg: drawing.svg, png, width: drawing.width, height: drawing.height, description: drawing.description, replace }, [png]);
+  }
+
+  /** Shows the selected picture of the open document as other bytes (it was edited in the image editor). */
+  replacePicture(bytes: Uint8Array, ext: string, aspect: number): void {
+    const copy = bytes.slice().buffer;
+    this.connection.send({ type: 'replacePicture', doc: this.doc, bytes: copy, ext, aspect }, [copy]);
+  }
+
+  /** An image part of the open document. */
+  media(part: string): Promise<Uint8Array> {
+    const doc = this.doc;
+    return this.connection.askBytes((request) => ({ type: 'media', doc, request, part })).then((bytes) => new Uint8Array(bytes));
+  }
+
+  /** The positions of the pages in or near the view (see the `view` message): squiggles are found on these. Sent only when they change. */
+  view(from: number, to: number): void {
+    const sent = this.viewSent;
+    if (sent.doc === this.doc && sent.from === from && sent.to === to) return;
+    this.viewSent = { doc: this.doc, from, to };
+    this.connection.send({ type: 'view', doc: this.doc, from, to });
+  }
+
+  /** What is under a point on a page: the address of a link (null when there is none), and whether it is a check box that a click changes. */
+  linkAt(page: number, x: number, y: number): Promise<{ url: string | null; text: string; checkbox: boolean }> {
+    const doc = this.doc;
+    return this.connection.ask(
+      (request) => ({ type: 'linkAt', doc, request, page, x, y }),
+      (answer) => {
+        const found = answer as Extract<Answer, { type: 'linkAt' }>;
+        return { url: found.url, text: found.text, checkbox: found.checkbox };
+      },
+    );
+  }
+
+  /** The text at a point on a page (the top of the view, where a book is being read): its paragraph's index among the document's, and the offset in it. */
+  textAt(page: number, x: number, y: number): Promise<[number, number] | null> {
+    const doc = this.doc;
+    return this.connection.ask((request) => ({ type: 'textAt', doc, request, page, x, y }), (answer) => (answer as Extract<Answer, { type: 'textAt' }>).place);
+  }
+
+  /** The part of the document at the caret, as an address's part after `#` (Copy as Live Link), or null when there is none. */
+  livePart(): Promise<string | null> {
+    const doc = this.doc;
+    return this.connection.ask((request) => ({ type: 'livePart', doc, request }), (answer) => (answer as Extract<Answer, { type: 'livePart' }>).part);
+  }
+
+  /** The open document's headings (none in tables), for the outline panel (with `places`, where each is laid out, for Flow's map); null when it has none to give (a PDF's own pages). */
+  headings(places = false): Promise<A11yHeading[] | null> {
+    const doc = this.doc;
+    return this.connection.ask((request) => ({ type: 'headings', doc, request, ...(places && { places }) }), (answer) => (answer as Extract<Answer, { type: 'headings' }>).headings);
+  }
+
+  /** The open document's paragraphs in order (the automation API's `doc.outline()`), or null when the worker has no document of paragraphs. */
+  outline(): Promise<OutlineNode[] | null> {
+    const doc = this.doc;
+    return this.connection.ask((request) => ({ type: 'outline', doc, request }), (answer) => (answer as Extract<Answer, { type: 'outline' }>).nodes);
+  }
+
+  /** Brings a place in the text (`textAt`'s) to the top of the view, through the layout updates' `keep`, as the pages up to it are laid out. */
+  goTo(place: [number, number]): void {
+    this.connection.send({ type: 'goTo', doc: this.doc, place });
+  }
+
+  /** The whole open document as a .wdoc; `lens` records a different format to edit it as when next opened. */
+  save(lens?: Format): Promise<Uint8Array> {
+    const doc = this.doc;
+    return this.connection.askBytes((request) => ({ type: 'save', doc, request, lens })).then((bytes) => new Uint8Array(bytes));
+  }
+
+  /** `save`, and how far through the edit journal the bytes reach. */
+  saveMarked(): Promise<{ bytes: Uint8Array; seq: number; undo: string | undefined }> {
+    const doc = this.doc;
+    return this.connection.ask(
+      (request) => ({ type: 'save', doc, request }),
+      (answer) => {
+        const saved = answer as Extract<Answer, { type: 'saved' }>;
+        if (!saved.bytes) throw new Error(saved.error ?? t('app.documentNotOpen'));
+        const sent = saved.undo !== undefined ? saved.undo : this.connection.lastUndo.get(doc);
+        return { bytes: new Uint8Array(saved.bytes), seq: saved.seq ?? 0, undo: sent ?? undefined };
+      },
+    );
+  }
+
+  /** Puts back undo steps kept with the copy just opened (see docs/undo-history.md). Send before `replayJournal`. */
+  restoreUndo(undo: string): void {
+    this.connection.keepUndo(this.doc, undo);
+    this.connection.send({ type: 'restoreUndo', doc: this.doc, undo });
+  }
+
+  /** `save`, and how many changes the open document had had then (for a live block update made from it, `refresh`). */
+  snapshot(): Promise<{ bytes: Uint8Array; changes: number }> {
+    const doc = this.doc;
+    return this.connection.ask(
+      (request) => ({ type: 'save', doc, request }),
+      (answer) => {
+        const saved = answer as Extract<Answer, { type: 'saved' }>;
+        if (!saved.bytes) throw new Error(saved.error ?? t('app.documentNotOpen'));
+        return { bytes: new Uint8Array(saved.bytes), changes: saved.changes ?? -1 };
+      },
+    );
+  }
+
+  /** Puts edits kept from before the page last went away back into the open document. They are in turn with the commands sent after this. */
+  replayJournal(batches: Operation[][]): void {
+    this.connection.send({ type: 'replayJournal', doc: this.doc, batches });
+  }
+
+  /** The open document exported as a file of a format (lossy); the open document doesn't change. */
+  convert(to: Format): Promise<Uint8Array> {
+    const doc = this.doc;
+    return this.connection.askBytes((request) => ({ type: 'convert', doc, request, to })).then((bytes) => new Uint8Array(bytes));
+  }
+
+  /** The open picture's own file, without the shapes drawn over it (what a fill finds its region in). */
+  pictureBase(): Promise<Uint8Array> {
+    const doc = this.doc;
+    return this.connection.askBytes((request) => ({ type: 'pictureBase', doc, request })).then((bytes) => new Uint8Array(bytes));
+  }
+
+  /**
+   * The open document's file changed outside the app: puts its new content in as edits, keeping the text at `view` (a point on a page,
+   * the top of the view) where it is. False when that can't be done: open the document again instead. 'typed' when it was edited here
+   * meanwhile: those edits win and nothing was put in.
+   */
+  refresh(source: DocumentSource, view: { page: number; x: number; y: number } | null, changes?: number, undoable = false): Promise<boolean | 'typed'> {
+    const doc = this.doc;
+    return this.connection.ask(
+      (request) => ({ type: 'refresh', doc, request, source, view, ...(changes !== undefined && { changes }), ...(undoable && { undoable }) }),
+      (answer) => {
+        const refreshed = answer as Extract<Answer, { type: 'refreshed' }>;
+        return refreshed.typed ? 'typed' : refreshed.ok;
+      },
+    );
+  }
+
+  /** A message about this channel's document (the connection routes them by number). */
+  receive(message: Exclude<FromWorker, { request: number } | { type: 'embed' }>): void {
     if (message.doc !== this.doc || !this.listener) return;
     if (message.type === 'a11yPages') {
       this.onA11yPages?.(message.pages, message.headings);
@@ -564,5 +497,104 @@ export class LayoutClient {
         this.listener.shapes({ shapes: message.shapes, width: message.width, height: message.height, canUndo: message.canUndo, canRedo: message.canRedo });
         break;
     }
+  }
+}
+
+/**
+ * The page's side of the layout worker, as the app and the embeddable viewer use it: a connection, and one channel for the document
+ * open (`LayoutClient` is that channel). What is the app's (the language, the formatting marks, Screen Reader Mode, spelling and the
+ * thesaurus, copies of other files) is here; `channel()` gives a further channel on the same worker, for another document pane.
+ */
+export class LayoutClient extends LayoutChannel {
+  constructor(
+    /** New faces, before any page that uses them. Called for every document, stale or not. */
+    onFaces: (faces: FaceDescriptor[]) => void,
+    /**
+     * `fontBase`: where the worker loads fonts from, when not the site's own. `startWorker`: starts the worker (given its name) in
+     * place of the usual way (the embeddable viewer, whose frame may have no origin to start one from).
+     */
+    options: { fontBase?: string; startWorker?: (name: string) => Worker } = {},
+  ) {
+    super(new LayoutConnection(onFaces, options));
+  }
+
+  /** Another document's channel on the same worker (a second document pane). */
+  channel(): LayoutChannel {
+    return new LayoutChannel(this.connection);
+  }
+
+  /** Finds the stored document an embed (`![[Note]]`) names, as its name and bytes (set by the page, which knows what is stored). */
+  get embeds(): LayoutConnection['embeds'] {
+    return this.connection.embeds;
+  }
+  set embeds(find: LayoutConnection['embeds']) {
+    this.connection.embeds = find;
+  }
+
+  /**
+   * Tells the worker the page's language, so the errors and default names it makes are in it.
+   * Call once the language is loaded, before opening any document.
+   */
+  setLocale(locale: string): void {
+    this.connection.send({ type: 'locale', locale });
+  }
+
+  /** A document is being downloaded: lets the worker fetch the default fonts meanwhile. */
+  warm(): void {
+    this.connection.send({ type: 'warm' });
+  }
+
+  /** Stops the worker for good (the embeddable viewer was taken down). */
+  terminate(): void {
+    this.close();
+    this.connection.terminate();
+  }
+
+  /** Show or hide formatting marks (paragraph marks, spaces, tabs) on the pages. */
+  setMarks(on: boolean): void {
+    this.connection.send({ type: 'marks', on });
+  }
+
+  /** Screen Reader Mode: selections carry the text around the caret, and `a11yPages` is answered. */
+  setScreenReader(on: boolean): void {
+    this.connection.send({ type: 'a11y', on });
+  }
+
+  /** Resolves once the worker has handled every message sent before this one (the automation API's `waitIdle`). */
+  ping(): Promise<void> {
+    return this.connection.ask((request) => ({ type: 'ping', request }), () => undefined);
+  }
+
+  /** The meanings of a word in the thesaurus, or null when it doesn't have the word. Rejects when the thesaurus could not be loaded (it is tried again next time). */
+  thesaurus(word: string): Promise<LookUp | null> {
+    return this.connection.ask(
+      (request) => ({ type: 'thesaurus', request, word }),
+      (answer) => {
+        const found = answer as Extract<Answer, { type: 'thesaurus' }>;
+        if (found.failed) throw new Error('thesaurus');
+        return found.result;
+      },
+    );
+  }
+
+  /** What `source` holds with those edits in it, as a .wdoc, leaving the open document alone. */
+  journalCopy(source: DocumentSource, batches: Operation[][]): Promise<Uint8Array> {
+    return this.connection.askBytes((request) => ({ type: 'journalCopy', request, source, batches })).then((bytes) => new Uint8Array(bytes));
+  }
+
+  /** A document that is not open exported as a file of a format (a live export); the open document doesn't change. */
+  exportCopy(source: DocumentSource, to: Format): Promise<Uint8Array> {
+    return this.connection.askBytes((request) => ({ type: 'exportCopy', request, source, to })).then((bytes) => new Uint8Array(bytes));
+  }
+
+  /** What is wrong in each of some lines of a plain text file, or (`at`) the problem under an offset of one of them. */
+  spellText(texts: string[], sample: string, what: { spelling: boolean; grammar: boolean }, at?: { index: number; offset: number }): Promise<{ marks: TextMark[][]; issue: SpellIssue | null; loading: boolean }> {
+    return this.connection.ask(
+      (request) => ({ type: 'spellText', request, texts, sample, ...what, ...(at && { at }) }),
+      (answer) => {
+        const { marks, issue, loading } = answer as Extract<Answer, { type: 'spellText' }>;
+        return { marks, issue, loading };
+      },
+    );
   }
 }

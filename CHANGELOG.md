@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- Spelling no longer marks possessives of correctly spelled English words, such as “yesterday's” and “tomorrow's”.
 - Clicking the document's name in the menu bar to rename it no longer moves the name or shows a box much wider than it: the box fits the name and stays centred as you type, growing on both sides, so the name is already where it will be once renamed. Erasing the whole name leaves an empty box to type the new one in.
 - Converting a document to an Excel workbook or a PowerPoint deck now says what changed once it has opened, as other conversions do, rather than only that it is ready.
 - Pressing Tab in the Overview moves to its next control instead of typing a tab into the document.

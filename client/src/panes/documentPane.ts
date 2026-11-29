@@ -47,14 +47,16 @@ export function registerDocumentPane(sessions: DocumentSessions): void {
     unnamed: true,
     titledByWindow: true,
     create(host, state): PaneView {
-      const session = sessions.get((state as DocumentPaneState | undefined)?.session);
-      host.save({ session: session.id } satisfies DocumentPaneState);
+      // The pane keeps which session it shows, by id, and asks for it each time: a new open makes a new session behind the same id.
+      const id = sessions.get((state as DocumentPaneState | undefined)?.session).id;
+      host.save({ session: id } satisfies DocumentPaneState);
+      const session = (): DocumentSession => sessions.get(id);
       return {
-        el: session.el,
-        title: () => session.title(),
-        focus: () => session.focus(),
-        regions: () => session.regions(),
-        setVisible: (visible) => session.setVisible?.(visible),
+        el: session().el,
+        title: () => session().title(),
+        focus: () => session().focus(),
+        regions: () => session().regions(),
+        setVisible: (visible) => session().setVisible?.(visible),
       };
     },
   });

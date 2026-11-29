@@ -205,7 +205,9 @@ looks at which editor is active. When the session exists, build it from `activeS
     nothing flashes blank until the new ones are laid out, and a changed picture or drawing keeps its picture history and in-place
     drawing (`keep.picture`). What one open hands the next goes in its ask, not on the session (which the next open replaces): a
     Markdown note's Insert › Drawing opens the note again with `OpenAsk.newDrawing`, the drawings it had, so the new one is opened
-    for drawing once it shows (found by `vector-embedded.spec.ts` when it was set on the session). Not done yet: saving, leaving rooms and closing the editors are still `beginOpen`'s, ahead of
+    for drawing once it shows (found by `vector-embedded.spec.ts` when it was set on the session). Likewise the document pane keeps
+    the id of the session it shows and asks for the session each time (`panes/documentPane.ts`), rather than the session it was
+    made with (found by `accessibility/panes.spec.ts`: the pane's title, and so its divider's name, stayed the first session's). Not done yet: saving, leaving rooms and closing the editors are still `beginOpen`'s, ahead of
     `next`; and closing is still opening "none". Moved to stage 3: closing a document pane is where a session has to be let go of
     with nothing opened after it; until then File › Close keeps opening the empty document under the No Document screen, which
     every command, `golem.waitIdle` and the first layout already handle, rather than adding a session with no document to all of

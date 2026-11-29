@@ -159,8 +159,10 @@ export function showPopupMenu(items: readonly PopupItem[], x: number, y: number,
       el.addEventListener('pointerenter', () => {
         for (const other of rows) other.classList.remove('active');
         if (!disabled) el.classList.add('active');
-        if ('items' in item) openChild();
-        else closeChildren();
+        // Its submenu already open (the pointer came back over the row): left as it is, with what was typed in its search box.
+        if ('items' in item) {
+          if (el.getAttribute('aria-expanded') !== 'true' || !menus[depth + 1]) openChild();
+        } else closeChildren();
       });
       el.addEventListener('click', () => activate());
       el.addEventListener('keydown', (e) => {

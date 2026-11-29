@@ -44,5 +44,9 @@ test.describe('Searching the types New makes', () => {
     await submenu.getByRole('searchbox', { name: 'Search types' }).fill('csv');
     await expect(submenu.getByRole('menuitem')).toHaveCount(1);
     await expect(submenu.getByRole('menuitem')).toHaveText('CSV (Comma-Separated) (.csv)');
+    // The pointer passing back over New document leaves the submenu as it was, search and all.
+    await page.locator('.wm-popup-menu').first().getByRole('menuitem', { name: 'New document' }).hover({ position: { x: 10, y: 5 } });
+    await expect(submenu.getByRole('searchbox', { name: 'Search types' })).toHaveValue('csv');
+    await expect(submenu.getByRole('menuitem')).toHaveCount(1);
   });
 });

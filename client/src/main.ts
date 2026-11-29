@@ -275,7 +275,7 @@ onScrollPastEndChange(() => {
 });
 // Flow's options: the next frame sends the worker what changed (syncReflow, syncFocus), and the outline panel follows its choice.
 /** Where typewriter scrolling last put the line, so a new choice of where (or turning it on) brings the caret there at once. */
-let typewriterWas = '';
+let typewriterWas = flowOptions().typewriter ? flowOptions().typewriterAt : '';
 onFlowOptionsChange(() => {
   syncOutlinePanel();
   const { typewriter, typewriterAt } = flowOptions();

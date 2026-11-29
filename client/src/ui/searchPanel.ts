@@ -209,13 +209,18 @@ export class SearchPanel {
       if (starting) return;
       starting = true;
       void (async () => {
-        await render();
-        docs = await host.documents();
-        ready = true;
-        await render();
-        // Documents with no index yet are done now, and the results fill in as they are.
-        await host.sync(docs);
-        starting = false;
+        try {
+          await render();
+          docs = await host.documents();
+          ready = true;
+          await render();
+          // Documents with no index yet are done now, and the results fill in as they are.
+          await host.sync(docs);
+        } catch {
+          // This pass failed (offline, say): the next time the pane comes into view tries again.
+        } finally {
+          starting = false;
+        }
         if (this.visible) await render();
       })();
     };

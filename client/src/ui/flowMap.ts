@@ -178,6 +178,11 @@ export class FlowMap {
       const piece = pieces[index];
       if (!piece) this.recycle(tile);
       else if (piece !== tile.piece) {
+        // Another piece now at this place: its picture is not this one's, so it shows blank until drawn (as in `make`).
+        if (piece.id !== tile.piece.id) {
+          tile.canvas.width = tile.canvas.width;
+          tile.blank = true;
+        }
         tile.piece = piece;
         tile.stale = true;
       }

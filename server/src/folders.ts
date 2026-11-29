@@ -210,12 +210,25 @@ export async function putFolders(db: UserDb, items: FolderInput[]): Promise<{ ok
   }
   if (settle.length) {
     const after = await db.all<FolderRow>('SELECT * FROM folders');
+    const lost: string[] = [];
     for (const { at, asked, name, parentId } of settle) {
       // The folder of that name there now: this one, or the one another request made first. (So a client makes a path one folder
       // per request: a folder asked for inside one that lost such a race would go into a folder that was never made.)
       const standing = namedIn(after, parentId, name);
-      if (standing && standing.id !== asked) ok[at] = { folder: describeFolder(standing), created: false, encryptedNow: false };
+      if (standing && standing.id !== asked) {
+        ok[at] = { folder: describeFolder(standing), created: false, encryptedNow: false };
+        // Made all the same (the insert's guard compares names more narrowly than a path does: "AI_Notes" and "AI Notes"):
+        // nobody is told of it, so it goes, unless something was put in it meanwhile.
+        if (after.some((row) => row.id === asked)) lost.push(asked);
+      }
     }
+    if (lost.length)
+      await db.runAll(
+        lost.map((folderId) => ({
+          sql: 'DELETE FROM folders WHERE id = ? AND NOT EXISTS (SELECT 1 FROM folders WHERE parent_id = ?) AND NOT EXISTS (SELECT 1 FROM documents WHERE folder_id = ?)',
+          params: [folderId, folderId, folderId],
+        })),
+      );
   }
   return { ok, failed };
 }

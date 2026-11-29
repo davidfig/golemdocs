@@ -111,7 +111,7 @@ import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom
 import { LayoutClient } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
-import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand, type WordStats } from './layout/protocol.ts';
+import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
 import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
 import { Camera, CSS_PX_PER_POINT } from './view/camera.ts';
@@ -374,13 +374,6 @@ try {
   // Storage unavailable: the ruler starts off.
 }
 
-/** The counts of the whole document and of the selection, as the worker last gave them (null: none, or not asked for yet). */
-let footerWords: WordStats | null = null;
-/** The open document's word history (wordHistory.ts), when its writing is kept; and the account id it was opened with. */
-let docWords: DocumentWords | null = null;
-let docWordsCloudId: string | null = null;
-let footerSelection: WordStats | null = null;
-let footerTimer = 0;
 /** The pixel size of the open picture, found once per opening (and which are being looked up). */
 const pictureSizes = new WeakMap<object, { width: number; height: number }>();
 const pictureSizing = new WeakSet<object>();
@@ -810,8 +803,8 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   pdfTools.setMode(session.formMode);
   session.selectionFormat = {};
   session.canUndo = session.canRedo = false;
-  footerWords = footerSelection = null;
-  window.clearTimeout(footerTimer);
+  session.footerWords = session.footerSelection = null;
+  window.clearTimeout(session.footerTimer);
   startWordHistory(options);
   // The session's picture textures, which the one renderer draws with: clear() drops the old document's and any loads still under way.
   session.images?.clear();
@@ -957,7 +950,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     done(count, times) {
       session.loaded = true;
       // The words it opened with, before anything is typed: where today's writing starts (wordHistory.ts).
-      if (docWords) send({ kind: 'countWords', whole: true, footer: true });
+      if (session.docWords) send({ kind: 'countWords', whole: true, footer: true });
       // A book's place should have come with the last pages (or just after, when it was asked for late): if it hasn't, there is none to show.
       const hold = readingHold;
       if (hold?.y === null)
@@ -1442,7 +1435,7 @@ const sharedLive = (): boolean => session.doc.room?.mode === 'shared';
 window.addEventListener('pagehide', () => {
   rememberView();
   void session.reading?.send(true);
-  void docWords?.flush(true);
+  void session.docWords?.flush(true);
   saveIfEdited();
   docWorker.leave();
   letPageGo();
@@ -1963,7 +1956,7 @@ async function connect(lookup: Promise<User | null> = currentUser()): Promise<vo
   accountResolved = true;
   markAccountKnown();
   // Signed in (again): the open document's word history goes to the account once more, if it was refused before.
-  if (account) docWords?.retry();
+  if (account) session.docWords?.retry();
   loadLiveOwner();
   // Signed in but no sync (never subscribed, or it ended): what they made here stays in view as this browser's own.
   if (signedIn && !account) await releaseToGuest(signedIn.id).catch(() => {});
@@ -5162,13 +5155,13 @@ function showSelection(update: SelectionUpdate): void {
   if (update.placeMissed) say(t('vault.link.placeMissing'));
   if (update.documentInfo) for (const answer of documentInfoWaiting.splice(0)) answer(update.documentInfo);
   if (update.footerStats !== undefined) {
-    if (update.footerStats?.selection) footerSelection = update.footerStats;
+    if (update.footerStats?.selection) session.footerSelection = update.footerStats;
     else {
-      footerWords = update.footerStats;
-      if (footerWords && !footerWords.table && session.loaded) noteWords(footerWords.words);
+      session.footerWords = update.footerStats;
+      if (session.footerWords && !session.footerWords.table && session.loaded) noteWords(session.footerWords.words);
     }
     requestRender();
-  } else if (footerOn || docWords) refreshFooterSoon();
+  } else if (footerOn || session.docWords) refreshFooterSoon();
   formLayer.update(update.fields ?? null);
   pdfTextLayer.update(update.pdfText ?? null);
   pdfTools.update(update.pdfText ?? null, update.pdfObject ?? null);
@@ -7257,7 +7250,7 @@ async function connectVault(): Promise<void> {
 
 
 // Tools ▸ Word Count.
-const wordCountDialog = new WordCountDialog({ send, focusEditor: focusInput, words: () => docWords });
+const wordCountDialog = new WordCountDialog({ send, focusEditor: focusInput, words: () => session.docWords });
 
 // Tools ▸ Spelling and Grammar. The words the user adds to the dictionary are kept in this browser.
 const USER_WORDS_KEY = 'word.userDictionary.v1';
@@ -9244,34 +9237,34 @@ const WORD_HISTORY_KINDS: ReadonlySet<DocumentKind> = new Set<DocumentKind>(['do
 
 /** Where the open document's history is kept: by its account id once it has one, else by this browser's id. */
 function wordPlace(): WordPlace {
-  const cloudId = session.doc.shared?.id ?? (session.doc.localId ? library.local.find((d) => d.id === session.doc.localId)?.cloudId : undefined) ?? docWordsCloudId;
+  const cloudId = session.doc.shared?.id ?? (session.doc.localId ? library.local.find((d) => d.id === session.doc.localId)?.cloudId : undefined) ?? session.docWordsCloudId;
   return { key: cloudId ? `cloud:${cloudId}` : session.doc.localId ? `local:${session.doc.localId}` : null, cloudId: cloudId ?? null };
 }
 
 /** A document opened: its word history, when its writing is kept (not one only read here, or the app's own documents). */
 function startWordHistory(options: OpenOptions): void {
-  docWords?.close();
-  docWords = null;
-  docWordsCloudId = options.cloudId ?? options.shared?.id ?? null;
+  session.docWords?.close();
+  session.docWords = null;
+  session.docWordsCloudId = options.cloudId ?? options.shared?.id ?? null;
   const doc = session.doc;
   if (doc.builtIn || doc.none || doc.detour || doc.inPlace || doc.shared?.role === 'viewer' || !WORD_HISTORY_KINDS.has(doc.kind)) return;
   const words = new DocumentWords(wordPlace(), browserWordStore, () => account !== null && !doc.encrypted);
   words.onChange(requestRender);
-  docWords = words;
+  session.docWords = words;
 }
 
 /** The open document's words now. */
 function noteWords(words: number): void {
-  if (!docWords) return;
-  void docWords.moved(wordPlace()); // first saved here, or first uploaded, since it was opened
-  docWords.count(words);
+  if (!session.docWords) return;
+  void session.docWords.moved(wordPlace()); // first saved here, or first uploaded, since it was opened
+  session.docWords.count(words);
 }
 
 /** What the status bar says of the words written lately, when it is set to (null: the document's words). */
 function writtenForFooter(): { period: 'today' | 'week' | 'month' | 'year'; words: number } | null {
   const period = footerWordPeriod();
-  if (period === 'total' || !docWords || !footerWords || footerWords.table || isBook()) return null;
-  return { period, words: periodWords(period, docWords.history(), footerWords.words, docWords.today()) };
+  if (period === 'total' || !session.docWords || !session.footerWords || session.footerWords.table || isBook()) return null;
+  return { period, words: periodWords(period, session.docWords.history(), session.footerWords.words, session.docWords.today()) };
 }
 
 onFooterWordPeriodChange(requestRender);
@@ -9281,7 +9274,7 @@ function renderAtMidnight(): void {
   const now = new Date();
   const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
   window.setTimeout(() => {
-    if (docWords && footerWordPeriod() !== 'total') requestRender();
+    if (session.docWords && footerWordPeriod() !== 'total') requestRender();
     renderAtMidnight();
   }, next.getTime() - now.getTime());
 }
@@ -9289,15 +9282,15 @@ renderAtMidnight();
 
 /** Asks the worker for the counts, once the document has been still for a moment. */
 function refreshFooterSoon(): void {
-  window.clearTimeout(footerTimer);
-  footerTimer = window.setTimeout(refreshFooter, 300);
+  window.clearTimeout(session.footerTimer);
+  session.footerTimer = window.setTimeout(refreshFooter, 300);
 }
 
 function refreshFooter(): void {
-  if ((!footerOn && !docWords) || !session.loaded || isPicture() || isDrawing() || textView.active) return;
+  if ((!footerOn && !session.docWords) || !session.loaded || isPicture() || isDrawing() || textView.active) return;
   send({ kind: 'countWords', whole: true, footer: true });
   if (session.selection.text.length > 0) send({ kind: 'countWords', footer: true });
-  else footerSelection = null;
+  else session.footerSelection = null;
 }
 
 /** Dragging a margin on a ruler: the selection's section gets the new margins (points in, twips out). */
@@ -9420,10 +9413,10 @@ function updateFooter(): void {
     page: here ? { current: session.pages.indexOf(here) + 1, count: session.pages.length } : null,
     zoom: camera.zoom,
     // A book says how far through it the reader is, not how many words it has.
-    words: isBook() ? null : footerWords,
+    words: isBook() ? null : session.footerWords,
     written: writtenForFooter(),
     ...(isBook() && session.loaded && { progress: bookProgress() }),
-    selection: session.selection.text.length > 0 ? footerSelection : null,
+    selection: session.selection.text.length > 0 ? session.footerSelection : null,
     picture,
     view: grid ? 'grid' : reflowing() ? 'flow' : 'print',
     canFlow: !session.annotating && !isPicture() && !isDrawing(),
@@ -9766,7 +9759,7 @@ installAutomation({
   registry: chrome.registry,
   panes: () => paneSystem,
   wordHistory: async () => {
-    const words = docWords;
+    const words = session.docWords;
     if (!words) return null;
     await words.ready();
     return { today: words.today(), days: words.history() };

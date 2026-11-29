@@ -144,7 +144,13 @@ every step the app behaves exactly as before; the full e2e suite runs before the
    options) and call some thirty functions of `main.ts`; moving them now would only pass all of those in. They move with
    opening itself (step 14), when an open makes a session and the worker talks to each one (stage 3).
 8. **Selection:** `selection`, the selection facts, `comments`, undo flags and `applySelection`'s document part move in. The rest of
-   `applySelection` becomes a `selectionChanged` event that the dialogs and panels listen to only for the active session.
+   `applySelection` becomes a `selectionChanged` event that the dialogs and panels listen to only for the active session. Done:
+   `session.takeSelection(update)` keeps the selection (`session.selection`, the `SelectionLayer`, now made by the session) and
+   what is true there (`selectionFormat`, `comments`, `painting`, `inTable`, `sectionColumns`, `sectionPage`, `link`, `math`,
+   `canUndo`, `canRedo`, `defaultTabStop`), then calls its `onSelectionChanged` listeners. `main.ts` listens with `showSelection`
+   (the rest of what `applySelection` did: panels, dialogs, menus, the caret's blink, the view). With one session every listener
+   hears it; choosing the active session's is stage 3's. `session` is now declared right after the glyph atlases, since the
+   selection layer is set up at start-up.
 9. **Saving and rooms:** the autosave, shared and thumbnail timers, `documentEdited`, `saveIfEdited`, `saveInBrowser`'s document part,
    the room handles and their join and leave functions, `watchedNext` / `watchedOpening`.
 10. **Everything else per document**, a group per commit: live blocks (`liveProblems`, `liveForeign`, `liveProblemTold`), pictures and

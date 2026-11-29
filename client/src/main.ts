@@ -194,7 +194,6 @@ import { opensLink } from './ui/linkDialog.ts';
 import { LinkPopover, type LinkDraft } from './ui/linkPopover.ts';
 import { LiveCard } from './ui/liveCard.ts';
 import { droppedDocumentKey, isDocumentDrag } from './ui/documentDrag.ts';
-import { SelectionLayer } from './webgl/selectionLayer.ts';
 import { isFormat, type Format } from './formats/convert.ts';
 import { isZipName, sourceFromFile, stem } from './formats/source.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
@@ -218,7 +217,7 @@ import { afterChange, anyFolderMoved, anyMoved, folderRetargets, mergeRetargets,
 import { decodeImage, encodeCanvas, makeCanvas, toPng, transcode } from './formats/imageCodec.ts';
 import { MAX_PIXELS, MAX_SIDE } from './formats/imagePixels.ts';
 import { formatAllows } from './ui/formats.ts';
-import { DEFAULT_STATE, FORMATS, PICTURE_KINDS, VECTOR_KINDS, initTooltips, kindFromName, mountChrome, type DocumentKind, type DocumentSync, type FormatState, type FormMode, type SyncStatus, type ViewMode } from './ui/index.ts';
+import { DEFAULT_STATE, FORMATS, PICTURE_KINDS, VECTOR_KINDS, initTooltips, kindFromName, mountChrome, type DocumentKind, type DocumentSync, type FormMode, type SyncStatus, type ViewMode } from './ui/index.ts';
 import type { AudioOp, MediaOp } from './ui/actions.ts';
 import { h, isFormField, modalOpen, stripMnemonic } from './ui/dom.ts';
 import { ScreenReaderSupport } from './screenReaderSupport.ts';
@@ -284,8 +283,28 @@ const renderer = new PageRenderer(gl, deskColor);
 const atlases = new AtlasLibrary(gl, FONT_BASE, assetLoaded);
 // The default font nearly every document uses: fetch its atlases now, not after the first layout.
 atlases.warm(['calibri/regular.webp', 'calibri/bold.webp']);
-const selection = new SelectionLayer(gl);
-selection.setCaretWidth(caretPoints());
+/**
+ * The one document session (docs/panes-stage-2.md): what the app holds about the document open in it. Its `doc` is a new one per
+ * open(), so a save finishing for the previous document can't touch this one.
+ */
+const session = new DocumentSession(
+  {
+    id: 'main',
+    el: document.getElementById('document')!,
+    focus: () => {
+      focusByTap();
+      return true;
+    },
+    regions: () => documentRegions(),
+    redraw: () => requestRender(),
+    gl,
+    atlases,
+  },
+  noDocument(),
+);
+// What shows a selection, and what waits for one, hears of each the session takes.
+session.onSelectionChanged((update) => showSelection(update));
+session.selection.setCaretWidth(caretPoints());
 // The document, layout and editing live in a worker; it streams pages here as GPU-ready
 // buffers and answers input with page updates and selection geometry. This thread draws.
 const worker = new LayoutClient((faces) => {
@@ -393,25 +412,6 @@ if (import.meta.env.DEV) {
 
 // --- Current document ------------------------------------------------------------------
 
-/**
- * The one document session (docs/panes-stage-2.md): what the app holds about the document open in it. Its `doc` is a new one per
- * open(), so a save finishing for the previous document can't touch this one.
- */
-const session = new DocumentSession(
-  {
-    id: 'main',
-    el: document.getElementById('document')!,
-    focus: () => {
-      focusByTap();
-      return true;
-    },
-    regions: () => documentRegions(),
-    redraw: () => requestRender(),
-    gl,
-    atlases,
-  },
-  noDocument(),
-);
 let bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 };
 let grid = false;
 /** The page grid's columns, and its blank sheets for pages still being laid out. */
@@ -458,7 +458,7 @@ function rememberView(): void {
   if (!key || !session.loaded || !cameraPlaced) return;
   const view: SavedView = {};
   if (!grid) view.camera = { x: camera.x, y: camera.y, zoom: camera.zoom, reflow: reflowing() };
-  const at = selection.at;
+  const at = session.selection.at;
   if (at && textCaret()) view.selection = { anchor: at.anchor, focus: at.focus };
   if (view.camera || view.selection) saveView(key, view);
 }
@@ -801,10 +801,10 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     pagesPanel.setPages(session.pages);
     flowMap.setPages(session.pages);
   }
-  selection.clear();
+  session.selection.clear();
   screenReader.opened(name);
   commentsPanel.reset();
-  comments = [];
+  session.comments = [];
   formLayer.update(null);
   pdfTextLayer.update(null);
   pdfTools.update(null, null);
@@ -813,8 +813,8 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   session.formMode = 'fill';
   formLayer.setMode(session.formMode);
   pdfTools.setMode(session.formMode);
-  selectionFormat = {};
-  canUndo = canRedo = false;
+  session.selectionFormat = {};
+  session.canUndo = session.canRedo = false;
   footerWords = footerSelection = null;
   window.clearTimeout(footerTimer);
   startWordHistory(options);
@@ -956,7 +956,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       // The first pages are the document: the rest is laid out behind them while they are looked at (the status bar counts them).
       // A book reopened at its place stays behind the loading screen until that place is laid out, rather than showing its first page and then jumping.
       if (loadingScreen.visible && update.pages.length && session.pages.length && !restoringBook()) loadingScreen.hide();
-      if (update.selection) applySelection(update.selection);
+      if (update.selection) session.takeSelection(update.selection);
       if (!session.loaded && !opening.none) setStatus(t('app.layingOutPages', { name, count: session.pages.length, pages: session.pages.length.toLocaleString(getLocale()) }));
     },
     done(count, times) {
@@ -980,7 +980,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
         if (viewRestored) userMoved = true;
         const saved = pendingView.selection;
         // Not in a document with comments: a caret put back inside commented text would open that thread (even a resolved one).
-        if (saved && textCaret() && commandsSent === commandsAtOpen && comments.length === 0) {
+        if (saved && textCaret() && commandsSent === commandsAtOpen && session.comments.length === 0) {
           // Where the view was put back too, it stays; otherwise the caret is scrolled into view.
           send({ kind: 'select', paragraph: saved.anchor[0], from: saved.anchor[1], toParagraph: saved.focus[0], to: saved.focus[1], quiet: viewRestored });
         }
@@ -1013,7 +1013,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (!kept && !blocked && opening === session.doc) void saveInBrowser();
     },
     selection(update) {
-      applySelection(update);
+      session.takeSelection(update);
     },
     book(key) {
       if (opening === session.doc) startBook(key);
@@ -1573,7 +1573,7 @@ function syncReflow(immediate = false): void {
  */
 function readingPoint(): { page: number; x: number; y: number; screen: number } | undefined {
   const viewHeight = canvas.clientHeight / (camera.zoom * CSS_PX_PER_POINT);
-  const caret = selection.focus ?? selection.caret;
+  const caret = session.selection.focus ?? session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   if (caret && page) {
     const top = page.y + caret.y;
@@ -5036,30 +5036,14 @@ function pickPicture(): void {
 // --- Selection and caret ---------------------------------------------------------------
 
 let caretOn = true;
-/** Formatting at the selection (from the worker), for the toolbar. */
-let selectionFormat: FormatState = {};
 /** What is asked for when a dialog needs it, and who is waiting for the answer. */
 const documentInfoWaiting: ((info: DocumentInfo | undefined) => void)[] = [];
-/** Twips, for the Tabs dialog. Word's default until the document has said. */
-let defaultTabStop = 720;
 const formatDialogs = () => import('./ui/formatDialogs/index.ts');
 const askDocumentInfo = (): Promise<DocumentInfo | undefined> =>
   new Promise((resolve) => {
     documentInfoWaiting.push(resolve);
     send({ kind: 'getDocumentInfo', builtIn: FORMATS[session.doc.kind].styles });
   });
-/** The Format Painter is waiting for a selection to paint. */
-let painting = false;
-/** The selection is in a table cell. */
-let inTable = false;
-/** The columns of the section the selection is in. */
-let sectionColumns: SelectionUpdate['columns'];
-/** The page setup of the section the selection is in. */
-let sectionPage: SelectionUpdate['page'];
-/** The link the selection is in. */
-let link: SelectionUpdate['link'] = null;
-/** The equation the selection is. */
-let math: SelectionUpdate['math'] = null;
 /** The last click was a double click: change the equation it lands on, once the selection says which. */
 let editMathUntil = 0;
 /** The picture the selection is, with the frame around it. */
@@ -5187,35 +5171,23 @@ let pendingPictureEdit: { page: number; x: number; y: number } | null = null;
 
 /** Whether a point of a page is on the selected picture. */
 const onSelectedPicture = (page: number, x: number, y: number): boolean => !!selectedPicture && selectedPicture.page === page && x >= selectedPicture.x && x <= selectedPicture.x + selectedPicture.width && y >= selectedPicture.y && y <= selectedPicture.y + selectedPicture.height;
-/** The document's comments, in order (for Go To). */
-let comments: SelectionUpdate['comments'] = [];
-let canUndo = false;
-let canRedo = false;
 let blinkTimer = 0;
 
 /** The selection as HTML, once the layout worker has written it (it follows a moment after the selection settles). */
 let selectionHtml: { text: string; html: string } | null = null;
 function selectedHtml(): string | undefined {
-  return selectionHtml && selectionHtml.text === selection.text ? selectionHtml.html : undefined;
+  return selectionHtml && selectionHtml.text === session.selection.text ? selectionHtml.html : undefined;
 }
 
-function applySelection(update: SelectionUpdate): void {
-  selection.update(update);
+/** A selection the session has taken (`DocumentSession.takeSelection`): what shows it and what waited for it follow. */
+function showSelection(update: SelectionUpdate): void {
   selectionHandles.update(update.rects, byFinger && !!update.at && !textView.active);
   commentsPanel.update(update.comments, update.activeComment);
-  selectionFormat = update.format;
-  comments = update.comments.filter((c) => !c.parentId);
-  painting = update.painting ?? false;
-  inTable = update.inTable ?? false;
-  sectionColumns = update.columns;
-  sectionPage = update.page;
-  link = update.link ?? null;
   liveCard.caretIn(update.live?.source ?? null, caretLineOnScreen());
-  math = update.math ?? null;
   setSelectedPicture(update.picture ?? null);
   if (editMathUntil > performance.now()) {
     editMathUntil = 0;
-    if (math) chromeHost.perform({ kind: 'insertMath' });
+    if (session.math) chromeHost.perform({ kind: 'insertMath' });
   }
   updateCursor();
   if (update.jumpMissed) showToast(t(update.jumpMissed === 'heading' ? 'a11y.noHeading' : 'a11y.noTable'));
@@ -5233,10 +5205,7 @@ function applySelection(update: SelectionUpdate): void {
   if (update.docProperties) propertiesDialog.reportProperties(update.docProperties);
   if (update.heading !== undefined) for (const answer of headingWaiting.splice(0)) answer(update.heading);
   if (update.placeMissed) say(t('vault.link.placeMissing'));
-  if (update.documentInfo) {
-    defaultTabStop = update.documentInfo.defaultTabStop;
-    for (const answer of documentInfoWaiting.splice(0)) answer(update.documentInfo);
-  }
+  if (update.documentInfo) for (const answer of documentInfoWaiting.splice(0)) answer(update.documentInfo);
   if (update.footerStats !== undefined) {
     if (update.footerStats?.selection) footerSelection = update.footerStats;
     else {
@@ -5250,8 +5219,6 @@ function applySelection(update: SelectionUpdate): void {
   pdfTools.update(update.pdfText ?? null, update.pdfObject ?? null);
   if (update.pdfNotice) showToast(t('chrome.pdfEdit.partialRedaction'));
   if (update.pdfFontNotice) showToast(t('chrome.pdfEdit.fontSubstituted', { fonts: update.pdfFontNotice.join(', ') }));
-  canUndo = update.canUndo;
-  canRedo = update.canRedo;
   if (editSent) {
     // Timed to the frame that shows it (the render asked for above runs first), from the oldest keystroke not yet answered.
     const sent = editSent;
@@ -5294,7 +5261,7 @@ function applySelection(update: SelectionUpdate): void {
 
 /** The window point just under the caret (where a card over the document opens), or null when there is no caret. */
 function caretOnScreen(): { clientX: number; clientY: number } | null {
-  const caret = selection.caret;
+  const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   if (!caret || !page) return null;
   const rect = canvas.getBoundingClientRect();
@@ -5304,7 +5271,7 @@ function caretOnScreen(): { clientX: number; clientY: number } | null {
 
 /** The caret's line in the window: its left, top and bottom (null when there is no caret). */
 function caretLineOnScreen(): { clientX: number; top: number; bottom: number } | null {
-  const caret = selection.caret;
+  const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   if (!caret || !page) return null;
   const rect = canvas.getBoundingClientRect();
@@ -5322,7 +5289,7 @@ onAccessibilityChange(() => {
     drawnForced = nowForced;
     pagesPanel.recolor();
   }
-  selection.setCaretWidth(caretPoints());
+  session.selection.setCaretWidth(caretPoints());
   if (!caretBlinks()) {
     clearInterval(blinkTimer);
     caretOn = true;
@@ -5608,8 +5575,8 @@ function render(): void {
     const range = reach();
     session.shelf.keep(session.pages.slice(range.from, range.to));
     docWorker.view(range.from, range.to);
-    lastStats = renderer.render(camera, session.pages, selection, caretVisible, pagesDark());
-    if (selection.fading) requestRender();
+    lastStats = renderer.render(camera, session.pages, session.selection, caretVisible, pagesDark());
+    if (session.selection.fading) requestRender();
   }
   const end = performance.now();
   // The caret blinks on an idle document; counting that would make idle read as a steady frame rate.
@@ -5631,15 +5598,15 @@ function render(): void {
     toolbars: toolbarsOn,
     rulerVisible: rulerOn,
     collapsePages,
-    format: sheetView.active ? sheetView.formatState() : slidesView.active ? slidesView.formatState() : selectionFormat,
+    format: sheetView.active ? sheetView.formatState() : slidesView.active ? slidesView.formatState() : session.selectionFormat,
     ...editingState(),
     formMode: session.annotating ? session.formMode : null,
-    painting,
+    painting: session.painting,
     draw: { ...drawStyle, tool: drawLayer.tool, hasSelection: drawLayer.selection.length > 0, layers: paneOpen('layers') },
     vector: vector ? vector.state(paneOpen('layers')) : { ...DEFAULT_STATE.vector, layers: paneOpen('layers') },
     media: mediaState(),
     slidesMaster: slidesView.active && slidesView.masterView,
-    inTable,
+    inTable: session.inTable,
     formattingMarks,
     markdownSource: markdownSource !== null,
     htmlView: htmlViewNow(),
@@ -5671,7 +5638,7 @@ function render(): void {
   }
   updateDebug();
   // Keep the (invisible) input at the caret, so IME candidate windows appear next to it.
-  const caret = selection.caret;
+  const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   if (caret && page) {
     const scale = camera.zoom * CSS_PX_PER_POINT;
@@ -5714,7 +5681,7 @@ new ResizeObserver(([entry]) => {
   canvas.height = camera.height;
   if ((grid || wordView()) && !userMoved && session.pages.length) placeCamera();
   // The on-screen keyboard came up over the caret: scroll it back into view.
-  if (camera.height < lastCanvasHeight && document.activeElement === input && selection.caret) reveal(selection.caret);
+  if (camera.height < lastCanvasHeight && document.activeElement === input && session.selection.caret) reveal(session.selection.caret);
   lastCanvasHeight = camera.height;
   // Resizing clears the canvas to (opaque) black: draw now, before this frame is painted, or
   // that black shows for a frame.
@@ -6035,7 +6002,7 @@ function beginTouchSelect(): void {
 /** A finger took a selection handle: dragging it moves that end, the other staying put. */
 function grabHandle(which: HandleEnd, tap: Press): void {
   const { offsetX: x, offsetY: y } = tap;
-  const at = selection.at;
+  const at = session.selection.at;
   const point = selectionHandles.point(which);
   if (!at || !point) return;
   const anchorFirst = (at.anchor[0] - at.focus[0] || at.anchor[1] - at.focus[1]) <= 0;
@@ -6254,7 +6221,7 @@ function updateCursor(): void {
   // The picture tools do the same.
   if (isPicture() && drawLayer.active) return;
   const seam = pagesJoined() ? SEAM_SHOW_CURSOR : SEAM_HIDE_CURSOR;
-  const cursor = painting ? 'copy' : overPicture && !selecting && !pan ? 'move' : overSeam && !selecting && !pan ? seam : overCheckbox && !selecting && !pan ? 'pointer' : overLink && linkKeyDown && !selecting && !pan ? 'pointer' : '';
+  const cursor = session.painting ? 'copy' : overPicture && !selecting && !pan ? 'move' : overSeam && !selecting && !pan ? seam : overCheckbox && !selecting && !pan ? 'pointer' : overLink && linkKeyDown && !selecting && !pan ? 'pointer' : '';
   if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
 }
 function linkKeyChanged(e: { metaKey: boolean; ctrlKey: boolean }): void {
@@ -6421,7 +6388,7 @@ canvas.addEventListener('pointerup', (e) => {
   pressed = null;
   endPointer();
   // With the Format Painter picked up, what was just selected is painted.
-  if (painting) send({ kind: 'applyPainter' });
+  if (session.painting) send({ kind: 'applyPainter' });
 });
 canvas.addEventListener('pointercancel', (e) => {
   if (e.pointerType === 'touch') return touchUp(e);
@@ -6657,7 +6624,7 @@ function saveKey(): void {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (painting && e.key === 'Escape') {
+  if (session.painting && e.key === 'Escape') {
     e.preventDefault();
     send({ kind: 'format', action: { kind: 'formatPainter' } });
     return;
@@ -6705,11 +6672,11 @@ attachTextInput(input, {
     if (commands.some((command) => command.kind !== 'move' && command.kind !== 'selectAll') && bookRefuses()) return;
     for (const command of commands) send(command);
   },
-  copy: () => selection.text,
+  copy: () => session.selection.text,
   copyHtml: selectedHtml,
   copyOther: (cut) => copySelectedPicture(cut),
   cut: () => {
-    if (selection.text) send({ kind: 'delete', direction: 'backward' });
+    if (session.selection.text) send({ kind: 'delete', direction: 'backward' });
   },
   paste: (clip) => {
     if (!bookRefuses()) pasteClipboard(clip);
@@ -6839,37 +6806,37 @@ const chromeHost = createChromeHost({
   showUpdates: () => updateDialog.open(),
   showPageSetup: () => {
     if (sheetView.active) return sheetView.pageSetup();
-    void showPageSetupDialog(sectionPage ?? { width: 12240, height: 15840, landscape: false, top: 1440, bottom: 1440, left: 1440, right: 1440, gutter: 0, header: 720, footer: 720 }).then((choice) => {
+    void showPageSetupDialog(session.sectionPage ?? { width: 12240, height: 15840, landscape: false, top: 1440, bottom: 1440, left: 1440, right: 1440, gutter: 0, header: 720, footer: 720 }).then((choice) => {
       if (choice) send({ kind: 'setPage', ...choice });
       focusInput();
     });
   },
   showParagraphDialog: () => {
-    void showParagraphDialog(selectionFormat.paragraph ?? {}).then((choice) => {
+    void showParagraphDialog(session.selectionFormat.paragraph ?? {}).then((choice) => {
       if (choice && Object.keys(choice).length > 0) send({ kind: 'format', action: { kind: 'setParagraph', ...choice } });
       focusInput();
     });
   },
   showFontDialog: () => {
-    void formatDialogs().then((d) => d.showFontDialog(selectionFormat.character ?? {}, chrome.fontNames())).then((font) => {
+    void formatDialogs().then((d) => d.showFontDialog(session.selectionFormat.character ?? {}, chrome.fontNames())).then((font) => {
       if (font && Object.keys(font).length > 0) send({ kind: 'format', action: { kind: 'setFontDetails', font } });
       focusInput();
     });
   },
   showBordersDialog: () => {
-    void formatDialogs().then((d) => d.showBordersDialog(selectionFormat.borders)).then((borders) => {
+    void formatDialogs().then((d) => d.showBordersDialog(session.selectionFormat.borders)).then((borders) => {
       if (borders && Object.keys(borders).length > 0) send({ kind: 'format', action: { kind: 'setBorders', borders } });
       focusInput();
     });
   },
   showTabsDialog: () => {
-    void formatDialogs().then((d) => d.showTabsDialog(selectionFormat.tabs, defaultTabStop)).then((tabs) => {
-      if (tabs && JSON.stringify(tabs) !== JSON.stringify(selectionFormat.tabs ?? [])) send({ kind: 'format', action: { kind: 'setTabs', tabs } });
+    void formatDialogs().then((d) => d.showTabsDialog(session.selectionFormat.tabs, session.defaultTabStop)).then((tabs) => {
+      if (tabs && JSON.stringify(tabs) !== JSON.stringify(session.selectionFormat.tabs ?? [])) send({ kind: 'format', action: { kind: 'setTabs', tabs } });
       focusInput();
     });
   },
   showListDialog: () => {
-    void formatDialogs().then((d) => d.showListDialog(selectionFormat.listFormat, !!selectionFormat.listFormat)).then((answer) => {
+    void formatDialogs().then((d) => d.showListDialog(session.selectionFormat.listFormat, !!session.selectionFormat.listFormat)).then((answer) => {
       if (answer) send({ kind: 'format', action: { kind: 'setListFormat', ...answer } });
       focusInput();
     });
@@ -6879,7 +6846,7 @@ const chromeHost = createChromeHost({
       if (!info) return;
       return d.showStylesDialog(info, {
         fonts: chrome.fontNames(),
-        defaultTabStop,
+        defaultTabStop: session.defaultTabStop,
         apply: (style) => send({ kind: 'format', action: style.type === 'character' ? { kind: 'setCharacterStyle', id: style.id } : { kind: 'setStyle', style: style.defined ? style.id : style.name } }),
         save: (style) => {
           send({ kind: 'format', action: { kind: 'saveStyle', style } });
@@ -6924,7 +6891,7 @@ const chromeHost = createChromeHost({
       .finally(focusInput);
   },
   showColumnsDialog: () => {
-    void showColumnsDialog(sectionColumns ?? { count: 1, space: 720, sep: false, width: 9360 }).then((choice) => {
+    void showColumnsDialog(session.sectionColumns ?? { count: 1, space: 720, sep: false, width: 9360 }).then((choice) => {
       if (choice) send({ kind: 'setColumns', ...choice });
       focusInput();
     });
@@ -6942,17 +6909,17 @@ const chromeHost = createChromeHost({
     });
   },
   showLinkDialog: () => {
-    const selected = selection.text;
+    const selected = session.selection.text;
     if (selected.includes('\n')) return reportError(t('app.linkOneParagraph'));
     // The form opens at the caret, over the document.
     const rect = canvas.getBoundingClientRect();
     const at = caretOnScreen() ?? { clientX: rect.left + 40, clientY: rect.top + 40 };
-    editLink(link ? { url: link.url, text: link.text, existing: true } : { url: '', text: selected, existing: false }, at);
+    editLink(session.link ? { url: session.link.url, text: session.link.text, existing: true } : { url: '', text: selected, existing: false }, at);
   },
   showMathDialog: () => {
     // The LaTeX parser is only fetched when an equation is asked for.
     void import('./ui/mathDialog.ts')
-      .then((m) => m.showMathDialog(math))
+      .then((m) => m.showMathDialog(session.math))
       .then((equation) => {
         if (!equation) return;
         send({ kind: 'insertContent', content: [equation] });
@@ -6998,7 +6965,7 @@ const chromeHost = createChromeHost({
     // The pane may only now have something to show: once it is drawn, the new box gets the keyboard.
     paneSystem?.show('comments', { focus: true });
   },
-  selectedText: () => selection.text,
+  selectedText: () => session.selection.text,
   selectedHtml,
   copyPicture: (cut) => !textView.active && copySelectedPicture(cut),
   copyLiveLink: copyDocumentLiveLink,
@@ -7047,9 +7014,9 @@ function editingState(): Pick<ChromeState, 'canUndo' | 'canRedo' | 'hasSelection
   return {
     // Whether audio is being edited, so Select All and Paste work at once.
     media: mediaState(),
-    hasSelection: engine ? engine.hasSelection : selection.text.length > 0,
-    canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? vectorSteps.canUndo : isDrawing() || embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? layerSteps.canUndo || pictureHistory.undo.length > 0 : canUndo,
-    canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? vectorSteps.canRedo : isDrawing() || embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? layerSteps.canRedo || pictureHistory.redo.length > 0 : canRedo,
+    hasSelection: engine ? engine.hasSelection : session.selection.text.length > 0,
+    canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? vectorSteps.canUndo : isDrawing() || embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? layerSteps.canUndo || pictureHistory.undo.length > 0 : session.canUndo,
+    canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? vectorSteps.canRedo : isDrawing() || embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? layerSteps.canRedo || pictureHistory.redo.length > 0 : session.canRedo,
   };
 }
 
@@ -7059,12 +7026,12 @@ const chrome = mountChrome(document.getElementById('chrome')!, { host: chromeHos
 const findDialog = new FindDialog(document.body, {
   find: (query, backward) => send({ kind: 'find', ...query, backward }),
   replace: (query, replacement) => {
-    const put = replacementFor(selection.text, { text: query.text, caseSensitive: query.matchCase, wholeWord: query.wholeWord, regex: query.regex }, replacement);
+    const put = replacementFor(session.selection.text, { text: query.text, caseSensitive: query.matchCase, wholeWord: query.wholeWord, regex: query.regex }, replacement);
     if (put !== null) send(put ? { kind: 'insertText', text: put } : { kind: 'delete', direction: 'backward' });
     send({ kind: 'find', ...query });
   },
   replaceAll: (query, replacement) => send({ kind: 'replaceAll', ...query, with: replacement }),
-  selectedText: () => selection.text,
+  selectedText: () => session.selection.text,
   pageCount: () => session.pages.length,
   pageIndex: () => {
     const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
@@ -7072,9 +7039,9 @@ const findDialog = new FindDialog(document.body, {
     return page ? session.pages.indexOf(page) : 0;
   },
   goToPage,
-  commentCount: () => comments.length,
+  commentCount: () => session.comments.length,
   goToComment: (index) => {
-    const comment = comments[index];
+    const comment = session.comments[index];
     if (comment) send({ kind: 'selectComment', id: comment.id });
   },
   focusEditor: focusInput,
@@ -7407,7 +7374,7 @@ const spellDialog: SpellDialog = new SpellDialog(document.body, {
     // What counts as a mistake changed: a plain text file in the text editor is checked again.
     if (command.kind === 'spellCheck' || command.kind === 'spellWords') textView.spellReset();
   },
-  selectedText: () => (textView.active ? (textView.selectedText ?? '') : selection.text),
+  selectedText: () => (textView.active ? (textView.selectedText ?? '') : session.selection.text),
   userWords,
   addUserWord,
   focusEditor: focusInput,
@@ -7420,15 +7387,15 @@ const thesaurusDialog = new ThesaurusDialog(document.body, {
       if (!textView.selectedText) textView.selectWord();
       return textView.selectedText ?? '';
     }
-    if (!selection.text) {
+    if (!session.selection.text) {
       // Updates for earlier commands (moving the caret) may come first: wait for the word, for a second at most.
       const until = performance.now() + 1000;
       send({ kind: 'selectWord' });
-      while (!selection.text && performance.now() < until) await Promise.race([nextSelection(), new Promise((resolve) => setTimeout(resolve, 100))]);
+      while (!session.selection.text && performance.now() < until) await Promise.race([nextSelection(), new Promise((resolve) => setTimeout(resolve, 100))]);
     }
-    return selection.text;
+    return session.selection.text;
   },
-  selectedText: () => (textView.active ? (textView.selectedText ?? '') : selection.text),
+  selectedText: () => (textView.active ? (textView.selectedText ?? '') : session.selection.text),
   lookUp: (word) => worker.thesaurus(word),
   replace: (text) => (textView.active ? textEngine.insert(text) : send({ kind: 'insertText', text })),
   focusEditor: focusInput,
@@ -7560,16 +7527,16 @@ canvas.addEventListener('contextmenu', (e) => {
 // The same menu from the keyboard: the menu key or Shift+F10 in the document opens it for the word at the caret, under it,
 // with the keyboard in the menu (its synonyms, the Thesaurus, a mistake's suggestions, a table's commands).
 function caretMenu(): boolean {
-  if (!selection.caret || textView.active || sheetView.active || slidesView.active || session.annotating || isPicture() || isDrawing()) return false;
+  if (!session.selection.caret || textView.active || sheetView.active || slidesView.active || session.annotating || isPicture() || isDrawing()) return false;
   if (!spellDialog.checkingLive && !FORMATS[session.doc.kind].editable) return false;
   // The worker answers about its own caret, which keys typed just before may have moved beyond the one shown here.
   spellMenuAt = { ...caretPoint(), caret: true };
-  send({ kind: 'spellAt', page: selection.caret.page, x: 0, y: 0, caret: true, check: spellDialog.checkingLive });
+  send({ kind: 'spellAt', page: session.selection.caret.page, x: 0, y: 0, caret: true, check: spellDialog.checkingLive });
   return true;
 }
 /** Under the caret, in the window. */
 function caretPoint(): { x: number; y: number } {
-  const caret = selection.caret;
+  const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   const rect = canvas.getBoundingClientRect();
   if (!caret || !page) return { x: rect.left + 40, y: rect.top + 40 };
@@ -9383,15 +9350,15 @@ function refreshFooterSoon(): void {
 function refreshFooter(): void {
   if ((!footerOn && !docWords) || !session.loaded || isPicture() || isDrawing() || textView.active) return;
   send({ kind: 'countWords', whole: true, footer: true });
-  if (selection.text.length > 0) send({ kind: 'countWords', footer: true });
+  if (session.selection.text.length > 0) send({ kind: 'countWords', footer: true });
   else footerSelection = null;
 }
 
 /** Dragging a margin on a ruler: the selection's section gets the new margins (points in, twips out). */
 function setMargins(margins: Partial<Record<'left' | 'right' | 'top' | 'bottom', number>>): void {
-  if (!sectionPage) return;
+  if (!session.sectionPage) return;
   const twips = Object.fromEntries(Object.entries(margins).map(([side, points]) => [side, Math.round(points * 20)]));
-  send({ kind: 'setPage', ...sectionPage, ...twips, scope: 'section' });
+  send({ kind: 'setPage', ...session.sectionPage, ...twips, scope: 'section' });
   focusInput();
 }
 
@@ -9410,7 +9377,7 @@ const verticalRuler = new Ruler(document.getElementById('vruler')!, true, {
 
 /** The indents of the selected paragraphs, in points (what the ruler's markers show). */
 function rulerIndents(): { left: number; right: number; firstLine: number } {
-  const { left = 0, right = 0, special, by = 0 } = selectionFormat.paragraph ?? {};
+  const { left = 0, right = 0, special, by = 0 } = session.selectionFormat.paragraph ?? {};
   const first = special === 'firstLine' ? by : special === 'hanging' ? -by : 0;
   return { left: left / 20, right: right / 20, firstLine: (left + first) / 20 };
 }
@@ -9423,7 +9390,7 @@ function updateRuler(): void {
   verticalRuler.setVisible(page !== null);
   if (!page) return;
   // The margins are the selection's section's: they apply to the page in view when it has the same size.
-  const setup = sectionPage;
+  const setup = session.sectionPage;
   const same = setup && [setup.width, setup.height].some((twips) => Math.abs(twips / 20 - page.width) < 1);
   const pxPerPoint = camera.zoom * CSS_PX_PER_POINT;
   const box = canvas.getBoundingClientRect();
@@ -9510,7 +9477,7 @@ function updateFooter(): void {
     words: isBook() ? null : footerWords,
     written: writtenForFooter(),
     ...(isBook() && session.loaded && { progress: bookProgress() }),
-    selection: selection.text.length > 0 ? footerSelection : null,
+    selection: session.selection.text.length > 0 ? footerSelection : null,
     picture,
     view: grid ? 'grid' : reflowing() ? 'flow' : 'print',
     canFlow: !session.annotating && !isPicture() && !isDrawing(),
@@ -9646,7 +9613,7 @@ const commentsPanel = new CommentsPanel({
     return page ? (page.y + y - camera.y) * camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
   },
   placeCaret: () => {
-    const caret = selection.caret;
+    const caret = session.selection.caret;
     const page = caret && session.pagesById.get(caret.page);
     return caret && page ? (page.y + caret.y - camera.y) * camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
   },
@@ -9860,7 +9827,7 @@ installAutomation({
   },
   loaded: () => session.loaded,
   status: () => status,
-  selection: () => ({ text: selection.text, caret: selection.caret }),
+  selection: () => ({ text: session.selection.text, caret: session.selection.caret }),
   outline: () => (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active ? Promise.resolve(null) : docWorker.outline()),
   text: async () => {
     if (textView.active) return new TextDecoder().decode(textView.editor?.flatten() ?? new Uint8Array(0));
@@ -9890,7 +9857,7 @@ Object.defineProperties(window, {
   status: { get: () => status },
   room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
-  selectionState: { get: () => ({ caret: selection.caret, text: selection.text, others: selection.others, squiggles: selection.squiggleCount, at: selection.at, fading: selection.fading }) },
+  selectionState: { get: () => ({ caret: session.selection.caret, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, at: session.selection.at, fading: session.selection.fading }) },
 });
 
 // Back and Forward: the document and the Documents screen the address names.

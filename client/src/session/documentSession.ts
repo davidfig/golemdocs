@@ -2,15 +2,16 @@
 // state in here step by step; for now it holds the `OpenDocument` and the types an open is asked with.
 
 import { t } from '../i18n/index.ts';
-import type { LayoutUpdate, RoomState } from '../layout/protocol.ts';
+import type { LayoutUpdate, RoomState, SelectionUpdate } from '../layout/protocol.ts';
 import type { MediaMoment } from '../media/timecode.ts';
 import type { Ignored } from '../spelling/ignored.ts';
 import type { EditJournal } from '../storage/editJournal.ts';
 import type { DocumentSession as PaneSession } from '../panes/documentPane.ts';
 import type { Region } from '../ui/focusRegions.ts';
-import type { DocumentKind, FormMode } from '../ui/index.ts';
+import type { DocumentKind, FormatState, FormMode } from '../ui/index.ts';
 import { GpuPage } from '../webgl/gpuPage.ts';
 import { PageShelf } from '../webgl/pageShelf.ts';
+import { SelectionLayer } from '../webgl/selectionLayer.ts';
 import type { ImageRenderer } from '../webgl/shapes/imageRenderer.ts';
 import type { AtlasLibrary } from '../webgl/text/gpuFace.ts';
 
@@ -131,6 +132,31 @@ export class DocumentSession implements PaneSession {
   /** Its pictures' textures, made as they come into view (the renderer draws with the shown session's). */
   images: ImageRenderer | null = null;
 
+  /** Its caret and highlights (and other people's), as the worker last gave them, ready to draw. */
+  readonly selection: SelectionLayer;
+  /** Formatting at the selection (from the worker), for the toolbar. */
+  selectionFormat: FormatState = {};
+  /** Its comments, in order (for Go To). */
+  comments: SelectionUpdate['comments'] = [];
+  /** The Format Painter is waiting for a selection to paint. */
+  painting = false;
+  /** The selection is in a table cell. */
+  inTable = false;
+  /** The columns of the section the selection is in. */
+  sectionColumns: SelectionUpdate['columns'];
+  /** The page setup of the section the selection is in. */
+  sectionPage: SelectionUpdate['page'];
+  /** The link the selection is in. */
+  link: SelectionUpdate['link'] = null;
+  /** The equation the selection is. */
+  math: SelectionUpdate['math'] = null;
+  /** What Undo and Redo can do in it (the layout worker's documents). */
+  canUndo = false;
+  canRedo = false;
+  /** Twips, for the Tabs dialog. Word's default until the document has said. */
+  defaultTabStop = 720;
+  private readonly selectionListeners: ((update: SelectionUpdate) => void)[] = [];
+
   constructor(
     private readonly view: SessionView,
     public doc: OpenDocument,
@@ -138,6 +164,7 @@ export class DocumentSession implements PaneSession {
     this.id = view.id;
     this.el = view.el;
     this.shelf = new PageShelf(() => view.redraw());
+    this.selection = new SelectionLayer(view.gl);
   }
 
   /** The document's name, or what the pane is called with none open. */
@@ -151,6 +178,34 @@ export class DocumentSession implements PaneSession {
 
   regions(): Region[] {
     return this.view.regions();
+  }
+
+  /**
+   * Takes a selection from the worker: what is selected and what is true there (its format, table, section, link, equation, what
+   * can be undone), then tells those listening (`onSelectionChanged`), which show it.
+   */
+  takeSelection(update: SelectionUpdate): void {
+    this.selection.update(update);
+    this.selectionFormat = update.format;
+    this.comments = update.comments.filter((c) => !c.parentId);
+    this.painting = update.painting ?? false;
+    this.inTable = update.inTable ?? false;
+    this.sectionColumns = update.columns;
+    this.sectionPage = update.page;
+    this.link = update.link ?? null;
+    this.math = update.math ?? null;
+    this.canUndo = update.canUndo;
+    this.canRedo = update.canRedo;
+    if (update.documentInfo) this.defaultTabStop = update.documentInfo.defaultTabStop;
+    for (const listener of this.selectionListeners) listener(update);
+  }
+
+  /**
+   * Calls `listener` with each selection the worker gives this session, once the session has taken it. The panels, dialogs and the
+   * caret listen here; once there are several sessions, they listen to the active one only (docs/panes-stage-2.md).
+   */
+  onSelectionChanged(listener: (update: SelectionUpdate) => void): void {
+    this.selectionListeners.push(listener);
   }
 
   /**

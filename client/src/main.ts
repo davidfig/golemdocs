@@ -464,8 +464,6 @@ function rememberView(): void {
 // An EPUB is read, not edited: it opens where it was left, on this device or another (see reading.ts), and the place is
 // kept as the person reads. A place is the text at the top of the view, which means the same on every screen.
 
-/** The book open now, and where it is being read. */
-let reading: BookReading | null = null;
 let readingTimer: number | undefined;
 /** A place is being brought to the top of the view (the layout updates' `keep`), and where the view was put for it: the person moving it lets it go. */
 let readingHold: { y: number | null } | null = null;
@@ -480,7 +478,7 @@ const ACCOUNT_WAIT_MS = 10_000;
 /** How far below the top of the view the place is looked for (CSS px): below the gap above a page, inside its top margin. */
 const READING_TOP_PX = 24;
 
-const isBook = (): boolean => reading !== null && session.doc.kind === 'epub';
+const isBook = (): boolean => session.reading !== null && session.doc.kind === 'epub';
 
 /** A book is being opened at its place, which isn't laid out yet. */
 const restoringBook = (): boolean => readingHold !== null && readingHold.y === null && !session.loaded;
@@ -515,17 +513,17 @@ function hidePagesForPlace(on: boolean): void {
 function startBook(key: string): void {
   closeBook();
   const book = new BookReading(key, () => account !== null);
-  reading = book;
+  session.reading = book;
   // Nothing is typed in a book: a tap must not bring up the on-screen keyboard (a hardware keyboard still turns pages).
   input.inputMode = 'none';
   if (book.current) goToReading(book.current);
   readingAsked = false;
   const asked = (): void => {
-    if (reading === book) readingAsked = true;
+    if (session.reading === book) readingAsked = true;
   };
   window.setTimeout(asked, ACCOUNT_WAIT_MS);
   void book.fromAccount().then((theirs) => {
-    if (theirs && reading === book) {
+    if (theirs && session.reading === book) {
       goToReading(theirs);
       showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }));
     }
@@ -537,8 +535,8 @@ function startBook(key: string): void {
 /** The book is put away: its last place goes to the account. */
 function closeBook(): void {
   window.clearInterval(readingTimer);
-  reading?.close();
-  reading = null;
+  session.reading?.close();
+  session.reading = null;
   input.removeAttribute('inputmode');
   readingHold = null;
   readingLanded = '';
@@ -588,7 +586,7 @@ function showReadingPlace(page: GpuPage, y: number, screen?: number): void {
 
 /** Keeps the place being read: the text at the top of the view, once the view has moved and settled. */
 function trackReading(): void {
-  const book = reading;
+  const book = session.reading;
   if (!book || !session.loaded || readingHold || !readingAsked || document.hidden || !session.pages.length || grid) return;
   const view = `${camera.x}/${camera.y}/${camera.zoom}/${session.pages.length}/${reflowing()}`;
   if (view === readingView) return;
@@ -600,7 +598,7 @@ function trackReading(): void {
   const page = session.pages.indexOf(top.page) + 1;
   const count = session.pages.length;
   void docWorker.textAt(top.page.id, top.x, top.y).then((place) => {
-    if (place && reading === book && !readingHold) book.read({ place, page, pages: count }, Date.now(), landed);
+    if (place && session.reading === book && !readingHold) book.read({ place, page, pages: count }, Date.now(), landed);
   });
 }
 
@@ -639,10 +637,10 @@ function readTurnedPage(): void {
   const index = top ? session.pages.indexOf(top.page) : -1;
   screenReader.pageTurned(wordView() && index >= 0 ? { page: index + 1, pages: session.pages.length } : null, bookProgress());
   if (!top) return;
-  const book = reading;
+  const book = session.reading;
   // At the page's left edge: the start of the first line in view, not the middle of it.
   void docWorker.textAt(top.page.id, 0, top.y).then((place) => {
-    if (place && reading === book) send({ kind: 'select', paragraph: place[0], from: place[1], to: place[1], quiet: true });
+    if (place && session.reading === book) send({ kind: 'select', paragraph: place[0], from: place[1], to: place[1], quiet: true });
   });
 }
 
@@ -656,11 +654,11 @@ function bookRefuses(): boolean {
 /** Back to a book after a while away (another window, another device): it moves to where it was read since, if that was elsewhere. */
 let lastReadingLook = 0;
 function lookForLaterReading(): void {
-  const book = reading;
+  const book = session.reading;
   if (!book || Date.now() - lastReadingLook < 10_000) return;
   lastReadingLook = Date.now();
   void book.fromAccount().then((theirs) => {
-    if (!theirs || reading !== book) return;
+    if (!theirs || session.reading !== book) return;
     goToReading(theirs);
     showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }));
   });
@@ -1443,7 +1441,7 @@ const sharedLive = (): boolean => session.doc.room?.mode === 'shared';
 
 window.addEventListener('pagehide', () => {
   rememberView();
-  void reading?.send(true);
+  void session.reading?.send(true);
   void docWords?.flush(true);
   saveIfEdited();
   docWorker.leave();
@@ -1829,7 +1827,7 @@ async function uploadShared(): Promise<void> {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden') return lookForLaterReading();
-  void reading?.send(true);
+  void session.reading?.send(true);
   rememberView();
   saveIfEdited();
   liveChecks.flush();

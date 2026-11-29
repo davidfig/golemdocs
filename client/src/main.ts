@@ -285,8 +285,9 @@ const worker = new LayoutClient((faces) => {
   for (const face of faces) atlases.define(face);
 });
 /**
- * The one document session (docs/panes-stage-2.md): what the app holds about the document open in it. Its `doc` is a new one per
- * open(), so a save finishing for the previous document can't touch this one.
+ * The active document's session (docs/panes-stage-2.md and panes-stage-4.md): what the app holds about the document open in the
+ * document pane last clicked or typed in, which everything that acts on "the document" acts on. Its `doc` is a new one per open(),
+ * so a save finishing for the previous document can't touch this one. Each pane's own session is in `paneSessions`.
  */
 let session = new DocumentSession(
   {
@@ -306,24 +307,74 @@ let session = new DocumentSession(
   },
   noDocument(),
 );
-/** Every document session open: one per document pane (one today). */
-const sessions = (): DocumentSession[] => [session, ...otherSessions.values()];
-/** The sessions of the other document panes, by id (docs/panes-stage-4.md: for testing, until each pane has its own editors). */
-const otherSessions = new Map<string, DocumentSession>();
+/** Each document pane's session, by the session's id (the first pane's is `'main'`; `beginOpen` puts each new one in). */
+const paneSessions = new Map<string, DocumentSession>([[session.id, session]]);
+/** Every document session open: one per document pane. */
+const sessions = (): DocumentSession[] => [...paneSessions.values()];
+/** The first document pane's session: the one the singleton editors (text, sheet, slides, media...) belong to until step 8. */
+const firstSession = (): DocumentSession => paneSessions.get('main')!;
+/** The session whose surface is `el` (a pane's), if one is. */
+const sessionOfSurface = (el: EventTarget | null): DocumentSession | undefined => sessions().find((s) => s.surface === el);
 /**
  * The active document: the document pane last clicked or typed in (docs/panes-stage-2.md, "Side panes"). The chrome, the window
- * title, the status bar, the ruler, the dialogs and Pages, Outline, Comments and Layers follow it. One session today.
+ * title, the status bar, the ruler, the dialogs and Pages, Outline, Comments and Layers follow it.
  */
 const activeSession = (): DocumentSession => session;
-// What shows a selection, and what waits for one, hears of each the active session takes (another pane's goes unshown).
-session.onSelectionChanged((update, from) => {
-  if (from === activeSession()) showSelection(update);
-});
+/** What shows a selection, and what waits for one, hears of each the active session takes (another pane's goes unshown). */
+function listenToSelection(s: DocumentSession): void {
+  s.onSelectionChanged((update, from) => {
+    if (from === activeSession()) showSelection(update);
+  });
+}
+listenToSelection(session);
 session.view.camera.scrollPastEnd = scrollPastEndOn();
 onScrollPastEndChange(() => {
-  session.view.camera.scrollPastEnd = scrollPastEndOn();
+  for (const s of sessions()) s.view.camera.scrollPastEnd = scrollPastEndOn();
   requestRender();
 });
+
+// Every document pane's surface takes the same pointer handlers (registered below with `onSurfaces`); a press makes its pane the
+// active one first, so the handlers act on it (`session`), in its surface's own coordinates.
+const surfaceListeners: [string, EventListener, boolean | AddEventListenerOptions | undefined][] = [];
+const listenedSurfaces: HTMLElement[] = [];
+function onSurfaces<K extends keyof HTMLElementEventMap>(type: K, listener: (ev: HTMLElementEventMap[K]) => unknown, options?: boolean | AddEventListenerOptions): void {
+  surfaceListeners.push([type, listener as EventListener, options]);
+  for (const surface of listenedSurfaces) surface.addEventListener(type, listener as EventListener, options);
+}
+/** Gives a pane's surface every pointer handler, those registered so far and those to come. */
+function listenOnSurface(surface: HTMLElement): void {
+  listenedSurfaces.push(surface);
+  for (const [type, listener, options] of surfaceListeners) surface.addEventListener(type, listener, options);
+}
+listenOnSurface(session.surface);
+onSurfaces(
+  'pointerdown',
+  (e) => {
+    const s = sessionOfSurface(e.currentTarget);
+    if (s) activate(s);
+  },
+  true,
+);
+
+/**
+ * Makes `s` (a document pane's session) the active one: the textarea goes into its pane, and the chrome, the dialogs and the side
+ * panes show it. Until each pane has its own editors (step 8), only documents the layout worker holds can be active beside another
+ * pane: a pane showing a workbook, deck, text file, audio, video, page, picture, drawing or a PDF's own pages keeps the keyboard.
+ */
+function activate(s: DocumentSession): void {
+  if (s === session || !paneSessions.has(s.id)) return;
+  const usesEditors = (x: DocumentSession): boolean => x.annotating || FORMATS[x.doc.kind] === undefined || (x === firstSession() && (kindEngine() !== null || isPicture() || isDrawing() || x.embeddedDrawing !== null));
+  if (usesEditors(session) || usesEditors(s)) return;
+  session = s;
+  s.viewport.append(input);
+  if (s.lastSelection) showSelection(s.lastSelection);
+  pagesPanel.setPages(s.pages);
+  flowMap.setPages(s.pages);
+  refreshOutlineSoon(0);
+  paneSystem?.refresh();
+  focusInput();
+  requestRender();
+}
 session.selection.setCaretWidth(caretPoints());
 await localeReady;
 worker.setLocale(getLocale());
@@ -768,6 +819,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     ...(options.none && { none: true }),
   };
   session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
+  paneSessions.set(session.id, session);
   if (ask.newDrawing) session.newDrawingSince = ask.newDrawing;
   if (options.none) nothingOpenScreen.show();
   else nothingOpenScreen.hide();
@@ -5224,7 +5276,7 @@ onAccessibilityChange(() => {
     drawnForced = nowForced;
     pagesPanel.recolor();
   }
-  session.selection.setCaretWidth(caretPoints());
+  for (const s of sessions()) s.selection.setCaretWidth(caretPoints());
   if (!caretBlinks()) {
     clearInterval(blinkTimer);
     caretOn = true;
@@ -5541,7 +5593,8 @@ function drawView(session: DocumentSession): FrameStats {
   const under = canvas.getBoundingClientRect();
   const dpr = session.view.camera.dpr;
   const at: PaneOrigin = { x: Math.round((box.left - under.left) * dpr), y: Math.round((box.top - under.top) * dpr), canvasHeight: canvas.height };
-  const caretVisible = caretOn && document.activeElement === input && document.hasFocus();
+  // Only the active pane has the keyboard, so only it shows a caret.
+  const caretVisible = caretOn && document.activeElement === input && document.hasFocus() && session === activeSession();
   let stats: FrameStats;
   syncReflow(false, session);
   syncFocus(session);
@@ -5650,6 +5703,7 @@ new ResizeObserver(([entry]) => {
 }).observe(canvas);
 // The view's size is its surface's (the document pane's viewport), in device pixels.
 new ResizeObserver(([entry]) => {
+  const session = sessionOfSurface(entry.target) ?? firstSession();
   sizeCamera(session.view.camera, entry);
   if ((session.view.grid || wordView()) && !session.view.userMoved && session.pages.length) placeCamera();
   // The on-screen keyboard came up over the caret: scroll it back into view.
@@ -6038,7 +6092,7 @@ function touchMove(e: PointerEvent): void {
 
 // iOS follows a tap with a synthesized click, and that click takes the focus off the text input (it blurs whatever is focused when the clicked element can't take focus), which closes the keyboard a moment after it opened. Cancelling `touchend` stops the click. iOS also only opens the keyboard for a focus() made inside a touch event, and `pointerup` doesn't always count, so the tap focuses again here.
 let tappedAt = -Infinity;
-session.surface.addEventListener(
+onSurfaces(
   'touchend',
   (e) => {
     if (performance.now() - tappedAt >= 500) return;
@@ -6092,7 +6146,7 @@ function touchUp(e: PointerEvent): void {
   if (touches.size === 0) touchMulti = false;
 }
 
-session.surface.addEventListener('pointerdown', (e) => {
+onSurfaces('pointerdown', (e) => {
   session.surface.setPointerCapture(e.pointerId);
   byFinger = e.pointerType === 'touch';
   if (e.pointerType === 'touch') {
@@ -6143,7 +6197,7 @@ function pointerMoved(x: number, y: number): void {
   pointerTimer = window.setTimeout(sendPointer, Math.max(0, POINTER_INTERVAL_MS - (performance.now() - pointerSentAt)));
 }
 
-session.surface.addEventListener('pointerleave', () => {
+onSurfaces('pointerleave', () => {
   if (!shareEnabled()) return;
   pointerAt = null;
   clearTimeout(pointerTimer);
@@ -6243,7 +6297,7 @@ function hoverLink(at: Hover): void {
   });
 }
 
-session.surface.addEventListener('pointerleave', () => {
+onSurfaces('pointerleave', () => {
   hoverInside = false;
   hoverAt = null;
   overLink = false;
@@ -6254,7 +6308,7 @@ session.surface.addEventListener('pointerleave', () => {
   linkPopover.leave();
 });
 
-session.surface.addEventListener('pointermove', (e) => {
+onSurfaces('pointermove', (e) => {
   if (e.pointerType === 'touch') return touchMove(e);
   if (e.buttons === 0) spellHoverMoved(e);
   else spellHoverStop();
@@ -6337,7 +6391,7 @@ const endPointer = () => {
   sheetView.release();
   slidesView.release();
 };
-session.surface.addEventListener('pointerup', (e) => {
+onSurfaces('pointerup', (e) => {
   if (e.pointerType === 'touch') return touchUp(e);
   if (pressed?.grab) dropPicture(e);
   pressed = null;
@@ -6345,7 +6399,7 @@ session.surface.addEventListener('pointerup', (e) => {
   // With the Format Painter picked up, what was just selected is painted.
   if (session.painting) send({ kind: 'applyPainter' });
 });
-session.surface.addEventListener('pointercancel', (e) => {
+onSurfaces('pointercancel', (e) => {
   if (e.pointerType === 'touch') return touchUp(e);
   pictureDrag = null;
   pressed = null;
@@ -6404,7 +6458,7 @@ function listenToView(surface: HTMLElement, sessionOf: () => DocumentSession): v
     requestRender();
   });
 }
-listenToView(session.surface, () => session);
+listenToView(session.surface, () => firstSession());
 
 // A pinch or ctrl/cmd+wheel anywhere else (toolbars, panels, dialogs) would zoom the whole page and break the
 // layout; the document's own zoom is the canvas's (above). Safari's pinch is a separate gesture event.
@@ -7441,11 +7495,11 @@ function spellHoverMoved(e: PointerEvent): void {
     send({ kind: 'spellAt', page: hit.page.id, x: hit.x, y: hit.y, select: false });
   }, SPELL_HOVER_DELAY_MS);
 }
-session.surface.addEventListener('pointerleave', spellHoverStop);
-session.surface.addEventListener('pointerdown', spellHoverStop, true);
+onSurfaces('pointerleave', spellHoverStop);
+onSurfaces('pointerdown', spellHoverStop, true);
 window.addEventListener('keydown', spellHoverStop, true);
 
-session.surface.addEventListener('contextmenu', (e) => {
+onSurfaces('contextmenu', (e) => {
   // The menu takes the pointer: a press that was under way is over, and the editor keeps the keyboard.
   endPointer();
   if (sheetView.active || slidesView.active) {
@@ -9607,11 +9661,22 @@ function focusRegions(): Region[] {
 
 // The document pane shows the one document session.
 registerDocumentPane({
-  get: (id) => (id === undefined || id === session.id ? session : otherSessions.get(id)),
+  get: (id) => paneSessions.get(id ?? 'main'),
   create: () => makePaneSession(),
   release: (id) => {
-    otherSessions.get(id)?.dispose();
-    otherSessions.delete(id);
+    const s = paneSessions.get(id);
+    if (!s || id === 'main') return;
+    if (s === session) {
+      // The active pane closed: the first one has the keyboard again.
+      const first = firstSession();
+      session = first;
+      first.viewport.append(input);
+      if (first.lastSelection) showSelection(first.lastSelection);
+      pagesPanel.setPages(first.pages);
+      flowMap.setPages(first.pages);
+    }
+    s.dispose();
+    paneSessions.delete(id);
     requestRender();
   },
 });
@@ -9630,35 +9695,38 @@ function makePaneSession(): DocumentSession {
   s.images = new ImageRenderer(gl!, { bytes: (part) => s.channel.media(part) }, assetLoaded, requestRender);
   s.view.camera.scrollPastEnd = scrollPastEndOn();
   listenToView(surface, () => s);
+  listenOnSurface(surface);
+  listenToSelection(s);
   new ResizeObserver(([entry]) => {
     sizeCamera(s.view.camera, entry);
     if (s.pages.length && !s.view.userMoved) placeCamera(s);
     requestRender();
   }).observe(surface);
-  otherSessions.set(s.id, s);
+  paneSessions.set(s.id, s);
   return s;
 }
 
 /**
- * View › Debug › Second document pane (test): the open document again, read-only, in a document pane beside the first, laid out by
- * the worker on a channel of its own and drawn on the one canvas in its own rectangle. Page documents only (the editors are the
- * first pane's until step 8); it can't be clicked into yet (step 5).
+ * Admin › Debug › Second document pane (test): the open document again, as an unsaved copy, in a document pane beside the first,
+ * laid out by the worker on a channel of its own and drawn on the one canvas in its own rectangle. A click makes it the active
+ * document, to type in. Documents the layout worker holds only (the editors are the first pane's until step 8).
  */
 async function syncTestPane(): Promise<void> {
   const others = paneSystem?.list().filter((p) => p.kind === 'document' && p.id !== 'document') ?? [];
   // A test pane the layout brought back after a reload shows nothing: it is made again.
-  const empty = others.filter((p) => ![...otherSessions.values()].some((s) => s.loaded && p.title === s.title()));
+  const empty = others.filter((p) => !sessions().filter((x) => x.id !== 'main').some((s) => s.loaded && p.title === s.title()));
   for (const pane of debugFlags().testPane ? empty : others) paneSystem?.close(pane.id);
   if (!debugFlags().testPane || others.length > empty.length || !paneSystem) return;
   const bytes = await session.channel.save().catch(() => null);
   if (!bytes || !debugFlags().testPane) return reportError('The test pane shows documents the layout worker holds (not workbooks, decks, text files, audio, video or pages).');
   const paneId = paneSystem.show('document', { another: true, besidePane: 'document', edge: 'right' });
-  const s = [...otherSessions.values()].at(-1);
+  const s = sessions().filter((x) => x.id !== 'main').at(-1);
   if (!paneId || !s) return;
   const name = session.doc.name;
-  s.doc = { ...noDocument(), name, kind: session.doc.kind, builtIn: true };
+  // An unsaved copy to read and type in: nothing it does is kept (`inPlace`), and it has no room.
+  s.doc = { ...noDocument(), name, kind: session.doc.kind, builtIn: true, inPlace: true };
   const quiet = (): void => {};
-  s.channel.openReadOnly(
+  s.channel.open(
     { kind: 'wdoc', name: `${stem(name)}.wdoc`, bytes: bytes.slice().buffer },
     {
       opened: (docName) => {
@@ -9668,6 +9736,11 @@ async function syncTestPane(): Promise<void> {
       layout: (update) => {
         s.applyPages(update);
         arrange(s);
+        // The side panes show the active document's pages.
+        if (s === activeSession()) {
+          pagesPanel.setPages(s.pages);
+          flowMap.setPages(s.pages);
+        }
         requestRender();
       },
       done: () => {

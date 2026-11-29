@@ -179,6 +179,8 @@ export class DocumentSession implements PaneSession {
   /** Twips, for the Tabs dialog. Word's default until the document has said. */
   defaultTabStop = 720;
   private selectionListeners: ((update: SelectionUpdate, from: DocumentSession) => void)[] = [];
+  /** The last selection the worker gave it, shown again when its pane becomes the active one. */
+  lastSelection: SelectionUpdate | null = null;
 
   /** The save scheduled for once editing pauses. */
   autosaveTimer = 0;
@@ -356,6 +358,7 @@ export class DocumentSession implements PaneSession {
    * can be undone), then tells those listening (`onSelectionChanged`), which show it.
    */
   takeSelection(update: SelectionUpdate): void {
+    this.lastSelection = update;
     this.selection.update(update);
     this.selectionFormat = update.format;
     this.comments = update.comments.filter((c) => !c.parentId);

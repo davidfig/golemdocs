@@ -120,6 +120,17 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    Screen Reader Mode splits into the app's mirror and announcements (following the active pane) and a reading layer per pane on
    its own channel; F6 between the panes and each pane's name.
 
+   Done first, ahead of the rest of step 8 (decided with David: typing in either pane before every editor is per pane): `session`
+   is now the active pane's session, the one everything that acts on "the document" acts on, and `paneSessions` holds each pane's
+   (the first's is `'main'`; `beginOpen` puts each new one in). A press in a pane's surface makes it the active one first
+   (`activate`): the textarea moves into its viewport, its last selection is shown again (`DocumentSession.lastSelection`), and the
+   chrome, the window title, Pages and the outline follow it; only the active pane draws a caret. The pointer handlers go on every
+   pane's surface (`onSurfaces`, `listenOnSurface`) and act on `session` in that surface's coordinates; resizing and the view's
+   wheel find their own pane's session. Until the editors are per pane, a pane can become the active one beside another only when
+   neither shows a document a singleton editor draws (workbooks, decks, text files, audio, video, pages, pictures, drawings, a PDF's
+   own pages, a drawing being edited in place). The test pane is now an editable copy that nothing saves (`inPlace`): typing in
+   either pane goes to its own document.
+
 **D. Opening and saving per pane ★**
 
 10. **Opening into a pane.** `OpenOptions.pane`; a ticket per pane in place of `openTicket`; `beginOpen` split into the session's

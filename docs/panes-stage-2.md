@@ -152,7 +152,13 @@ every step the app behaves exactly as before; the full e2e suite runs before the
    hears it; choosing the active session's is stage 3's. `session` is now declared right after the glyph atlases, since the
    selection layer is set up at start-up.
 9. **Saving and rooms:** the autosave, shared and thumbnail timers, `documentEdited`, `saveIfEdited`, `saveInBrowser`'s document part,
-   the room handles and their join and leave functions, `watchedNext` / `watchedOpening`.
+   the room handles and their join and leave functions, `watchedNext` / `watchedOpening`. Done for the state: the autosave and
+   shared-upload timers, the thumbnail's quiet runner and the thumbnail being drawn, the text and sheet room handles with
+   `sheetRoomDoc`, and `watchedNext` / `watchedOpening` are the session's. The `saving` chain and `savesInFlight` stay the app's
+   (decided above), as do `roomSnapshots` / `roomRetries` (by library entry). The functions (`documentEdited`, `saveIfEdited`,
+   `saveInBrowser`, joining and leaving rooms) stay in `main.ts`, reading the session's state: each calls a dozen of the app's
+   pieces (the library, the uploads queue, the account, the chrome), so they move once the session is made with those to hand
+   (step 15), rather than being handed them one by one now.
 10. **Everything else per document**, a group per commit: live blocks (`liveProblems`, `liveForeign`, `liveProblemTold`), pictures and
     drawings (picture, Draw and drawing undo, `baseFor`, `embeddedDrawing`), Markdown source, audio and media, book reading, word
     counts and history.

@@ -60,7 +60,7 @@ import { settingsProfile, stopSettingsSync, syncSettings, type SyncedKey } from 
 import { rereadDrawingOptions } from './ui/drawingOptions.ts';
 import { rereadFullScreenOptions } from './ui/fullScreen.ts';
 import { forgetCatalogue, forgetInCatalogue, hasUnsentChanges, loadLocalLibrary, localCopies, putDocInCatalogue, type LibraryEntry } from './sync.ts';
-import { QuietRunner, traced } from './quietRunner.ts';
+import { traced } from './quietRunner.ts';
 import { capturePageThumbnail, drawPages, pictureLayout, readPage, textThumbnail } from './thumbnail.ts';
 import { CommentsPanel } from './ui/commentsPanel.ts';
 import { loadView, saveView, type SavedView } from './viewMemory.ts';
@@ -111,8 +111,6 @@ import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom
 import { LayoutClient } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
-import type { TextRoom } from './textEditor/view.ts';
-import type { SheetRoom } from './sheet/sheetSync.ts';
 import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand, type WordStats } from './layout/protocol.ts';
 import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
@@ -1091,16 +1089,13 @@ async function releaseRoom(doc: OpenDocument): Promise<void> {
   try {
     await saveAndSend();
   } finally {
-    if (session.doc === doc && sheetRoomHandle) sheetRoomHandle.client.released();
+    if (session.doc === doc && session.sheetRoomHandle) session.sheetRoomHandle.client.released();
     else if (session.doc === doc) docWorker.roomReleased();
   }
 }
 
 const WATCHED_RETRY_MS = 3000;
 
-/** The newest version of a watched document asked to be shown, while one is being opened (it is opened next). */
-let watchedNext: number | null = null;
-let watchedOpening = false;
 
 /**
  * Watching a document someone else holds, it was saved: it is opened again from the account, as it is now, keeping its room and
@@ -1108,11 +1103,11 @@ let watchedOpening = false;
  */
 async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<void> {
   if (session.doc !== doc || !(doc.room?.watching || doc.room?.catchingUp)) return;
-  if (watchedOpening) {
-    watchedNext = Math.max(watchedNext ?? 0, updatedAt ?? 0);
+  if (session.watchedOpening) {
+    session.watchedNext = Math.max(session.watchedNext ?? 0, updatedAt ?? 0);
     return;
   }
-  watchedOpening = true;
+  session.watchedOpening = true;
   try {
     const shared = doc.shared ? sharedDocs.get(doc.shared.id) : undefined;
     // Not from the library's list alone: a save heard just after the document opened (someone taking it over) would be dropped.
@@ -1132,9 +1127,9 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     console.warn('could not open the saved document again', e);
     window.setTimeout(() => void refreshWatched(doc, updatedAt), WATCHED_RETRY_MS);
   } finally {
-    watchedOpening = false;
-    const next = watchedNext;
-    watchedNext = null;
+    session.watchedOpening = false;
+    const next = session.watchedNext;
+    session.watchedNext = null;
     if (next !== null) void refreshWatched(session.doc, next || undefined);
   }
 }
@@ -1188,7 +1183,7 @@ async function keepWatchedEdits(doc: OpenDocument): Promise<void> {
 /** Asks to hold the open document someone else is editing (it is theirs to save first). */
 function takeOverEditing(): boolean {
   if (!session.doc.room?.watching) return false;
-  if (sheetRoomHandle) sheetRoomHandle.client.takeOver();
+  if (session.sheetRoomHandle) session.sheetRoomHandle.client.takeOver();
   else docWorker.takeOver();
   setStatus(t('room.takingOver'));
   return true;
@@ -1261,15 +1256,11 @@ function roomStateChanged(state: RoomState): void {
   requestRender();
 }
 
-let textRoomHandle: TextRoom | null = null;
-let sheetRoomHandle: SheetRoom | null = null;
-/** The open workbook the room is for: a watcher opens it again after each save (a new open document, the same room). */
-let sheetRoomDoc: OpenDocument | null = null;
 
 function leaveSheetRoom(): void {
-  sheetRoomHandle?.client.leave();
-  sheetRoomHandle = null;
-  sheetRoomDoc = null;
+  session.sheetRoomHandle?.client.leave();
+  session.sheetRoomHandle = null;
+  session.sheetRoomDoc = null;
 }
 
 /**
@@ -1289,9 +1280,9 @@ async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> 
     doc.roomRequested = false;
     return;
   }
-  sheetRoomDoc = doc;
+  session.sheetRoomDoc = doc;
   /** The room's workbook, if it is the one open. */
-  const open = (): OpenDocument | null => (sheetRoomDoc && session.doc === sheetRoomDoc ? sheetRoomDoc : null);
+  const open = (): OpenDocument | null => (session.sheetRoomDoc && session.doc === session.sheetRoomDoc ? session.sheetRoomDoc : null);
   const handle = sheetRoom({
     docId: cloudId,
     client: crypto.randomUUID(),
@@ -1314,7 +1305,7 @@ async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> 
     },
     lost: () => {
       const d = open();
-      if (sheetRoomHandle === handle) leaveSheetRoom();
+      if (session.sheetRoomHandle === handle) leaveSheetRoom();
       if (d) roomGone(d);
     },
     saved: (updatedAt) => {
@@ -1331,22 +1322,22 @@ async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> 
       if (open()) void saveAndSend();
     },
   });
-  sheetRoomHandle = handle;
+  session.sheetRoomHandle = handle;
   try {
     const start = await handle.client.join();
-    if (!open() || sheetRoomHandle !== handle) return handle.client.leave();
+    if (!open() || session.sheetRoomHandle !== handle) return handle.client.leave();
     handle.client.ready(start);
   } catch {
     // No room to be had: the workbook is edited alone, and saved as usual.
     handle.client.leave();
-    if (sheetRoomHandle === handle) sheetRoomHandle = null;
+    if (session.sheetRoomHandle === handle) session.sheetRoomHandle = null;
     doc.roomRequested = false;
   }
 }
 
 function leaveTextRoom(): void {
-  textRoomHandle?.client.leave();
-  textRoomHandle = null;
+  session.textRoomHandle?.client.leave();
+  session.textRoomHandle = null;
 }
 
 /** A big text file in the account is edited together with others in a room of its own (see textEditor/textSync.ts), joined here like a document's room is joined by the layout worker. */
@@ -1374,11 +1365,11 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
       await saveDocument(cloudId, bytes);
     },
     lost: () => {
-      if (textRoomHandle === handle) leaveTextRoom();
+      if (session.textRoomHandle === handle) leaveTextRoom();
       roomGone(doc);
     },
   });
-  textRoomHandle = handle;
+  session.textRoomHandle = handle;
   try {
     const start = await handle.client.join();
     if (session.doc !== doc || textView.editor !== view) return handle.client.leave();
@@ -1388,7 +1379,7 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
   } catch {
     // No room to be had: the file is edited alone, and saved as usual.
     handle.client.leave();
-    if (textRoomHandle === handle) textRoomHandle = null;
+    if (session.textRoomHandle === handle) session.textRoomHandle = null;
     doc.roomRequested = false;
   }
 }
@@ -1745,22 +1736,16 @@ const screenReader = new ScreenReaderSupport(input, worker, {
  * before it opens (New, Import or a file dropped on a folder), and taken over by open().
  */
 let newDocumentFolder: string | null = null;
-let autosaveTimer = 0;
 /** Saves write one at a time, in order, so a new document's first saves don't each create a copy. */
 let saving: Promise<unknown> = Promise.resolve();
 /** Saves started and not yet written (updating by itself waits for them). */
 let savesInFlight = 0;
 
-/** A save's thumbnail waits this long after the last edit (and for an idle moment) before it is drawn. */
-const THUMBNAIL_QUIET_MS = 3000;
-const thumbnailQuiet = new QuietRunner(THUMBNAIL_QUIET_MS);
-/** The thumbnail being drawn now, if any. */
-let thumbnailDrawing: Promise<void> = Promise.resolve();
 
 /** Schedules a save for once editing pauses. */
 function documentEdited(): void {
   if (session.doc.inPlace) return;
-  thumbnailQuiet.touch();
+  session.thumbnailQuiet.touch();
   if (session.doc.detour) {
     if (pictureDetour) pictureDetour.edited = true;
     return;
@@ -1768,9 +1753,9 @@ function documentEdited(): void {
   if (session.doc.shared) return sharedEdited();
   const now = performance.now();
   if (!session.doc.unsavedSince) session.doc.unsavedSince = now;
-  clearTimeout(autosaveTimer);
+  clearTimeout(session.autosaveTimer);
   const wait = appInstalling ? 0 : Math.min(AUTOSAVE_DELAY_MS, session.doc.unsavedSince + AUTOSAVE_MAX_WAIT_MS - now);
-  autosaveTimer = window.setTimeout(() => {
+  session.autosaveTimer = window.setTimeout(() => {
     pageTask('autosave');
     void saveInBrowser();
   }, Math.max(0, wait));
@@ -1778,7 +1763,7 @@ function documentEdited(): void {
 
 /** Saves now if there are unsaved edits (another document is opening, or the page is going away). */
 function saveIfEdited(): void {
-  thumbnailQuiet.flush(); // the document may be about to go: its last save's thumbnail is drawn from what is on screen
+  session.thumbnailQuiet.flush(); // the document may be about to go: its last save's thumbnail is drawn from what is on screen
   // What is being recorded is part of the document (shared or not: it marks it edited now), and a lossy file's edits are kept here.
   if (audioEditor?.recording) void audioEditor.finishRecording();
   if (session.doc.shared) {
@@ -1791,14 +1776,13 @@ function saveIfEdited(): void {
 
 // A shared document has no copy in this browser. When this user is the only one editing it, the
 // document goes to the cloud a moment after each edit; while several people edit, the server saves.
-let sharedTimer = 0;
 
 function sharedEdited(): void {
   const shared = session.doc.shared!;
   if (shared.role === 'viewer' || session.doc.room?.mode === 'shared' || session.doc.room?.mode === 'offline') return;
   shared.dirty = true;
-  clearTimeout(sharedTimer);
-  sharedTimer = window.setTimeout(() => void uploadShared(), UPLOAD_DELAY_MS);
+  clearTimeout(session.sharedTimer);
+  session.sharedTimer = window.setTimeout(() => void uploadShared(), UPLOAD_DELAY_MS);
   showSync();
   chrome.accountChanged();
 }
@@ -1810,7 +1794,7 @@ async function uploadShared(): Promise<void> {
   if (!shared || !shared.dirty || shared.uploading || !shared.id) return;
   // Someone else holds it: never sent over theirs (it can't be changed here meanwhile).
   if (doc.room?.watching || doc.room?.catchingUp) return;
-  clearTimeout(sharedTimer);
+  clearTimeout(session.sharedTimer);
   shared.dirty = false;
   shared.uploading = true;
   shared.error = null;
@@ -2671,7 +2655,7 @@ let cleared = false;
 
 /** Saves the open document in this browser. Returns its id, or null if that failed. */
 function saveInBrowser(): Promise<string | null> {
-  clearTimeout(autosaveTimer);
+  clearTimeout(session.autosaveTimer);
   if (cleared || session.doc.detour || session.doc.inPlace) return Promise.resolve(null);
   // What is on screen doesn't have the merge yet: saved now, it would go over it.
   if (session.doc.merging) return session.doc.merging.then(() => saveInBrowser());
@@ -2720,8 +2704,8 @@ function saveInBrowser(): Promise<string | null> {
       rememberIgnored(doc);
       if (doc === session.doc) {
         // Drawing it stalls the GPU, so it waits for a pause in typing. If the document is gone by then, opening it again draws it (backfillThumbnail).
-        thumbnailQuiet.run(() => {
-          if (session.doc === doc) thumbnailDrawing = traced('thumbnail', () => makeThumbnail(info));
+        session.thumbnailQuiet.run(() => {
+          if (session.doc === doc) session.thumbnailDrawing = traced('thumbnail', () => makeThumbnail(info));
         });
         rememberInUrl(`local:${info.id}`);
         // Signed in, the button at the top right says how saving is going.
@@ -2862,7 +2846,7 @@ async function signOutQuietly(): Promise<boolean> {
   }
   cleared = true; // nothing more is saved for this account here
   stopSettingsSync();
-  clearTimeout(autosaveTimer);
+  clearTimeout(session.autosaveTimer);
   uploads.clear();
   await saving.catch(() => {});
   await deleteOwnedBy(user.id).catch(() => {});
@@ -2882,7 +2866,7 @@ window.addEventListener('storage', (event) => {
   // Signed out in another tab, which removed the account's copies here: a save or upload from this
   // one would bring them back (and send them with whoever signs in next), so it starts again signed out.
   cleared = true;
-  clearTimeout(autosaveTimer);
+  clearTimeout(session.autosaveTimer);
   uploads.clear();
   location.replace(location.pathname);
 });
@@ -2899,7 +2883,7 @@ async function deleteEverywhere(entries: readonly LibraryEntry[], folderIds: rea
   if (deletingOpen) {
     // The open document: its next autosave (or one under way) would write it back, and upload it
     // again as a new cloud document. Once it is gone, nothing is open in its place.
-    clearTimeout(autosaveTimer);
+    clearTimeout(session.autosaveTimer);
     await saving;
     open.localId = null;
     open.unsavedSince = 0;
@@ -3009,7 +2993,7 @@ async function clearLocalData(): Promise<void> {
   }
   if (signedIn && !(await signOutQuietly())) return;
   cleared = true;
-  clearTimeout(autosaveTimer);
+  clearTimeout(session.autosaveTimer);
   try {
     await saving.catch(() => {}); // a save still writing would otherwise land after the wipe
     await clearAllSaved();
@@ -4045,7 +4029,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
     if (!latest()) return;
   }
   // Saved now, as the format to edit it as, in place of the document's last save.
-  clearTimeout(autosaveTimer);
+  clearTimeout(session.autosaveTimer);
   const doc = session.doc;
   doc.unsavedSince = 0;
   // Live blocks stay live in the document; a file of a format with no way to mark them holds only their results (docs/live-blocks.md §3).
@@ -4564,7 +4548,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   if (!latest()) return;
   openRequests++;
   // Opened again in place of itself (watching, it was saved): it keeps its room.
-  const keptRoom = options.keepRoom && sheetRoomHandle ? session.doc.room : null;
+  const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: options.delimited ?? 'xlsx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
   docWorker.close();
   sheetImageFor = opening;
@@ -4577,8 +4561,8 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   if (keptRoom) {
     opening.room = keptRoom;
     opening.roomRequested = true;
-    sheetRoomDoc = opening;
-    sheetRoomHandle?.client.refreshed(options.version);
+    session.sheetRoomDoc = opening;
+    session.sheetRoomHandle?.client.refreshed(options.version);
   } else {
     // In the account: its room, once who is signed in is known.
     const cloudId = options.cloudId ?? options.shared?.id;
@@ -4606,7 +4590,7 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   if (!latest()) return;
   openRequests++;
   // Opened again in place of itself (watching, it was saved): it keeps its room.
-  const keptRoom = options.keepRoom && sheetRoomHandle ? session.doc.room : null;
+  const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: 'pptx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
   docWorker.close();
   await slidesView.open(name, bytes);
@@ -4618,8 +4602,8 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   if (keptRoom) {
     opening.room = keptRoom;
     opening.roomRequested = true;
-    sheetRoomDoc = opening;
-    sheetRoomHandle?.client.refreshed(options.version);
+    session.sheetRoomDoc = opening;
+    session.sheetRoomHandle?.client.refreshed(options.version);
   } else {
     const cloudId = options.cloudId ?? options.shared?.id;
     if (cloudId) void accountKnown.then(() => joinSheetRoom(opening, cloudId));
@@ -7620,8 +7604,8 @@ const dashboard = new Dashboard(document.body, {
   ...libraryHost,
   currentDocument: openDocumentIds,
   settleThumbnail: () => {
-    thumbnailQuiet.flush();
-    return thumbnailDrawing;
+    session.thumbnailQuiet.flush();
+    return session.thumbnailDrawing;
   },
   openShared: (doc) => {
     sharedDocs.set(doc.id, doc);
@@ -7976,7 +7960,7 @@ const textEngine: DocumentEngine = {
   focus: () => textView.focus(),
 };
 textView.onEdit = () => {
-  textRoomHandle?.refresh();
+  session.textRoomHandle?.refresh();
   documentEdited();
   requestRender();
 };
@@ -8462,7 +8446,7 @@ function rememberMediaPosition(seconds: number, duration: number): void {
 function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } | { url: string; size: number }, options: OpenOptions & { vaultPath?: string } = {}): void {
   openRequests++;
   // Opened again in place of itself (watching, it was saved): it keeps its room.
-  const keptRoom = options.keepRoom && sheetRoomHandle ? session.doc.room : null;
+  const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind, name, bytes: new ArrayBuffer(0) }, { ...options, keepRoom: keptRoom !== null });
   docWorker.close();
   const blob = 'blob' in input ? input.blob : null;
@@ -8480,8 +8464,8 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
     opening.room = keptRoom;
     opening.roomRequested = true;
     audioReadOnly ||= !!(keptRoom.watching || keptRoom.catchingUp);
-    sheetRoomDoc = opening;
-    sheetRoomHandle?.client.refreshed(options.version);
+    session.sheetRoomDoc = opening;
+    session.sheetRoomHandle?.client.refreshed(options.version);
   } else if (!editableAudio()) opening.roomRequested = true;
   else {
     const cloudId = options.cloudId ?? options.shared?.id;

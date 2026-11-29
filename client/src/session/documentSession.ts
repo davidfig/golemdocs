@@ -3,6 +3,9 @@
 
 import { t } from '../i18n/index.ts';
 import type { LayoutUpdate, RoomState, SelectionUpdate } from '../layout/protocol.ts';
+import { QuietRunner } from '../quietRunner.ts';
+import type { SheetRoom } from '../sheet/sheetSync.ts';
+import type { TextRoom } from '../textEditor/view.ts';
 import type { MediaMoment } from '../media/timecode.ts';
 import type { Ignored } from '../spelling/ignored.ts';
 import type { EditJournal } from '../storage/editJournal.ts';
@@ -85,6 +88,9 @@ export interface OpenDocument {
   encrypted?: boolean;
 }
 
+/** A save's thumbnail waits this long after the last edit (and for an idle moment) before it is drawn. */
+const THUMBNAIL_QUIET_MS = 3000;
+
 /** The document before anything is opened: nothing in it, saved nowhere. */
 export function noDocument(): OpenDocument {
   return { localId: null, journal: null, unsavedSince: 0, builtIn: false, room: null, roomRequested: false, ignored: { words: [], rules: [] }, shared: null, newFolder: null, name: '', kind: 'docx', asked: { key: null } };
@@ -156,6 +162,25 @@ export class DocumentSession implements PaneSession {
   /** Twips, for the Tabs dialog. Word's default until the document has said. */
   defaultTabStop = 720;
   private readonly selectionListeners: ((update: SelectionUpdate) => void)[] = [];
+
+  /** The save scheduled for once editing pauses. */
+  autosaveTimer = 0;
+  /** The upload of a shared document scheduled for a moment after its last edit (this person editing it alone). */
+  sharedTimer = 0;
+  /** Draws the thumbnail once editing has been quiet a while. */
+  readonly thumbnailQuiet = new QuietRunner(THUMBNAIL_QUIET_MS);
+  /** The thumbnail being drawn now, if any. */
+  thumbnailDrawing: Promise<void> = Promise.resolve();
+  /** The text editor's room, for a text file edited together. */
+  textRoomHandle: TextRoom | null = null;
+  /** The spreadsheet or slides editor's room. */
+  sheetRoomHandle: SheetRoom | null = null;
+  /** The open workbook the room is for: a watcher opens it again after each save (a new open document, the same room). */
+  sheetRoomDoc: OpenDocument | null = null;
+  /** The newest version of a watched document asked to be shown, while one is being opened (it is opened next). */
+  watchedNext: number | null = null;
+  /** A newer version of a watched document is being opened. */
+  watchedOpening = false;
 
   constructor(
     private readonly view: SessionView,

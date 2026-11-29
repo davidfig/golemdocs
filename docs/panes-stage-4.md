@@ -79,7 +79,15 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
 
 4. **One canvas for the workspace** (stage 3, step 5). The canvas lies under every pane frame in `#workspace`; each view is sized by
    its own viewport (a `ResizeObserver` per view: camera width, height, pixel ratio); `render` draws each visible session with its
-   rectangle (`at`); `canvas.getBoundingClientRect` becomes the view's rectangle.
+   rectangle (`at`); `canvas.getBoundingClientRect` becomes the view's rectangle. Done, with the canvas split from the surface: the canvas
+   (`#glCanvas`) lies under the panes in `#workspace`, sized to it by its own `ResizeObserver`, and takes no pointer; each document
+   pane has a surface (the first keeps the id `#canvas`, so the page, its e2e specs and their 36 bounding boxes still mean the view)
+   where the canvas was in `#viewport`, taking the pointer, the cursor and every bounding box, so `offsetX` and the rest mean what
+   they did. The view's camera is sized by the surface's own observer. Each frame clears the whole canvas to the desk, then
+   `drawView` draws the session at its surface's place (`at`, also passed through the text and sheet editors' `draw`), and draws
+   nothing for a pane not on the screen. The document pane's frame and `#document` are see-through. The overlays that took the
+   canvas take the surface (`HTMLElement`). Hiding the pages while a book finds its place (`hidePagesForPlace`) still hides the
+   canvas, so it would hide every pane: per pane, with the second pane (step 7).
 5. **Pointers find their pane** (stage 3, step 6). A press, wheel or gesture finds the document pane under it, works in that view's
    coordinates and keeps it to the end of the gesture; the overlays' capture-phase listeners act only in their own pane.
 6. **Sessions by pane** (stage 3, step 7). `DocumentSessions.get(id)` is a map; the document kind is no longer `single`, and only

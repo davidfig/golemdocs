@@ -31,6 +31,11 @@
 }
 
 /* What a pane shows fills it. The Files tree has a width of its own where it is not a pane (a shared folder's page). */
+/* A document pane is drawn on the canvas under the panes: its frame is see-through. */
+.wm-pane:has(> :is(#document, .wm-document)) {
+  background: transparent;
+}
+
 .wm-pane > * {
   flex: 1;
   min-width: 0;

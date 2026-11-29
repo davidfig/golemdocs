@@ -65,12 +65,13 @@
       <p>Golem Docs needs JavaScript turned on to edit documents.</p>
     </article>
     <div id="workspace">
+      <canvas id="glCanvas" class="wm-gl-canvas"></canvas>
       <div id="document" class="wm-document">
         <div id="ruler" class="wm-ruler" hidden></div>
         <div id="documentRow" class="wm-document-row">
           <div id="vruler" class="wm-vruler" hidden></div>
           <main id="viewport" class="wm-viewport">
-            <canvas id="canvas"></canvas>
+            <div id="canvas" class="wm-surface"></div>
             <textarea id="input" aria-label="Document" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
           </main>
         </div>

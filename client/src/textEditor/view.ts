@@ -38,6 +38,7 @@ export type { TextRoom, TextRoomOptions } from './textSync.ts';
 import { CELL, LINE, LineScene } from './scene.ts';
 import type { Entries, Rect } from './scene.ts';
 import type { ForcedColors } from '../webgl/program.ts';
+import type { PaneOrigin } from '../webgl/pageRenderer.ts';
 import './view.css';
 
 const MAX_COPY_LINES = 500_000;
@@ -427,12 +428,12 @@ export class TextEditorView {
   }
 
   /** Draws the text on the canvas, as the (shared) camera sees it. Null when nothing is open. */
-  draw(darkPages: boolean, caretOn: boolean, forced: ForcedColors | null = null): LineFrame | null {
+  draw(darkPages: boolean, caretOn: boolean, forced: ForcedColors | null = null, at?: PaneOrigin): LineFrame | null {
     const index = this.index;
     if (!index) return null;
     const started = performance.now();
     if (this.revealing > 0) this.applyReveal();
-    const frame = this.renderer.draw(this.deps.camera, { darkPages, forced, caretVisible: caretOn && this.focused, selection: this.sel, highlight: this.highlight, current: this.current, composing: this.composing, marks: this.spell?.active ? (line, text) => this.marksOf(line, text) : undefined, remotes: this.remotePositions() });
+    const frame = this.renderer.draw(this.deps.camera, { darkPages, forced, ...(at && { at }), caretVisible: caretOn && this.focused, selection: this.sel, highlight: this.highlight, current: this.current, composing: this.composing, marks: this.spell?.active ? (line, text) => this.marksOf(line, text) : undefined, remotes: this.remotePositions() });
     // Laying lines out settled their heights; a caret still out of view is brought in.
     if (this.revealing > 0) this.applyReveal();
     this.lastFrame = frame;

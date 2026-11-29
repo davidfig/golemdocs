@@ -25,6 +25,7 @@ import { onScreenReaderChange, SCREEN_READER_SHORTCUT, screenReaderOn } from '..
 import type { Region } from '../ui/focusRegions.ts';
 import { darkPageColor } from '../webgl/program.ts';
 import type { ForcedColors } from '../webgl/program.ts';
+import type { PaneOrigin } from '../webgl/pageRenderer.ts';
 import { cellMessage, chartMessage, rangeMessage, sheetMessage } from './a11y.ts';
 import type { Action, FormatState, SheetOp } from '../ui/actions.ts';
 import { CSS_PX_PER_POINT } from '../view/camera.ts';
@@ -522,7 +523,7 @@ export class SheetEditorView {
     return { x: 0, y: 0, width: g.x(cols) - g.frozenWidth + extraX, height: g.y(rows) - g.frozenHeight + extraY };
   }
 
-  draw(darkPages: boolean, forced: ForcedColors | null = null): void {
+  draw(darkPages: boolean, forced: ForcedColors | null = null, at?: PaneOrigin): void {
     const g = this.geometry;
     const info = this.info;
     if (!g || !info) return;
@@ -534,6 +535,7 @@ export class SheetEditorView {
     const chartsKey = `${this.sheetIndex}:${this.bookVersion}`;
     if ((info.charts || info.sparklines) && this.charts.key !== chartsKey) void this.loadCharts(chartsKey);
     const pending = this.renderer.draw({
+      ...(at && { at }),
       charts: this.chartScenes(),
       sparklines: this.charts.sheet === this.sheetIndex && info.sparklines ? this.charts.sparklines : null,
       chart: this.chart,

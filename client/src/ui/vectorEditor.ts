@@ -46,7 +46,8 @@ import { pathsByUid } from '../vector/nodes.ts';
 import type { VectorFrame, VectorLayer } from './vectorLayer.ts';
 
 export interface VectorEditorHost {
-  canvas: HTMLCanvasElement;
+  /** The view's surface (where the document shows, taking the pointer; the drawing canvas lies under the panes). */
+  canvas: HTMLElement;
   layer: VectorLayer;
   /** The drawing was changed (from `base`, when it is a change made here): save it. */
   changed(scene: Scene, base?: Scene): void;

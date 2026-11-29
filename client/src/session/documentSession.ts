@@ -109,6 +109,8 @@ export interface SessionView {
   readonly el: HTMLElement;
   /** The element the document is drawn in (the document pane's viewport): the view's size is its size. */
   readonly viewport: HTMLElement;
+  /** Where the document shows in the viewport, taking the pointer (it is drawn on the one canvas under the panes). */
+  readonly surface: HTMLElement;
   focus(): boolean;
   regions(): Region[];
   /** Draws the frame again (a page's glyphs were unpacked). */
@@ -314,6 +316,11 @@ export class DocumentSession implements PaneSession {
   /** The element the document is drawn in (its pane's viewport), where its overlays and editors go. */
   get viewport(): HTMLElement {
     return this.host.viewport;
+  }
+
+  /** Where the document shows in its pane, taking the pointer: the view's surface (it is drawn on the canvas under the panes). */
+  get surface(): HTMLElement {
+    return this.host.surface;
   }
 
   /** The document's name, or what the pane is called with none open. */

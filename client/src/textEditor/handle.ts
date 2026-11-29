@@ -9,6 +9,7 @@ import type { Rect } from './scene.ts';
 import type { SpellIssue } from '../layout/protocol.ts';
 import type { TextEditorDeps, TextEditorView, TextRoom, TextRoomOptions } from './view.ts';
 import type { ForcedColors } from '../webgl/program.ts';
+import type { PaneOrigin } from '../webgl/pageRenderer.ts';
 
 export type TextSource = { encoding: TextEncoding; bom: boolean; original: Uint8Array | null };
 
@@ -132,8 +133,9 @@ export class TextEditor {
   }
 
   /** Draws the text on the canvas with the shared camera (null when nothing is open), in the system's contrast colors if `forced`. */
-  draw(darkPages: boolean, caretOn: boolean, forced: ForcedColors | null = null): LineFrame | null {
-    return this.view?.draw(darkPages, caretOn, forced) ?? null;
+  /** `at`: where the view is on the canvas (see `PageRenderer.render`); left out, the whole canvas. */
+  draw(darkPages: boolean, caretOn: boolean, forced: ForcedColors | null = null, at?: PaneOrigin): LineFrame | null {
+    return this.view?.draw(darkPages, caretOn, forced, at) ?? null;
   }
 
   /** The area the text fills, in points, for the camera to be kept within. */

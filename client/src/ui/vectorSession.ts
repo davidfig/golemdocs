@@ -17,7 +17,8 @@ import { isShapeId, type ShapeId } from '../vector/shapes.ts';
 
 export interface VectorSessionHost {
   camera: Camera;
-  canvas: HTMLCanvasElement;
+  /** The view's surface (where the document shows, taking the pointer; the drawing canvas lies under the panes). */
+  canvas: HTMLElement;
   /** The element the drawing is painted in, and the one the layers panel goes in. */
   viewport: HTMLElement;
   /** Where its layers panel goes: the Layers pane (see docs/panes.md). */

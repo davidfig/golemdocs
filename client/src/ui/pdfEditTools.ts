@@ -21,7 +21,8 @@ export interface ToolPage {
 
 export interface PdfEditToolsHost {
   camera: Camera;
-  canvas: HTMLCanvasElement;
+  /** The view's surface (where the document shows, taking the pointer; the drawing canvas lies under the panes). */
+  canvas: HTMLElement;
   page(id: number): ToolPage | undefined;
   /** The page under a point of the view (CSS px), and the point on it (points). */
   pageAt(cssX: number, cssY: number): { page: ToolPage; x: number; y: number } | null;

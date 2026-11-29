@@ -118,7 +118,7 @@ import { CSS_PX_PER_POINT } from './view/camera.ts';
 import { onScrollPastEndChange, rereadScrollPastEnd, scrollPastEndOn } from './ui/scrollOptions.ts';
 import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption } from './ui/flowOptions.ts';
 import { GpuPage } from './webgl/gpuPage.ts';
-import { PageRenderer, type FrameStats } from './webgl/pageRenderer.ts';
+import { PageRenderer, type FrameStats, type PaneOrigin } from './webgl/pageRenderer.ts';
 import { getLocale, initLocale, t, type MessageKey } from './i18n/index.ts';
 import { FindDialog } from './ui/findDialog.ts';
 import { SpellDialog } from './ui/spellDialog.ts';
@@ -245,7 +245,8 @@ const PAGE_GAP = 18;
 const CARET_BLINK_MS = 530;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 
-const canvas = document.getElementById('canvas') as HTMLCanvasElement;
+/** The one canvas every document pane is drawn on, lying under the panes (docs/panes-stage-4.md, step 4). It takes no pointer: each pane's surface does. */
+const canvas = document.getElementById('glCanvas') as HTMLCanvasElement;
 const input = document.getElementById('input') as HTMLTextAreaElement;
 const statusPanelsEl = document.getElementById('statusPanels') as HTMLElement;
 const renderInfoEl = document.getElementById('renderInfo') as HTMLElement;
@@ -291,6 +292,7 @@ let session = new DocumentSession(
     id: 'main',
     el: document.getElementById('document')!,
     viewport: document.getElementById('viewport')!,
+    surface: document.getElementById('canvas')!,
     focus: () => {
       focusByTap();
       return true;
@@ -4721,7 +4723,7 @@ function pictureTarget(): PictureTarget | null {
 
 /** Whether the point of the screen is on a page of the open document. */
 function onPageAt(x: number, y: number): boolean {
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom && pageAt(x - rect.left, y - rect.top) !== null;
 }
 
@@ -4820,7 +4822,7 @@ function linkDroppedDocument(key: string, x: number, y: number): void {
   if (!entry) return;
   const documents = placedDocs(librarySnapshot());
   const target = documents.find((d) => d.key === key);
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   const hit = pageAt(x - rect.left, y - rect.top);
   if (!target || !hit) return;
   const title = shortestTitle(target, documents, linkPlaces().from ?? []);
@@ -4853,7 +4855,7 @@ async function insertPicture(file: File, at?: { x: number; y: number }): Promise
     if (target === 'pdf') return await pdfTools.addPicture(new File([bytes as Uint8Array<ArrayBuffer>], name), at);
     if (target === 'embed') return await embedPicture(bytes, name, at);
     if (at) {
-      const rect = canvas.getBoundingClientRect();
+      const rect = session.surface.getBoundingClientRect();
       const hit = pageAt(at.x - rect.left, at.y - rect.top);
       if (hit) send({ kind: 'pointer', page: hit.page.id, x: hit.x, y: hit.y });
     }
@@ -4870,7 +4872,7 @@ async function putDrawing(svg: string, description: string, at?: { x: number; y:
   const vectorSession = await loadVector();
   const picture = await vectorSession.picture(svg);
   if (at) {
-    const rect = canvas.getBoundingClientRect();
+    const rect = session.surface.getBoundingClientRect();
     const hit = pageAt(at.x - rect.left, at.y - rect.top);
     if (hit) send({ kind: 'pointer', page: hit.page.id, x: hit.x, y: hit.y });
   }
@@ -4928,7 +4930,7 @@ async function embedInNote(name: string, at?: { x: number; y: number }): Promise
   const { embedPlaceholder } = await import('./formats/embedMarks.ts');
   const link = embedPlaceholder(name);
   if (!link) throw new Error(name);
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   const hit = at && pageAt(at.x - rect.left, at.y - rect.top);
   if (hit) send({ kind: 'pointer', page: hit.page.id, x: hit.x, y: hit.y });
   else send({ kind: 'move', to: 'documentEnd' });
@@ -5194,7 +5196,7 @@ function caretOnScreen(): { clientX: number; clientY: number } | null {
   const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   if (!caret || !page) return null;
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
   return { clientX: rect.left + (page.x + caret.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + caret.y + caret.height - session.view.camera.y) * scale - 14 };
 }
@@ -5204,7 +5206,7 @@ function caretLineOnScreen(): { clientX: number; top: number; bottom: number } |
   const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
   if (!caret || !page) return null;
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
   const top = rect.top + (page.y + caret.y - session.view.camera.y) * scale;
   return { clientX: rect.left + (page.x + caret.x - session.view.camera.x) * scale, top, bottom: top + caret.height * scale };
@@ -5318,7 +5320,7 @@ function clampView(s: DocumentSession = session): void {
 }
 
 // A selecting drag that reaches an edge of the view scrolls it, in every editor (see ui/edgeScroll.ts).
-scrollDragsAtEdges(canvas, {
+scrollDragsAtEdges(session.surface, {
   scroll(dx, dy) {
     const x = session.view.camera.x;
     const y = session.view.camera.y;
@@ -5460,6 +5462,12 @@ function render(): void {
   const caretOnly = frameCaretOnly;
   frameCaretOnly = true;
   const start = performance.now();
+  // The whole canvas to the desk first: each document pane then clears and draws only its own rectangle.
+  gl!.disable(gl!.SCISSOR_TEST);
+  gl!.viewport(0, 0, canvas.width, canvas.height);
+  const [deskR, deskG, deskB] = deskColor();
+  gl!.clearColor(deskR, deskG, deskB, 1);
+  gl!.clear(gl!.COLOR_BUFFER_BIT);
   lastStats = drawView(session);
   const end = performance.now();
   // The caret blinks on an idle document; counting that would make idle read as a steady frame rate.
@@ -5520,6 +5528,12 @@ function render(): void {
  * the view (Flow's width, focus mode), then the pages, or the editor that holds the document. Says what was drawn.
  */
 function drawView(session: DocumentSession): FrameStats {
+  // Where the view is on the canvas (its surface's place under the panes), in device pixels: a pane not on the screen draws nothing.
+  const box = session.surface.getBoundingClientRect();
+  if (!box.width || !box.height) return { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
+  const under = canvas.getBoundingClientRect();
+  const dpr = session.view.camera.dpr;
+  const at: PaneOrigin = { x: Math.round((box.left - under.left) * dpr), y: Math.round((box.top - under.top) * dpr), canvasHeight: canvas.height };
   const caretVisible = caretOn && document.activeElement === input && document.hasFocus();
   let stats: FrameStats;
   syncReflow();
@@ -5534,7 +5548,7 @@ function drawView(session: DocumentSession): FrameStats {
   if (textView.active) {
     // A big text file: its own bounds, from the top-left corner however short or narrow it is, and drawn by the large-text editor.
     clampView();
-    const frame = textView.draw(pagesDark(), caretOn && document.hasFocus(), forcedColors());
+    const frame = textView.draw(pagesDark(), caretOn && document.hasFocus(), forcedColors(), at);
     stats = { pages: frame?.chunks ?? 0, visiblePages: frame?.chunks ?? 0, glyphs: frame?.glyphs ?? 0, drawCalls: frame?.drawCalls ?? 0 };
   } else if (mediaView.active) {
     // Audio or video: the viewer covers the document area with its own elements; nothing is drawn under it.
@@ -5542,12 +5556,12 @@ function drawView(session: DocumentSession): FrameStats {
   } else if (sheetView.active) {
     // A workbook: drawn by the spreadsheet editor, from the top-left of its cells.
     clampView();
-    sheetView.draw(pagesDark(), forcedColors());
+    sheetView.draw(pagesDark(), forcedColors(), at);
     stats = { pages: 0, visiblePages: 0, glyphs: 0, drawCalls: 0 };
   } else if (slidesView.active) {
     // A deck: the desk is cleared, and the slides editor paints its slides over it on a canvas of its own.
     clampView();
-    renderer.render(session.view.camera, [], undefined, false, pagesDark());
+    renderer.render(session.view.camera, [], undefined, false, pagesDark(), at);
     slidesView.draw(pagesDark());
     stats = { pages: slidesView.slideCount(), visiblePages: 0, glyphs: 0, drawCalls: 0 };
   } else {
@@ -5557,7 +5571,7 @@ function drawView(session: DocumentSession): FrameStats {
     const range = reach();
     session.shelf.keep(session.pages.slice(range.from, range.to));
     session.channel.view(range.from, range.to);
-    stats = renderer.render(session.view.camera, session.pages, session.selection, caretVisible, pagesDark());
+    stats = renderer.render(session.view.camera, session.pages, session.selection, caretVisible, pagesDark(), at);
     if (session.selection.fading) requestRender();
   }
   return stats;
@@ -5606,7 +5620,16 @@ if (visual) {
   visual.addEventListener('scroll', fitVisual);
 }
 
-// Size the canvas in exact device pixels so glyph edges aren't resampled by the compositor.
+// Size the canvas (the workspace's, under every pane) in exact device pixels so glyph edges aren't resampled by the compositor.
+new ResizeObserver(([entry]) => {
+  const box = entry.devicePixelContentBoxSize?.[0];
+  canvas.width = box ? box.inlineSize : Math.round((entry.contentRect.width || 1) * (window.devicePixelRatio || 1));
+  canvas.height = box ? box.blockSize : Math.round((entry.contentRect.height || 1) * (window.devicePixelRatio || 1));
+  // Resizing clears the canvas to (opaque) black: draw now, before this frame is painted, or that black shows for a frame.
+  frameCaretOnly = false;
+  render();
+}).observe(canvas);
+// The view's size is its surface's (the document pane's viewport), in device pixels.
 new ResizeObserver(([entry]) => {
   const box = entry.devicePixelContentBoxSize?.[0];
   const cssWidth = entry.contentRect.width || 1;
@@ -5614,17 +5637,13 @@ new ResizeObserver(([entry]) => {
   session.view.camera.height = box ? box.blockSize : Math.round(entry.contentRect.height * (window.devicePixelRatio || 1));
   // Derive the ratio from the backing store we actually got, so document scale always matches it.
   session.view.camera.dpr = session.view.camera.width / cssWidth;
-  canvas.width = session.view.camera.width;
-  canvas.height = session.view.camera.height;
   if ((session.view.grid || wordView()) && !session.view.userMoved && session.pages.length) placeCamera();
   // The on-screen keyboard came up over the caret: scroll it back into view.
   if (session.view.camera.height < lastCanvasHeight && document.activeElement === input && session.selection.caret) reveal(session.selection.caret);
   lastCanvasHeight = session.view.camera.height;
-  // Resizing clears the canvas to (opaque) black: draw now, before this frame is painted, or
-  // that black shows for a frame.
   frameCaretOnly = false;
   render();
-}).observe(canvas);
+}).observe(session.surface);
 
 window.addEventListener('focus', requestRender);
 window.addEventListener('blur', requestRender);
@@ -5780,7 +5799,7 @@ function dragPicture(e: PointerEvent): void {
   if (!pictureDrag && Math.hypot(dx, dy) < PICTURE_DRAG_SLOP_PX) return;
   pictureDrag = { dx, dy };
   pictureFrame.shift(dx, dy);
-  canvas.style.cursor = 'move';
+  session.surface.style.cursor = 'move';
 }
 
 /** The button went up: a dragged picture is put where the pointer is. */
@@ -5987,7 +6006,7 @@ function touchMove(e: PointerEvent): void {
   } else bookSwipe = null;
   if (touchTap) return;
   session.view.userMoved = true;
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   if (pinch && touches.size === 2) {
     const now = pinchState();
     session.view.camera.panBy(pinch.x - now.x, pinch.y - now.y);
@@ -6005,7 +6024,7 @@ function touchMove(e: PointerEvent): void {
 
 // iOS follows a tap with a synthesized click, and that click takes the focus off the text input (it blurs whatever is focused when the clicked element can't take focus), which closes the keyboard a moment after it opened. Cancelling `touchend` stops the click. iOS also only opens the keyboard for a focus() made inside a touch event, and `pointerup` doesn't always count, so the tap focuses again here.
 let tappedAt = -Infinity;
-canvas.addEventListener(
+session.surface.addEventListener(
   'touchend',
   (e) => {
     if (performance.now() - tappedAt >= 500) return;
@@ -6059,8 +6078,8 @@ function touchUp(e: PointerEvent): void {
   if (touches.size === 0) touchMulti = false;
 }
 
-canvas.addEventListener('pointerdown', (e) => {
-  canvas.setPointerCapture(e.pointerId);
+session.surface.addEventListener('pointerdown', (e) => {
+  session.surface.setPointerCapture(e.pointerId);
   byFinger = e.pointerType === 'touch';
   if (e.pointerType === 'touch') {
     e.preventDefault();
@@ -6076,7 +6095,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   // Control-click on a Mac is a right click: the contextmenu event follows, and the button's release may never arrive, so it is not the start of a selection.
   if (MAC && e.ctrlKey) {
-    canvas.releasePointerCapture(e.pointerId);
+    session.surface.releasePointerCapture(e.pointerId);
     e.preventDefault();
     return;
   }
@@ -6110,7 +6129,7 @@ function pointerMoved(x: number, y: number): void {
   pointerTimer = window.setTimeout(sendPointer, Math.max(0, POINTER_INTERVAL_MS - (performance.now() - pointerSentAt)));
 }
 
-canvas.addEventListener('pointerleave', () => {
+session.surface.addEventListener('pointerleave', () => {
   if (!shareEnabled()) return;
   pointerAt = null;
   clearTimeout(pointerTimer);
@@ -6144,7 +6163,7 @@ function updateCursor(): void {
   if (isPicture() && drawLayer.active) return;
   const seam = pagesJoined() ? SEAM_SHOW_CURSOR : SEAM_HIDE_CURSOR;
   const cursor = session.painting ? 'copy' : overPicture && !selecting && !pan ? 'move' : overSeam && !selecting && !pan ? seam : overCheckbox && !selecting && !pan ? 'pointer' : overLink && linkKeyDown && !selecting && !pan ? 'pointer' : '';
-  if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
+  if (session.surface.style.cursor !== cursor) session.surface.style.cursor = cursor;
 }
 function linkKeyChanged(e: { metaKey: boolean; ctrlKey: boolean }): void {
   linkKeyDown = MAC ? e.metaKey : e.ctrlKey;
@@ -6181,7 +6200,7 @@ function editAltText(at?: { clientX: number; clientY: number }): void {
   const picture = session.selectedPicture;
   if (!picture) return reportError(t('a11y.alt.none'));
   const page = session.pagesById.get(picture.page);
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
   const place = at ?? (page ? { clientX: rect.left + (page.x + picture.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + picture.y + picture.height - session.view.camera.y) * scale - 14 } : { clientX: rect.left + 40, clientY: rect.top + 40 });
   void altTextPopover.edit(picture.description ?? '', place).then((text) => {
@@ -6210,7 +6229,7 @@ function hoverLink(at: Hover): void {
   });
 }
 
-canvas.addEventListener('pointerleave', () => {
+session.surface.addEventListener('pointerleave', () => {
   hoverInside = false;
   hoverAt = null;
   overLink = false;
@@ -6221,7 +6240,7 @@ canvas.addEventListener('pointerleave', () => {
   linkPopover.leave();
 });
 
-canvas.addEventListener('pointermove', (e) => {
+session.surface.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'touch') return touchMove(e);
   if (e.buttons === 0) spellHoverMoved(e);
   else spellHoverStop();
@@ -6242,7 +6261,7 @@ canvas.addEventListener('pointermove', (e) => {
       pan = { x: e.clientX, y: e.clientY };
       requestRender();
     } else if (e.buttons) sheetView.drag(e.offsetX, e.offsetY);
-    else canvas.style.cursor = sheetView.cursorAt(e.offsetX, e.offsetY);
+    else session.surface.style.cursor = sheetView.cursorAt(e.offsetX, e.offsetY);
     return;
   }
   if (slidesView.active) {
@@ -6253,7 +6272,7 @@ canvas.addEventListener('pointermove', (e) => {
       pan = { x: e.clientX, y: e.clientY };
       requestRender();
     } else if (e.buttons) slidesView.drag(e.offsetX, e.offsetY, e.shiftKey);
-    else canvas.style.cursor = slidesView.cursorAt(e.offsetX, e.offsetY);
+    else session.surface.style.cursor = slidesView.cursorAt(e.offsetX, e.offsetY);
     return;
   }
   if (textView.active) {
@@ -6304,7 +6323,7 @@ const endPointer = () => {
   sheetView.release();
   slidesView.release();
 };
-canvas.addEventListener('pointerup', (e) => {
+session.surface.addEventListener('pointerup', (e) => {
   if (e.pointerType === 'touch') return touchUp(e);
   if (pressed?.grab) dropPicture(e);
   pressed = null;
@@ -6312,7 +6331,7 @@ canvas.addEventListener('pointerup', (e) => {
   // With the Format Painter picked up, what was just selected is painted.
   if (session.painting) send({ kind: 'applyPainter' });
 });
-canvas.addEventListener('pointercancel', (e) => {
+session.surface.addEventListener('pointercancel', (e) => {
   if (e.pointerType === 'touch') return touchUp(e);
   pictureDrag = null;
   pressed = null;
@@ -6328,7 +6347,7 @@ const WHEEL_GESTURE_GAP_MS = 200;
 let wheelZooming = false;
 let lastWheelTime = -Infinity;
 let lastWheelMagnitude = 0;
-canvas.addEventListener(
+session.surface.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
@@ -6352,12 +6371,12 @@ canvas.addEventListener(
 // ctrl+wheel; zoom the canvas by the change in scale since the last event.
 type GestureEvent = Event & { scale: number; clientX: number; clientY: number };
 let gestureScale = 1;
-canvas.addEventListener('gesturestart', (ev) => {
+session.surface.addEventListener('gesturestart', (ev) => {
   gestureScale = (ev as GestureEvent).scale || 1;
 });
-canvas.addEventListener('gesturechange', (ev) => {
+session.surface.addEventListener('gesturechange', (ev) => {
   const g = ev as GestureEvent;
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   session.view.userMoved = true;
   session.view.camera.zoomAt(g.clientX - rect.left, g.clientY - rect.top, g.scale / gestureScale);
   gestureScale = g.scale;
@@ -6507,7 +6526,7 @@ function viewKey(e: KeyboardEvent, s: DocumentSession = session): boolean {
   const viewHeight = s.view.height / (s.view.camera.zoom * CSS_PX_PER_POINT);
   // A book's pages are turned: Page Down, Space, the right and down arrows go on; Page Up, Shift+Space, left and up go back.
   // Only with the keyboard on the document itself: a focused button, menu or list keeps its keys.
-  const onDocument = e.target === input || e.target === canvas || e.target === document.body;
+  const onDocument = e.target === input || e.target === session.surface || e.target === document.body;
   if (isBook() && onDocument && !mod && !e.altKey && !modalOpen()) {
     // Shift with an arrow selects text (to copy from the book), as anywhere. In Screen Reader Mode the arrows move the caret,
     // so the screen reader reads the book by character and line; Page Down, Page Up and Space still turn pages.
@@ -6833,7 +6852,7 @@ const chromeHost = createChromeHost({
     const selected = session.selection.text;
     if (selected.includes('\n')) return reportError(t('app.linkOneParagraph'));
     // The form opens at the caret, over the document.
-    const rect = canvas.getBoundingClientRect();
+    const rect = session.surface.getBoundingClientRect();
     const at = caretOnScreen() ?? { clientX: rect.left + 40, clientY: rect.top + 40 };
     editLink(session.link ? { url: session.link.url, text: session.link.text, existing: true } : { url: '', text: selected, existing: false }, at);
   },
@@ -7399,11 +7418,11 @@ function spellHoverMoved(e: PointerEvent): void {
     send({ kind: 'spellAt', page: hit.page.id, x: hit.x, y: hit.y, select: false });
   }, SPELL_HOVER_DELAY_MS);
 }
-canvas.addEventListener('pointerleave', spellHoverStop);
-canvas.addEventListener('pointerdown', spellHoverStop, true);
+session.surface.addEventListener('pointerleave', spellHoverStop);
+session.surface.addEventListener('pointerdown', spellHoverStop, true);
 window.addEventListener('keydown', spellHoverStop, true);
 
-canvas.addEventListener('contextmenu', (e) => {
+session.surface.addEventListener('contextmenu', (e) => {
   // The menu takes the pointer: a press that was under way is over, and the editor keeps the keyboard.
   endPointer();
   if (sheetView.active || slidesView.active) {
@@ -7459,7 +7478,7 @@ function caretMenu(): boolean {
 function caretPoint(): { x: number; y: number } {
   const caret = session.selection.caret;
   const page = caret && session.pagesById.get(caret.page);
-  const rect = canvas.getBoundingClientRect();
+  const rect = session.surface.getBoundingClientRect();
   if (!caret || !page) return { x: rect.left + 40, y: rect.top + 40 };
   const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
   return { x: rect.left + (page.x + caret.x - session.view.camera.x) * scale, y: rect.top + (page.y + caret.y + caret.height - session.view.camera.y) * scale };
@@ -8855,7 +8874,7 @@ async function loadVector(): Promise<VectorSession> {
   vectorLoading ??= import('./ui/vectorSession.ts').then(({ createVectorSession }) => {
     vector = createVectorSession({
       camera: session.view.camera,
-      canvas,
+      canvas: session.surface,
       viewport: session.viewport,
       layersParent: layersBody,
       page: () => (session.embeddedDrawing ? embeddedRect() : session.pages[0]),
@@ -9018,7 +9037,7 @@ function toggleLayers(): void {
 // Drawing on a picture (see ui/drawLayer.ts).
 const drawLayer: DrawLayer = new DrawLayer(session.viewport, {
   camera: session.view.camera,
-  canvas,
+  canvas: session.surface,
   page: () => session.pages[0],
   style: () => drawStyle,
   setStyle: (change) => setDrawStyle(change),
@@ -9305,7 +9324,7 @@ function updateRuler(): void {
   const setup = session.sectionPage;
   const same = setup && [setup.width, setup.height].some((twips) => Math.abs(twips / 20 - page.width) < 1);
   const pxPerPoint = session.view.camera.zoom * CSS_PX_PER_POINT;
-  const box = canvas.getBoundingClientRect();
+  const box = session.surface.getBoundingClientRect();
   ruler.draw(
     {
       length: session.view.width,
@@ -9463,7 +9482,7 @@ function setFormMode(mode: FormMode): void {
 
 const formLayer = new FormLayer(session.viewport, {
   camera: session.view.camera,
-  canvas,
+  canvas: session.surface,
   page: (id) => session.pagesById.get(id),
   pageAt: (x, y) => {
     const hit = pageAt(x, y);
@@ -9479,7 +9498,7 @@ const formLayer = new FormLayer(session.viewport, {
 // A PDF page's own text, edited in place (see ui/pdfTextLayer.ts).
 const pdfTextLayer = new PdfTextLayer(session.viewport, {
   camera: session.view.camera,
-  canvas,
+  canvas: session.surface,
   page: (id) => session.pagesById.get(id),
   setText: (text) => send({ kind: 'pdfText', text }),
   putDown: () => send({ kind: 'pdfPutDown' }),
@@ -9489,7 +9508,7 @@ const pdfTextLayer = new PdfTextLayer(session.viewport, {
 // Tools for a PDF page's content: add text, pictures and shapes, and move, restyle or delete them (see ui/pdfEditTools.ts).
 const pdfTools = new PdfEditTools(session.viewport, {
   camera: session.view.camera,
-  canvas,
+  canvas: session.surface,
   page: (id) => session.pagesById.get(id),
   pageAt: (x, y) => {
     const hit = pageAt(x, y);

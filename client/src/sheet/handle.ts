@@ -7,6 +7,7 @@ import type { Action, FormatState, SheetOp } from '../ui/actions.ts';
 import type { SheetEditorDeps, SheetEditorView } from './view.ts';
 import type { Region } from '../ui/focusRegions.ts';
 import type { ForcedColors } from '../webgl/program.ts';
+import type { PaneOrigin } from '../webgl/pageRenderer.ts';
 
 export class SheetEditor {
   private view: SheetEditorView | null = null;
@@ -115,8 +116,9 @@ export class SheetEditor {
     return this.view?.isOpen ? this.view.printPdf() : null;
   }
 
-  draw(darkPages: boolean, forced: ForcedColors | null = null): void {
-    this.view?.draw(darkPages, forced);
+  /** `at`: where the view is on the canvas (see `PageRenderer.render`); left out, the whole canvas. */
+  draw(darkPages: boolean, forced: ForcedColors | null = null, at?: PaneOrigin): void {
+    this.view?.draw(darkPages, forced, at);
   }
 
   bounds(): { x: number; y: number; width: number; height: number } {

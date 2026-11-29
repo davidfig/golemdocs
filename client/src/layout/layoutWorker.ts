@@ -3001,24 +3001,42 @@ function ignoreSpelling(words: string[], rules: string[]): void {
   // A dictionary still being read takes them when it is done (it reads `spelling.ignoredWords`).
 }
 
-let current: OpenDocument | null = null;
+/** The documents open here, by the number the page gave each (docs/panes-stage-3.md: one per document pane). */
+const documents = new Map<number, OpenDocument>();
+/** The document opened last: what a message about the open document that names none is about. */
+let latest: OpenDocument | null = null;
+/** The open document numbered `doc`, if it is open. */
+const openDoc = (doc: number): OpenDocument | null => documents.get(doc) ?? null;
+/** The documents a message is about: the one it names, or every one when it names none (a page with one document). */
+const docsFor = (doc: number | undefined): OpenDocument[] => (doc === undefined ? [...documents.values()] : documents.has(doc) ? [documents.get(doc)!] : []);
+
+/** Leaves a document's room, stops what it is doing and forgets it. */
+function drop(entry: OpenDocument): void {
+  entry.leave();
+  entry.controller.abort();
+  documents.delete(entry.doc);
+  if (latest === entry) latest = [...documents.values()].at(-1) ?? null;
+}
 
 /**
- * Opens a document. Everything up to the first `await` happens at once, as the message is handled:
- * `current` is the new document from then on, so the messages sent after this one find it.
+ * Opens a document. Everything up to the first `await` happens at once, as the message is handled: the new document is open from
+ * then on, so the messages sent after this one find it. `replaces`: the document it takes the place of (in the same pane), which is
+ * dropped; every other document when it names none, as a page with one document has it.
  */
-async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOptions, keepRoom?: boolean, version?: number, readOnly = false): Promise<void> {
+async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOptions, keepRoom?: boolean, version?: number, readOnly = false, replaces?: number): Promise<void> {
   // Read-only from the start: never in a room (there is no one to edit it with).
   if (readOnly) requestedRoom = undefined;
+  const replaced = docsFor(replaces);
   // The same picture or drawing, changed: it keeps its room (when alone in it) rather than leaving and joining again.
-  const carried = keepRoom && !readOnly ? (current?.handOverRoom() ?? null) : null;
-  current?.leave();
-  current?.controller.abort();
+  const carried = keepRoom && !readOnly ? (replaced.at(-1)?.handOverRoom() ?? null) : null;
+  for (const entry of replaced) drop(entry);
   const entry = new OpenDocument(doc);
   entry.viewOnly = readOnly;
-  current = entry;
-  // What was ignored in the document before is not ignored in this one (the page sends its own once it is open).
-  ignoreSpelling([], []);
+  documents.set(doc, entry);
+  latest = entry;
+  // What was ignored in the document before is not ignored in this one (the page sends its own once it is open). A document opened
+  // to read beside another leaves that one's alone: the ignored words are the shared dictionary's until each document has its own.
+  if (!readOnly) ignoreSpelling([], []);
   if (carried) entry.takeRoom(carried);
   // It could not keep it (it was being handed over): the page joins again once the document is next saved.
   else if (keepRoom) post({ type: 'roomGone', doc });
@@ -3167,7 +3185,7 @@ async function openPdf(
 async function media(doc: number, request: number, part: string): Promise<void> {
   let bytes: ArrayBuffer | null = null;
   try {
-    const open = current?.doc === doc ? current : null;
+    const open = openDoc(doc);
     // After the document has loaded and the commands sent before (a picture just put in) have run.
     const turn = open?.turn();
     if (turn) await turn;
@@ -3196,7 +3214,7 @@ const now = (): string => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 
 /** The whole open document as a .wdoc, to be edited as `lens` (default: as now) when next opened. */
 async function save(doc: number, request: number, lens?: Format): Promise<void> {
-  const open = current;
+  const open = openDoc(doc);
   try {
     // Asked for while the document was loading, or with commands still to run: once they have.
     const turn = open?.doc === doc ? open.turn() : null;
@@ -3275,7 +3293,7 @@ async function exportCopy(request: number, source: DocumentSource, to: Format): 
 /** The open document exported as a file of a format: only what that format can hold. */
 async function exportAs(doc: number, request: number, to: Format): Promise<void> {
   try {
-    const open = current;
+    const open = openDoc(doc);
     // Asked for while the document was loading, or with commands still to run: once they have.
     const turn = open?.doc === doc ? open.turn() : null;
     if (turn) await turn;
@@ -3295,7 +3313,7 @@ async function exportAs(doc: number, request: number, to: Format): Promise<void>
 /** The open picture's own file, without the shapes drawn over it, answered like an export. */
 async function pictureBase(doc: number, request: number): Promise<void> {
   try {
-    const open = current;
+    const open = openDoc(doc);
     if (open?.doc !== doc || !open.document) throw new Error(t('app.documentNotOpen'));
     const picture = await (await import('../formats/imageDoc.ts')).firstPicture(open.document);
     if (!picture) throw new Error(t('app.notImage'));
@@ -3364,7 +3382,7 @@ let localeReady: Promise<unknown> = Promise.resolve();
 // pages would just stop changing, with nothing said.
 self.onunhandledrejection = (event: PromiseRejectionEvent) => {
   console.error(event.reason);
-  if (current && !current.closed) post({ type: 'error', doc: current.doc, message: event.reason instanceof Error ? event.reason.message : String(event.reason) });
+  if (latest && !latest.closed) post({ type: 'error', doc: latest.doc, message: event.reason instanceof Error ? event.reason.message : String(event.reason) });
 };
 
 /** What the worker has been doing, so an edit can say what it waited behind (View › Debug › Edit times). */
@@ -3393,8 +3411,9 @@ function handleInbox(): void {
     const message = inbox.shift()!;
     const handledAt = clock();
     taskLog.begin(taskName(message), handledAt);
-    if (message.type === 'command' && message.sentAt && current?.doc === message.doc)
-      current.waited = { ms: Math.max(0, handledAt - message.sentAt), behind: taskLog.within(message.sentAt, handledAt) };
+    const waiting = message.type === 'command' && message.sentAt ? openDoc(message.doc) : null;
+    if (waiting && message.type === 'command' && message.sentAt)
+      waiting.waited = { ms: Math.max(0, handledAt - message.sentAt), behind: taskLog.within(message.sentAt, handledAt) };
     if (message.type === 'open') {
       // After the language (at start-up), so the document's errors and name are in it. A language
       // that failed to load leaves English, rather than the document never opening.
@@ -3403,7 +3422,7 @@ function handleInbox(): void {
         .catch(() => {})
         .then(() => {
           held = false;
-          void open(message.doc, message.source, message.room, message.keepRoom, message.version, message.readOnly);
+          void open(message.doc, message.source, message.room, message.keepRoom, message.version, message.readOnly, message.replaces);
           handleInbox();
         });
     } else {
@@ -3418,6 +3437,8 @@ function handleInbox(): void {
 }
 
 function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
+  // The open document the message is about, for those that name one.
+  const target = 'doc' in message && typeof message.doc === 'number' ? openDoc(message.doc) : null;
   switch (message.type) {
     case 'warm':
       void warmFonts();
@@ -3426,52 +3447,54 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       localeReady = loadLocale(message.locale).then(setCjkLang);
       break;
     case 'pointer':
-      if (current?.doc === message.doc) current.sendPointer(message.pointer);
+      if (target) target.sendPointer(message.pointer);
       break;
     case 'joinRoom':
-      if (current?.doc === message.doc) void current.joinLate(message.room);
+      if (target) void target.joinLate(message.room);
       break;
     case 'takeOver':
-      if (current?.doc === message.doc) current.takeOver();
+      if (target) target.takeOver();
       break;
     case 'roomReleased':
-      if (current?.doc === message.doc) current.released();
+      if (target) target.released();
       break;
     case 'leave':
-      current?.leave();
+      for (const entry of docsFor(message.doc)) entry.leave();
       break;
     case 'close':
-      current?.leave();
-      current?.controller.abort();
-      current = null;
+      for (const entry of docsFor(message.doc)) drop(entry);
       break;
     case 'a11y':
       screenReader = message.on;
-      current?.sendSelection();
+      for (const entry of documents.values()) entry.sendSelection();
       break;
     case 'a11yPages':
-      if (current?.doc === message.doc) current.a11yPages(message.pages, message.headings);
+      if (target) target.a11yPages(message.pages, message.headings);
       break;
     case 'marks':
       setFormattingMarks(message.on);
-      current?.relayout();
+      for (const entry of documents.values()) entry.relayout();
       break;
     case 'reflow':
       if (message.focus !== undefined && message.focus !== focusBand) {
         focusBand = message.focus;
-        current?.sendSelection();
+        for (const entry of docsFor(message.doc)) entry.sendSelection();
       }
       if (message.width === undefined) break;
       {
+        const targets = docsFor(message.doc);
         // A width that comes to the same pieces (a zoom while the column is narrower than the window) needs no new layout.
-        const before = current?.flowWidth() ?? null;
+        const before = targets.map((entry) => entry.flowWidth());
         const breaks = reflowBreaks();
         // A measure set or not also moves the text down (more room above it, as a reading page has).
         const measured = reflowMeasure() !== null;
         setReflow({ ...message, width: message.width });
-        if (current && current.flowWidth() === before && reflowBreaks() === breaks && (reflowMeasure() !== null) === measured) break;
-        if (message.view) current?.holdView(message.view);
-        current?.relayout();
+        const same = reflowBreaks() === breaks && (reflowMeasure() !== null) === measured;
+        targets.forEach((entry, i) => {
+          if (same && entry.flowWidth() === before[i]) return;
+          if (message.view) entry.holdView(message.view);
+          entry.relayout();
+        });
       }
       break;
     case 'media':
@@ -3496,72 +3519,72 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       );
       break;
     case 'textAt':
-      post({ type: 'textAt', request: message.request, place: current?.doc === message.doc ? current.textAt(message.page, message.x, message.y) : null });
+      post({ type: 'textAt', request: message.request, place: target ? target.textAt(message.page, message.x, message.y) : null });
       break;
     case 'goTo':
-      if (current?.doc === message.doc) current.goTo(message.place);
+      if (target) target.goTo(message.place);
       break;
     case 'livePart':
-      post({ type: 'livePart', request: message.request, part: current?.doc === message.doc ? current.partAtCaret() : null });
+      post({ type: 'livePart', request: message.request, part: target ? target.partAtCaret() : null });
       break;
     case 'outline':
-      post({ type: 'outline', request: message.request, nodes: current?.doc === message.doc ? current.outline() : null });
+      post({ type: 'outline', request: message.request, nodes: target ? target.outline() : null });
       break;
     case 'headings':
-      post({ type: 'headings', request: message.request, headings: current?.doc === message.doc ? current.headingsForPanel(message.places) : null });
+      post({ type: 'headings', request: message.request, headings: target ? target.headingsForPanel(message.places) : null });
       break;
     case 'ping':
       post({ type: 'pong', request: message.request });
       break;
     case 'view':
-      if (current?.doc === message.doc) current.setView(message.from, message.to);
+      if (target) target.setView(message.from, message.to);
       break;
     case 'linkAt':
-      post({ type: 'linkAt', request: message.request, ...(current?.doc === message.doc ? current.linkAt(message.page, message.x, message.y) : { url: null, text: '', checkbox: false }) });
+      post({ type: 'linkAt', request: message.request, ...(target ? target.linkAt(message.page, message.x, message.y) : { url: null, text: '', checkbox: false }) });
       break;
     case 'command':
       // The settings are the worker's own (the dictionary, what is underlined), so they hold with no document open.
-      if (current?.doc !== message.doc && SETTINGS_COMMANDS.has(message.command.kind)) applySettings(message.command);
-      if (current?.doc === message.doc) {
+      if (!target && SETTINGS_COMMANDS.has(message.command.kind)) applySettings(message.command);
+      if (target) {
         try {
-          current.command(message.command);
+          target.command(message.command);
         } catch (e) {
           // Keep editing possible: report, and put the selection somewhere valid.
           console.error(e);
-          current.editor?.setSelectionIds(current.editor.selectionIds);
-          current.sendSelection();
+          target.editor?.setSelectionIds(target.editor.selectionIds);
+          target.sendSelection();
         }
       }
       break;
     case 'insertImage':
-      if (current?.doc === message.doc) current.insertImage(new Uint8Array(message.bytes), message.ext, message.width, message.height, message.description);
+      if (target) target.insertImage(new Uint8Array(message.bytes), message.ext, message.width, message.height, message.description);
       break;
     case 'shapes':
-      if (current?.doc === message.doc) current.setShapes(message.shapes, message.base);
+      if (target) target.setShapes(message.shapes, message.base);
       break;
     case 'shapesStep':
-      if (current?.doc === message.doc) current.stepShapes(message.action);
+      if (target) target.stepShapes(message.action);
       break;
     case 'vectorScene':
-      if (current?.doc === message.doc) current.setVectorScene(message.scene, message.base);
+      if (target) target.setVectorScene(message.scene, message.base);
       break;
     case 'vectorStep':
-      if (current?.doc === message.doc) current.stepVector(message.action);
+      if (target) target.stepVector(message.action);
       break;
     case 'replacePicture':
-      if (current?.doc === message.doc) current.replacePicture(new Uint8Array(message.bytes), message.ext, message.aspect);
+      if (target) target.replacePicture(new Uint8Array(message.bytes), message.ext, message.aspect);
       break;
     case 'putDrawing':
-      if (current?.doc === message.doc) current.putDrawing(message.svg, new Uint8Array(message.png), message.width, message.height, message.description, message.replace);
+      if (target) target.putDrawing(message.svg, new Uint8Array(message.png), message.width, message.height, message.description, message.replace);
       break;
     case 'save':
       void save(message.doc, message.request, message.lens);
       break;
     case 'restoreUndo':
-      if (current?.doc === message.doc) current.restoreUndo(message.undo);
+      if (target) target.restoreUndo(message.undo);
       break;
     case 'replayJournal':
-      if (current?.doc === message.doc) current.replayJournal(message.batches);
+      if (target) target.replayJournal(message.batches);
       break;
     case 'exportCopy':
       void exportCopy(message.request, message.source, message.to);
@@ -3576,7 +3599,7 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       void pictureBase(message.doc, message.request);
       break;
     case 'refresh':
-      void (current?.doc === message.doc ? current.refresh(message.source, message.view, message.changes, message.undoable) : Promise.resolve(false))
+      void (target ? target.refresh(message.source, message.view, message.changes, message.undoable) : Promise.resolve(false))
         .catch((e: unknown) => {
           console.error(e);
           return false;

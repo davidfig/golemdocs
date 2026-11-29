@@ -1,0 +1,75 @@
+// The layout worker keeps several documents open at once, by the number the page gives each (docs/panes-stage-3.md, step 1): an
+// open names the document it replaces, or replaces every other one when it names none (a page with one document); close, leave
+// and reflow name their document, or act on every one; a read-only open leaves the others' ignored words alone.
+
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { bytes, decode, posted, send, startWorker, stopWorker, waitFor } from './workerHarness.ts';
+
+before(startWorker);
+after(stopWorker);
+
+let nextRequest = 9000;
+/** The document as plain text, or null when the worker says it isn't open. */
+async function textOf(doc: number): Promise<string | null> {
+  const request = nextRequest++;
+  send({ type: 'convert', doc, request, to: 'txt' });
+  const saved = await waitFor('saved', (m) => m.request === request);
+  return saved.error ? null : decode(saved.bytes);
+}
+
+const md = (text: string, name = 'Note.md') => ({ kind: 'md' as const, name, bytes: bytes(text) });
+
+test('a document opened beside another (replacing none of them) leaves the other open', async () => {
+  send({ type: 'open', doc: 101, source: md('First document.\n') });
+  await waitFor('done', (m) => m.doc === 101);
+  send({ type: 'open', doc: 102, source: md('Second document.\n'), readOnly: true, replaces: -1 });
+  await waitFor('done', (m) => m.doc === 102);
+  assert.match((await textOf(101)) ?? '', /First document/);
+  assert.match((await textOf(102)) ?? '', /Second document/);
+  // Commands reach the document they name.
+  send({ type: 'command', doc: 101, command: { kind: 'insertText', text: 'Typed ' } });
+  assert.match((await textOf(101)) ?? '', /Typed First document/);
+  assert.doesNotMatch((await textOf(102)) ?? '', /Typed/);
+});
+
+test('an open that names what it replaces drops that one only', async () => {
+  send({ type: 'open', doc: 103, source: md('Third document.\n'), replaces: 102 });
+  await waitFor('done', (m) => m.doc === 103);
+  assert.equal(await textOf(102), null);
+  assert.match((await textOf(101)) ?? '', /First document/);
+  assert.match((await textOf(103)) ?? '', /Third document/);
+});
+
+test('close names its document, and closes every one when it names none', async () => {
+  send({ type: 'close', doc: 103 });
+  assert.equal(await textOf(103), null);
+  assert.match((await textOf(101)) ?? '', /First document/);
+  send({ type: 'open', doc: 104, source: md('Fourth.\n'), replaces: -1 });
+  await waitFor('done', (m) => m.doc === 104);
+  send({ type: 'close' });
+  assert.equal(await textOf(101), null);
+  assert.equal(await textOf(104), null);
+});
+
+test('an open that names nothing to replace drops every other document, as with one document', async () => {
+  send({ type: 'open', doc: 105, source: md('Fifth.\n') });
+  await waitFor('done', (m) => m.doc === 105);
+  send({ type: 'open', doc: 106, source: md('Sixth.\n'), replaces: -1 });
+  await waitFor('done', (m) => m.doc === 106);
+  send({ type: 'open', doc: 107, source: md('Seventh.\n') });
+  await waitFor('done', (m) => m.doc === 107);
+  assert.equal(await textOf(105), null);
+  assert.equal(await textOf(106), null);
+  assert.match((await textOf(107)) ?? '', /Seventh/);
+});
+
+test('Flow sent for one document lays out that one again, and not the other', async () => {
+  send({ type: 'open', doc: 108, source: md('Eighth.\n'), replaces: -1 });
+  await waitFor('done', (m) => m.doc === 108);
+  const from = posted.length;
+  send({ type: 'reflow', doc: 108, width: 300 });
+  await waitFor('layout', (m) => m.doc === 108, from);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(posted.slice(from).filter((m) => m.type === 'layout' && m.doc === 107).length, 0);
+});

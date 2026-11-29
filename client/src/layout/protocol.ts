@@ -269,6 +269,8 @@ export type ToWorker =
   /** Flow view's settings, and focus mode's (`focus`); a field left out stays as it was (no `width`: the layout is left alone). */
   | {
       type: 'reflow';
+      /** The document whose layout this is (every open document when left out, as a page with one document sends it). */
+      doc?: number;
       width?: number | null;
       measure?: number | null;
       breaks?: boolean;
@@ -306,6 +308,8 @@ export type ToWorker =
       version?: number;
       /** Shown read-only from the start (the embeddable viewer): selecting, finding and copying only, with no room and no squiggles. */
       readOnly?: boolean;
+      /** The open document this one takes the place of (in the same pane), which is dropped; every other one when left out. */
+      replaces?: number;
     }
   /** What was edited here and not saved when the page last went away, to put back into the open document (see storage/editJournal.ts). */
   /** Undo steps kept with the copy just opened (see docs/undo-history.md), to put back before anything else changes it. */
@@ -323,10 +327,13 @@ export type ToWorker =
   | { type: 'takeOver'; doc: number }
   /** Holding a document someone takes over: what there was is saved, so let it go. */
   | { type: 'roomReleased'; doc: number }
-  /** Leaving the page: tell the room. */
-  | { type: 'leave' }
-  /** The open document is closed and none replaces it (the page now shows something the worker does not hold: a plain text file). */
-  | { type: 'close' }
+  /** Leaving the page: tell the room (of `doc`, or of every open document when left out). */
+  | { type: 'leave'; doc?: number }
+  /**
+   * The open document is closed and none replaces it (the page now shows something the worker does not hold: a plain text file):
+   * `doc`, or every open document when left out.
+   */
+  | { type: 'close'; doc?: number }
   /** Bytes of an image part of the open document. */
   | { type: 'media'; doc: number; request: number; part: string }
   /** The address of the link under a page point (for the hover tip). */

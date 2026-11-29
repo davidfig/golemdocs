@@ -55,7 +55,11 @@ with the one document pane there is, and steps 9–10 ship with stage 4.
 1. **The worker keeps documents by number.** `current` becomes a `Map` of open documents; `open` adds (its `replaces` names the
    document it takes the place of, which is left and dropped, as today's single open does); `close`, `leave` and `reflow` carry a
    `doc`; `marks` and `a11y` apply to every document; an unhandled rejection is reported for the document whose task failed, or
-   every one when it can't tell. A read-only open leaves the shared ignored words alone.
+   every one when it can't tell. A read-only open leaves the shared ignored words alone. Done: `documents` (a `Map` by number) with
+   `latest` (the document opened last, for an error nothing waits on) replace `current`; every message that names a `doc` finds
+   that one (`openDoc`), and `open`, `close`, `leave` and `reflow` take an optional one (`replaces` for `open`), acting on every
+   open document when it is left out, so a page with one document (the app today, the viewer) works unchanged. Tested in
+   `client/test/layoutWorker.documents.test.ts`.
 2. **Flow's width per document.** `reflow.ts`'s globals become each document's, given to its layout.
 3. **A channel per session.** `LayoutClient` splits into the connection (requests, answers, faces, embeds) and a `DocumentChannel`
    per session (its `doc`, listener, `viewSent`, accessibility pages). `LayoutClient` keeps its present API as a facade over one

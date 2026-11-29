@@ -5,6 +5,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { menuRow, openMenu } from '../shell/helpers';
+import { openFilesTreeMenu } from './helpers';
 import { vaultShell } from '../shell/vaultShell';
 
 const panel = (page: Page) => page.locator('.wm-files');
@@ -51,7 +52,7 @@ test('File › New Folder opens the sidebar when it is shut, and a browser shows
 test('right-click menus put New folder with the new documents, ahead of Import', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await app.menu('Window', 'Files Sidebar');
-  await panel(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   const labels = await page.getByRole('menu').getByRole('menuitem').allTextContents();
   const at = (label: string) => labels.findIndex((l) => l.startsWith(label));
   expect(at('New folder')).toBeGreaterThan(-1);

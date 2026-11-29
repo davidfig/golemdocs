@@ -5,7 +5,7 @@
 import { expect, test, webkit, type Browser, type Locator, type Page } from '@playwright/test';
 import { App, boxOf, dragOnto } from '../fixtures';
 import { signInAs, uniqueEmail } from '../collab/helpers';
-import { importFile, moveTo, text } from './helpers';
+import { importFile, moveTo, openFilesTreeMenu, text } from './helpers';
 
 const VIEWPORT = { width: 1280, height: 800 };
 
@@ -55,7 +55,7 @@ async function start(engine: 'chromium' | 'webkit', chromium: Browser, baseURL: 
 }
 
 async function newSidebarFolder(page: Page, name: string): Promise<void> {
-  await sidebar(page).locator('.wm-files-tree').click({ button: 'right', position: { x: 100, y: 300 } });
+  await openFilesTreeMenu(sidebar(page).locator('.wm-files-tree'));
   await page.getByRole('menuitem', { name: 'New folder' }).click();
   await page.locator('.wm-files-rename').fill(name);
   await page.keyboard.press('Enter');

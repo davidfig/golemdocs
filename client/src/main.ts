@@ -1429,6 +1429,12 @@ function describeRoom(state: RoomState): string {
   return parts.join(' · ');
 }
 
+/**
+ * Every document open here: one today (`current`), each pane's once there are several (docs/panes-stage-2.md). What the app checks
+ * about all of them (unsaved edits before an update, the vault's copies, live blocks) asks this rather than `current`.
+ */
+const openDocuments = (): OpenDocument[] => [current];
+
 /** Others may be editing the open document with this person now (a room). */
 const sharedLive = (): boolean => current.room?.mode === 'shared';
 
@@ -1445,7 +1451,7 @@ window.addEventListener('pagehide', () => {
 // reach no one. Reloading joins it again, at the view and with the edits saved on the way out.
 window.addEventListener('pageshow', (event) => {
   holdPage();
-  if (event.persisted && current.roomRequested) location.reload();
+  if (event.persisted && openDocuments().some((doc) => doc.roomRequested)) location.reload();
 });
 
 /** The pages of the document before this one are still showing, until the first layout of the new one arrives (see `open`). */
@@ -3338,7 +3344,8 @@ const liveUpdater: StoredUpdater = async (bytes, name, lookup, options) => {
 };
 
 /** Whether a library entry is the document open now. */
-const isOpenEntry = (entry: LibraryEntry): boolean => entry.local !== null && entry.local.id === current.localId;
+/** The open document that is this entry's copy in this browser, if one is. */
+const openDocOf = (entry: LibraryEntry): OpenDocument | null => (entry.local ? (openDocuments().find((doc) => doc.localId === entry.local!.id) ?? null) : null);
 
 /** For the open document edited together: how many changes it had had when the update being made was read from it. */
 const roomSnapshots = new Map<string, number>();
@@ -3407,7 +3414,8 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
   // The open document while it is edited together: as it is in the room now, not as last saved, with how many changes it had
   // had then (an update made from it goes in only if nothing changed since).
   async read(entry) {
-    if (!(isOpenEntry(entry) && current.room?.mode === 'shared')) {
+    const open = openDocOf(entry);
+    if (open?.room?.mode !== 'shared') {
       // Which save of this device's copy the update is made from: it is written only over that same save (see `write`).
       if (entry.local && !opensFromCloud(entry)) {
         const saved = await getSaved(entry.local.id).catch(() => null);
@@ -3416,14 +3424,17 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
       }
       return storedBytes(entry);
     }
-    const doc = current;
     const snapshot = await docWorker.snapshot().catch(() => null);
-    if (!snapshot || current !== doc) return null;
+    if (!snapshot || current !== open) return null;
     roomSnapshots.set(entry.key, snapshot.changes);
     return snapshot.bytes.slice().buffer;
   },
   // Edited together, only the owner's session there longest updates it (docs/live-blocks.md §6): the others wait.
-  writable: (entry) => !(isOpenEntry(entry) && current.room && current.room.mode !== 'solo' && !(current.room.mode === 'shared' && current.room.liveUpdater && !current.shared)),
+  writable: (entry) => {
+    const open = openDocOf(entry);
+    const room = open?.room;
+    return !(room && room.mode !== 'solo' && !(room.mode === 'shared' && room.liveUpdater && !open!.shared));
+  },
   drawing: async (bytes) => (await import('./formats/vectorDoc.ts')).storedDrawing(bytes),
   updater: liveUpdater,
   script: (_from, path) => scriptsApp.produce(path),
@@ -3435,13 +3446,13 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     return source ? worker.exportCopy(source, 'pdf') : null;
   },
   async write(entry, bytes) {
-    const isOpen = isOpenEntry(entry);
+    const open = openDocOf(entry);
     // Edited together, by this session for the owner: put in as an outside edit, which the room sends to everyone. Someone
     // edited meanwhile: tried again in a moment, from the document as it is then.
-    if (isOpen && current.room?.mode === 'shared') {
+    if (open?.room?.mode === 'shared') {
       const changes = roomSnapshots.get(entry.key);
       roomSnapshots.delete(entry.key);
-      if (changes === undefined || !current.room.liveUpdater || current.shared) return false;
+      if (changes === undefined || !open.room.liveUpdater || open.shared) return false;
       const source = sourceFromFile(entry.name, bytes.slice().buffer) ?? { kind: 'docx' as const, name: entry.name, bytes: bytes.slice().buffer };
       const done = await refreshWith(source, changes);
       if (done === 'typed') retryRoomUpdate(entry.key);
@@ -3450,7 +3461,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     }
     // Only in the account, or newer there than here (updated in the background): written there, unless it changed meanwhile
     // (then the next look updates it again). This device's copy, if any, follows as any change from elsewhere does.
-    if (!isOpen && entry.cloud && opensFromCloud(entry)) {
+    if (!open && entry.cloud && opensFromCloud(entry)) {
       if (entry.state === 'conflict' || !account) return false;
       try {
         library.putCloud(await saveDocument(entry.cloud.id, bytes, undefined, entry.cloud.updatedAt));
@@ -3460,7 +3471,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
       }
     }
     // Edited here meanwhile, or edited with others: left for the next check (on open, or the next save of its source).
-    if (!entry.local || entry.state === 'conflict' || (isOpen && (current.unsavedSince > 0 || current.shared || (current.room && current.room.mode !== 'solo')))) return false;
+    if (!entry.local || entry.state === 'conflict' || (open && (open.unsavedSince > 0 || open.shared || (open.room && open.room.mode !== 'solo')))) return false;
     // Saved since the update read it (typing in the open document, autosaved; a sync): its blocks are updated from that next time,
     // rather than this copy, made from the one before, replacing it.
     const readFrom = liveReadFrom.get(entry.key);
@@ -3469,11 +3480,11 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     const info = await saveSaved({ id: entry.local.id, name: entry.name, bytes, owner: account?.id });
     library.putLocal(info);
     if (account) scheduleUpload(info.id);
-    if (isOpen && current.localId === info.id && current.unsavedSince === 0 && !(await refreshFromStore(current))) await openLocal(info.id);
+    if (open && open.localId === info.id && open.unsavedSince === 0 && !(await refreshFromStore(open))) await openLocal(info.id);
     return true;
   },
   report(entry, report) {
-    const open = entry.local !== null && entry.local.id === current.localId;
+    const open = openDocOf(entry) !== null;
     const say = (problem: (typeof report.problems)[number]) => t(`live.error.${problem.code}`, { source: problem.code === 'missing' ? (problem.detail ?? problem.source) : problem.source, detail: problem.detail ?? '' });
     if (open) {
       liveProblems.clear();
@@ -3502,7 +3513,7 @@ let lastInputAt = Date.now();
 for (const type of ['keydown', 'pointerdown', 'wheel']) window.addEventListener(type, () => (lastInputAt = Date.now()), { capture: true, passive: true });
 
 /** The open document's size as stored (0 when it isn't one of the library's). */
-const openSize = (): number => (current.localId ? (library.entries.find((e) => e.local?.id === current.localId)?.size ?? 0) : 0);
+const openSize = (): number => Math.max(0, ...openDocuments().map((doc) => (doc.localId ? (library.entries.find((e) => e.local?.id === doc.localId)?.size ?? 0) : 0)));
 
 /** The status line the background updates last showed, so finishing clears only that. */
 let backgroundStatus: string | null = null;
@@ -3527,7 +3538,10 @@ const backgroundLive = new BackgroundLive<LibraryEntry>({
   // so it is updated once it is closed, here or on another device.
   dependents: (keys) => liveKeeper.dependentsOfKeys(keys),
   sources: (entry) => liveKeeper.sourcesOf(entry),
-  update: async (entry) => (isOpenEntry(entry) && !(current.room?.mode === 'shared' && current.room.liveUpdater) ? 'notNow' : liveKeeper.outcome(entry.key)),
+  update: async (entry) => {
+    const open = openDocOf(entry);
+    return open && !(open.room?.mode === 'shared' && open.room.liveUpdater) ? 'notNow' : liveKeeper.outcome(entry.key);
+  },
   limit: liveLimitBytes,
   idle: () =>
     new Promise<void>((resolve) => {
@@ -7268,11 +7282,12 @@ if (isDesktopApp()) {
     minutes: autoUpdateMinutes,
     lastActivity,
     busy: () => {
-      if (current.unsavedSince || savesInFlight) return 'saving';
+      const docs = openDocuments();
+      if (docs.some((doc) => doc.unsavedSince) || savesInFlight) return 'saving';
       // Something typed and not sent: a comment, or a field (a link, a name, Find...) with text in it.
       const field = document.activeElement;
       if (commentsPanel.hasDraft || (isFormField(field) && ((field as HTMLInputElement).value ?? field?.textContent ?? '').trim() !== '')) return 'typing';
-      if (!uploads.settled || current.shared?.dirty || current.shared?.uploading) return 'uploading';
+      if (!uploads.settled || docs.some((doc) => doc.shared?.dirty || doc.shared?.uploading)) return 'uploading';
       if (vaultService?.current.progress) return 'syncing';
       if (audioEditor?.recording || audioEditor?.playing || [...document.querySelectorAll<HTMLMediaElement>('audio, video')].some((media) => !media.paused)) return 'playing';
       if (modalOpen()) return 'dialog';
@@ -7315,7 +7330,11 @@ async function vaultChanged(touched: string[]): Promise<void> {
     if (entry?.local) sourceSaved(entry.local.id);
   }
   void liveKeeper.flush();
-  const doc = current;
+  await Promise.all(openDocuments().map((doc) => refreshIfTouched(doc, touched)));
+}
+
+/** An open document the vault sync changed (`touched`: ids on either side) gets what it has now, unless it is being edited. */
+async function refreshIfTouched(doc: OpenDocument, touched: string[]): Promise<void> {
   if (!doc.localId || doc.shared || doc.unsavedSince !== 0 || doc.room?.mode === 'shared') return;
   const entry = library.entries.find((e) => e.local?.id === doc.localId);
   const cloudId = entry?.cloud?.id ?? entry?.local?.cloudId;
@@ -7355,7 +7374,7 @@ async function connectVault(): Promise<void> {
   vaultService ??= VaultService.create(() => account?.id ?? null, {
     settled: flushUploads,
     changed: (touched) => void vaultChanged(touched),
-    openLocalId: () => current.localId,
+    openLocalIds: () => openDocuments().flatMap((doc) => (doc.localId ? [doc.localId] : [])),
     inPlace: (files) => library.setVaultEntries(vaultMediaEntries((vaultMedia = files))),
     // The convert worker's script went with a deploy while this page was open: only reloading into the new version brings it back.
     oldBuild: async (message) => {

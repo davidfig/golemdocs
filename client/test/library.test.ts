@@ -224,7 +224,7 @@ test('the vault sync never writes over edits here the account hasn’t got, nor 
   assert.equal((await local.getSaved(first.id))!.info.cloudUpdatedAt, 1, 'its upload still finds the account moved on');
 
   const open = await local.saveFromCloud({ name: 'Open.docx', bytes: bytes(3), owner: 'u1', cloudId: 'c2', cloudUpdatedAt: 1 });
-  await keepSyncedCopy({ id: 'c2', name: 'Open.docx', updatedAt: 2 }, bytes(4), 'u1', open.id);
+  await keepSyncedCopy({ id: 'c2', name: 'Open.docx', updatedAt: 2 }, bytes(4), 'u1', [open.id]);
   assert.deepEqual([...new Uint8Array((await local.getSaved(open.id))!.bytes)], [3]);
 });
 

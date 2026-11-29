@@ -108,8 +108,11 @@ every step the app behaves exactly as before; the full e2e suite runs before the
 3. **Every worker call about the document through one object.** Done: `docWorker` (a `DocumentChannel`, still the one
    `LayoutClient`) takes the 73 calls about the open document; `worker` keeps the app's (locale, marks, Screen Reader Mode,
    spelling, thesaurus, copies of other files, `warm`, `ping`, `embeds`).
-4. **"Every open document" asked in one place.** `openDocuments()` (one today) used by the updater's `busy()`, the vault,
-   `openDocumentIds`, `isOpenEntry` / `openSize`, the page-lifecycle handlers and the settings applied live.
+4. **"Every open document" asked in one place.** Done: `openDocuments()` (one today) is asked by the updater's `busy()`, the
+   vault (`openLocalIds`, down to `keepSyncedCopy`), `vaultChanged`, the live keeper (`openDocOf(entry)` in place of
+   `isOpenEntry`), `openSize` and `pageshow`. Left for later steps: `openDocumentIds` (Files and the dashboard mark the active
+   document; marking every open one is stage 3's), `pagehide` / `visibilitychange` (they save, which is the session's, step 9) and
+   the settings applied live (they act on the editors, step 11).
 5. **Reset what `beginOpen` misses** (`sourceBar`, `panelStrip`, `panelCamera`, `spellMenuAt`, `headingWaiting`, `outlineAsked`):
    harmless today, bugs with two documents.
 

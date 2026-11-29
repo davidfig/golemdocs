@@ -36,8 +36,8 @@ export interface VaultHooks {
   settled(): Promise<void>;
   /** A sync changed documents (in this browser or the account): the page's list of them is out of date, and so is an editor showing one of `touched` (their ids on that side). */
   changed(touched: string[]): void;
-  /** This browser's id for the document open in the editor, if any: the sync leaves its copy to `changed`. */
-  openLocalId?(): string | null;
+  /** This browser's ids for the documents open in an editor: the sync leaves their copies to `changed`. */
+  openLocalIds?(): string[];
   /** The vault's audio and video too big for the account (see `SyncReport.inPlace`), after every sync, in the folder `root`. */
   inPlace?(files: LocalFile[], root: string): void;
   /**
@@ -380,7 +380,7 @@ export class VaultService {
       if (!current()) return;
       const account = this.account(); // signing out can happen while waiting
       const gone = () => !current();
-      const real = realHost(root, this.bridge, this.codec, account, () => this.hooks.openLocalId?.() ?? null);
+      const real = realHost(root, this.bridge, this.codec, account, () => this.hooks.openLocalIds?.() ?? []);
       // Copies of folders shared with this account are kept apart (vaultShared.ts): the vault's own sync never sees them.
       const memoryFor: MemoryFor = (name) => vaultMemory(`${root}\n${name}`);
       const copies = account ? await sharedRoot(memoryFor).catch(() => null) : null;

@@ -105,8 +105,9 @@ every step the app behaves exactly as before; the full e2e suite runs before the
    bytes for `saveInBrowser`, `upload`, `newInSharedFolder` and `download`. Left as they were, since each differs per editor on
    purpose: `bounds` and `showFind` (media and pages have no bounds; slides use the Find dialog), and the PDF of `print` and
    `convertTo`.
-3. **Every worker call about the document through one object** (`docWorker`, still the one `LayoutClient`), so stage 3 can add the
-   session's channel in one place.
+3. **Every worker call about the document through one object.** Done: `docWorker` (a `DocumentChannel`, still the one
+   `LayoutClient`) takes the 73 calls about the open document; `worker` keeps the app's (locale, marks, Screen Reader Mode,
+   spelling, thesaurus, copies of other files, `warm`, `ping`, `embeds`).
 4. **"Every open document" asked in one place.** `openDocuments()` (one today) used by the updater's `busy()`, the vault,
    `openDocumentIds`, `isOpenEntry` / `openSize`, the page-lifecycle handlers and the settings applied live.
 5. **Reset what `beginOpen` misses** (`sourceBar`, `panelStrip`, `panelCamera`, `spellMenuAt`, `headingWaiting`, `outlineAsked`):

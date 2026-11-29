@@ -291,6 +291,13 @@ selection.setCaretWidth(caretPoints());
 const worker = new LayoutClient((faces) => {
   for (const face of faces) atlases.define(face);
 });
+/**
+ * What the worker is asked about the open document. Every such call goes through here, not `worker`, so that each document can have
+ * its own channel once several are open (docs/panes-stage-2.md, step 3); `worker` is left with what is the app's: the locale, the
+ * formatting marks, Screen Reader Mode, spelling and the thesaurus, copies converted from other files, and starting it early.
+ */
+type DocumentChannel = Pick<LayoutClient, 'open' | 'openReadOnly' | 'close' | 'pointer' | 'joinRoom' | 'takeOver' | 'roomReleased' | 'leave' | 'setReflow' | 'setFocusBand' | 'command' | 'insertImage' | 'setShapes' | 'setVectorScene' | 'stepVector' | 'stepShapes' | 'putDrawing' | 'replacePicture' | 'media' | 'view' | 'linkAt' | 'textAt' | 'livePart' | 'headings' | 'outline' | 'goTo' | 'save' | 'saveMarked' | 'restoreUndo' | 'snapshot' | 'replayJournal' | 'convert' | 'pictureBase' | 'refresh'>;
+const docWorker: DocumentChannel = worker;
 await localeReady;
 worker.setLocale(getLocale());
 holdPage();
@@ -540,7 +547,7 @@ const readingPercent = (place: ReadingPlace): number => (place.pages ? Math.roun
 function goToReading(place: ReadingPlace): void {
   readingHold = { y: null };
   if (!loaded) hidePagesForPlace(true);
-  worker.goTo(place.place);
+  docWorker.goTo(place.place);
   // In case the place is never laid out (another edition of the book): reading carries on from wherever the view is.
   const hold = readingHold;
   const letGo = (): void => {
@@ -587,7 +594,7 @@ function trackReading(): void {
   readingLanded = '';
   const page = pages.indexOf(top.page) + 1;
   const count = pages.length;
-  void worker.textAt(top.page.id, top.x, top.y).then((place) => {
+  void docWorker.textAt(top.page.id, top.x, top.y).then((place) => {
     if (place && reading === book && !readingHold) book.read({ place, page, pages: count }, Date.now(), landed);
   });
 }
@@ -629,7 +636,7 @@ function readTurnedPage(): void {
   if (!top) return;
   const book = reading;
   // At the page's left edge: the start of the first line in view, not the middle of it.
-  void worker.textAt(top.page.id, 0, top.y).then((place) => {
+  void docWorker.textAt(top.page.id, 0, top.y).then((place) => {
     if (place && reading === book) send({ kind: 'select', paragraph: place[0], from: place[1], to: place[1], quiet: true });
   });
 }
@@ -803,7 +810,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   startWordHistory(options);
   // One renderer for every document: clear() drops the old textures and any loads still under way.
   renderer.images?.clear();
-  renderer.images ??= new ImageRenderer(gl!, { bytes: (part) => worker.media(part) }, assetLoaded, requestRender);
+  renderer.images ??= new ImageRenderer(gl!, { bytes: (part) => docWorker.media(part) }, assetLoaded, requestRender);
   renderer.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
   keepHeldAt = null;
   outlineJump = null;
@@ -915,7 +922,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   const savedCamera = pendingView?.camera;
   if (savedCamera?.reflow && viewMode === 'flow') camera.zoom = Math.min(Math.max(savedCamera.zoom, camera.minZoom), camera.maxZoom);
   syncReflow(true);
-  worker.open(source, {
+  docWorker.open(source, {
     opened(docName, format, fixedPages, outdated) {
       name = opening.name = docName;
       opening.kind = format;
@@ -926,9 +933,9 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (outdated) opening.notice = outdatedPages();
       spellDialog.sendLive();
       startIgnored(current);
-      worker.command({ kind: 'autoFormat', on: autoFormatOn() });
-      worker.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() });
-      worker.command({ kind: 'liveOwner', owner: liveOwner() });
+      docWorker.command({ kind: 'autoFormat', on: autoFormatOn() });
+      docWorker.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() });
+      docWorker.command({ kind: 'liveOwner', owner: liveOwner() });
       if (!opening.none) setStatus(t('app.layingOut', { name }));
     },
     layout(update) {
@@ -1073,7 +1080,7 @@ async function releaseRoom(doc: OpenDocument): Promise<void> {
     await saveAndSend();
   } finally {
     if (current === doc && sheetRoomHandle) sheetRoomHandle.client.released();
-    else if (current === doc) worker.roomReleased();
+    else if (current === doc) docWorker.roomReleased();
   }
 }
 
@@ -1170,7 +1177,7 @@ async function keepWatchedEdits(doc: OpenDocument): Promise<void> {
 function takeOverEditing(): boolean {
   if (!current.room?.watching) return false;
   if (sheetRoomHandle) sheetRoomHandle.client.takeOver();
-  else worker.takeOver();
+  else docWorker.takeOver();
   setStatus(t('room.takingOver'));
   return true;
 }
@@ -1194,7 +1201,7 @@ function roomGone(doc: OpenDocument): void {
 async function migrateText(doc: OpenDocument, name: string, options: { localId?: string; shared?: CloudDocument }): Promise<void> {
   try {
     const notice = doc.notice; // the switch that made it text says what it left out
-    const bytes = await worker.convert('txt');
+    const bytes = await docWorker.convert('txt');
     if (current !== doc) return;
     await openLarge(name, bytes, { localId: options.localId, shared: options.shared });
     // The text editor is ready at once, so the notice is said now rather than held for a worker that has nothing to load.
@@ -1431,7 +1438,7 @@ window.addEventListener('pagehide', () => {
   void reading?.send(true);
   void docWords?.flush(true);
   saveIfEdited();
-  worker.leave();
+  docWorker.leave();
   letPageGo();
 });
 // Back from the back/forward cache: the room was left on the way out (above), so edits here would
@@ -1565,7 +1572,7 @@ function syncReflow(immediate = false): void {
     flowSent = flow;
     // Flow's width changes under a document already laid out in Flow: the reader's place is kept where it is on screen.
     const view = was !== null && reflowSent !== null && loaded && !keepPages ? readingPoint() : undefined;
-    worker.setReflow(reflowSent, lineCharacters(lineLength), pageBreaks, view);
+    docWorker.setReflow(reflowSent, lineCharacters(lineLength), pageBreaks, view);
   };
   clearTimeout(reflowTimer);
   if (immediate || target === null || target === reflowSent) send();
@@ -1601,7 +1608,7 @@ function syncFocus(): void {
   if (!on) renderer.focusBand = null;
   if (on === focusSent) return;
   focusSent = on;
-  worker.setFocusBand(on);
+  docWorker.setFocusBand(on);
 }
 
 /** Word's page view (not reflowed text, a grid or a picture). */
@@ -1869,7 +1876,7 @@ async function uploadShared(): Promise<void> {
   try {
     // No name: only the owner renames it (`fileName()` would also be the next document's, if one is
     // being opened). The whole document goes, so what it is edited as (Markdown...) is kept.
-    const bytes = (await editorBytes('stored')) ?? (await worker.save());
+    const bytes = (await editorBytes('stored')) ?? (await docWorker.save());
     if (bytes.length >= CHUNK_MIN_FILE) {
       // A big document goes as chunks, and after the first save of this session only those that changed.
       const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
@@ -1924,7 +1931,7 @@ function bringBackEdits(info: SavedInfo, source: DocumentSource, plan: RecoveryP
   if (doc.localId !== info.id) return;
   doc.journal?.attach(info.id, info.updatedAt);
   // The undo steps kept with this copy go back first: kept edits are replayed on top of them, as one more step.
-  if (undo && !textView.active && !sheetView.active && !slidesView.active && source.kind !== 'audio' && source.kind !== 'video') worker.restoreUndo(undo);
+  if (undo && !textView.active && !sheetView.active && !slidesView.active && source.kind !== 'audio' && source.kind !== 'video') docWorker.restoreUndo(undo);
   if (!plan) return;
   for (const session of plan.discard) removeJournal(localStorage, info.id, session);
   // A kept journal is of a document, and those open in the worker: not one that has since become something else (a workbook, a big text file).
@@ -1935,7 +1942,7 @@ function bringBackEdits(info: SavedInfo, source: DocumentSource, plan: RecoveryP
     return;
   }
   if (plan.replay.length && inWorker) {
-    worker.replayJournal(plan.replay);
+    docWorker.replayJournal(plan.replay);
     doc.absorbing = plan.absorb;
     documentEdited();
   }
@@ -2313,7 +2320,7 @@ function joinRoomOf(doc: OpenDocument, cloudId: string): void {
   const room = networkRoom(cloudId);
   if (!room) return;
   doc.roomRequested = true;
-  worker.joinRoom(room);
+  docWorker.joinRoom(room);
 }
 
 /** One upload: the queue says when (and handles what failing means); here is what it changes on screen. */
@@ -2365,7 +2372,7 @@ const mergeHost: MergeHost = {
           }
         }
         // Typed meanwhile: what is on screen is `before` plus that typing, without the account's changes. Merge it in too.
-        const onScreen = await worker.save();
+        const onScreen = await docWorker.save();
         const { mergeStored } = await import('./formats/merge.ts');
         const again = await mergeStored(before, onScreen, next);
         if (!again) return keepTyping(doc, onScreen);
@@ -2374,7 +2381,7 @@ const mergeHost: MergeHost = {
         before = onScreen;
         next = again;
       }
-      return current !== doc || keepTyping(doc, await worker.save());
+      return current !== doc || keepTyping(doc, await docWorker.save());
     } finally {
       doc.merging = undefined;
       done();
@@ -2484,7 +2491,7 @@ async function copyDocumentLiveLink(): Promise<void> {
     const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
     const page = nearestPage(pages, center.x, center.y);
     part = page ? `page:${pages.indexOf(page) + 1}` : null;
-  } else part = await worker.livePart();
+  } else part = await docWorker.livePart();
   if (!part) return reportError(t('live.copy.nothing'));
   const source = `${fileName()}#${part}`;
   const attr = source.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -2744,7 +2751,7 @@ function saveInBrowser(): Promise<string | null> {
   // A Markdown document shown as its source is saved as the document with the source merged in, never as the bare text.
   const source = markdownSource?.doc === doc ? markdownSource : null;
   const editor = source ? null : editorSave('stored');
-  const marked = source || editor ? null : worker.saveMarked();
+  const marked = source || editor ? null : docWorker.saveMarked();
   const bytes = source ? sourceMerged(source, textView.snapshot()!) : (editor?.bytes ?? marked!.then((saved) => saved.bytes));
   bytes.catch(() => {}); // handled below, once earlier saves are written
   const done = saving.then(async () => {
@@ -3122,7 +3129,7 @@ async function openLocal(id: string): Promise<void> {
       const room = current === doc && !doc.roomRequested ? networkRoom(cloudId) : undefined;
       if (!room) return;
       doc.roomRequested = true;
-      worker.joinRoom(room);
+      docWorker.joinRoom(room);
     });
   }
 }
@@ -3360,7 +3367,7 @@ function loadLiveOwner(): void {
   const id = account?.id ?? null;
   setLiveAccount(id);
   // Blocks pasted in the open document are signed with it (the layout worker's `liveOwner`).
-  const tell = (): void => worker.command({ kind: 'liveOwner', owner: liveOwner() });
+  const tell = (): void => docWorker.command({ kind: 'liveOwner', owner: liveOwner() });
   tell();
   if (!id) {
     liveOwnerLoaded = Promise.resolve();
@@ -3410,7 +3417,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
       return storedBytes(entry);
     }
     const doc = current;
-    const snapshot = await worker.snapshot().catch(() => null);
+    const snapshot = await docWorker.snapshot().catch(() => null);
     if (!snapshot || current !== doc) return null;
     roomSnapshots.set(entry.key, snapshot.changes);
     return snapshot.bytes.slice().buffer;
@@ -3571,7 +3578,7 @@ const liveCard = new LiveCard({
   problem: (source) => liveProblems.get(source) ?? (current.shared ? t('live.card.keptBy', { owner: sharedOwner(current.shared.id) }) : null),
   canUpdate: () => !current.shared,
   // Anyone who can edit the document may turn a block into what it shows (the worker refuses where it is read-only).
-  stop: (source) => worker.command({ kind: 'stopLive', source }),
+  stop: (source) => docWorker.command({ kind: 'stopLive', source }),
   canStop: () => FORMATS[current.kind].editable && current.shared?.role !== 'viewer' && current.room?.role !== 'viewer',
   isForeign: (source) => liveForeign.has(source),
   makeMine: (source) => void makeLiveMine(source),
@@ -3641,7 +3648,7 @@ async function makeLivePdf(): Promise<void> {
   let name = `${base}.pdf`;
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n}).pdf`;
   // The source is named as a link in the same folder names it: by its name.
-  const bytes = await newLiveExport(entry.name, await worker.convert('pdf'), new Uint8Array(stored), await newBlockBy());
+  const bytes = await newLiveExport(entry.name, await docWorker.convert('pdf'), new Uint8Array(stored), await newBlockBy());
   const info = await saveSaved({ name, bytes, owner: account?.id, folderId: entry.local?.folderId ?? undefined });
   library.putLocal(info);
   void refreshLibrary();
@@ -3873,7 +3880,7 @@ async function newInSharedFolder(share: SharedFolder, folderId: string, docKind?
     await ready;
     if (converted) await convertTo(docKind ?? lastNewKind());
     if (current !== doc || !doc.shared) return;
-    const bytes = (await editorBytes('stored')) ?? (await worker.save());
+    const bytes = (await editorBytes('stored')) ?? (await docWorker.save());
     const made = await createInSharedFolder(share.ownerId, folderId, fileName(), bytes);
     sharedDocs.set(made.id, sharedFolderDoc(share, made));
     if (current !== doc || !doc.shared) return;
@@ -4009,7 +4016,7 @@ async function download(): Promise<void> {
     const name = large ? textView.fileName : fileName();
     const type = large ? 'text/plain' : FORMATS[current.kind].mime;
     const kind = current.kind as Format;
-    const bytes = large ?? (await editorBytes('file')) ?? (await worker.convert(kind));
+    const bytes = large ?? (await editorBytes('file')) ?? (await docWorker.convert(kind));
     if (await saveFile(name, bytes, type)) setStatus(t('app.downloaded', { name }));
   } catch (e) {
     reportError(t('app.downloadFailed', { message: (e as Error).message }));
@@ -4026,7 +4033,7 @@ async function print(preview: boolean): Promise<void> {
   const sheetPdf = sheetView.active ? sheetView.printPdf() : slidesView.active ? slidesView.printPdf() : null;
   if (!sheetPdf && !(await openAsDocument())) return;
   const name = fileName().replace(/\.[^.]*$/, '') + '.pdf'; // named now: another document may be open by the time the bytes come back
-  const bytes = (sheetPdf ? await sheetPdf : await worker.convert('pdf')) as Uint8Array;
+  const bytes = (sheetPdf ? await sheetPdf : await docWorker.convert('pdf')) as Uint8Array;
   try {
     const outcome = await printPdf(name, bytes, preview);
     if (outcome === 'preview') setStatus(t('app.printInPreview'));
@@ -4109,7 +4116,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const name = stem(current.name) + FORMATS[to].extensions[0];
   // A document becomes a workbook proper (its first table, a sheet), to edit in the grid; other formats keep the document in the app's own file.
   const toWorkbook = !inGrid && (to === 'xlsx' || to === 'pptx');
-  const bytes = inGrid ?? (toWorkbook ? worker.convert(to) : worker.save(to));
+  const bytes = inGrid ?? (toWorkbook ? docWorker.convert(to) : docWorker.save(to));
   bytes.catch(() => {});
   const done = saving.then(async () => {
     const kept = keepBook && doc.localId ? ((await getSavedManifest(doc.localId).catch(() => null)) ?? (await getSaved(doc.localId).catch(() => null))) : null;
@@ -4173,7 +4180,7 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
   try {
     const name = stem(current.name) + FORMATS[to].extensions[0];
     const latest = openTicket();
-    const bytes = await worker.convert(to);
+    const bytes = await docWorker.convert(to);
     if (!latest()) return;
     open({ kind: 'svg', name, bytes: bytes.slice().buffer });
     documentEdited();
@@ -4218,7 +4225,7 @@ async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Pr
   if (sharedLive() || current.shared) return reportError(t('picture.detour.unavailable'));
   const doc = current;
   try {
-    const bytes = await worker.media(picture.part);
+    const bytes = await docWorker.media(picture.part);
     const type = sniffImage(bytes)?.type;
     if (!type) return reportError(t('app.notImage'));
     const id = await saveNow();
@@ -4257,8 +4264,8 @@ async function finishPictureDetour(apply: boolean): Promise<void> {
 
 /** The document is open again: its picture is the one selected, and the edited one goes in its place. */
 function putEditedPicture(back: EditedPicture): void {
-  worker.command({ kind: 'select', paragraph: back.at.paragraph, from: back.at.offset, to: back.at.offset + 1 });
-  worker.replacePicture(back.bytes, back.ext, back.aspect);
+  docWorker.command({ kind: 'select', paragraph: back.at.paragraph, from: back.at.offset, to: back.at.offset + 1 });
+  docWorker.replacePicture(back.bytes, back.ext, back.aspect);
   documentEdited();
 }
 
@@ -4271,7 +4278,7 @@ async function loadPictureBase(): Promise<void> {
   if (baseFor === doc) return;
   baseFor = doc;
   try {
-    const bitmap = await decodeImage(await worker.pictureBase());
+    const bitmap = await decodeImage(await docWorker.pictureBase());
     const { context } = makeCanvas(bitmap.width, bitmap.height);
     context.drawImage(bitmap, 0, 0);
     const data = context.getImageData(0, 0, bitmap.width, bitmap.height);
@@ -4284,7 +4291,7 @@ async function loadPictureBase(): Promise<void> {
 }
 
 /** The open picture as a file, of the type it is edited as. */
-const pictureBytes = (): Promise<Uint8Array> => worker.convert(current.kind as Format);
+const pictureBytes = (): Promise<Uint8Array> => docWorker.convert(current.kind as Format);
 
 /** Opens a picture in place of the open one, and saves it soon. */
 function showPicture(bytes: Uint8Array): void {
@@ -4466,7 +4473,7 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
   openRequests++;
   // No account id is passed on: the layout worker has no document here, so it joins no room. The text editor joins its own (`joinTextRoom`).
   const { opening } = beginOpen({ kind: 'txt', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared });
-  worker.close();
+  docWorker.close();
   spellDialog.sendLive(); // what is underlined, and the person's words: the worker holds them for text files too
   startIgnored(opening);
   const text = toUtf8WithEncoding(bytes);
@@ -4518,7 +4525,7 @@ async function showMarkdownSource(): Promise<void> {
   if (doc.shared || doc.room?.mode === 'shared' || doc.room?.watching) return reportError(t('app.sourceWhileShared'));
   sourceSwitching = true;
   try {
-    const [, snapshot, file] = await Promise.all([textView.load(), worker.snapshot(), worker.convert('md')]);
+    const [, snapshot, file] = await Promise.all([textView.load(), docWorker.snapshot(), docWorker.convert('md')]);
     if (current !== doc || textView.active || sharedLive()) return; // someone joined meanwhile
     const name = fileName();
     markdownSource = { doc, base: snapshot.bytes, changes: snapshot.changes, text: new TextDecoder().decode(file), view: { x: camera.x, y: camera.y, zoom: camera.zoom } };
@@ -4556,13 +4563,13 @@ async function leaveMarkdownSource(): Promise<void> {
     let opened = merged && sourceFromFile(fileName(), merged.slice().buffer);
     let done: boolean | 'typed' = !opened || source.refused === true;
     for (let tries = 0; opened && done !== true && !source.refused && tries < 3; tries++) {
-      const base = tries === 0 ? source : { ...source, ...(await worker.snapshot().then((s) => ({ base: s.bytes, changes: s.changes }))) };
+      const base = tries === 0 ? source : { ...source, ...(await docWorker.snapshot().then((s) => ({ base: s.bytes, changes: s.changes }))) };
       if (tries > 0) {
         merged = await sourceMerged(base, new TextEncoder().encode(text));
         opened = sourceFromFile(fileName(), merged.slice().buffer);
         if (!opened) break;
       }
-      done = await worker.refresh(opened, null, base.changes, true).catch(() => false);
+      done = await docWorker.refresh(opened, null, base.changes, true).catch(() => false);
       if (current !== doc || markdownSource !== source) return;
       if (done === false) break;
     }
@@ -4619,7 +4626,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && sheetRoomHandle ? current.room : null;
   const { opening } = beginOpen({ kind: options.delimited ?? 'xlsx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null });
-  worker.close();
+  docWorker.close();
   sheetImageFor = opening;
   // A workbook opens at its first cell, at 100%: not where the last document was.
   camera.zoom = Math.min(Math.max(1, camera.minZoom), camera.maxZoom);
@@ -4661,7 +4668,7 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && sheetRoomHandle ? current.room : null;
   const { opening } = beginOpen({ kind: 'pptx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null });
-  worker.close();
+  docWorker.close();
   await slidesView.open(name, bytes);
   // Another document was opened while the deck was read.
   if (current !== opening || !slidesView.active) return;
@@ -4977,7 +4984,7 @@ async function insertPicture(file: File, at?: { x: number; y: number }): Promise
       if (hit) send({ kind: 'pointer', page: hit.page.id, x: hit.x, y: hit.y });
     }
     // At 96 dpi, in EMUs; the document trims it to the page.
-    worker.insertImage(bytes, image.type, Math.max(image.width, 1) * 9525, Math.max(image.height, 1) * 9525, name.replace(/\.[^.]*$/, ''));
+    docWorker.insertImage(bytes, image.type, Math.max(image.width, 1) * 9525, Math.max(image.height, 1) * 9525, name.replace(/\.[^.]*$/, ''));
     focusInput();
   } catch (e) {
     reportError(t('picture.insertFailed', { message: (e as Error).message }));
@@ -5000,7 +5007,7 @@ async function putDrawing(svg: string, description: string, at?: { x: number; y:
     setTimeout(() => newDrawingSince === known && (newDrawingSince = null), 5000);
   }
   // At 96 dpi, in EMUs; the document trims it to the page.
-  worker.putDrawing({ svg, png: picture.png, width: Math.max(picture.width, 1) * 9525, height: Math.max(picture.height, 1) * 9525, description });
+  docWorker.putDrawing({ svg, png: picture.png, width: Math.max(picture.width, 1) * 9525, height: Math.max(picture.height, 1) * 9525, description });
   documentEdited();
   focusInput();
 }
@@ -5145,7 +5152,7 @@ const nextSelection = (): Promise<void> => new Promise((resolve) => selectionWai
 function copySelectedPicture(cut: boolean): boolean {
   const picture = selectedPicture;
   if (!picture || textView.active) return false;
-  const png = worker
+  const png = docWorker
     .media(picture.part)
     .then((bytes) => transcode(bytes, 'png'))
     .then((bytes) => new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/png' }));
@@ -5230,7 +5237,7 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
   }
   // In a live block: it can be turned into ordinary content (docs/live-blocks.md §9).
   if (live) {
-    items.push({ label: t('live.field.unlink'), run: () => worker.command({ kind: 'stopLive', source: live }) });
+    items.push({ label: t('live.field.unlink'), run: () => docWorker.command({ kind: 'stopLive', source: live }) });
   }
   showPopupMenu(items, at.x, at.y, word ? t('spelling.synonyms') : table ? stripMnemonic(t('chrome.menu.table')) : t('live.card.title'), focusInput);
 }
@@ -5408,8 +5415,8 @@ const ANNOTATION_EDITS = new Set<WireCommand['kind']>(['annotate', 'delete', 'un
 /** Commands the app sends by itself as a document opens (spelling, word counts): they say nothing about the user having touched it. */
 const BACKGROUND_COMMANDS = new Set<WireCommand['kind']>(['spellCheck', 'spellIgnored', 'spellWords', 'countWords', 'getProperties', 'getDocumentInfo', 'getHeading', 'autoFormat', 'autoCorrect', 'liveOwner']);
 
-onAutoFormat((on) => worker.command({ kind: 'autoFormat', on }));
-onAutoCorrect(() => worker.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() }));
+onAutoFormat((on) => docWorker.command({ kind: 'autoFormat', on }));
+onAutoCorrect(() => docWorker.command({ kind: 'autoCorrect', options: autoCorrectOptions(), replacements: autoCorrectReplacements() }));
 /** Commands the user caused so far: the saved caret and selection are only put back if there have been none since the document opened. */
 let commandsSent = 0;
 /** `commandsSent` when the document being opened was asked for. */
@@ -5423,7 +5430,7 @@ function send(command: WireCommand): void {
     editSent ||= performance.now();
     if (FORMATS[current.kind].editable || (annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited();
   }
-  worker.command(command);
+  docWorker.command(command);
 }
 
 // On Android the web view raises the keyboard for a focused text input as soon as it is touched anywhere (even the menu button), and
@@ -5660,7 +5667,7 @@ function render(): void {
     // The pages in view and a screen either side keep their glyphs unpacked, or get them back, and are where squiggles are found.
     const range = reach();
     shelf.keep(pages.slice(range.from, range.to));
-    worker.view(range.from, range.to);
+    docWorker.view(range.from, range.to);
     lastStats = renderer.render(camera, pages, selection, caretVisible, pagesDark());
     if (selection.fading) requestRender();
   }
@@ -5875,7 +5882,7 @@ function press(e: Press): void {
   }
   if (!hit) return;
   // The link is read where the pointer is, before the click moves the caret: with Markdown at the caret on, the caret's paragraph turns into its source and the link is no longer there to find.
-  if (e.metaKey || e.ctrlKey) void worker.linkAt(hit.page.id, hit.x, hit.y).then((found) => found.url && followLink(found.url));
+  if (e.metaKey || e.ctrlKey) void docWorker.linkAt(hit.page.id, hit.x, hit.y).then((found) => found.url && followLink(found.url));
   // A press on a task item's check box only toggles it: no selection, drag or double click (the worker toggles it on a plain click).
   if (overCheckbox && FORMATS[current.kind].editable) {
     lastClick.count = 0;
@@ -6264,7 +6271,7 @@ function sendPointer(): void {
   pointerSentAt = performance.now();
   const at = pointerAt;
   const hit = at && pageAt(at.x, at.y);
-  worker.pointer(hit ? { page: pages.indexOf(hit.page), x: hit.x, y: hit.y } : null);
+  docWorker.pointer(hit ? { page: pages.indexOf(hit.page), x: hit.x, y: hit.y } : null);
 }
 
 function pointerMoved(x: number, y: number): void {
@@ -6361,7 +6368,7 @@ function hoverLink(at: Hover): void {
     const asked = hoverAt;
     hoverAt = null;
     const hit = asked && loaded ? pageAt(asked.x, asked.y) : null;
-    const found = hit ? await worker.linkAt(hit.page.id, hit.x, hit.y) : null;
+    const found = hit ? await docWorker.linkAt(hit.page.id, hit.x, hit.y) : null;
     const url = found?.url ?? null;
     hoverBusy = false;
     overLink = url !== null && hoverInside;
@@ -7339,7 +7346,7 @@ async function refreshFromStore(doc: OpenDocument): Promise<boolean | 'typed'> {
 /** Puts `source` (the open document's new content) into it in place, keeping the view on the text at its top; false if it can't be. */
 function refreshWith(source: DocumentSource, changes?: number): Promise<boolean | 'typed'> {
   const top = pageAt(canvas.clientWidth / 2, 0);
-  return worker.refresh(source, top && { page: top.page.id, x: top.x, y: top.y }, changes);
+  return docWorker.refresh(source, top && { page: top.page.id, x: top.x, y: top.y }, changes);
 }
 
 /** Starts (or restarts, after signing in or out) keeping the vault folder in step. */
@@ -8227,7 +8234,7 @@ function kindEngine(): DocumentEngine | null {
 
 /**
  * The open document's bytes when an editor other than the layout worker's holds it, or null when the worker does (it is asked
- * itself: `worker.save()`, `saveMarked()`, `convert()`). `stored` is as it is kept here (a workbook with its grid's layout, a page
+ * itself: `docWorker.save()`, `saveMarked()`, `convert()`). `stored` is as it is kept here (a workbook with its grid's layout, a page
  * as it came), `file` as it is downloaded. Asked for now, while that editor still has the document.
  */
 function editorBytes(purpose: 'stored' | 'file'): Promise<Uint8Array> | null {
@@ -8545,7 +8552,7 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && sheetRoomHandle ? current.room : null;
   const { opening } = beginOpen({ kind, name, bytes: new ArrayBuffer(0) }, { ...options, keepRoom: keptRoom !== null });
-  worker.close();
+  docWorker.close();
   const blob = 'blob' in input ? input.blob : null;
   const url = blob ? URL.createObjectURL(blob) : (input as { url: string }).url;
   const size = blob ? blob.size : (input as { size: number }).size;
@@ -8849,7 +8856,7 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
   const latest = openTicket();
   const { name, opening } = beginOpen(source, { ...options, pageChecked: true });
   current.kind = 'page';
-  worker.close();
+  docWorker.close();
   // Nothing in it is edited here, so no room is ever asked for (see joinRoomOf).
   opening.roomRequested = true;
   const key = pageKeyOf(options);
@@ -9030,13 +9037,13 @@ async function loadVector(): Promise<VectorSession> {
         pagesPanel.refresh(); // the thumbnail shows the drawing as it is now (see thumbnailPixels), whichever way it is saved
         if (!isDrawing() || !isVectorFormat(current.kind as Format) || !sharedLive()) return false;
         ensureUids(scene);
-        worker.setVectorScene(scene, base);
+        docWorker.setVectorScene(scene, base);
         documentEdited();
         return true;
       },
       step: (direction) => {
         if (!isDrawing() || !isVectorFormat(current.kind as Format) || !sharedLive()) return false;
-        worker.stepVector(direction);
+        docWorker.stepVector(direction);
         return true;
       },
       reopen(bytes) {
@@ -9079,7 +9086,7 @@ async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string):
   const doc = current;
   try {
     const session = await loadVector();
-    const bytes = await worker.media(svg);
+    const bytes = await docWorker.media(svg);
     if (doc !== current || embeddedDrawing) return;
     const width = pagesById.get(pageId)?.images.find((i) => i.svg === svg)?.width ?? 0;
     embeddedDrawing = { svg, page: pageId, latest: null, width, ...(embed !== undefined && { embed }) };
@@ -9143,10 +9150,10 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
           openSource(`local:${current.localId}`, 'replace');
           return;
         }
-        worker.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
+        docWorker.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
         return;
       }
-      worker.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
+      docWorker.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
       documentEdited();
     }
   } catch (error) {
@@ -9169,7 +9176,7 @@ async function showDrawing(): Promise<void> {
   try {
     const session = await loadVector();
     if (session.editor.active || doc !== current) return;
-    await session.open(await worker.convert(doc.kind as Format));
+    await session.open(await docWorker.convert(doc.kind as Format));
     // A drawing edited together: the editor is given the drawing with the ids its nodes have in the room.
     if (latestVectorScene) session.syncScene(latestVectorScene);
   } catch {
@@ -9192,7 +9199,7 @@ const drawLayer: DrawLayer = new DrawLayer(document.getElementById('viewport')!,
   page: () => pages[0],
   style: () => drawStyle,
   setStyle: (change) => setDrawStyle(change),
-  sample: async (at): Promise<string | null> => samplePicture(await worker.pictureBase(), drawLayer.shapes, at),
+  sample: async (at): Promise<string | null> => samplePicture(await docWorker.pictureBase(), drawLayer.shapes, at),
   changed: () => requestRender(),
   shapesChanged: changeShapes,
   undo: () => stepShapes('undo'),
@@ -9200,13 +9207,13 @@ const drawLayer: DrawLayer = new DrawLayer(document.getElementById('viewport')!,
 
 /** The shapes drawn over the picture changed (from `base`, when drawn here): the worker keeps them, and the picture is saved with them. */
 function changeShapes(shapes: Shape[], base?: Shape[]): void {
-  worker.setShapes(shapes, base);
+  docWorker.setShapes(shapes, base);
   documentEdited();
 }
 
 /** Undo or redo of the person's own changes to the shapes; saved like any change. */
 function stepShapes(direction: 'undo' | 'redo'): void {
-  worker.stepShapes(direction);
+  docWorker.stepShapes(direction);
   documentEdited();
 }
 
@@ -9285,7 +9292,7 @@ function refreshOutlineSoon(delay = 400): void {
     // An answer that never came (the document closed meanwhile) doesn't hold the outline up for good.
     if (outlineAsked !== null && performance.now() - outlineAsked < 5000) return refreshOutlineSoon(delay);
     const asked = (outlineAsked = performance.now());
-    void worker.headings(flowMap.visible).then((headings) => {
+    void docWorker.headings(flowMap.visible).then((headings) => {
       if (outlineAsked !== asked) return;
       outlineAsked = null;
       if (outlinePanel.visible) outlinePanel.setHeadings(headings ?? []);
@@ -9920,18 +9927,18 @@ installAutomation({
   loaded: () => loaded,
   status: () => status,
   selection: () => ({ text: selection.text, caret: selection.caret }),
-  outline: () => (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active ? Promise.resolve(null) : worker.outline()),
+  outline: () => (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active ? Promise.resolve(null) : docWorker.outline()),
   text: async () => {
     if (textView.active) return new TextDecoder().decode(textView.editor?.flatten() ?? new Uint8Array(0));
     if (sheetView.active) throw new Error('golem.doc.text: a workbook has no text; read its cells with sheetEditor.cell(row, col)');
     if (slidesView.active) return slidesView.text();
     if (mediaView.active) throw new Error('golem.doc.text: audio and video have no text; read the player with mediaViewer.state()');
     if (pageView.active) throw new Error('golem.doc.text: a page is shown in its own frame; read it with pageViewer.state()');
-    return new TextDecoder().decode(await worker.convert('txt'));
+    return new TextDecoder().decode(await docWorker.convert('txt'));
   },
   markdown: async () => {
     if (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active) throw new Error(`golem.doc.markdown: a ${current.kind} file can't be written as Markdown`);
-    return new TextDecoder().decode(await worker.convert('md'));
+    return new TextDecoder().decode(await docWorker.convert('md'));
   },
   select: (paragraph, from, to) => send({ kind: 'select', paragraph, from, to }),
   open: (source) => openSource(source),

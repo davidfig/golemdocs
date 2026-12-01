@@ -133,4 +133,19 @@ test.describe('Several document panes', () => {
     await app.idle();
     expect(await app.text()).toContain('Typed in the side');
   });
+
+  test('each pane keeps the view of its own kind of file: a Markdown note in Flow beside a Word document in Print Layout', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side F');
+    const viewIn = async (index: number): Promise<string> => {
+      await clickPane(page, index);
+      await expect.poll(async () => (await documentPanes(page))[index]!.active).toBe(true);
+      return page.evaluate(() => window.golem.state().viewMode);
+    };
+    expect(await viewIn(0)).toBe('print');
+    await row(page, 'Side F').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side F.md']);
+    await app.idle();
+    expect(await viewIn(1)).toBe('flow');
+    expect(await viewIn(0)).toBe('print');
+  });
 });

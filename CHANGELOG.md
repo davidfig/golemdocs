@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.55.0 - Unreleased
+
+### Added
+
+- Two documents side by side. Window › Split Right (or Split Down) on a document opens a second document pane, and Open to the Side opens a document beside the one you are in: Alt-click it (Option-click on a Mac) in Files or on the Documents screen, press Alt+Enter on it in Files, or choose Open to the Side from its right-click menu. Each document is edited, saved and spell checked on its own, and keeps its own view (Print Layout or Flow). The window's title, the ruler and the status bar follow the document you are working in; the address bar and Back stay with the first pane. What the other panes have open comes back the next time you open Golem Docs on that computer. A narrow window still shows one pane at a time.
+
 ## 0.54.0 - 2026-11-29
 
 ### Added

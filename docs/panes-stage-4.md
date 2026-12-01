@@ -199,8 +199,7 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
     every session; each "still current" check reviewed as "still open" or "the active one"; ignored words per document.
     Done: saving takes the session it saves (`documentEdited`, `saveIfEdited`, `saveInBrowser`, `saveNow`, `sharedEdited`,
     `uploadShared`, `editorSave`, `editorBytes`, `fileName`, `makeThumbnail`, `rememberView`, `rememberInUrl`; the active one by
-    default), reading that session's own editors (`editorsOf`; the audio editor and the page view are only ever the active or first
-    pane's). The autosave timer keeps the session that was edited: before, a pause that came after a click into another pane saved
+    default), reading that session's own editors (`editorsOf`, the page view included; the audio editor is only ever the active pane's). The autosave timer keeps the session that was edited: before, a pause that came after a click into another pane saved
     that pane's document instead (`e2e/panes/document-panes.spec.ts`). What a save then shows (the thumbnail, the address or the
     pane's memory, the status) goes to the session its pane shows by then (`paneOf`), the status only when that is the active one.
     `pagehide` and `visibilitychange` remember the view, save and (on `pagehide`) leave the room of every session, and closing a
@@ -215,7 +214,20 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
     are still the active pane's.
 12. **Open to everyone.** The second pane takes every format, editable; `golem.doc.in(paneId)` asks that pane's session; e2e specs
     for each kind of document in a second pane, for typing in each pane, and for the accessibility path; the CHANGELOG line, and the
-    marketing site's panes section if it shows them.
+    marketing site's panes section if it shows them. Done: every kind was opened in a second pane and drawn there (Word,
+    Markdown, plain text, a workbook, a CSV, a deck, a PDF, a picture, a drawing, a video, an HTML page in each of its views) with
+    no errors. Room news goes to the document in its own pane (`roomStateChanged(state, s)`, the others' pointers, read-only, a
+    room lost or released), and the workbook, deck, audio and text-file rooms keep the pane they were joined for (`paneOf`). What
+    goes through the open path for a pane without the keyboard (a watched document saved by its holder, the account's newer copy)
+    waits until that pane has it (`whenActive`), rather than taking the keyboard from another pane: a watched document can't be
+    changed meanwhile, and the other is only put in while nothing here is unsaved. `golem.doc.in(paneId)` asks that pane's session
+    (`paneSession`). Print Layout or Flow is the pane's (`DocumentView.mode`), set for the kind of document that opens in it, as
+    main's per-kind views (0.54.0) now do: a Markdown note in Flow beside a Word document in Print Layout. The Debug flag is gone:
+    Split Right and Open to the Side are for everyone, except on a narrow window, which shows one pane at a time. Checked:
+    `e2e/panes/document-panes.spec.ts` (splitting, Open to the Side, the address and Back, a restart, closing, saving in a pane
+    without the keyboard, a narrow window, the view per pane) and `e2e/accessibility/document-panes.spec.ts` (the Window menu, the
+    region and its name, F6, typing in each pane, `golem.doc.in`). The marketing site has no panes section. A manual pass with a
+    screen reader is still wanted: two documents, F6 between them, and what is read as each gets the keyboard.
 
 ## Size
 

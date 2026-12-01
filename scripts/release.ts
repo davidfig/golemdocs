@@ -71,9 +71,10 @@ function bump(version: string, site: boolean): string[] {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('usage: pnpm release bump <X.Y.Z> [--commit] [--site]');
   if (site) {
     // The installers carry desktop/: a change there needs an app release. (Against the working tree, so uncommitted changes count.)
+    // Except gen/apple: the iOS project, which no installer carries and which the iOS build rewrites (its version, its link scheme).
     const since = lastAppTag();
     if (!since) throw new Error('there is no app release (vX.Y.Z tag) yet: release the app first');
-    const changed = out('git', ['diff', '--name-only', since, '--', 'desktop/']);
+    const changed = out('git', ['diff', '--name-only', since, '--', 'desktop/', ':(exclude)desktop/src-tauri/gen/apple/']);
     if (changed) throw new Error(`desktop/ changed since ${since}, so the app needs a release: pnpm release bump ${version} (without --site). Changed: ${changed.split('\n').join(', ')}`);
   }
   const heading = new RegExp(`^## ${version.replace(/\./g, '\\.')} - Unreleased$`, 'm');

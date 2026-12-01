@@ -94,6 +94,7 @@ interface Frame {
 interface GroupChrome {
   header: HTMLElement;
   tabs: HTMLElement;
+  lead: HTMLElement;
   actions: HTMLElement;
   menu: HTMLButtonElement;
   close: HTMLButtonElement;
@@ -660,11 +661,12 @@ export class PaneSystem {
 
   private groupChrome(groupId: string): GroupChrome {
     const tabs = h('div', { class: 'wm-pane-tabs', attrs: { role: 'tablist', 'aria-label': t('panes.tabs') } });
-    const actions = h('div', { class: 'wm-pane-actions' });
+    const lead = h('div', { class: 'wm-pane-actions wm-pane-lead' });
+    const actions = h('div', { class: 'wm-pane-actions wm-pane-trail' });
     const menu = iconButton('wm-pane-button', 'M2.5 6h.01M6 6h.01M9.5 6h.01', t('panes.menu'));
     menu.setAttribute('aria-haspopup', 'menu');
     const close = iconButton('wm-pane-button', CLOSE_ICON, t('panes.close'));
-    const header = h('div', { class: 'wm-pane-header', attrs: { 'data-group': groupId } }, tabs, actions, menu, close);
+    const header = h('div', { class: 'wm-pane-header', attrs: { 'data-group': groupId } }, tabs, lead, actions, menu, close);
     menu.addEventListener('click', () => {
       const group = findGroup(this.layout, groupId);
       const pane = group && this.shownPane(group);
@@ -680,7 +682,7 @@ export class PaneSystem {
     tabs.addEventListener('keydown', (e) => this.tabKeys(groupId, e));
     // Dropping on the bar stacks the pane there, before the tab under the pointer.
     this.options.root.append(header);
-    return { header, tabs, actions, menu, close };
+    return { header, tabs, lead, actions, menu, close };
   }
 
   private drawHeader(group: Group, chrome: GroupChrome, shown: PaneRef | null): void {
@@ -692,11 +694,16 @@ export class PaneSystem {
       chrome.tabs.classList.toggle('wm-pane-single', list.length === 1);
     }
     const view = shown && this.frames.get(shown.id)?.view;
+    const lead = view?.lead ?? [];
     const actions = view?.actions ?? [];
-    if (actions.length !== chrome.actions.childElementCount || actions.some((a, i) => chrome.actions.children[i] !== a)) chrome.actions.replaceChildren(...actions);
+    for (const [box, buttons] of [
+      [chrome.lead, lead],
+      [chrome.actions, actions],
+    ] as const)
+      if (buttons.length !== box.childElementCount || buttons.some((a, i) => box.children[i] !== a)) box.replaceChildren(...buttons);
     // Too narrow for several tabs and the pane's own buttons: the buttons go in the pane's menu (showMenu) instead.
-    chrome.actions.hidden = false;
-    if (list.length > 1 && actions.length && chrome.tabs.scrollWidth > chrome.tabs.clientWidth + 1) chrome.actions.hidden = true;
+    chrome.lead.hidden = chrome.actions.hidden = false;
+    if (list.length > 1 && (lead.length || actions.length) && chrome.tabs.scrollWidth > chrome.tabs.clientWidth + 1) chrome.lead.hidden = chrome.actions.hidden = true;
     // Tabs keep their width and the strip scrolls: the chosen one is kept in sight.
     const chosen = chrome.tabs.querySelector<HTMLElement>('[aria-selected="true"]');
     if (chosen) {
@@ -897,7 +904,7 @@ export class PaneSystem {
     const group = findPane(this.layout, paneId)?.group;
     const folded = group && this.chromes.get(group.id)?.actions.hidden && this.shownPane(group)?.id === paneId;
     const own: PopupItem[] = folded
-      ? [...(this.frames.get(paneId)?.view?.actions ?? [])].filter((b) => !b.hidden).map((b) => item(b.getAttribute('aria-label') ?? b.title, () => b.click(), (b as HTMLButtonElement).disabled))
+      ? [...(this.frames.get(paneId)?.view?.lead ?? []), ...(this.frames.get(paneId)?.view?.actions ?? [])].filter((b) => !b.hidden).map((b) => item(b.getAttribute('aria-label') ?? b.title, () => b.click(), (b as HTMLButtonElement).disabled))
       : [];
     const items: PopupItem[] = [
       ...own,

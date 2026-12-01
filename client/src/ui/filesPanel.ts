@@ -85,7 +85,8 @@ export class FilesPanel {
   private readonly notice = h('p', { class: 'wm-files-notice', attrs: { role: 'status' } });
   /** Back from Trash to the documents. */
   private readonly back = iconButton('wm-pane-button', 'M7.5 2L3.5 6l4 4', t('panels.files.backToFiles'));
-  private readonly collapse = iconButton('wm-pane-button', 'M4 1.5H10.5V8M1.5 4H8V10.5H1.5ZM3.5 7.25H6', t('panels.files.collapseAll'));
+  // Two chevrons folding in: nothing like the folder of New Folder, which sits apart from it by the title.
+  private readonly collapse = iconButton('wm-pane-button', 'M3.5 1.5L6 4L8.5 1.5M3.5 10.5L6 8L8.5 10.5', t('panels.files.collapseAll'));
   /** A folder with a plus: File › New Folder, in the folder of the row last picked. */
   private readonly addFolder = iconButton('wm-pane-button', 'M1.5 2.5H4.5L5.5 3.5H10.5V10H1.5ZM6 5V8.5M4.25 6.75H7.75', t('panels.dashboard.newFolder'));
   /** Trash, below the tree. */
@@ -136,7 +137,6 @@ export class FilesPanel {
       // Storage unavailable: the folders start closed.
     }
     this.inTrash = this.loadView().trash;
-    // The collapse button is a stacked box with a minus: the usual sign for closing every folder in a tree.
     this.collapse.addEventListener('click', () => this.collapseAll());
     this.addFolder.addEventListener('click', () => this.newFolderHere());
     this.back.addEventListener('click', () => this.leaveTrash());
@@ -179,9 +179,14 @@ export class FilesPanel {
     }
   }
 
-  /** Buttons for its pane's bar: back from Trash, New Folder, Collapse All. */
+  /** Buttons right after its pane's title: back from Trash, New Folder. */
+  get lead(): HTMLElement[] {
+    return [this.back, this.addFolder];
+  }
+
+  /** Buttons at the far end of its pane's bar: Collapse All, away from New Folder so one isn't pressed for the other. */
   get actions(): HTMLElement[] {
-    return [this.back, this.addFolder, this.collapse];
+    return [this.collapse];
   }
 
   /** Its pane's title. */
@@ -308,6 +313,7 @@ export class FilesPanel {
     const here = this.host.current();
     const rows = treeRows(this.folders, this.entries, this.expanded);
     this.tree.replaceChildren(...rows.map((row) => this.row(row, here)));
+    this.collapse.disabled = !this.expanded.size;
     this.empty.hidden = rows.length > 0 || this.inTrash;
     this.showWhere();
     if (this.inTrash) this.renderTrash();
@@ -543,6 +549,7 @@ export class FilesPanel {
     if (folder.locked && isEncryptedFolder(folder.parentId)) return [...encryptionFolderItems(folder), deleteFolder];
     return [
       { label: open ? t('panels.files.closeFolder') : t('panels.files.openFolder'), run: () => this.toggleFolder(folder.id) },
+      this.collapseItem(),
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(this.host.shareFolder && this.host.account() && !folder.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.shareFolder!(folder) }] : []),
       { label: t('panels.dashboard.rename'), run: () => this.startRename(folder.id) },
@@ -566,7 +573,14 @@ export class FilesPanel {
       'separator',
       { label: t('panels.dashboard.import'), run: () => this.host.importFile(null) },
       { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(null) },
+      // With Import rather than alone (no group of one).
+      this.collapseItem(),
     ];
+  }
+
+  /** Collapse All for a right click, as the button on the pane's bar does. */
+  private collapseItem(): PopupItem {
+    return { label: t('panels.files.collapseAll'), run: () => this.collapseAll(), disabled: !this.expanded.size };
   }
 
   // --- Changes -------------------------------------------------------------------------------

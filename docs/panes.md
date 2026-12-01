@@ -163,7 +163,7 @@ The code is in `client/src/panes/`:
 | File | What it does |
 | --- | --- |
 | `layout.ts` | The tree and every change to it, pure (tested in `client/test/paneLayout.test.ts`): `insert`, `move`, `remove`, `activate`, `resize`, `evenOut`, `normalize`, `parse` (a saved layout is checked: unknown kinds and duplicates are dropped), and `place`, which turns the tree and the workspace's box into a rectangle per group and per divider |
-| `kinds.ts` | The registry: `registerPaneKind` with a `PaneKind` (`id`, `title`, `min`, `size`, `grows`, `single`, `fixed`, `available`, `home`, `create`, `closed`). `create` gets a `PaneHost` and returns a `PaneView` (`el`, `actions`, `title`, `focus`, `regions`, `setVisible`, `resized`, `dispose`). Chat and Chats register here later, with no change to the core |
+| `kinds.ts` | The registry: `registerPaneKind` with a `PaneKind` (`id`, `title`, `min`, `size`, `grows`, `single`, `fixed`, `available`, `home`, `create`, `closed`). `create` gets a `PaneHost` and returns a `PaneView` (`el`, `lead`, `actions`, `title`, `focus`, `regions`, `setVisible`, `resized`, `dispose`). Chat and Chats register here later, with no change to the core |
 | `paneSystem.ts` | `PaneSystem`: draws the groups, tab bars and dividers in `#workspace`; dragging tabs, dividers, the keyboard, the pane menu, maximizing, the narrow-window switcher, F6 regions and saving the layout |
 | `documentPane.ts` | The document pane, written against `DocumentSession` / `DocumentSessions` with one session (`main`) behind it until stage 2 |
 | `commands.ts` | The Window menu's commands (`window.*`) and the menu itself |
@@ -202,8 +202,10 @@ How it differs from the plan above, and the rules it keeps:
   beside, the side and its size (`places`). A kind with no remembered place goes to its first `home` that exists.
 - **Pane kinds in stage 1**: document (fixed, cannot be closed), Files, Pages, Outline, Comments, Search (Search All Documents, no
   longer a dialog) and Layers (the picture tools' and the vector editor's panels in one pane). Their own close buttons, headers and
-  resize handles are gone (`ui/sidebarResize.ts` is removed); a pane's own buttons (Files' Back, New Folder, Collapse) go in its
-  header as `actions`.
+  resize handles are gone (`ui/sidebarResize.ts` is removed); a pane's own buttons go in its
+  header: `lead` right after its title (Files' Back, New Folder), `actions` at the far end by its menu (Files' Collapse All), kept
+  apart so buttons with different jobs aren't pressed for each other. A pane alone in its group keeps its title its own width
+  (`.wm-pane-single`) for this; when the bar folds, both sets go in the pane's menu.
 - **Kept per device** in `localStorage` under `word.panes` (`{ version: 1, layout, places }`), not in `SYNCED_KEYS`. The first time,
   the layout is built from the old `word.filesPanel`, `word.pagesPanel` and `word.layersPanel` choices and widths.
 - **Narrow windows** (`narrow()` from `ui/popup.ts`) show the active pane alone, with a list at the top (`choiceButton`) to pick

@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.54.1 - Unreleased
+
+### Changed
+
+- Files sidebar: New Folder now sits right next to the Files title and Collapse All at the far end of the bar, with a new chevron icon, so the two are no longer pressed by mistake. Collapse All is greyed out when no folder is open, and is also in the right-click menu of a folder and of the list.
+
 ## 0.54.0 - 2026-11-29
 
 ### Added

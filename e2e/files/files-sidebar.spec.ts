@@ -163,6 +163,34 @@ test('collapse all closes every folder', async ({ app, page }) => {
   // The open document is in it, but the folder stays closed until another document is opened.
   await page.waitForTimeout(300);
   await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  // With nothing open there is nothing to collapse.
+  const bar = page.locator('.wm-pane-header', { has: page.getByRole('tab', { name: 'Files', exact: true }) });
+  await expect(bar.getByRole('button', { name: 'Collapse all' })).toBeDisabled();
+
+  // A right click offers it too: on the folder, and on the empty part of the list.
+  await folder.click();
+  await expect(folder).toHaveAttribute('aria-expanded', 'true');
+  await expect(bar.getByRole('button', { name: 'Collapse all' })).toBeEnabled();
+  await folder.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Collapse all' }).click();
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await folder.click();
+  await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
+  await page.getByRole('menuitem', { name: 'Collapse all' }).click();
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('New folder sits by the title and Collapse all at the far end of the bar', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  await app.menu('Window', 'Files Sidebar');
+  const bar = page.locator('.wm-pane-header', { has: page.getByRole('tab', { name: 'Files', exact: true }) });
+  const title = (await bar.getByRole('tab', { name: 'Files', exact: true }).boundingBox())!;
+  const add = (await bar.getByRole('button', { name: 'New folder' }).boundingBox())!;
+  const collapse = (await bar.getByRole('button', { name: 'Collapse all' }).boundingBox())!;
+  const menu = (await bar.getByRole('button', { name: 'Pane menu' }).boundingBox())!;
+  expect(add.x - (title.x + title.width)).toBeLessThan(8);
+  expect(collapse.x - (add.x + add.width)).toBeGreaterThan(8);
+  expect(menu.x - (collapse.x + collapse.width)).toBeLessThan(8);
 });
 
 test('a file dropped from the computer goes in the folder it is dropped on, or the one of the document it is dropped on', async ({ app, page }) => {

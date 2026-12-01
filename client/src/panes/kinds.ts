@@ -22,8 +22,10 @@ export interface PaneHost {
 export interface PaneView {
   /** Put into the pane's frame once and never moved again (an iframe or video in it keeps playing through any move). */
   readonly el: HTMLElement;
-  /** Buttons for the pane's header, right of its title (Files' New Folder): the header is the pane's only bar. */
+  /** Buttons for the pane's header, at its right end beside its menu (Files' Collapse All): the header is the pane's only bar. */
   readonly actions?: readonly HTMLElement[];
+  /** Buttons right after its title (Files' New Folder), apart from the ones at the right end so the two can't be mistaken for each other. */
+  readonly lead?: readonly HTMLElement[];
   /** The title shown on its tab; the kind's own when left out. */
   title?(): string;
   /** Gives it the keyboard; false when it has nothing to focus. */

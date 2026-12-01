@@ -9805,7 +9805,7 @@ sidePane({
   home: [{ beside: 'document', edge: 'left' }],
   view: (host) => {
     filesPanel.titleChanged = () => host.changed();
-    return { el: filesPanel.el, actions: filesPanel.actions, title: () => filesPanel.title(), focus: () => focusFirst(filesPanel.el), setVisible: (v) => filesPanel.setVisible(v) };
+    return { el: filesPanel.el, lead: filesPanel.lead, actions: filesPanel.actions, title: () => filesPanel.title(), focus: () => focusFirst(filesPanel.el), setVisible: (v) => filesPanel.setVisible(v) };
   },
 });
 sidePane({

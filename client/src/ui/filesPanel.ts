@@ -110,6 +110,8 @@ export class FilesPanel {
   private revealed = '';
   /** The row Tab goes to in the tree (one row at a time is in the tab order): the last one focused. */
   private tabStop: string | null = null;
+  /** Whether any folder in the tree is open, for Collapse All. */
+  private anyOpen = false;
   /** Where the documents and Trash were scrolled to before the page was loaded, until they are put back there. */
   private treeRestore = new ScrollRestore(null);
   private trashRestore = new ScrollRestore(null);
@@ -313,7 +315,9 @@ export class FilesPanel {
     const here = this.host.current();
     const rows = treeRows(this.folders, this.entries, this.expanded);
     this.tree.replaceChildren(...rows.map((row) => this.row(row, here)));
-    this.collapse.disabled = !this.expanded.size;
+    // Only folders that show count: an id kept for a folder since deleted or moved away leaves nothing to collapse.
+    this.anyOpen = rows.some((row) => row.kind === 'folder' && row.open);
+    this.collapse.disabled = !this.anyOpen;
     this.empty.hidden = rows.length > 0 || this.inTrash;
     this.showWhere();
     if (this.inTrash) this.renderTrash();
@@ -580,7 +584,7 @@ export class FilesPanel {
 
   /** Collapse All for a right click, as the button on the pane's bar does. */
   private collapseItem(): PopupItem {
-    return { label: t('panels.files.collapseAll'), run: () => this.collapseAll(), disabled: !this.expanded.size };
+    return { label: t('panels.files.collapseAll'), run: () => this.collapseAll(), disabled: !this.anyOpen };
   }
 
   // --- Changes -------------------------------------------------------------------------------
@@ -743,9 +747,12 @@ export class FilesPanel {
   /** Closes every folder, so only the top level shows. */
   private collapseAll(): void {
     if (!this.expanded.size) return;
+    // The button greys out once there is nothing left to collapse: the keyboard goes on to the tree rather than being lost.
+    const fromButton = document.activeElement === this.collapse;
     this.expanded.clear();
     this.saveExpanded();
     this.render();
+    if (fromButton) this.tree.querySelector<HTMLElement>('.wm-files-row[tabindex="0"]')?.focus();
   }
 
   private toggleFolder(id: string, open = !this.expanded.has(id)): void {

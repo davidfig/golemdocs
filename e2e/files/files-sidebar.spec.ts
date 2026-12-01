@@ -166,6 +166,12 @@ test('collapse all closes every folder', async ({ app, page }) => {
   // With nothing open there is nothing to collapse.
   const bar = page.locator('.wm-pane-header', { has: page.getByRole('tab', { name: 'Files', exact: true }) });
   await expect(bar.getByRole('button', { name: 'Collapse all' })).toBeDisabled();
+  // The keyboard isn't lost when the button it pressed greys out.
+  await folder.click();
+  await bar.getByRole('button', { name: 'Collapse all' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await expect(panel(page).locator('.wm-files-tree .wm-files-row:focus')).toHaveCount(1);
 
   // A right click offers it too: on the folder, and on the empty part of the list.
   await folder.click();

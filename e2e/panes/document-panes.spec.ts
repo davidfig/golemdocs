@@ -20,7 +20,11 @@ async function clickPane(page: Page, index: number): Promise<void> {
 /** The welcome document in the first pane, a saved document `<name>.md` (each test its own: what is saved outlives a test), and Files beside them. */
 async function withSavedDocument(app: App, name: string): Promise<void> {
   await app.goto('?doc=welcome');
-  await app.page.evaluate((path) => window.golem.vault.store(path, 'Text of the side document'), `${name}.md`);
+  // Stored once: a retry finds the one its first attempt stored (what is saved outlives a test), rather than making a second.
+  await app.page.evaluate(async (path) => {
+    const library = (window as unknown as { library: { entries: { name: string }[] } }).library;
+    if (!library.entries.some((e) => e.name === path)) await window.golem.vault.store(path, 'Text of the side document');
+  }, `${name}.md`);
   await app.page.evaluate(() => window.golem.panes.show('files'));
   await app.idle();
   await expect(row(app.page, name)).toBeVisible();

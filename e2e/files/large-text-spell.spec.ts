@@ -21,7 +21,7 @@ test('a misspelled word is marked, and the right-click menu replaces it with a s
   await expectLine(page, 0, /^This sentence has a mispelled word\.$/);
 });
 
-test('a log is not spell checked', async ({ app, page }) => {
+test('a log is not spell checked', { tag: '@heavy' }, async ({ app, page }) => {
   await openBigFile(app, 'server.log', make('This sentense has a mispelled word.'), LINES);
   await page.waitForTimeout(1500);
   expect((await state(page)).marks).toEqual([]);

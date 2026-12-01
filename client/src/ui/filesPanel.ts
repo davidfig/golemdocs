@@ -553,7 +553,6 @@ export class FilesPanel {
     if (folder.locked && isEncryptedFolder(folder.parentId)) return [...encryptionFolderItems(folder), deleteFolder];
     return [
       { label: open ? t('panels.files.closeFolder') : t('panels.files.openFolder'), run: () => this.toggleFolder(folder.id) },
-      this.collapseItem(),
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(this.host.shareFolder && this.host.account() && !folder.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.shareFolder!(folder) }] : []),
       { label: t('panels.dashboard.rename'), run: () => this.startRename(folder.id) },
@@ -566,6 +565,8 @@ export class FilesPanel {
       'separator',
       { label: t('panels.dashboard.import'), run: () => this.host.importFile(folder.id) },
       { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(folder.id) },
+      // Last, as in the list's own menu, so the rest stays in step with the folder's menu in File › Open.
+      this.collapseItem(),
     ];
   }
 

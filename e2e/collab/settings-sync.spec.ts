@@ -125,7 +125,7 @@ test('a language from the account shows from the next load', { tag: '@heavy' }, 
   await person.context.close();
 });
 
-test('what the account has ignored in the open document is kept when something more is ignored in it', async ({ browser }) => {
+test('what the account has ignored in the open document is kept when something more is ignored in it', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'ignored');
   const { app, page } = person;
   await app.blank();

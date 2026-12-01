@@ -35,8 +35,7 @@ test('the Files pane and the Documents screen show a document or a folder in Fin
   const folder = sidebar(page).locator('.wm-files-folder', { hasText: "Bob's notes" });
   await expect(folder).toHaveCount(1, { timeout: 30_000 });
   await folder.click({ button: 'right' });
-  // After Open folder and Collapse all (both about what the tree shows).
-  await expect(page.getByRole('menu').getByRole('menuitem').nth(2)).toHaveText('Show in Finder');
+  await expect(page.getByRole('menu').getByRole('menuitem').nth(1)).toHaveText('Show in Finder');
   await page.getByRole('menuitem', { name: 'Show in Finder' }).click();
   await expect.poll(() => revealed(page)).toEqual(["Bob's notes"]);
 

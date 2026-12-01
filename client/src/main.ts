@@ -364,13 +364,10 @@ onSurfaces(
 );
 
 /** The active pane's editors and overlays become the ones `textView`, `sheetView`... and `cropLayer` name (each pane has its own). */
-/**
- * A session's own editors, for what is done to it whether or not its pane has the keyboard (saving it, docs/panes-stage-4.md step
- * 11). The page view is the first pane's only.
- */
-function editorsOf(s: DocumentSession): { text: TextEditor; sheet: SheetEditor; slides: SlidesEditor; media: MediaViewer; page: typeof pageView | null } {
+/** A session's own editors, for what is done to it whether or not its pane has the keyboard (saving it, docs/panes-stage-4.md step 11). */
+function editorsOf(s: DocumentSession): { text: TextEditor; sheet: SheetEditor; slides: SlidesEditor; media: MediaViewer; page: PageController | null } {
   const e = s.editors;
-  return { text: e.text ?? textView, sheet: e.sheet ?? sheetView, slides: e.slides ?? slidesView, media: e.media ?? mediaView, page: s === firstSession() ? pageView : null };
+  return { text: e.text ?? textView, sheet: e.sheet ?? sheetView, slides: e.slides ?? slidesView, media: e.media ?? mediaView, page: e.page ?? null };
 }
 
 function useEditorsOf(s: DocumentSession): void {
@@ -422,7 +419,28 @@ function activate(s: DocumentSession, options: { focus?: boolean } = {}): void {
   paneSystem?.refresh();
   if (options.focus !== false) focusInput();
   requestRender();
+  // What waited for this pane to have the keyboard (`whenActive`) goes on now.
+  const waiting = waitingForPane.get(s.id);
+  waitingForPane.delete(s.id);
+  for (const run of waiting?.values() ?? []) run();
 }
+
+/** Work for a pane that waits until it has the keyboard, by pane and then by what it is (a later one of the same replaces it). */
+const waitingForPane = new Map<string, Map<string, () => void>>();
+
+/**
+ * Runs `run` now if `s` is the active session, or once its pane is made the active one: for what goes through the open path, which
+ * works on the active session (opening a watched document again, say), so it never takes the keyboard from another pane.
+ */
+function whenActive(s: DocumentSession, what: string, run: () => void): void {
+  if (s === session) return run();
+  const waiting = waitingForPane.get(s.id) ?? new Map<string, () => void>();
+  waiting.set(what, run);
+  waitingForPane.set(s.id, waiting);
+}
+
+/** The session showing `doc` now, in whichever pane: none once it was closed or another document opened in its place. */
+const sessionShowing = (doc: OpenDocument): DocumentSession | undefined => sessions().find((x) => x.doc === doc);
 session.selection.setCaretWidth(caretPoints());
 await localeReady;
 worker.setLocale(getLocale());
@@ -1128,7 +1146,8 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       else if (doc.shared && !doc.shared.dirty) void openShared(doc.shared.id, { key: `shared:${doc.shared.id}`, pane: s.id });
     },
     roomState(state) {
-      roomStateChanged(state);
+      // Its pane's document, whichever pane has the keyboard.
+      roomStateChanged(state, paneOf(s)());
     },
     roomGone() {
       roomGone(opening);
@@ -1141,10 +1160,12 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       void releaseRoom(opening);
     },
     roomFlush() {
-      if (opening === session.doc) void saveAndSend();
+      const shown = sessionShowing(opening);
+      if (shown) void saveAndSend(shown);
     },
     pointers(list) {
-      pointerLayer.update(list);
+      // The others' pointers, over its own pane.
+      paneOf(s)().editors.pointers?.update(list);
     },
     remoteEdit() {
       // Other people's edits are part of this document too, so they're kept in this browser.
@@ -1178,22 +1199,25 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
 // --- Documents edited one person at a time (PDFs, pictures: see ROOM_POLICY in @golemdocs/ops) ---------------------------------
 
 /** Saves the open document and sends it to the account now, rather than after the usual pause. */
-async function saveAndSend(): Promise<void> {
-  const doc = session.doc;
-  saveIfEdited();
+async function saveAndSend(s: DocumentSession = session): Promise<void> {
+  const doc = s.doc;
+  saveIfEdited(s);
   await saving;
-  if (doc.shared) await uploadShared();
+  if (doc.shared) await uploadShared(s);
   else await flushUploads();
 }
 
 /** Someone takes over the document this person holds: what they have is saved and sent first, then it is theirs. */
 async function releaseRoom(doc: OpenDocument): Promise<void> {
-  if (session.doc !== doc) return;
+  // In whichever pane shows it: someone is waiting to take it over.
+  const s = sessionShowing(doc);
+  if (!s) return;
   try {
-    await saveAndSend();
+    await saveAndSend(s);
   } finally {
-    if (session.doc === doc && session.sheetRoomHandle) session.sheetRoomHandle.client.released();
-    else if (session.doc === doc) session.channel.roomReleased();
+    const now = sessionShowing(doc);
+    if (now?.sheetRoomHandle) now.sheetRoomHandle.client.released();
+    else now?.channel.roomReleased();
   }
 }
 
@@ -1205,6 +1229,9 @@ const WATCHED_RETRY_MS = 3000;
  * where it was scrolled to. Saves that arrive while it is being opened are taken together, once it is.
  */
 async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<void> {
+  // Opened again through the open path, so in its pane once that has the keyboard (it can't be changed meanwhile).
+  const shown = sessionShowing(doc);
+  if (shown && shown !== session) return whenActive(shown, 'refreshWatched', () => void refreshWatched(doc, updatedAt));
   if (session.doc !== doc || !(doc.room?.watching || doc.room?.catchingUp)) return;
   if (session.watchedOpening) {
     session.watchedNext = Math.max(session.watchedNext ?? 0, updatedAt ?? 0);
@@ -1243,6 +1270,9 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
  * than making a "(conflicted copy)". Edits here that the account hasn't got are left alone: their upload keeps both, as before.
  */
 async function accountSaved(doc: OpenDocument, updatedAt: number): Promise<void> {
+  // The account's version is put in through the open path, so in its pane once that has the keyboard.
+  const shown = sessionShowing(doc);
+  if (shown && shown !== session) return whenActive(shown, 'accountSaved', () => void accountSaved(doc, updatedAt));
   if (session.doc !== doc || !doc.localId || doc.shared || !account) return;
   // This browser's own save is announced too, before its answer is back: let it finish, then see whose save it was.
   await flushUploads().catch(() => {});
@@ -1297,14 +1327,17 @@ function takeOverEditing(): boolean {
  * edited and saved as if it never had one, and the room is joined again once the document is next saved to the account.
  */
 function roomGone(doc: OpenDocument): void {
-  if (session.doc !== doc) return;
+  const s = sessionShowing(doc);
+  if (!s) return;
   doc.room = null;
   doc.roomRequested = false;
+  s.editors.pointers?.update([]);
+  requestRender();
+  // What the window shows is the active document's.
+  if (s !== session) return;
   lastRoomText = '';
-  pointerLayer.update([]);
   showWatch();
   showSync();
-  requestRender();
 }
 
 /** A plain text document opened by the layout worker (one saved by an older version) is given to the text editor, as the text it says. */
@@ -1322,48 +1355,51 @@ async function migrateText(doc: OpenDocument, name: string, options: { localId?:
 }
 
 /** Where the document stands in its room changed (from the layout worker for a document, from the text editor's own room for a text file). */
-function roomStateChanged(state: RoomState): void {
-  const doc = session.doc;
+function roomStateChanged(state: RoomState, s: DocumentSession = session): void {
+  const doc = s.doc;
+  // What the window says (the notes, the status, Screen Reader Mode) is the active document's.
+  const shown = s === session;
   const was = doc.room;
   doc.room = state;
   if (state.mode === 'shared') doc.journal?.clear(); // the room holds the edits now
   // Someone joined while the Markdown source shows: it goes back to the document now, before their edits arrive under it.
-  if (state.mode === 'shared' && session.markdownSource?.doc === doc) void leaveMarkdownSource();
-  screenReader.room(state.people.filter((p) => !p.me).map((p) => p.name));
+  if (state.mode === 'shared' && s.markdownSource?.doc === doc && shown) void leaveMarkdownSource();
+  if (shown) screenReader.room(state.people.filter((p) => !p.me).map((p) => p.name));
   const text = describeRoom(state);
-  if (text !== lastRoomText) notify(text || t('app.editingAlone'));
-  lastRoomText = text;
+  if (shown && text !== lastRoomText) notify(text || t('app.editingAlone'));
+  if (shown) lastRoomText = text;
   // The server saves while several people are editing: an upload from here would be refused.
   if (state.mode !== 'solo' && doc.localId) void uploads.forget([doc.localId]);
   // Back to saving from here: the server's last version is what this copy now continues from.
   if (was && was.mode !== 'solo' && state.mode === 'solo') void resumeAfterRoom(doc);
   if (state.mode === 'offline') {
-    notify(t('app.roomLost'));
+    if (shown) notify(t('app.roomLost'));
     if (was?.mode !== 'offline') rejoinWhenBack(doc);
   }
   // Watching, with changes made here that the account doesn't have: kept as a copy, and the holder's version opened instead.
   if (state.watching && !was?.watching && doc.localId) {
-    saveIfEdited();
+    saveIfEdited(s);
     void keepWatchedEdits(doc).catch((e) => console.warn('could not keep the changes made here', e));
   }
   // Holding the document now (someone left it, or it was taken over): it can be edited. Watching now: what was being drawn or cropped is let go.
-  if (was?.watching && !state.watching && state.mode !== 'offline') notify(t('room.nowEditing'));
+  if (shown && was?.watching && !state.watching && state.mode !== 'offline') notify(t('room.nowEditing'));
   if (state.watching && !was?.watching) {
-    drawLayer.cancel();
-    cropLayer.cancel();
+    s.editors.draw?.cancel();
+    s.editors.crop?.cancel();
   }
   // This session has just become the one that updates the live blocks of the document edited together: it catches up.
   if (state.mode === 'shared' && state.liveUpdater && !(was?.mode === 'shared' && was.liveUpdater) && doc.localId) checkLive(doc.localId, false);
+  requestRender();
+  if (!shown) return;
   showWatch();
   showSync();
-  requestRender();
 }
 
 
-function leaveSheetRoom(): void {
-  session.sheetRoomHandle?.client.leave();
-  session.sheetRoomHandle = null;
-  session.sheetRoomDoc = null;
+function leaveSheetRoom(s: DocumentSession = session): void {
+  s.sheetRoomHandle?.client.leave();
+  s.sheetRoomHandle = null;
+  s.sheetRoomDoc = null;
 }
 
 /**
@@ -1371,44 +1407,53 @@ function leaveSheetRoom(): void {
  * look. A workbook's is a `cells` room, a deck's a `slides` room, an audio file's (one that can be edited) an `audio` room.
  */
 async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> {
+  // The pane it is joined for, and its editors, whichever pane has the keyboard when the room speaks (`shown`: the session the
+  // pane shows by then; a new open there hands the room over with it).
+  const shown = paneOf(session);
+  const { sheet, slides, media } = editorsOf(session);
   const room = networkRoom(cloudId);
-  const deck = slidesView.active;
-  const audio = mediaView.active;
-  const still = (): boolean => (audio ? mediaView.active : deck ? slidesView.active : sheetView.active);
-  if (!room || doc.roomRequested || session.doc !== doc || !still()) return;
+  const deck = slides.active;
+  const audio = media.active;
+  const still = (): boolean => (audio ? media.active : deck ? slides.active : sheet.active);
+  if (!room || doc.roomRequested || shown().doc !== doc || !still()) return;
   doc.roomRequested = true;
   // The room client is loaded with the first workbook that has a room.
   const { sheetRoom } = await import('./sheet/sheetSync.ts');
-  if (session.doc !== doc || !still()) {
+  if (shown().doc !== doc || !still()) {
     doc.roomRequested = false;
     return;
   }
-  session.sheetRoomDoc = doc;
-  /** The room's workbook, if it is the one open. */
-  const open = (): OpenDocument | null => (session.sheetRoomDoc && session.doc === session.sheetRoomDoc ? session.sheetRoomDoc : null);
+  shown().sheetRoomDoc = doc;
+  /** The room's workbook, if it is the one open in its pane. */
+  const open = (): OpenDocument | null => {
+    const s = shown();
+    return s.sheetRoomDoc && s.doc === s.sheetRoomDoc ? s.sheetRoomDoc : null;
+  };
   const handle = sheetRoom({
     docId: cloudId,
     client: crypto.randomUUID(),
     name: room.user,
     color: room.color,
     kind: audio ? 'audio' : deck ? 'slides' : 'cells',
-    serialize: async () => (audio ? await mediaBytes() : deck ? await slidesView.save() : (await sheetView.save())?.stored) ?? new Uint8Array(0),
+    serialize: async () => (audio ? await mediaBytes(shown()) : deck ? await slides.save() : (await sheet.save())?.stored) ?? new Uint8Array(0),
     changed: (state) => {
       const d = open();
       if (!d) return;
       // Watching (someone else holds it), or only allowed to look: read-only.
       const readOnly = state.role === 'viewer' || state.watching || state.catchingUp || d.shared?.role === 'viewer';
-      if (audio) setAudioReadOnly(readOnly);
-      else if (deck) slidesView.readOnly = readOnly;
-      else sheetView.readOnly = readOnly;
-      roomStateChanged(state);
+      if (audio) {
+        if (shown() === session) setAudioReadOnly(readOnly);
+        else shown().audioReadOnly = readOnly;
+      } else if (deck) slides.readOnly = readOnly;
+      else sheet.readOnly = readOnly;
+      roomStateChanged(state, shown());
     },
     upload: async (bytes) => {
       await saveDocument(cloudId, bytes);
     },
     lost: () => {
       const d = open();
-      if (session.sheetRoomHandle === handle) leaveSheetRoom();
+      if (shown().sheetRoomHandle === handle) leaveSheetRoom(shown());
       if (d) roomGone(d);
     },
     saved: (updatedAt) => {
@@ -1422,67 +1467,70 @@ async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> 
       if (d) void releaseRoom(d);
     },
     flush: () => {
-      if (open()) void saveAndSend();
+      if (open()) void saveAndSend(shown());
     },
   });
-  session.sheetRoomHandle = handle;
+  shown().sheetRoomHandle = handle;
   try {
     const start = await handle.client.join();
-    if (!open() || session.sheetRoomHandle !== handle) return handle.client.leave();
+    if (!open() || shown().sheetRoomHandle !== handle) return handle.client.leave();
     handle.client.ready(start);
   } catch {
     // No room to be had: the workbook is edited alone, and saved as usual.
     handle.client.leave();
-    if (session.sheetRoomHandle === handle) session.sheetRoomHandle = null;
+    if (shown().sheetRoomHandle === handle) shown().sheetRoomHandle = null;
     doc.roomRequested = false;
   }
 }
 
-function leaveTextRoom(): void {
-  session.textRoomHandle?.client.leave();
-  session.textRoomHandle = null;
+function leaveTextRoom(s: DocumentSession = session): void {
+  s.textRoomHandle?.client.leave();
+  s.textRoomHandle = null;
 }
 
 /** A big text file in the account is edited together with others in a room of its own (see textEditor/textSync.ts), joined here like a document's room is joined by the layout worker. */
 async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
-  const view = textView.editor;
+  // The pane it is joined for and its text editor, whichever pane has the keyboard when the room speaks.
+  const shown = paneOf(session);
+  const text = editorsOf(session).text;
+  const view = text.editor;
   const room = networkRoom(cloudId);
-  if (!view || !room || doc.roomRequested || session.doc !== doc) return;
-  if (textView.size > MAX_SHARED_TEXT_BYTES) return notify(t('textEditor.tooBigToShare', { max: '16 MB' }));
+  if (!view || !room || doc.roomRequested || shown().doc !== doc) return;
+  if (text.size > MAX_SHARED_TEXT_BYTES) return notify(t('textEditor.tooBigToShare', { max: '16 MB' }));
   doc.roomRequested = true;
-  const handle = await textView.room({
+  const handle = await text.room({
     docId: cloudId,
     client: crypto.randomUUID(),
     name: room.user,
     color: room.color,
-    view: () => (textView.editor === view ? view : null),
+    view: () => (text.editor === view ? view : null),
     changed: (state) => {
-      if (session.doc !== doc) return;
+      if (shown().doc !== doc) return;
       view.readOnly = state.role === 'viewer';
-      roomStateChanged(state);
+      roomStateChanged(state, shown());
     },
     remoteEdit: () => {
-      if (session.doc === doc) documentEdited();
+      if (shown().doc === doc) documentEdited(shown());
     },
     upload: async (bytes) => {
       await saveDocument(cloudId, bytes);
     },
     lost: () => {
-      if (session.textRoomHandle === handle) leaveTextRoom();
+      if (shown().textRoomHandle === handle) leaveTextRoom(shown());
       roomGone(doc);
     },
   });
-  session.textRoomHandle = handle;
+  shown().textRoomHandle = handle;
   try {
     const start = await handle.client.join();
-    if (session.doc !== doc || textView.editor !== view) return handle.client.leave();
+    if (shown().doc !== doc || text.editor !== view) return handle.client.leave();
     // Others are editing: the room's file is the one to open (as UTF-8: a room keeps it so whatever the file was).
-    if (start.kind === 'room') textView.open(textView.fileName, start.bytes, { encoding: 'utf-8', bom: false, original: null });
+    if (start.kind === 'room') text.open(text.fileName, start.bytes, { encoding: 'utf-8', bom: false, original: null });
     handle.client.ready(start);
   } catch {
     // No room to be had: the file is edited alone, and saved as usual.
     handle.client.leave();
-    if (session.textRoomHandle === handle) session.textRoomHandle = null;
+    if (shown().textRoomHandle === handle) shown().textRoomHandle = null;
     doc.roomRequested = false;
   }
 }
@@ -10157,34 +10205,50 @@ window.addEventListener('drop', (e) => {
   if (drop) void dropped(drop, e.clientX, e.clientY);
 });
 
+/** The session shown in document pane `pane` (a pane system id; the first pane's is `document`), or the active one when it names none. */
+function paneSession(pane?: string): DocumentSession {
+  if (pane === undefined) return session;
+  const s = pane === 'document' ? firstSession() : paneSessions.get(pane);
+  if (!s) throw new Error(`no document pane "${pane}"`);
+  return s;
+}
+
 // The automation API (`window.golem`, see automation.ts): how agents and tests drive the app and read what it shows.
 installAutomation({
   registry: chrome.registry,
   panes: () => paneSystem,
-  wordHistory: async () => {
-    const words = session.docWords;
+  wordHistory: async (pane) => {
+    const words = paneSession(pane).docWords;
     if (!words) return null;
     await words.ready();
     return { today: words.today(), days: words.history() };
   },
-  loaded: () => session.loaded,
+  loaded: (pane) => paneSession(pane).loaded,
   status: () => status,
   selection: () => ({ text: session.selection.text, caret: session.selection.caret }),
-  outline: () => (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active ? Promise.resolve(null) : session.channel.outline()),
-  text: async () => {
-    if (textView.active) return new TextDecoder().decode(textView.editor?.flatten() ?? new Uint8Array(0));
-    if (sheetView.active) throw new Error('golem.doc.text: a workbook has no text; read its cells with sheetEditor.cell(row, col)');
-    if (slidesView.active) return slidesView.text();
-    if (mediaView.active) throw new Error('golem.doc.text: audio and video have no text; read the player with mediaViewer.state()');
-    if (pageView.active) throw new Error('golem.doc.text: a page is shown in its own frame; read it with pageViewer.state()');
-    return new TextDecoder().decode(await session.channel.convert('txt'));
+  outline: (pane) => {
+    const s = paneSession(pane);
+    const e = editorsOf(s);
+    return e.text.active || e.sheet.active || e.slides.active || e.media.active || e.page?.active ? Promise.resolve(null) : s.channel.outline();
   },
-  markdown: async () => {
-    if (textView.active || sheetView.active || slidesView.active || mediaView.active || pageView.active) throw new Error(`golem.doc.markdown: a ${session.doc.kind} file can't be written as Markdown`);
-    return new TextDecoder().decode(await session.channel.convert('md'));
+  text: async (pane) => {
+    const s = paneSession(pane);
+    const e = editorsOf(s);
+    if (e.text.active) return new TextDecoder().decode(e.text.editor?.flatten() ?? new Uint8Array(0));
+    if (e.sheet.active) throw new Error('golem.doc.text: a workbook has no text; read its cells with sheetEditor.cell(row, col)');
+    if (e.slides.active) return e.slides.text();
+    if (e.media.active) throw new Error('golem.doc.text: audio and video have no text; read the player with mediaViewer.state()');
+    if (e.page?.active) throw new Error('golem.doc.text: a page is shown in its own frame; read it with pageViewer.state()');
+    return new TextDecoder().decode(await s.channel.convert('txt'));
   },
-  select: (paragraph, from, to) => send({ kind: 'select', paragraph, from, to }),
-  open: (source) => openSource(source),
+  markdown: async (pane) => {
+    const s = paneSession(pane);
+    const e = editorsOf(s);
+    if (e.text.active || e.sheet.active || e.slides.active || e.media.active || e.page?.active) throw new Error(`golem.doc.markdown: a ${s.doc.kind} file can't be written as Markdown`);
+    return new TextDecoder().decode(await s.channel.convert('md'));
+  },
+  select: (paragraph, from, to, pane) => send({ kind: 'select', paragraph, from, to }, paneSession(pane)),
+  open: (source, pane) => openSource(source, 'push', pane === undefined ? {} : { pane: paneSession(pane).id }),
   opensBegun: () => opensBegun,
   ping: () => worker.ping(),
   storeVault: (path, bytes) => storeVaultDocument(path, bytes, null),

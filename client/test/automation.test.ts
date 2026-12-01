@@ -106,21 +106,26 @@ test('a ping is answered after every message sent before it', async () => {
   assert.ok(selection >= 0 && selection < pong, 'the selection the command made came first');
 });
 
-test('golem.doc.in(pane) answers about the document in that document pane, and names the document panes when asked for another', async () => {
+test('golem.doc.in(pane) answers about the document in that document pane, not the active one, and names the document panes when asked for another', async () => {
   const panes = [
     { id: 'main', kind: 'document', title: 'Plan.docx', group: 'g1', active: true, visible: true, rect: null },
     { id: 'files', kind: 'files', title: 'Files', group: 'g2', active: false, visible: true, rect: null },
+    { id: 'side', kind: 'document', title: 'Notes.md', group: 'g3', active: false, visible: true, rect: null },
   ];
+  // Each pane's own document: the context is asked with the pane's id, or with none for the active one.
+  const texts: Record<string, string> = { active: 'the plan', main: 'the plan', side: 'the notes' };
   const context = {
     registry: registry().r,
     loaded: () => true,
     status: () => '',
     outline: async () => null,
-    text: async () => 'the plan',
+    text: async (pane?: string) => texts[pane ?? 'active'],
     panes: () => ({ list: () => panes }) as unknown as PaneSystem,
   } as unknown as AutomationContext;
   const golem = createAutomation(context);
+  assert.equal(await golem.doc.text(), 'the plan');
   assert.equal(await golem.doc.in('main').text(), 'the plan');
-  assert.throws(() => golem.doc.in('files'), /pane "files" is files, not a document; the document panes are main/);
-  assert.throws(() => golem.doc.in('nowhere'), /no pane "nowhere"; the document panes are main/);
+  assert.equal(await golem.doc.in('side').text(), 'the notes');
+  assert.throws(() => golem.doc.in('files'), /pane "files" is files, not a document; the document panes are main, side/);
+  assert.throws(() => golem.doc.in('nowhere'), /no pane "nowhere"; the document panes are main, side/);
 });

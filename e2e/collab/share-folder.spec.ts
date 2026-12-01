@@ -104,7 +104,10 @@ test('a folder\'s Share is in its right-click menu, both in File › Open and in
   if (!(await page.locator('.wm-files').isVisible())) await owner.app.menu('Window', 'Files Sidebar');
   const row = page.locator('.wm-files .wm-files-folder', { hasText: 'Project' });
   await row.click({ button: 'right' });
-  await expect(page.getByRole('menu').getByRole('menuitem').nth(1)).toHaveText('Share…');
+  // In the Files pane, Collapse All goes with Open folder (both about what the tree shows), and Share… comes next.
+  const rowItems = page.getByRole('menu').getByRole('menuitem');
+  await expect(rowItems.nth(1)).toHaveText('Collapse all');
+  await expect(rowItems.nth(2)).toHaveText('Share…');
   await page.getByRole('menuitem', { name: 'Share…' }).click();
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Project');

@@ -7,10 +7,14 @@ import type { SelectionUpdate } from '../layout/protocol.ts';
 import { Camera, CSS_PX_PER_POINT } from '../view/camera.ts';
 import type { GpuPage } from '../webgl/gpuPage.ts';
 import type { SavedView } from '../viewMemory.ts';
+import type { SavedViewMode } from '../ui/viewMode.ts';
 
 export class DocumentView {
   /** `frame`: the element the view fills, whose size is the view's (the document pane's viewport). */
   constructor(private readonly frame: HTMLElement) {}
+
+  /** Print Layout or Flow, as saved for the kind of document shown (set as each opens; `grid` is the page grid on top of it). */
+  mode: SavedViewMode = 'print';
 
   /** The view's size, in CSS pixels. */
   get width(): number {
@@ -79,7 +83,8 @@ export class DocumentView {
    * Scrolls the caret on `page` into view, with a margin. `typewriter`: Typewriter scrolling, where the line being written stays at
    * the middle of the view and the text moves past it.
    */
-  reveal(page: GpuPage, caret: NonNullable<SelectionUpdate['focus']>, typewriter: boolean): void {
+  /** `typewriter`: with typewriter scrolling, how far down the view the line being written stays (0 to 1); false without it. */
+  reveal(page: GpuPage, caret: NonNullable<SelectionUpdate['focus']>, typewriter: number | false): void {
     const camera = this.camera;
     const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
     const viewWidth = this.width * pointsPerCss;
@@ -88,7 +93,7 @@ export class DocumentView {
     const x = page.x + caret.x;
     const top = page.y + caret.y;
     const bottom = top + caret.height;
-    if (typewriter) camera.y = (top + bottom) / 2 - viewHeight / 2;
+    if (typewriter !== false) camera.y = (top + bottom) / 2 - viewHeight * typewriter;
     else if (top < camera.y + margin) camera.y = top - margin;
     else if (bottom > camera.y + viewHeight - margin) camera.y = bottom + margin - viewHeight;
     if (x < camera.x + margin) camera.x = x - margin;

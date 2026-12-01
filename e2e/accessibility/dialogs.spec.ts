@@ -50,7 +50,7 @@ test.describe('Dialogs give the focus back', () => {
   });
 
   for (const [menu, item] of FROM_MENUS) {
-    test(`${menu} › ${item}, closed with the mouse`, async ({ app }) => {
+    test(`${menu} › ${item}, closed with the mouse`, { tag: item === 'Paste Special' ? '@heavy' : [] }, async ({ app }) => {
       await app.blank();
       await app.type('Some text');
       await app.menu(menu, item);

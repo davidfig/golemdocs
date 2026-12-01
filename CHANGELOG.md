@@ -1,6 +1,6 @@
 # What’s New in Golem Docs
 
-## 0.54.0 - Unreleased
+## 0.54.0 - 2026-11-29
 
 ### Added
 
@@ -9,10 +9,13 @@
 - Clicking anywhere in a pane gives it the keyboard, so the arrow keys move through its files or pages straight away. With the keyboard, F6 goes from pane to pane, the arrow keys choose a pane's tab (Delete closes it), and the arrow keys move a focused divider (Enter evens out the two sides). A screen reader hears when a pane opens, closes or moves.
 - On a phone or a narrow window one pane shows at a time; choose which from the list at the top.
 - The page sidebar is now called Overview (Window › Overview, Alt+P), whatever the view. In Flow view it shows a map of the whole document as it is laid out now, with a box over the part on screen and the headings written large enough to read. Click or drag on it to move through the document, or click a heading to go to it.
+- Typewriter Scrolling can keep the line you are writing near the top of the window or a third of the way down, not only in the middle. Choose where from View › Flow Options or Tools › Options › View.
 - The list of types New makes (the arrow beside New, and New document in the right-click menus) has a search box at the top: type part of a type's name or extension to find it, and press Enter to make the first one left.
 
 ### Changed
 
+- Print Layout or Flow is now remembered for each kind of file, so Markdown can open in Flow while Word documents open in Print Layout. Markdown, plain text, web pages, e-books and other files with no pages of their own start in Flow until you choose otherwise.
+- The Overview pane now starts on the right of the document, instead of the left, on a computer that has not arranged its panes yet.
 - Files Sidebar, Overview (the page sidebar) and Outline have moved from the View menu to the Window menu.
 - Edit › Search All Documents opens in a pane beside the document instead of a dialog, so its results stay in view while you work.
 - Comments, the Overview and the Layers panel can be moved and resized like any other pane.
@@ -20,6 +23,7 @@
 
 ### Fixed
 
+- The headings in File › Convert To (Documents, Pictures and so on) are lined up with the items below them instead of straddling the gray strip at the left of the menu.
 - Spelling no longer marks possessives of correctly spelled English words, such as “yesterday's” and “tomorrow's”.
 - Clicking the document's name in the menu bar to rename it no longer moves the name or shows a box much wider than it: the box fits the name and stays centred as you type, growing on both sides, so the name is already where it will be once renamed. Erasing the whole name leaves an empty box to type the new one in.
 - Converting a document to an Excel workbook or a PowerPoint deck now says what changed once it has opened, as other conversions do, rather than only that it is ready.

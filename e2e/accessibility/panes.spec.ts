@@ -114,6 +114,40 @@ test.describe('Panes', () => {
     await expect(said(page)).toHaveText(/pane$/);
   });
 
+  test('closing the pane that has the keyboard gives it to a pane still there', async ({ app, page }) => {
+    await setUp(app);
+    await page.evaluate(() => window.golem.panes.focus('pages'));
+    await app.run('window.closePane');
+    await expect(said(page)).toHaveText('Overview closed');
+    const ids = (await page.evaluate(() => window.golem.panes.list())).map((p) => p.id);
+    const active = await page.evaluate(() => window.golem.panes.active());
+    expect(ids).toContain(active);
+    // The keyboard went with it, so the Window menu still works on a pane.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest<HTMLElement>('.wm-pane')?.dataset.pane ?? '')).toBe(active);
+  });
+
+  test('after a pane moves, the page reads the panes in the order they are laid out', async ({ app, page }) => {
+    await setUp(app);
+    // The page's order of group headers and panes, and the order the layout reads in: each group's header, then its panes.
+    const inPage = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.wm-pane-header, .wm-pane')].map((el) => (el.dataset.pane ? el.dataset.pane : `header ${el.dataset.group}`)));
+    const laidOut = () =>
+      page.evaluate(() => {
+        const order: string[] = [];
+        for (const pane of window.golem.panes.list()) {
+          if (!order.includes(`header ${pane.group}`)) order.push(`header ${pane.group}`);
+          order.push(pane.id);
+        }
+        return order;
+      });
+    // Overview to the left of Files and Search, then Search to the far right.
+    await page.evaluate(() => window.golem.panes.move('pages', { pane: 'files', edge: 'left' }));
+    await app.idle();
+    expect(await inPage()).toEqual(await laidOut());
+    await page.evaluate(() => window.golem.panes.move('search', { window: 'right' }));
+    await app.idle();
+    expect(await inPage()).toEqual(await laidOut());
+  });
+
   test('the dividers and the active tab show in Windows contrast themes', async ({ app, page }) => {
     await page.emulateMedia({ forcedColors: 'active' });
     await setUp(app);

@@ -23,6 +23,7 @@
 import { loadLocale, pickLocale, t } from '../i18n/index.ts';
 import { mountSignIn } from '../ui/signIn.ts';
 import { showFolder } from './folderPage.ts';
+import { kindFromName } from '../ui/formats.ts';
 import { savedViewMode } from '../ui/viewMode.ts';
 import { CHECK_MS, downloader, downloading, PAGE_TITLE, printShown, PUBLIC_CHECK_MS, say, siteTheme } from './page.ts';
 import { brandLink, PageHeader, type Sharer } from './pageHeader.ts';
@@ -118,7 +119,7 @@ async function start(): Promise<void> {
       statusBar: !embedded,
       // Embedded too: the embed code's frame allows it (`allowfullscreen`, ui/shareDialog.ts).
       fullScreen: true,
-      view: savedViewMode(),
+      view: savedViewMode(kindFromName(name)),
       waited: waitedFor,
       onError: (message) => console.error(message),
       onDownload: () => void download(),

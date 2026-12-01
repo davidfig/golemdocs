@@ -398,7 +398,9 @@ export async function clickTopLink(page: Page): Promise<void> {
   await expect(canvas).toBeVisible();
   await page.waitForTimeout(500);
   const box = (await canvas.boundingBox())!;
-  // The page is fitted to the width at most: its first text line is an inch (and a bit) down, which is under a ninth of its width.
-  await page.mouse.click(box.x + box.width / 2, box.y + Math.min(box.width, 816) * 0.16);
+  // In Flow the text starts at the top of the view, below 24 CSS px of padding: its first line is about 34 px down.
+  // On a page, fitted to the width at most, the first text line is an inch (and a bit) down, which is under a ninth of its width.
+  const flow = (await page.locator('.wm-footer-view[data-view="flow"]').getAttribute('aria-pressed').catch(() => null)) === 'true';
+  await page.mouse.click(box.x + box.width / 2, box.y + (flow ? 34 : Math.min(box.width, 816) * 0.16));
 }
 

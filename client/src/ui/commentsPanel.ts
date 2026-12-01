@@ -24,6 +24,8 @@ export interface CommentsHost {
   place(page: number, y: number): number | null;
   /** The same for the caret, where a new comment goes. */
   placeCaret(): number | null;
+  /** Where the top of the document's view is in the panel, in CSS px from its top: text below it is on screen. */
+  viewTop(): number;
   /** Gives the keyboard back to the document. */
   focusEditor(): void;
 }
@@ -362,10 +364,14 @@ export class CommentsPanel {
     // isn't on a page shown has nowhere to be, and isn't shown.
     const placed = items.filter((item) => item.desired !== null || item.el.classList.contains('wm-comment-draft'));
     for (const item of items) if (!placed.includes(item)) item.top = NaN;
-    const order = placed.map((item, i) => ({ item, i })).sort((a, b) => (a.item.desired ?? BAR) - (b.item.desired ?? BAR) || a.i - b.i).map((x) => x.item);
+    // A card whose text is on screen stays below the bar, even when its text is level with the bar or the pane's tabs (the first
+    // lines in Flow, which start at the top of the view, can't be scrolled any lower).
+    const viewTop = this.host.viewTop();
+    const wanted = (item: Item): number => (item.desired === null ? BAR : item.desired >= viewTop ? Math.max(item.desired, BAR) : item.desired);
+    const order = placed.map((item, i) => ({ item, i })).sort((a, b) => wanted(a.item) - wanted(b.item) || a.i - b.i).map((x) => x.item);
     let bottom = -Infinity;
     for (const item of order) {
-      item.top = Math.max(item.desired ?? BAR, bottom);
+      item.top = Math.max(wanted(item), bottom);
       bottom = item.top + item.height + GAP;
     }
     // The open card stays beside its text: the ones above it move up out of its way, but not under the bar while their own

@@ -270,3 +270,28 @@ test('a rename and a move of one folder made at the same moment both stay', asyn
   assert.equal(row.name, 'Bee');
   assert.equal(row.parent_id, a);
 });
+
+test('two sessions making one path folder spelt differently ("AI_Notes", "AI Notes") at the same moment get one folder, and no empty twin', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  for (const statements of USER_MIGRATIONS) for (const sql of statements) sqlite.exec(sql);
+  // Each request reads the table before the other has written anything, as two in flight together can; later reads are not held.
+  let reads = 0;
+  let bothRead = () => {};
+  const barrier = new Promise<void>((resolve) => (bothRead = resolve));
+  const db = {
+    all: async (sql: string) => {
+      const rows = sqlite.prepare(sql).all();
+      if (++reads <= 2) {
+        if (reads === 2) bothRead();
+        await barrier;
+      }
+      return rows;
+    },
+    runAll: async (statements: { sql: string; params: never[] }[]) => {
+      for (const { sql, params } of statements) sqlite.prepare(sql).run(...params);
+    },
+  } as unknown as Parameters<typeof putFolders>[0];
+  const [one, two] = await Promise.all(['AI_Notes', 'AI Notes'].map((name) => putFolders(db, [{ id: id(), name, parentId: null, reuse: true }])));
+  assert.equal(one.ok[0].folder.id, two.ok[0].folder.id);
+  assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM folders').get() as { n: number }).n, 1);
+});

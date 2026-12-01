@@ -64,7 +64,7 @@ test.describe('Status Bar', () => {
     await button('Flow').click();
     await expect(button('Flow')).toHaveAttribute('aria-pressed', 'true');
     await expect(button('Print Layout')).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('word.viewMode'))).toBe('flow');
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('word.viewModes'))).toBe('{"docx":"flow"}');
     await button('Page Grid').click();
     await expect(button('Page Grid')).toHaveAttribute('aria-pressed', 'true');
     await expect(button('Flow')).toHaveAttribute('aria-pressed', 'false');

@@ -28,6 +28,7 @@ const said = (app: App) => app.page.locator('.wm-sr-only[aria-live="polite"]');
 test('a book is read with Screen Reader Mode: its pages are described, and a page turn is said and moves the caret to the new page', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await importFile(app, buildEpub());
+  await app.run('view.print'); // a book starts in Flow, which has no pages to turn
   await screenReaderOn(app);
   await app.focus();
 
@@ -86,6 +87,7 @@ test.describe('on a touch screen', () => {
   test('in Screen Reader Mode a tap at the side of a book’s page is left to the screen reader, not a page turn', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await importFile(app, buildEpub());
+    await app.run('view.print'); // a book starts in Flow, which has no pages to turn
     await screenReaderOn(app);
     await expect.poll(() => pageInView(page)).toBe(1);
     const box = (await page.locator('#canvas').boundingBox())!;

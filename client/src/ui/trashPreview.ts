@@ -6,6 +6,7 @@ import { getLocale, t } from '../i18n/index.ts';
 import type { TrashItem } from '../trash.ts';
 import { readFromViewer, type ToViewer } from '../viewer/protocol.ts';
 import { h } from './dom.ts';
+import { kindFromName } from './formats.ts';
 import { dialogTitleBar } from './popup.ts';
 import { screenReaderOn } from './screenReader.ts';
 import { currentScheme, pagesDark } from './theme.ts';
@@ -53,7 +54,7 @@ export function showTrashPreview(item: TrashItem, actions: TrashActions): void {
               screenReader: screenReaderOn(),
               contrast: currentScheme() === 'contrast',
               statusBar: true,
-              view: savedViewMode(),
+              view: savedViewMode(kindFromName(item.name)),
             };
             frame.contentWindow?.postMessage(open, location.origin, [file]);
           },

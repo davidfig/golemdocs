@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, MOD, test, type App } from '../fixtures';
 import { choose, isChecked, isMac, menuRow, openMenu, resize, stored } from './helpers';
+import { importFile, text } from '../files/helpers';
 
 const pagesInfo = (page: Page) =>
   page.evaluate(() => {
@@ -73,13 +74,37 @@ test.describe('Print Layout and Flow views', () => {
   test('the choice is remembered in this browser', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await choose(app, 'View', 'Flow');
-    await expect.poll(() => stored(page, 'word.viewMode')).toBe('flow');
+    await expect.poll(() => stored(page, 'word.viewModes')).toBe('{"docx":"flow"}');
     await page.reload();
     await app.ready();
     await openMenu(app, 'View');
     expect(await isChecked(page, 'Flow')).toBe(true);
     await menuRow(page, 'Print Layout').click();
-    await expect.poll(() => stored(page, 'word.viewMode')).toBe('print');
+    await expect.poll(() => stored(page, 'word.viewModes')).toBe('{"docx":"print"}');
+  });
+
+  test('each kind of file keeps its own view: Markdown opens in Flow, a Word document in Print Layout', async ({ app, page }) => {
+    const viewChecked = async (name: string): Promise<boolean> => {
+      await openMenu(app, 'View');
+      const checked = await isChecked(page, name);
+      await page.keyboard.press('Escape');
+      return checked;
+    };
+    await app.goto('?doc=welcome');
+    expect(await viewChecked('Print Layout')).toBe(true);
+    // Markdown has no pages of its own, so it starts in Flow.
+    await importFile(app, text('notes.md', '# Notes\n\nSome text.'));
+    expect(await viewChecked('Flow')).toBe(true);
+    // Print Layout chosen for Markdown is kept for Markdown only.
+    await choose(app, 'View', 'Print Layout');
+    await expect.poll(() => stored(page, 'word.viewModes')).toBe('{"md":"print"}');
+    await app.goto('?doc=welcome');
+    expect(await viewChecked('Print Layout')).toBe(true);
+    // And Flow chosen for a Word document leaves Markdown in Print Layout.
+    await choose(app, 'View', 'Flow');
+    await importFile(app, text('more.md', '# More\n\nOther text.'));
+    expect(await viewChecked('Print Layout')).toBe(true);
+    expect(JSON.parse((await stored(page, 'word.viewModes')) ?? '{}')).toEqual({ md: 'print', docx: 'flow' });
   });
 
   test('Flow view reflows the text to the window width; Print Layout keeps the page size', async ({ app, page }) => {

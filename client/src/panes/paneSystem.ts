@@ -281,7 +281,9 @@ export class PaneSystem {
     this.set(layout);
     if (byPerson) paneKind(pane.kind)?.closed?.();
     if (this.activeId === paneId) {
-      const next = this.shownPane(found.group) ?? panes(this.layout).find((p) => paneKind(p.kind)?.grows) ?? panes(this.layout)[0];
+      // The group as it is now (`found` is from before the close, and would still name the closed pane).
+      const group = findGroup(this.layout, found.group.id);
+      const next = (group && this.shownPane(group)) ?? panes(this.layout).find((p) => paneKind(p.kind)?.grows) ?? panes(this.layout)[0];
       this.activeId = next.id;
       if (hadFocus) this.focus(next.id);
     }
@@ -810,10 +812,11 @@ export class PaneSystem {
     const active = document.activeElement as HTMLElement | null;
     const moved = (el: HTMLElement) => !!active && el.contains(active);
     let refocus = false;
-    for (let i = 0; i < at; i++) {
-      if (wanted[i].nextElementSibling === (wanted[i + 1] ?? null) && i + 1 <= at) continue;
+    // Before the anchor, from it backwards: each goes just before the one after it, so none is left behind where it was.
+    for (let i = at - 1; i >= 0; i--) {
+      if (wanted[i].nextElementSibling === wanted[i + 1]) continue;
       refocus ||= moved(wanted[i]);
-      root.insertBefore(wanted[i], anchor);
+      root.insertBefore(wanted[i], wanted[i + 1]);
     }
     let after: Element = anchor;
     for (let i = at + 1; i < wanted.length; i++) {
@@ -1009,10 +1012,14 @@ export class PaneSystem {
       target = this.dropAt(ev.clientX, ev.clientY);
       this.showDrop(target, paneId);
     };
+    let done = false;
     const finish = (commit: boolean) => {
+      if (done) return;
+      done = true;
       tab.removeEventListener('pointermove', moveTo);
       tab.removeEventListener('pointerup', up);
       tab.removeEventListener('pointercancel', cancel);
+      tab.removeEventListener('lostpointercapture', cancel);
       window.removeEventListener('keydown', escape, true);
       if (tab.hasPointerCapture(pointer)) tab.releasePointerCapture(pointer);
       ghost?.remove();
@@ -1037,6 +1044,8 @@ export class PaneSystem {
     tab.addEventListener('pointermove', moveTo);
     tab.addEventListener('pointerup', up);
     tab.addEventListener('pointercancel', cancel);
+    // The tab redrawn away mid-drag (its title changed) loses the pointer: the drag ends rather than staying stuck.
+    tab.addEventListener('lostpointercapture', cancel);
     window.addEventListener('keydown', escape, true);
   }
 

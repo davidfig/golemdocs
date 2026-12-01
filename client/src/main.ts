@@ -103,7 +103,7 @@ import { searchableDocuments, type SourceDeps } from './search/sources.ts';
 import { SearchPanel } from './ui/searchPanel.ts';
 import { embedTitle, liveTitle, parseTagAddress } from '@golemdocs/docx';
 import { LoadingScreen } from './ui/loadingScreen.ts';
-import { savedViewMode, VIEW_KEY } from './ui/viewMode.ts';
+import { savedViewMode, saveViewMode } from './ui/viewMode.ts';
 import { NothingOpenScreen } from './ui/nothingOpen.ts';
 import { AltTextPopover } from './ui/altTextPopover.ts';
 import { showToast } from './ui/toast.ts';
@@ -116,7 +116,7 @@ import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
 import { CSS_PX_PER_POINT, type Camera } from './view/camera.ts';
 import { onScrollPastEndChange, rereadScrollPastEnd, scrollPastEndOn } from './ui/scrollOptions.ts';
-import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption } from './ui/flowOptions.ts';
+import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, setFlowOption, typewriterFraction } from './ui/flowOptions.ts';
 import { GpuPage } from './webgl/gpuPage.ts';
 import { PageRenderer, type FrameStats, type PaneOrigin } from './webgl/pageRenderer.ts';
 import { getLocale, initLocale, t, type MessageKey } from './i18n/index.ts';
@@ -267,8 +267,14 @@ if (!gl) {
 }
 
 // Flow's options: the next frame sends the worker what changed (syncReflow, syncFocus), and the outline panel follows its choice.
+/** Where typewriter scrolling last put the line, so a new choice of where (or turning it on) brings the caret there at once. */
+let typewriterWas = flowOptions().typewriter ? flowOptions().typewriterAt : '';
 onFlowOptionsChange(() => {
   syncOutlinePanel();
+  const { typewriter, typewriterAt } = flowOptions();
+  const now = typewriter ? typewriterAt : '';
+  if (now !== typewriterWas && now && typewriting() && session.selection.caret) reveal(session.selection.caret);
+  typewriterWas = now;
   requestRender();
 });
 const renderer = new PageRenderer(gl, deskColor);
@@ -506,9 +512,9 @@ try {
 const pictureSizes = new WeakMap<object, { width: number; height: number }>();
 const pictureSizing = new WeakSet<object>();
 
-// View: Print layout or Flow, remembered in this browser (ui/viewMode.ts). The third view, the page grid, is `grid`: it is left
-// when another document opens, back to this one.
-let viewMode = savedViewMode();
+// View: Print layout or Flow, remembered in this browser for each kind of file (ui/viewMode.ts) and set again as each document
+// opens, in the pane it opens in (`DocumentView.mode`). The third view, the page grid, is `grid`: it is left when another document
+// opens, back to this one.
 
 let earlySaved: { id: string; saved: Promise<Awaited<ReturnType<typeof getSaved>>> } | null = null;
 {
@@ -948,6 +954,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   spellMenuAt = null;
   sourceBar = null;
   session.view.grid = options.grid ?? false;
+  session.view.mode = savedViewMode(session.doc.kind);
   session.view.gridState.columns = session.expectedPages = 0;
   session.loaded = false;
   session.view.cameraPlaced = false;
@@ -1049,12 +1056,16 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   // and at the zoom it was left at, which placeCamera puts back once the first pages arrive: laid out at another, the text would
   // flow again just after it appears.
   const savedCamera = session.view.pendingView?.camera;
-  if (savedCamera?.reflow && viewMode === 'flow') session.view.camera.zoom = Math.min(Math.max(savedCamera.zoom, session.view.camera.minZoom), session.view.camera.maxZoom);
+  if (savedCamera?.reflow && session.view.mode === 'flow') session.view.camera.zoom = Math.min(Math.max(savedCamera.zoom, session.view.camera.minZoom), session.view.camera.maxZoom);
   syncReflow(true);
   s.channel.open(source, {
     opened(docName, format, fixedPages, outdated) {
       name = opening.name = docName;
-      opening.kind = format;
+      // A .wdoc's kind was guessed from its name: the view of the kind it turns out to be.
+      if (format !== opening.kind && opening === session.doc) {
+        opening.kind = format;
+        rereadViewMode();
+      } else opening.kind = format;
       screenReader.layer.setName(docName);
       s.annotating = fixedPages;
       // A document saved by an older version as plain text (a .wdoc of the text lens): the text editor takes it from here.
@@ -1680,7 +1691,7 @@ function pagesJoined(s: DocumentSession = session): boolean {
 
 /** Flow view is on, and applies to this document (not a PDF's own pages, a picture or the page grid). */
 function reflowing(s: DocumentSession = session): boolean {
-  return viewMode === 'flow' && !s.annotating && !isPicture(s) && !isDrawing(s) && !s.view.grid;
+  return s.view.mode === 'flow' && !s.annotating && !isPicture(s) && !isDrawing(s) && !s.view.grid;
 }
 
 /** Flow view: the width in points the text should fill at the current zoom. */
@@ -2206,6 +2217,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'golem.sharedVaultFolders': null, // read by the vault's next sync
   'golem.autoUpdate': null, // read at each look (desktop/autoUpdate.ts)
   'word.viewMode': rereadViewMode,
+  'word.viewModes': rereadViewMode,
   'word.formattingMarks': rereadViewOptions,
   'word.ruler': rereadViewOptions,
   'golem.mediaCaptions': () => mediaView.refreshCaptions(),
@@ -2267,18 +2279,22 @@ function rereadViewOptions(): void {
 }
 
 /**
- * Print or Flow, as saved. Where that changes nothing on screen (the page grid, a PDF's own pages, a picture) the view
+ * Print or Flow, as saved for this kind of file. Where that changes nothing on screen (the page grid, a PDF's own pages, a picture) the view
  * stays where it is. A position still to be put back stays too: placing the camera skips one saved in the other view,
  * and the caret goes back all the same.
  */
 function rereadViewMode(): void {
-  const was = reflowing();
-  viewMode = savedViewMode();
-  if (reflowing() === was) return requestRender();
-  session.view.cameraPlaced = false;
-  session.view.userMoved = false;
-  syncReflow(true);
-  arrange();
+  // Each pane's document, as saved for its kind.
+  for (const s of sessions()) {
+    const was = reflowing(s);
+    s.view.mode = savedViewMode(s.doc.kind);
+    if (reflowing(s) === was) continue;
+    s.view.cameraPlaced = false;
+    s.view.userMoved = false;
+    syncReflow(true, s);
+    arrange(s);
+  }
+  requestRender();
 }
 
 /** Shows what came from the account, each setting once however many of its keys came. One that fails doesn't stop the others. */
@@ -5457,7 +5473,8 @@ onAccessibilityChange(() => {
 /** Scrolls so a caret (page-relative) is in view, with a margin. */
 function reveal(caret: NonNullable<SelectionUpdate['focus']>): void {
   const page = session.pagesById.get(caret.page);
-  if (page) session.view.reveal(page, caret, typewriting());
+  // Typewriter scrolling: the line being written stays where the person chose (the middle, a third down or near the top).
+  if (page) session.view.reveal(page, caret, typewriting() && typewriterFraction(flowOptions().typewriterAt));
 }
 
 /** Commands that change a PDF's annotations (on its own pages, nothing else changes). */
@@ -5536,10 +5553,10 @@ function clampView(s: DocumentSession = session): void {
   else if ((s.editors.slides ?? slidesView).active) s.view.camera.clamp((s.editors.slides ?? slidesView).bounds(), width, height, 48);
   else {
     // Flow view: the column is centred and never scrolls sideways (a zoom only scales it until the window is narrower than the column),
-    // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the middle; Camera.clampFlow).
+    // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the typewriter line; Camera.clampFlow).
     if (renderer.flat) {
       if (s.view.pendingView) s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - width / (s.view.camera.zoom * CSS_PX_PER_POINT) / 2;
-      else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd || typewriting(s), typewriting(s)); // typewriter scrolling centres the first and last lines too
+      else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd, typewriting(s) && typewriterFraction(flowOptions().typewriterAt)); // typewriter scrolling brings the first and last lines to its line too
     } else if (!s.view.pendingView) s.view.camera.clamp(s.view.bounds, width, height); // a restored position may lie past the pages that have arrived so far
   }
 }
@@ -5731,7 +5748,7 @@ function render(): void {
     formattingMarks,
     markdownSource: active.markdownSource !== null,
     htmlView: htmlViewNow(),
-    viewMode: active.view.grid ? 'grid' : viewMode,
+    viewMode: active.view.grid ? 'grid' : active.view.mode,
   });
   placeOverlays(session);
   for (const other of sessions()) {
@@ -6745,21 +6762,17 @@ function toggleRuler(): void {
   requestRender();
 }
 
-/** Print, Flow or the page grid. Print and Flow are remembered; the grid lasts until another document opens. */
+/** Print, Flow or the page grid. Print and Flow are remembered for this kind of file; the grid lasts until another document opens. */
 function setViewMode(mode: ViewMode): void {
   if (mode === 'grid') {
     if (session.view.grid) return;
     session.view.grid = true;
     session.view.gridState.columns = 0;
   } else {
-    if (!session.view.grid && mode === viewMode) return;
+    if (!session.view.grid && mode === session.view.mode) return;
     session.view.grid = false;
-    viewMode = mode;
-    try {
-      localStorage.setItem(VIEW_KEY, mode);
-    } catch {
-      // Storage unavailable: the choice lasts for this session only.
-    }
+    session.view.mode = mode;
+    saveViewMode(session.doc.kind, mode);
   }
   session.view.cameraPlaced = false;
   session.view.userMoved = false;
@@ -6770,7 +6783,7 @@ function setViewMode(mode: ViewMode): void {
 
 /** The page grid, or back to the view before it. */
 function toggleGrid(): void {
-  setViewMode(session.view.grid ? viewMode : 'grid');
+  setViewMode(session.view.grid ? session.view.mode : 'grid');
 }
 
 /** View keys: zoom, grid, fit, page scrolling. */
@@ -9885,6 +9898,7 @@ const commentsPanel = new CommentsPanel({
     const page = caret && session.pagesById.get(caret.page);
     return caret && page ? (page.y + caret.y - session.view.camera.y) * session.view.camera.zoom * CSS_PX_PER_POINT + commentsShift() : null;
   },
+  viewTop: commentsShift,
   focusEditor: focusInput,
 });
 
@@ -10123,8 +10137,10 @@ function initialPanes(): Layout {
   const parts: [string, number][] = [];
   if (on('word.filesPanel', '(min-width: 1100px)')) parts.push(['files', width('word.filesWidth', 200)]);
   parts.push(['outline', width('word.outlineWidth', 220)]);
+  parts.push(['document', 800]);
+  // The Overview (the 'pages' pane) sits to the right of the document, next to its scrollbar.
   if (on('word.pagesPanel', '(min-width: 900px)')) parts.push(['pages', width('word.pagesWidth', 168)]);
-  parts.push(['document', 800], ['comments', 280]);
+  parts.push(['comments', 280]);
   if (stored('word.layersPanel') !== 'off') parts.push(['layers', 220]);
   return {
     type: 'split',

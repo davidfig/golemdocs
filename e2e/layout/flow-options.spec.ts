@@ -98,6 +98,34 @@ test.describe('Flow options', () => {
     expect(await isChecked(page, 'Typewriter Scrolling')).toBe(true);
   });
 
+  test('the typewriter line can be moved near the top, from the menu and from Options', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    await app.run('view.flow');
+    await app.run('view.typewriterAt.top');
+    await app.focus();
+    await app.press('ArrowDown', 12);
+    await app.idle();
+    let at = await caretOnCanvas(page);
+    expect(at.y / at.height).toBeLessThan(0.25);
+    await openMenu(app, 'View');
+    await menuRow(page, 'Flow Options').hover();
+    expect(await isChecked(page, 'Typewriter Scrolling')).toBe(true);
+    expect(await isChecked(page, 'Typewriter Line at the Top')).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    // Back to the middle from Tools › Options › View: the line moves there at once.
+    await app.menu('Tools', 'Options…');
+    const dialog = page.getByRole('dialog', { name: 'Options' });
+    await dialog.getByRole('tab', { name: 'View' }).click();
+    await dialog.getByRole('button', { name: 'Typewriter line' }).click();
+    await page.getByRole('option', { name: 'In the middle' }).click();
+    await page.keyboard.press('Escape');
+    await app.idle();
+    at = await caretOnCanvas(page);
+    expect(Math.abs(at.y - at.height / 2)).toBeLessThan(30);
+  });
+
   test('Tools › Options › View holds the Flow settings', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await app.menu('Tools', 'Options…');

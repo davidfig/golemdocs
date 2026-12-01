@@ -602,7 +602,8 @@ html.wm-titlebar .wm-corner {
 }
 
 .wm-menu-heading {
-  padding: 4px 12px 2px;
+  /* Clears the menu's icon gutter (30px), so the text lines up with the item labels beside it. */
+  padding: 4px 12px 2px 36px;
   font-size: 0.85em;
   font-weight: bold;
   opacity: 0.65;

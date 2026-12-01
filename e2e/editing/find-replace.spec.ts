@@ -112,7 +112,7 @@ test.describe('Find', () => {
     await expect(status(app)).toHaveText('');
   });
 
-  test('with Match case, "apple" skips "Apple" (three matches, not four)', async ({ app }) => {
+  test('with Match case, "apple" skips "Apple" (three matches, not four)', { tag: '@heavy' }, async ({ app }) => {
     await withText(app);
     await openFind(app);
     await find(app).getByRole('checkbox', { name: 'Match case' }).check();

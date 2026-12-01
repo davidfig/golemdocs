@@ -165,6 +165,7 @@ A test that fails in the full run but passes when run alone (several times, on t
 | 2026-11-29 | `e2e/layout/math.spec.ts` › Insert › Equation › inserting an equation is one undo step | Failed at 17 s in pass one of the 0.54.0 release run; passed its retry, and alone |
 | 2026-11-29 | `e2e/accessibility/folder-viewer.spec.ts`, `e2e/collab/share-folder.spec.ts` (the link-out tests logged above) | Not load: failed every time in the 0.54.0 release run. The shared folder shows Markdown in Flow, where the text now starts at the top of the view, and `clickTopLink` (`e2e/collab/helpers.ts`) clicked an inch down, past the link. It now clicks the first line for the view shown. The earlier entries for these tests were likely the same miss |
 | 2026-11-29 | `e2e/collab/settings-sync.spec.ts` › a language from the account shows from the next load | Failed at 16 s in pass one of the second 0.54.0 release run; passed its retry, and alone |
+| 2026-11-30 | `e2e/collab/settings-sync.spec.ts` › a view mode from the account leaves a picture where it is | Failed at 15 s in pass one of the full run of panes stage 4 (beside its neighbour at line 188, which is `@heavy`); passed its retry, and alone in 6 s. Now `@heavy` |
 
 ## Performance traces (`golem:*`)
 

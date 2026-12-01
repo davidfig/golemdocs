@@ -165,7 +165,7 @@ test('what the account has ignored in the open document is kept when something m
   await person.context.close();
 });
 
-test('a view mode from the account leaves a picture where it is', async ({ browser }) => {
+test('a view mode from the account leaves a picture where it is', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'viewmode');
   const { app, page } = person;
   await app.goto('?doc=welcome');

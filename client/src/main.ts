@@ -7813,7 +7813,7 @@ const openDocumentIds = (): { localId: string | null; cloudId: string | null } =
 
 const dashboard = new Dashboard(document.body, {
   ...libraryHost,
-  canOpenToSide: () => severalPanes() && !!paneSystem && !narrow().matches,
+  canOpenToSide: () => severalPanes(),
   openToSide: (entry) => openToSide(entry),
   currentDocument: openDocumentIds,
   settleThumbnail: () => {
@@ -9500,7 +9500,7 @@ const filesPanel = new FilesPanel({
     showDocumentPane();
     libraryHost.open(entry);
   },
-  canOpenToSide: () => severalPanes() && !!paneSystem && !narrow().matches,
+  canOpenToSide: () => severalPanes(),
   openToSide,
   current: openDocumentIds,
   focusEditor: focusInput,
@@ -10006,7 +10006,7 @@ function makePaneSession(id: string): DocumentSession {
   const kept = paneDoc(id);
   if (kept)
     void nextDocumentReady(60_000, null).then(() => {
-      if (!paneSessions.has(id) || !severalPanes()) return;
+      if (!paneSessions.has(id)) return;
       openSource(kept, 'none', { pane: id });
       // Brought back, it doesn't keep the keyboard the open gave it: that stays with the first pane, as before the restart.
       void nextDocumentReady(60_000).then(() => session.id === id && activate(firstSession()));
@@ -10016,10 +10016,12 @@ function makePaneSession(id: string): DocumentSession {
 }
 
 /**
- * Several document panes (docs/panes-stage-4.md): until stage 4 is done, only with Admin › Debug › Several document panes (test)
- * on. With it, Split Right and Split Down on a document make another document pane, and a document can be opened to the side.
+ * Several document panes (docs/panes-stage-4.md): Split Right and Split Down on a document make another document pane, and a
+ * document can be opened to the side. Not on a narrow window, which shows one pane at a time.
  */
-const severalPanes = (): boolean => debugFlags().panes;
+function severalPanes(): boolean {
+  return !!paneSystem && !narrow().matches;
+}
 
 /** The id the pane system knows a session's pane by (the first pane's is `document`; another's session takes its pane's id). */
 const paneIdOf = (s: DocumentSession): string => (s === firstSession() ? 'document' : s.id);
@@ -10035,14 +10037,6 @@ function openToSide(entry: LibraryEntry): void {
   libraryHost.open(entry, { pane });
 }
 
-/** Turned off, the other document panes close (what they have open is let go of, as when each is closed). */
-function syncSeveralPanes(): void {
-  if (severalPanes() || !paneSystem) return;
-  for (const pane of paneSystem.list().filter((p) => p.kind === 'document' && p.id !== 'document')) paneSystem.close(pane.id);
-}
-onDebugFlagsChange(syncSeveralPanes);
-// Once the first document is open: the layout may have brought back other document panes that can't be shown.
-void nextDocumentReady(60_000, null).then(syncSeveralPanes);
 
 const sidePane = (spec: Omit<PaneKind, 'create'> & { view: (host: PaneHost) => PaneView }): void => registerPaneKind({ ...spec, single: true, create: (host) => spec.view(host) });
 sidePane({

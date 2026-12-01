@@ -1,10 +1,8 @@
-// Several document panes (docs/panes-stage-4.md, step 10), while they are behind Admin › Debug › Several document panes (test):
-// Split Right making another document pane that shows the No Document screen, Open to the Side from Files (Alt-click, Alt+Enter and
+// Several document panes (docs/panes-stage-4.md, steps 10 to 12): Split Right making another document pane that shows the No Document screen, Open to the Side from Files (Alt-click, Alt+Enter and
 // its menu), the address and Back staying the first pane's, each pane's document coming back after a reload, and closing a pane.
 
 import type { Page } from '@playwright/test';
 import { expect, test, type App } from '../fixtures';
-import { seedStorage } from '../shell/helpers';
 
 type Pane = { id: string; kind: string; title: string; active: boolean };
 
@@ -20,8 +18,7 @@ async function clickPane(page: Page, index: number): Promise<void> {
 }
 
 /** The welcome document in the first pane, a saved document `<name>.md` (each test its own: what is saved outlives a test), and Files beside them. */
-async function withSavedDocument(app: App, name: string, panes = true): Promise<void> {
-  if (panes) await seedStorage(app.page, { 'golem.debug': JSON.stringify({ panes: true }) });
+async function withSavedDocument(app: App, name: string): Promise<void> {
   await app.goto('?doc=welcome');
   await app.page.evaluate((path) => window.golem.vault.store(path, 'Text of the side document'), `${name}.md`);
   await app.page.evaluate(() => window.golem.panes.show('files'));
@@ -31,7 +28,6 @@ async function withSavedDocument(app: App, name: string, panes = true): Promise<
 
 test.describe('Several document panes', () => {
   test('Window › Split Right on the document makes another document pane, showing No Document; the address stays the first pane’s', async ({ app, page }) => {
-    await seedStorage(page, { 'golem.debug': JSON.stringify({ panes: true }) });
     await app.goto('?doc=welcome');
     await app.menu('Window', 'Split Right');
     await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs', 'Document']);
@@ -100,8 +96,11 @@ test.describe('Several document panes', () => {
     await expect(page).toHaveURL(/\/welcome$/);
   });
 
-  test('without the Debug setting, there is no Open to the Side, and Alt-click opens the document in place', async ({ app, page }) => {
-    await withSavedDocument(app, 'Side D', false);
+  test('a narrow window shows one pane at a time: there is no Open to the Side, and Alt-click opens the document in place', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side D');
+    await page.setViewportSize({ width: 600, height: 800 });
+    await app.goto('?doc=welcome');
+    await app.page.evaluate(() => window.golem.panes.show('files'));
     await row(page, 'Side D').click({ button: 'right' });
     await expect(page.getByRole('menuitem', { name: 'Open', exact: true })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Open to the Side' })).toHaveCount(0);

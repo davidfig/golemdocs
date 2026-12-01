@@ -6,6 +6,10 @@
 
 - Two documents side by side. Window › Split Right (or Split Down) on a document opens a second document pane, and Open to the Side opens a document beside the one you are in: Alt-click it (Option-click on a Mac) in Files or on the Documents screen, press Alt+Enter on it in Files, or choose Open to the Side from its right-click menu. Each document is edited, saved and spell checked on its own, and keeps its own view (Print Layout or Flow). The window's title, the ruler and the status bar follow the document you are working in; the address bar and Back stay with the first pane. What the other panes have open comes back the next time you open Golem Docs on that computer. A narrow window still shows one pane at a time.
 
+### Changed
+
+- Files sidebar: New Folder now sits right next to the Files title and Collapse All at the far end of the bar, with a new chevron icon, so the two are no longer pressed by mistake. Collapse All is greyed out when no folder is open, and is also in the right-click menu of a folder and of the list.
+
 ## 0.54.0 - 2026-11-29
 
 ### Added

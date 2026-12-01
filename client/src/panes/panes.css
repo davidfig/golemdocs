@@ -131,6 +131,20 @@
   gap: 2px;
 }
 
+/* A group of one leaves its title its own width, so the buttons that belong with the title sit right after it and the rest go to the far end. */
+.wm-pane-tabs.wm-pane-single {
+  flex: 0 1 auto;
+}
+
+.wm-pane-trail {
+  margin-left: auto;
+}
+
+/* However narrow the pane, a gap keeps the title's buttons apart from the far end's: the title gives way first. */
+.wm-pane-lead:not(:empty) + .wm-pane-trail {
+  padding-left: 12px;
+}
+
 /* The small buttons of a pane's bar: its own actions, its menu, close. */
 .wm-pane-button,
 .wm-pane-tab-close {
@@ -176,6 +190,12 @@
 .wm-pane-button:hover,
 .wm-pane-tab-close:hover {
   background: var(--wm-hot);
+}
+
+.wm-pane-button:disabled {
+  background: none;
+  opacity: 0.4;
+  cursor: default;
 }
 
 .wm-pane-button:focus-visible {
@@ -281,5 +301,10 @@
 
   .wm-pane-ghost {
     border-color: CanvasText;
+  }
+
+  .wm-pane-button:disabled {
+    color: GrayText;
+    opacity: 1;
   }
 }

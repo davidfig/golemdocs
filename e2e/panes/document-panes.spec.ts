@@ -144,6 +144,64 @@ test.describe('Several document panes', () => {
     expect(await app.text()).toContain('Typed in the side');
   });
 
+  test('a text file edited in a side pane is saved like one in the first pane, and comes back after a reload', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    await page.evaluate(async () => {
+      const library = (window as unknown as { library: { entries: { name: string }[] } }).library;
+      if (!library.entries.some((e) => e.name === 'Side T.txt')) await window.golem.vault.store('Side T.txt', 'First line');
+    });
+    await page.evaluate(() => window.golem.panes.show('files'));
+    await expect(row(page, 'Side T')).toBeVisible();
+    await row(page, 'Side T').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side T.txt']);
+    await clickPane(page, 1);
+    await expect.poll(async () => (await documentPanes(page))[1]!.active).toBe(true);
+    await app.idle();
+    const typed = () => page.evaluate(() => (window as unknown as { textEditor: { text(): string } }).textEditor.text());
+    await expect.poll(typed).toContain('First line');
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type(' typed beside');
+    await expect.poll(typed).toContain('typed beside');
+    // Its edits were seen: the pane's document is saved (the side pane's editor used to tell no one, so nothing was).
+    const savedText = () => page.evaluate(async () => (await window.golem.vault.read('Side T.txt')) ?? '');
+    await expect.poll(savedText, { timeout: 10_000 }).toContain('typed beside');
+  });
+
+  test('the first document pane can’t be closed: Close Pane closes the other one, and the first keeps its document', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    await app.menu('Window', 'Split Right');
+    await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs', 'Document']);
+    await clickPane(page, 0);
+    await expect.poll(async () => (await documentPanes(page))[0]!.active).toBe(true);
+    const first = (await documentPanes(page))[0]!;
+    expect(await page.evaluate((id) => window.golem.panes.close(id), first.id)).toBe(false);
+    expect(await titles(page)).toEqual(['Welcome to Golem Docs', 'Document']);
+    // The other one still closes.
+    const second = (await documentPanes(page))[1]!;
+    expect(await page.evaluate((id) => window.golem.panes.close(id), second.id)).toBe(true);
+    await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs']);
+    await app.idle();
+    expect(await app.text()).toContain('Welcome');
+  });
+
+  test('what is typed in a side pane just before it closes is kept', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side G');
+    await row(page, 'Side G').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side G.md']);
+    await app.idle();
+    await page.keyboard.type('Typed then closed ');
+    await app.idle();
+    // Closed at once, well before the pause that would save it.
+    const side = (await documentPanes(page))[1]!;
+    await page.evaluate((id) => window.golem.panes.close(id), side.id);
+    await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs']);
+    // Opened again in the first pane, it has what was typed.
+    await row(page, 'Side G').click();
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Side G.md']);
+    await app.idle();
+    await expect.poll(() => app.text(), { timeout: 10_000 }).toContain('Typed then closed');
+  });
+
   test('each pane keeps the view of its own kind of file: a Markdown note in Flow beside a Word document in Print Layout', async ({ app, page }) => {
     await withSavedDocument(app, 'Side F');
     const viewIn = async (index: number): Promise<string> => {

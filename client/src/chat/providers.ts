@@ -44,6 +44,9 @@ export interface ChatRequest {
   messages: readonly WireMessage[];
   maxTokens?: number;
   tools?: readonly ToolSpec[];
+  /** The tools are listed but may not be called (the last step: it must answer). They stay listed because Anthropic refuses a
+   *  conversation with tool calls in it and no tools, and a list that stays the same keeps the cached prefix. */
+  noToolCalls?: boolean;
   /** Ask a model that thinks first to think briefly (`reasoning_effort`, OpenAI-compatible APIs only; send it only where it is taken). */
   thinkLess?: boolean;
 }
@@ -79,6 +82,7 @@ export function requestBody(kind: ProviderKind, request: ChatRequest): string {
       cache_control: { type: 'ephemeral' },
       ...(request.system ? { system: request.system } : {}),
       ...(tools && { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) }),
+      ...(tools && request.noToolCalls && { tool_choice: { type: 'none' } }),
       messages: messages.map(anthropicMessage),
     });
   }
@@ -89,6 +93,7 @@ export function requestBody(kind: ProviderKind, request: ChatRequest): string {
     ...(request.maxTokens ? { max_tokens: request.maxTokens } : {}),
     ...(request.thinkLess && { reasoning_effort: 'low' }),
     ...(tools && { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) }),
+    ...(tools && request.noToolCalls && { tool_choice: 'none' }),
     messages: [...(request.system ? [{ role: 'system', content: request.system }] : []), ...messages.flatMap(openaiMessages)],
   });
 }

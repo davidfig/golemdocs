@@ -368,6 +368,12 @@ function listenOnSurface(surface: HTMLElement): void {
   listenedSurfaces.push(surface);
   for (const [type, listener, options] of surfaceListeners) surface.addEventListener(type, listener, options);
 }
+/** A closed pane's surface: its handlers go, and it is no longer kept (nor, through them, its session). */
+function stopListeningOnSurface(surface: HTMLElement): void {
+  const at = listenedSurfaces.indexOf(surface);
+  if (at >= 0) listenedSurfaces.splice(at, 1);
+  for (const [type, listener, options] of surfaceListeners) surface.removeEventListener(type, listener, options);
+}
 listenOnSurface(session.surface);
 onSurfaces(
   'pointerdown',
@@ -1100,9 +1106,10 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       applyLayout(update, s);
       // The first pages are the document: the rest is laid out behind them while they are looked at (the status bar counts them).
       // A book reopened at its place stays behind the loading screen until that place is laid out, rather than showing its first page and then jumping.
-      if (loadingScreen.visible && update.pages.length && s.pages.length && !restoringBook()) loadingScreen.hide();
+      const loading = s.editors.loading ?? loadingScreen;
+      if (loading.visible && update.pages.length && s.pages.length && !restoringBook()) loading.hide();
       if (update.selection) s.takeSelection(update.selection);
-      if (!s.loaded && !opening.none) setStatus(t('app.layingOutPages', { name, count: s.pages.length, pages: s.pages.length.toLocaleString(getLocale()) }));
+      if (!s.loaded && !opening.none && s === session) setStatus(t('app.layingOutPages', { name, count: s.pages.length, pages: s.pages.length.toLocaleString(getLocale()) }));
     },
     done(count, times) {
       s.loaded = true;
@@ -1647,9 +1654,14 @@ window.addEventListener('pageshow', (event) => {
 /** A layout from the worker: the session takes its pages, and what shows them follows (the panels, the arrangement, the view). */
 function applyLayout(update: LayoutUpdate, s: DocumentSession = session): void {
   s.applyPages(update);
-  screenReader.layout(update.drop);
-  pagesPanel.setPages(s.pages);
-  flowMap.setPages(s.pages);
+  // Pages, Overview, the reading layer and the outline show the active pane: another pane's layout leaves them be (`activate`
+  // gives them its pages when it becomes the active one).
+  const active = s === session;
+  if (active) {
+    screenReader.layout(update.drop);
+    pagesPanel.setPages(s.pages);
+    flowMap.setPages(s.pages);
+  }
   arrange(s);
   // The file changed outside the app: the text that was at the top of the view stays there. In a book, the place being read is brought there.
   // A long layout sends that place with every slice; once the person scrolls (or the caret is brought into view), they lead.
@@ -1662,8 +1674,9 @@ function applyLayout(update: LayoutUpdate, s: DocumentSession = session): void {
     clampView(s);
     s.view.keepHeldAt = s.view.camera.y;
   }
-  s.shelf.keep(pagesInReach());
-  refreshOutlineSoon(); // headings change only as the text is laid out again
+  const { from, to } = reach(s);
+  s.shelf.keep(s.pages.slice(from, to));
+  if (active) refreshOutlineSoon(); // headings change only as the text is laid out again
   if (s.newDrawingSince) {
     for (const page of s.pages) {
       const added = page.images.find((i) => i.svg && !s.newDrawingSince!.has(i.svg));
@@ -1679,11 +1692,6 @@ function applyLayout(update: LayoutUpdate, s: DocumentSession = session): void {
 /** Where the pages in view and a screen either side are in `pages`. */
 function reach(s: DocumentSession = session): { from: number; to: number } {
   return nearRange(s.pages, { top: s.view.camera.y, bottom: s.view.camera.y + s.view.camera.height / s.view.camera.scale }, 1);
-}
-
-function pagesInReach(): GpuPage[] {
-  const { from, to } = reach();
-  return session.pages.slice(from, to);
 }
 
 /** Positions pages; places the camera the first time, and keeps a grid fitted while it grows. */
@@ -1968,19 +1976,19 @@ function documentEdited(s: DocumentSession = session): void {
   }, Math.max(0, wait));
 }
 
-/** Saves now if there are unsaved edits (another document is opening, or the page is going away). */
-function saveIfEdited(s: DocumentSession = session): void {
+/**
+ * Saves now if there are unsaved edits (another document is opening, or the page is going away). The bytes are asked for at once;
+ * what it returns settles once the save is done (a closed pane is let go of only then).
+ */
+function saveIfEdited(s: DocumentSession = session): Promise<unknown> {
   s.thumbnailQuiet.flush(); // the document may be about to go: its last save's thumbnail is drawn from what is on screen
   // What is being recorded is part of the document (shared or not: it marks it edited now), and a lossy file's edits are kept here.
   // The audio editor is only ever the active pane's.
   const audio = s === session ? audioEditor : null;
   if (audio?.recording) void audio.finishRecording();
-  if (s.doc.shared) {
-    if (s.doc.shared.dirty) void uploadShared(s);
-    return;
-  }
+  if (s.doc.shared) return s.doc.shared.dirty ? uploadShared(s) : Promise.resolve();
   audio?.flushDraft();
-  if (s.doc.unsavedSince) void saveInBrowser(s);
+  return s.doc.unsavedSince ? saveInBrowser(s) : Promise.resolve();
 }
 
 // A shared document has no copy in this browser. When this user is the only one editing it, the
@@ -2011,7 +2019,9 @@ async function uploadShared(s: DocumentSession = session): Promise<void> {
   try {
     // No name: only the owner renames it (`fileName()` would also be the next document's, if one is
     // being opened). The whole document goes, so what it is edited as (Markdown...) is kept.
-    const bytes = (await editorBytes('stored', s)) ?? (await s.channel.save());
+    // Asked for now, before anything is awaited: whoever called this may next close the pane or open another document in it, and a
+    // save asked for after that would be refused, or answered with the next document's bytes (sent over this one).
+    const bytes = await (editorBytes('stored', s) ?? s.channel.save());
     if (bytes.length >= CHUNK_MIN_FILE) {
       // A big document goes as chunks, and after the first save of this session only those that changed.
       const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
@@ -2592,7 +2602,9 @@ function rejoinWhenBack(doc: OpenDocument): void {
 /** Makes reloading the page reopen this document. */
 function rememberInUrl(doc: string, s: DocumentSession = session): void {
   s.viewKey ??= doc; // a new document, saved for the first time
-  if (s.id !== firstSession().id) return rememberPaneDoc(s.id, doc);
+  // Another pane's: kept for its pane only while it still shows this session (a save that ends after the pane closed, or after
+  // another document opened in it, leaves the pane's entry as it is).
+  if (s.id !== firstSession().id) return void (paneSessions.get(s.id) === s && rememberPaneDoc(s.id, doc));
   const params = new URLSearchParams(location.search);
   params.set('doc', doc);
   setUrl(params);
@@ -5720,6 +5732,7 @@ onDebugFlagsChange(() => followPageTasks(debugFlags().edit));
   onDebugFlagsChange(() => {
     if (debugFlags().ai === aiWas) return;
     aiWas = debugFlags().ai;
+    if (aiWas) void checkConversations();
     library.redraw();
     requestRender();
   });
@@ -8301,12 +8314,7 @@ const textEngine: DocumentEngine = {
   find: (tab) => (tab === 'goTo' ? textView.goTo() : textView.find(tab === 'replace')),
   focus: () => textView.focus(),
 };
-textView.onEdit = () => {
-  session.textRoomHandle?.refresh();
-  documentEdited();
-  requestRender();
-};
-textView.onSave = () => saveKey();
+wireTextEditor(textView, firstSession);
 // What the large-text editor shows, as text, for the end-to-end tests (it is drawn by the GPU, so the page has no text to read).
 Object.assign(window, {
   textEditor: {
@@ -8316,7 +8324,22 @@ Object.assign(window, {
     numberPoint: (line: number) => textView.numberPoint(line),
   },
 });
-textView.onState = () => requestRender();
+
+/**
+ * What a pane's text editor tells the app: each pane's, against the session that pane shows now (`of`), so an edit in a pane that
+ * isn't the active one is still marked edited, saved and sent to its room.
+ */
+function wireTextEditor(view: TextEditor, of: () => DocumentSession): void {
+  view.onEdit = () => {
+    const s = of();
+    s.textRoomHandle?.refresh();
+    documentEdited(s);
+    requestRender();
+  };
+  // Cmd+S in the editor: it has the keyboard, so its pane is the active one.
+  view.onSave = () => saveKey();
+  view.onState = () => requestRender();
+}
 
 /** A picture file the person picks (Insert › Picture on a slide or a sheet), or null. */
 function pickImageFile(): Promise<File | null> {
@@ -8383,16 +8406,21 @@ const sheetEngine: DocumentEngine = {
   format: (action) => sheetView.formatAction(action),
   link: () => sheetView.editLink(),
 };
-sheetView.onEdit = () => {
-  documentEdited();
-  requestRender();
-};
-sheetView.onState = () => requestRender();
-sheetView.onImage = (image) => {
-  // The image of the file just read is kept with the saved copy it came from, so the next open maps it.
-  const doc = sheetImageFor;
-  if (doc && doc === session.doc && doc.localId) void saveImage(doc.localId, image).catch(() => undefined);
-};
+wireSheetEditor(sheetView, firstSession);
+
+/** What a pane's spreadsheet editor tells the app, against the session that pane shows now (`of`). */
+function wireSheetEditor(view: SheetEditor, of: () => DocumentSession): void {
+  view.onEdit = () => {
+    documentEdited(of());
+    requestRender();
+  };
+  view.onState = () => requestRender();
+  view.onImage = (image) => {
+    // The image of the file just read is kept with the saved copy it came from, so the next open maps it.
+    const doc = sheetImageFor;
+    if (doc && doc === of().doc && doc.localId) void saveImage(doc.localId, image).catch(() => undefined);
+  };
+}
 // --- Audio and video (media/, docs/media.md) -------------------------------------------------------------------------
 // Played in the media viewer over the document area, never edited. A file small enough is kept like any other (saved here and
 // in the account, synced with the vault); a larger one plays from where it is: the file that was opened, or the vault.
@@ -9218,7 +9246,8 @@ function conversationText(source: DocumentSource): string | null {
 const conversationChecked = new Set<string>();
 let checkingConversations = false;
 async function checkConversations(): Promise<void> {
-  if (checkingConversations) return;
+  // With AI off a chat is the note it is: nothing reads it to find out it's a chat (it's looked at when AI turns on).
+  if (checkingConversations || !aiOn()) return;
   checkingConversations = true;
   let found = false;
   try {
@@ -9244,7 +9273,16 @@ async function checkConversations(): Promise<void> {
  * becomes active meanwhile.
  */
 function openChatDocument(): ChatDocument | null {
-  const s = session;
+  return chatDocumentOf(session);
+}
+
+/** Every document open in a pane, as the chat reaches it: an edit to one of them is made in its pane, never to the file under it. */
+function openChatDocuments(): ChatDocument[] {
+  return sessions().flatMap((s) => chatDocumentOf(s) ?? []);
+}
+
+/** The document a pane's session shows, as the chat reaches it. */
+function chatDocumentOf(s: DocumentSession): ChatDocument | null {
   const doc = s.doc;
   if (doc.none || !doc.name) return null;
   const entry = doc.localId ? library.entries.find((e) => e.local?.id === doc.localId) : undefined;
@@ -9258,7 +9296,7 @@ function openChatDocument(): ChatDocument | null {
       kind: 'text',
       selection: () => text.editor?.selectedText ?? '',
       text: async () => flat(),
-      replaceText: async (find, replace) => void (await text.editor?.replaceFile({ text: find, caseSensitive: true, wholeWord: false, regex: false }, replace)),
+      replaceText: async (find, replace) => (await text.editor?.replaceFile({ text: find, caseSensitive: true, wholeWord: false, regex: false }, replace)) ?? 0,
     };
   }
   if (e.slides.active) {
@@ -9284,6 +9322,7 @@ function openChatDocument(): ChatDocument | null {
 const { host: chatHostApp, readChat } = chatHost({
   library,
   openDocument: openChatDocument,
+  openDocuments: openChatDocuments,
   storedBytes,
   store: storeVaultDocument,
   refresh: refreshLibrary,
@@ -9411,15 +9450,21 @@ const slidesEngine: DocumentEngine = {
   focus: () => slidesView.focus(),
   format: (action) => slidesView.formatAction(action),
 };
-slidesView.onEdit = () => {
-  documentEdited();
-  pagesPanel.refresh();
-  requestRender();
-};
-slidesView.onState = () => {
-  syncPagesPanel();
-  requestRender();
-};
+wireSlidesEditor(slidesView, firstSession);
+
+/** What a pane's slides editor tells the app, against the session that pane shows now (`of`): Pages follows the active pane only. */
+function wireSlidesEditor(view: SlidesEditor, of: () => DocumentSession): void {
+  view.onEdit = () => {
+    const s = of();
+    documentEdited(s);
+    if (s === session) pagesPanel.refresh();
+    requestRender();
+  };
+  view.onState = () => {
+    if (of() === session) syncPagesPanel();
+    requestRender();
+  };
+}
 // What the slides editor shows, for the end-to-end tests (its slides are painted on a canvas).
 Object.assign(window, {
   slidesEditor: {
@@ -10331,6 +10376,9 @@ function focusRegions(): Region[] {
 
 // --- Panes (see docs/panes.md) -------------------------------------------------------------------------------
 
+/** Each other document pane's resize observer, by pane id: disconnected when the pane closes. */
+const paneObservers = new Map<string, ResizeObserver>();
+
 // The document panes, each showing its own session (the first pane's is `main`).
 registerDocumentPane({
   get: (id) => paneSessions.get(id ?? 'main'),
@@ -10345,7 +10393,7 @@ registerDocumentPane({
     // What it has unsaved is kept first: the bytes are asked for now, while the worker and the pane's editors still have them
     // (the worker answers a request sent before the document is closed).
     rememberView(s);
-    saveIfEdited(s);
+    const saved = saveIfEdited(s);
     // Its workbook's or text file's room is left, as when another document opens in it: otherwise the room still counts it, and
     // the next pane to open the file watches this one, gone, as if it were another device.
     leaveTextRoom(s);
@@ -10361,8 +10409,20 @@ registerDocumentPane({
       pagesPanel.setPages(first.pages);
       flowMap.setPages(first.pages);
     }
-    s.dispose();
     paneSessions.delete(id);
+    waitingForPane.delete(id);
+    stopListeningOnSurface(s.surface);
+    paneObservers.get(id)?.disconnect();
+    paneObservers.delete(id);
+    // Let go of once its save is done (one waiting for a merge needs the worker still; a workbook's is made by its editor's own
+    // worker): its editors, with a workbook's worker and textures, then the session and its channel.
+    void saved
+      .catch(() => undefined)
+      .finally(() => {
+        const e = s.editors;
+        for (const editor of [e.text, e.sheet, e.slides, e.media]) editor?.close();
+        s.dispose();
+      });
     requestRender();
   },
 });
@@ -10387,6 +10447,9 @@ function makePaneSession(id: string): DocumentSession {
   s.editors.text = makeTextEditor(dom.viewport, s.view.camera);
   s.editors.sheet = makeSheetEditor(dom.viewport, s.view.camera);
   s.editors.slides = makeSlidesEditor(dom.viewport, s.view.camera);
+  wireTextEditor(s.editors.text, now);
+  wireSheetEditor(s.editors.sheet, now);
+  wireSlidesEditor(s.editors.slides, now);
   s.editors.media = makeMediaViewer(dom.viewport);
   Object.assign(s.editors, {
     loading: makeLoadingScreen(dom.viewport),
@@ -10407,12 +10470,14 @@ function makePaneSession(id: string): DocumentSession {
   listenToView(surface, now);
   listenOnSurface(surface);
   listenToSelection(s);
-  new ResizeObserver(([entry]) => {
+  const observer = new ResizeObserver(([entry]) => {
     const shown = now();
     sizeCamera(shown.view.camera, entry);
     if (shown.pages.length && !shown.view.userMoved) placeCamera(shown);
     requestRender();
-  }).observe(surface);
+  });
+  observer.observe(surface);
+  paneObservers.set(id, observer);
   paneSessions.set(s.id, s);
   // What it shows first: what it had open before a restart, once the first pane's document is open (the first opens first), or
   // the No Document screen, unless something is already on its way to it (Open to the Side).

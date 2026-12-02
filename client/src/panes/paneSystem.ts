@@ -366,9 +366,12 @@ export class PaneSystem {
     return !!found && !this.fixed(found.group.panes[found.index]);
   }
 
-  /** It can't be closed: of a kind that can't, and the last of it (one document pane stays; a second one can go). */
+  /**
+   * It can't be closed: the first pane of a kind that can't be (the first document pane, whose id is its kind's), which the app
+   * is built around; another one beside it can go.
+   */
   private fixed(pane: PaneRef): boolean {
-    return !!paneKind(pane.kind)?.fixed && panes(this.layout).filter((p) => p.kind === pane.kind).length <= 1;
+    return !!paneKind(pane.kind)?.fixed && pane.id === pane.kind;
   }
 
   /** Whether Move Pane toward `edge` would do anything. */
@@ -1249,7 +1252,7 @@ export class PaneSystem {
   private withFixed(layout: Layout): Layout {
     let out = layout;
     for (const { id: kind } of paneKinds().filter((k) => k.fixed)) {
-      if (panes(out).some((p) => p.kind === kind)) continue;
+      if (panes(out).some((p) => p.id === kind)) continue;
       const root = clone(out);
       const group: Group = { type: 'group', id: newId('g'), panes: [{ id: kind, kind }], active: 0 };
       out = normalize(beside(root, root, group, 'right', 600))!;

@@ -97,8 +97,9 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    overlays' capture-phase listeners, stay the first pane's until its editors are per pane. Checked on the test pane: each pane
    scrolls and zooms on its own, clipped to its rectangle.
 6. **Sessions by pane** (stage 3, step 7). `DocumentSessions.get(id)` is a map; the document kind is no longer `single`, and only
-   the last document pane is `fixed`. Done: `show(kind, { another: true })` adds a second pane even of a single
-   kind, and a `fixed` kind can't close only its last pane (`PaneSystem.fixed`). The document kind asks `DocumentSessions` for a
+   the first document pane is `fixed`. Done: `show(kind, { another: true })` adds a second pane even of a single
+   kind, and a `fixed` kind's first pane (the one whose id is the kind's, `document`) can't be closed (`PaneSystem.fixed`); the
+   app is built around it (the address, Back, the singleton editors), so the others close and it stays. The document kind asks `DocumentSessions` for a
    pane's session by the id it kept, makes a new one (`create`) for a pane that has none (or whose session went with a reload), and
    lets it go when the pane closes (`release`, `DocumentSession.dispose`). `main.ts` keeps the other panes' sessions by id
    (`otherSessions`; `sessions()` lists them all), each made by `makePaneSession` with `makeDocumentPane`'s elements, a surface, a
@@ -203,7 +204,11 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
     that pane's document instead (`e2e/panes/document-panes.spec.ts`). What a save then shows (the thumbnail, the address or the
     pane's memory, the status) goes to the session its pane shows by then (`paneOf`), the status only when that is the active one.
     `pagehide` and `visibilitychange` remember the view, save and (on `pagehide`) leave the room of every session, and closing a
-    pane saves its document first (the worker answers a request sent before the document closes). The words and rules ignored in
+    pane saves its document first (the worker answers a request sent before the document closes, so every save asks for the bytes
+    before it awaits anything). The pane is let go of once that save is done (`release`): its surface's handlers, its resize
+    observer and its waiting work at once, then its editors (a workbook's own worker with them) and the session. Each pane's text,
+    sheet and slides editors report their edits against the session that pane shows (`wireTextEditor` and the like), and a
+    pane's layouts reach Pages, Overview, the outline and the reading layer only while it is the active one. The words and rules ignored in
     a document are the document's in the layout worker (`OpenDocument.ignored`, starting empty; the dictionaries take a document's
     before checking its text, `useIgnored`), and a plain text file's are those sent with no document open; ignored words that
     change on another device reach every pane's document. The "still current" checks (`session.doc === doc`, 88 of them) stay "the

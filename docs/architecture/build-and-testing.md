@@ -168,6 +168,7 @@ A test that fails in the full run but passes when run alone (several times, on t
 | 2026-11-30 | `e2e/collab/settings-sync.spec.ts` › what the account has ignored in the open document is kept when something more is ignored in it | Failed at 18 s in pass one of the 0.54.1 release run; passed its retry, and alone (twice). Now `@heavy` |
 | 2026-11-30 | `e2e/collab/settings-sync.spec.ts` › a view mode from the account leaves a picture where it is | Failed at 15 s in pass one of the full run of panes stage 4, and at 16 s in pass one of the 0.54.1 release run; passed its retry, and alone (twice). Now `@heavy`; with the entry above, the fourth test of this file here in two days, so the file's account round trips may want a longer wait under load |
 | 2026-11-30 | `e2e/files/large-text-spell.spec.ts` › a log is not spell checked | Failed at 34 s in pass one of the 0.54.1 release run; passed its retry, and alone twice in 7 s. Now `@heavy` |
+| 2026-12-02 | `e2e/collab/folders.spec.ts` › moving documents into a folder keeps them there as the dashboard refreshes, and after a reload | Already `@heavy`: the folder showed "1 item" after both drags, in the heavy pass and its retry, in the full run before 0.55.0; alone, passed 4 times, and 18 times with 6 workers. Its third entry here: the drag lost under load is worth another look |
 
 ## Performance traces (`golem:*`)
 

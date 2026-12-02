@@ -1077,7 +1077,7 @@ export class ChatController {
     let answer: Answer | null = null;
     for (let step = 0; ; step++) {
       const offer = useTools && step < MAX_STEPS;
-      answer = await this.stream(llm, provider, { model: choice.model, messages: [...history, ...steps], ...(system && { system }), ...(maxTokens && { maxTokens }), ...(offer && { tools: offered }) }, streaming, (text) => {
+      answer = await this.stream(llm, provider, { model: choice.model, messages: [...history, ...steps], ...(system && { system }), ...(maxTokens && { maxTokens }), ...(useTools && { tools: offered, noToolCalls: !offer }) }, streaming, (text) => {
         streaming.text = joined(done, modelProse(text));
         frame ||= requestAnimationFrame(draw);
       });
@@ -1090,7 +1090,7 @@ export class ChatController {
       }
       done = joined(done, modelProse(answer.text));
       streaming.text = done;
-      if (answer.error || streaming.stopped || !answer.calls.length) break;
+      if (answer.error || streaming.stopped || !answer.calls.length || !offer) break;
       const results: ToolResult[] = [];
       // The step's changes are asked about together, before any is made: one card, all or nothing. A move or a delete is asked about
       // every time, whatever the chat was allowed (alwaysAsks), and so is fetching an address the person didn't give; saving what is
@@ -1230,12 +1230,15 @@ export class ChatController {
     const steps: StepMessage[] = [];
     try {
       for (let step = 0; ; step++) {
-        const answer = await this.stream(llm, provider, { model, system: toolsSystem(true), messages: [...messages, ...steps], ...(provider.kind === 'anthropic' && { maxTokens: replyReserve(context) }), ...(step < MAX_STEPS && { tools: HELPER_TOOLS }) }, streaming);
+        const answer = await this.stream(llm, provider, { model, system: toolsSystem(true), messages: [...messages, ...steps], ...(provider.kind === 'anthropic' && { maxTokens: replyReserve(context) }), tools: HELPER_TOOLS, noToolCalls: step >= MAX_STEPS }, streaming);
         if (answer.error) return `The helper failed: ${answer.error}`;
-        if (streaming.stopped || !answer.calls.length) return answer.text;
+        if (streaming.stopped || !answer.calls.length || step >= MAX_STEPS) return answer.text;
         const results: ToolResult[] = [];
         for (const call of answer.calls) {
-          const outcome = await runTool(call, tools, budget).catch((e: unknown) => ({ content: `It failed: ${String((e as Error)?.message ?? e)}`, error: true, line: '' }));
+          // The helper only reads: a call to anything else (a model may name a tool it wasn't given) is refused, never run.
+          const outcome = !HELPER_TOOLS.some((spec) => spec.name === call.name)
+            ? { content: `The helper can only read: ${call.name} isn't one of its tools.`, error: true, line: '' }
+            : await runTool(call, tools, budget).catch((e: unknown) => ({ content: `It failed: ${String((e as Error)?.message ?? e)}`, error: true, line: '' }));
           results.push({ id: call.id, content: outcome.content, ...(outcome.error && { error: true }) });
         }
         steps.push({ role: 'assistant', content: answer.text, calls: answer.calls, ...(provider.kind === 'anthropic' && { blocks: answer.blocks }) }, { role: 'tool', results });

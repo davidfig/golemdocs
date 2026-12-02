@@ -36,6 +36,9 @@ export interface CommandSpec {
   enabled?: (state: ChromeState) => boolean;
   /** When false the command is left out of menus, toolbars and the palette (Subscribe once subscribed). */
   visible?: (state: ChromeState) => boolean;
+  /** For a feature that can be switched off (AI): while this is false the command doesn't exist anywhere, its shortcut and the
+   *  Keyboard Shortcuts and Customize Toolbars lists included. */
+  feature?: () => boolean;
   /** Shows a check (checkbox items) / pressed state (toolbar toggles). */
   checked?: (state: ChromeState) => boolean;
   /** Checked items in a group are drawn as radio bullets. */
@@ -156,8 +159,9 @@ export class CommandRegistry {
     return command;
   }
 
-  all(): Iterable<Command> {
-    return this.commands.values();
+  /** Every command, leaving out those of a feature that's switched off. */
+  *all(): Iterable<Command> {
+    for (const command of this.commands.values()) if (!command.feature || command.feature()) yield command;
   }
 
   actionOf(command: Command): Action | null {
@@ -169,6 +173,7 @@ export class CommandRegistry {
   /** The format can express it and the host implements it (or unimplemented ones are shown). */
   isEnabled(command: Command): boolean {
     const state = this.context.state();
+    if (command.feature && !command.feature()) return false;
     if (command.enabled && !command.enabled(state)) return false;
     const action = this.actionOf(command);
     if (!action) return true;
@@ -183,6 +188,7 @@ export class CommandRegistry {
    * but that don't apply right now (Undo with nothing to undo) are shown disabled.
    */
   isAvailable(command: Command): boolean {
+    if (command.feature && !command.feature()) return false;
     if (command.visible && !command.visible(this.context.state())) return false;
     const action = this.actionOf(command);
     return !action || formatAllows(FORMATS[this.context.state().kind], action);

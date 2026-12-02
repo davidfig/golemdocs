@@ -6,13 +6,17 @@
 //!   addresses are checked once and the connection made to those same addresses, so a name can't resolve to a public address
 //!   for the check and a private one for the request; each redirect is checked the same way.
 //! - **Nothing of the person's**: no cookies, no saved sign-ins, no keys. A page that needs a sign-in is fetched signed out.
+//! - **Not this computer by another name**: an address that is one of this computer's own (its public IPv6 address, say) is
+//!   refused too, found by asking the system which address it would send from.
+//! - **No proxy**: a proxy would look the name up again itself, past the check.
 //! - **Bounded**: at most `MAX_BYTES` (what is past it is cut off and said to be), `MAX_REDIRECTS` redirects, `TIMEOUT` in all.
 //! - **Stoppable**: run under the page's id, so Stop (`llm_cancel`) ends it.
 
 use crate::llm::{failure, Requests};
 use serde::Serialize;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
-use std::time::Duration;
+use std::net::UdpSocket;
+use std::time::{Duration, Instant};
 use tauri::State;
 
 /// The most of a page or file that is read.
@@ -40,7 +44,12 @@ fn public_ip(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return public_v4(v4);
             }
-            let first = v6.segments()[0];
+            let s = v6.segments();
+            // NAT64 (64:ff9b::/96) and IPv4-translated (::ffff:0:0/96) addresses stand for the IPv4 address in their last 32 bits.
+            if (s[..6] == [0x64, 0xff9b, 0, 0, 0, 0]) || (s[..6] == [0, 0, 0, 0, 0xffff, 0]) {
+                return public_v4(Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8));
+            }
+            let first = s[0];
             !(v6.is_unspecified()
                 || v6.is_loopback()
                 || v6.is_multicast()
@@ -102,18 +111,27 @@ fn resolve(url: &reqwest::Url) -> Result<Vec<SocketAddr>, String> {
     if addrs.is_empty() {
         return Err(format!("Couldn't find {host}"));
     }
-    if addrs.iter().any(|a| !public_ip(a.ip())) {
+    if addrs.iter().any(|a| !public_ip(a.ip()) || own_address(a.ip())) {
         return Err("Addresses on this computer or the local network aren't fetched".into());
     }
     Ok(addrs)
 }
 
-/// One request to `url`, connecting only to `addrs`, following no redirects itself.
-fn client_for(url: &reqwest::Url, addrs: &[SocketAddr]) -> Result<reqwest::Client, String> {
+/// Whether an address is one of this computer's own: the system would send to it from that same address. (A UDP "connect" only
+/// picks the route; nothing is sent.)
+fn own_address(ip: IpAddr) -> bool {
+    let any: IpAddr = if ip.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { std::net::Ipv6Addr::UNSPECIFIED.into() };
+    let Ok(socket) = UdpSocket::bind(SocketAddr::new(any, 0)) else { return false };
+    socket.connect(SocketAddr::new(ip, 9)).is_ok() && socket.local_addr().map(|local| local.ip() == ip).unwrap_or(false)
+}
+
+/// One request to `url`, connecting only to `addrs` and never through a proxy, following no redirects itself, within `left`.
+fn client_for(url: &reqwest::Url, addrs: &[SocketAddr], left: Duration) -> Result<reqwest::Client, String> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(TIMEOUT)
+        .connect_timeout(Duration::from_secs(15).min(left))
+        .timeout(left)
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(USER_AGENT);
     if let Some(host) = url.host_str() {
@@ -126,10 +144,12 @@ fn client_for(url: &reqwest::Url, addrs: &[SocketAddr]) -> Result<reqwest::Clien
 
 async fn fetch(raw: String) -> Result<Fetched, String> {
     let mut url = checked_url(&raw).map_err(|e| failure(0, &e))?;
+    let deadline = Instant::now() + TIMEOUT;
+    let left = || deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| failure(0, "The site took too long to answer"));
     for _ in 0..=MAX_REDIRECTS {
         let lookup = url.clone();
         let addrs = tauri::async_runtime::spawn_blocking(move || resolve(&lookup)).await.map_err(|e| failure(0, &e.to_string()))?.map_err(|e| failure(0, &e))?;
-        let client = client_for(&url, &addrs).map_err(|e| failure(0, &e))?;
+        let client = client_for(&url, &addrs, left()?).map_err(|e| failure(0, &e))?;
         let mut response = client
             .get(url.clone())
             .header("accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8")
@@ -173,7 +193,7 @@ mod tests {
 
     #[test]
     fn only_public_addresses_are_fetched() {
-        for ip in ["127.0.0.1", "10.0.0.1", "172.16.5.4", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:192.168.0.1"] {
+        for ip in ["127.0.0.1", "10.0.0.1", "172.16.5.4", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:192.168.0.1", "64:ff9b::a00:1", "::ffff:0:c0a8:1"] {
             assert!(!public_ip(ip.parse().unwrap()), "{ip} should not be public");
         }
         for ip in ["1.1.1.1", "93.184.216.34", "2606:4700:4700::1111", "::ffff:8.8.8.8"] {
@@ -194,5 +214,11 @@ mod tests {
         assert!(resolve(&checked_url("http://[::1]/").unwrap()).is_err());
         assert!(resolve(&checked_url("http://192.168.0.1/").unwrap()).is_err());
         assert_eq!(resolve(&checked_url("http://1.1.1.1/").unwrap()).unwrap(), vec!["1.1.1.1:80".parse().unwrap()]);
+    }
+
+    #[test]
+    fn this_computers_own_addresses_are_its_own() {
+        assert!(own_address("127.0.0.1".parse().unwrap()));
+        assert!(!own_address("1.1.1.1".parse().unwrap()));
     }
 }

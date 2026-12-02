@@ -54,7 +54,7 @@ export interface PaneKind {
   grows?: boolean;
   /** At most one pane of this kind (Files, Pages): showing it again brings that one forward. */
   single?: boolean;
-  /** It can't be closed (the document pane, while there is only one). */
+  /** Its first pane can't be closed (the first document pane); others of the kind can. */
   fixed?: boolean;
   /**
    * A kind of one that Split Right and Split Down still make another of, beside it (the document pane, while several can be open):

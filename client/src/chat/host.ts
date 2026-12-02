@@ -51,8 +51,9 @@ export interface OpenFlow extends OpenBase {
 /** A text file in the text editor. */
 export interface OpenText extends OpenBase {
   kind: 'text';
-  /** Replaces every `find` (case-sensitive, as written) with `replace`, as Replace All does, so Undo takes it back. */
-  replaceText(find: string, replace: string): Promise<void>;
+  /** Replaces every `find` (case-sensitive, as written) with `replace`, as Replace All does, so Undo takes it back. Returns how
+   *  many it replaced (0 when it found none, or the editor is gone). */
+  replaceText(find: string, replace: string): Promise<number>;
 }
 
 export interface OpenOther extends OpenBase {
@@ -67,6 +68,8 @@ export interface ChatApp {
   library: { readonly entries: readonly LibraryEntry[]; readonly folders: readonly Folder[] };
   /** The document open beside the chat, or null when nothing is. Cheap: read often. */
   openDocument(): ChatDocument | null;
+  /** Every document open in a pane (the one `openDocument` gives among them). */
+  openDocuments(): ChatDocument[];
   /** A file's bytes as saved. */
   storedBytes(entry: LibraryEntry): Promise<ArrayBuffer | null>;
   /** Writes a file at a vault path (its folders too), over `key`'s file when given; resolves with its local id. */
@@ -124,10 +127,12 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
     return entry ? { kind: 'doc', entry } : null;
   };
 
-  /** The open document, when it is this file. */
+  /** This file as it is open in a pane (the last used first), if it is: what is changed there, the pane saves; changing the file
+   *  under an open pane would be overwritten by it. */
   const openDocumentFor = (entry: LibraryEntry): ChatDocument | null => {
     const open = app.openDocument();
-    return open && sameFile(entry, open.entry) ? open : null;
+    if (open && sameFile(entry, open.entry)) return open;
+    return app.openDocuments().find((d) => sameFile(entry, d.entry)) ?? null;
   };
 
   const textOf = async (open: ChatDocument | null): Promise<string | null> => {
@@ -184,21 +189,20 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
     let made = 0;
     for (const k of order) {
       const at = found[k]!;
-      const { find, replace } = edits[k]!;
+      const { replace } = edits[k]!;
       const where = `paragraphs ${at.paragraph}:${at.from}–${at.toParagraph}:${at.to}`;
       // As Markdown, so a change of formatting alone (making a word bold) counts too.
       const before = await open.markdown();
       open.select(at);
       if (replace.trim()) open.pasteHtml(chat.markdownHtml(replace), chat.markdownPlain(replace));
       else open.delete();
-      // Said to be done only once the document shows it: its paragraphs changed, with the new text there (or, deleted, the old
-      // gone), within a couple of seconds.
+      // Said to be done once the document changed, within a couple of seconds. Whether the new text can be found again isn't
+      // asked: pasted Markdown may come out a little differently (a list renumbered, spacing), and calling a change that was
+      // made "unchanged" would have the model make it a second time.
       let shown = false;
       for (let tries = 0; tries < 20 && !shown; tries++) {
         await open.ping();
-        const now = await open.outline();
-        const shows = now && (replace.trim() ? chat.locatePassage(now, replace) !== 'notFound' : chat.locatePassage(now, find) === 'notFound');
-        shown = !!now && !!shows && (await open.markdown()) !== before;
+        shown = (await open.markdown()) !== before;
         if (!shown) await new Promise((resolve) => setTimeout(resolve, 100));
       }
       if (!shown) {
@@ -213,13 +217,13 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
 
   /**
    * Replaces passages, each found once, in a text file, all together or none. `write` puts the new text in (the open editor's
-   * Replace, or a new saved version).
+   * Replace, or a new saved version) and says whether it did: an editor that found nothing to replace changed nothing, and that
+   * is said rather than "done".
    */
-  async function editLines(text: string, edits: readonly Edit[], write: (next: string) => Promise<void>): Promise<EditResult> {
+  async function editLines(text: string, edits: readonly Edit[], write: (next: string) => Promise<boolean>): Promise<EditResult> {
     const next = (await chunk()).editText(text, edits);
     if ('fail' in next) return { outcome: next.fail, at: next.at };
-    await write(next.text);
-    return { outcome: 'done' };
+    return (await write(next.text)) ? { outcome: 'done' } : { outcome: 'unchanged', at: 0, made: 0 };
   }
 
   /**
@@ -237,11 +241,14 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
       // Each passage is found once, so the editor's Replace All changes just that; several go in as one replacement of the whole
       // text (found once too), so one Undo takes them all back.
       const text = (await textOf(open)) ?? '';
-      return editLines(text, edits, (next) => (edits.length === 1 ? open.replaceText(edits[0]!.find, edits[0]!.replace) : open.replaceText(text, next)));
+      return editLines(text, edits, async (next) => (await (edits.length === 1 ? open.replaceText(edits[0]!.find, edits[0]!.replace) : open.replaceText(text, next))) > 0);
     }
     const text = await storedPlain(entry);
     if (text === null) return { outcome: (await app.storedBytes(entry)) ? 'closed' : 'missing' };
-    return editLines(text, edits, async (next) => void (await app.store(vaultPath(entry), new TextEncoder().encode(next), entry.key)));
+    return editLines(text, edits, async (next) => {
+      await app.store(vaultPath(entry), new TextEncoder().encode(next), entry.key);
+      return true;
+    });
   }
 
   /** What the chat's model reaches of the vault through its tools (tools.ts). */

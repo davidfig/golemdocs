@@ -350,10 +350,10 @@ export class Chrome {
     r.add(
       a('file.new', t('chrome.file.new'), { kind: 'new' }, { icon: 'new', tooltip: t('chrome.file.new.tip') }),
       a('file.newRecording', t('chrome.file.newRecording'), { kind: 'newRecording' }, { icon: 'audioRecord' }),
-      a('file.newChat', t('chat.newMenu'), { kind: 'newChat' }, { icon: 'comment', tooltip: t('chat.newTip'), visible: aiOn }),
+      a('file.newChat', t('chat.newMenu'), { kind: 'newChat' }, { icon: 'comment', tooltip: t('chat.newTip'), feature: aiOn }),
       // ⇧⌘N only in the desktop app: a browser keeps it for a new private window.
       a('file.newFolder', t('chrome.file.newFolder'), { kind: 'newFolder' }, { icon: 'newFolder', ...(isDesktopApp() && { shortcut: 'Mod+Shift+N' }) }),
-      a('file.newProject', t('chat.project.newMenu'), { kind: 'newProject' }, { tooltip: t('chat.project.newTip'), visible: aiOn }),
+      a('file.newProject', t('chat.project.newMenu'), { kind: 'newProject' }, { tooltip: t('chat.project.newTip'), feature: aiOn }),
       a('file.open', t('chrome.file.open'), { kind: 'open' }, { icon: 'open', shortcut: 'Mod+O', tooltip: t('chrome.file.open.tip') }),
       // Only the desktop app gets Mod+W: in a browser the key closes the tab, and a page can't take it.
       a('file.close', t('chrome.file.close'), { kind: 'close' }, { tooltip: t('chrome.file.close.tip'), ...(isDesktopApp() && { shortcut: 'Mod+W' }) }),
@@ -433,9 +433,9 @@ export class Chrome {
       a('view.pagesPanel', t('chrome.view.pagesPanel'), { kind: 'togglePagesPanel' }, { shortcut: 'Alt+P', checked: (s) => s.pagesPanel }),
       // ⌃⌘S is a Mac's Show Sidebar (Finder, Mail, Notes); Ctrl+Shift+L is free in the app and in every browser.
       a('view.filesPanel', t('chrome.view.filesPanel'), { kind: 'toggleFilesPanel' }, { shortcut: { mac: 'Ctrl+Mod+S', other: 'Mod+Shift+L' }, checked: (s) => s.filesPanel }),
-      a('view.chatPanel', t('chat.panelMenu'), { kind: 'toggleChat' }, { shortcut: 'Mod+Shift+K', checked: (s) => s.chatPanel, tooltip: t('chat.panelTip'), visible: aiOn }),
-      a('window.chats', t('chat.chatsMenu'), { kind: 'toggleChats' }, { checked: (s) => s.chatsPanel, tooltip: t('chat.chatsTip'), visible: aiOn }),
-      a('window.newChatPane', t('chat.newPaneMenu'), { kind: 'newChatPane' }, { tooltip: t('chat.newPaneTip'), visible: aiOn }),
+      a('view.chatPanel', t('chat.panelMenu'), { kind: 'toggleChat' }, { shortcut: 'Mod+Shift+K', checked: (s) => s.chatPanel, tooltip: t('chat.panelTip'), feature: aiOn }),
+      a('window.chats', t('chat.chatsMenu'), { kind: 'toggleChats' }, { checked: (s) => s.chatsPanel, tooltip: t('chat.chatsTip'), feature: aiOn }),
+      a('window.newChatPane', t('chat.newPaneMenu'), { kind: 'newChatPane' }, { tooltip: t('chat.newPaneTip'), feature: aiOn }),
       a('view.toolbars', t('chrome.view.showToolbars'), { kind: 'toggleToolbars' }, { checked: (s) => s.toolbars }),
       a('view.footer', t('chrome.view.footer'), { kind: 'toggleFooter' }, { checked: (s) => s.footer }),
       a('view.ruler', t('chrome.view.ruler'), { kind: 'toggleRuler' }, { checked: (s) => s.rulerVisible }),

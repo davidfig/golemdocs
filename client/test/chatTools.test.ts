@@ -624,6 +624,18 @@ test('a request that asks a model to think less sends reasoning_effort to an Ope
   assert.equal(JSON.parse(requestBody('anthropic', { model: 'c', messages, thinkLess: true })).reasoning_effort, undefined);
 });
 
+test('the last step keeps the tools listed but lets none be called, so a history with tool calls in it is still taken', () => {
+  const last = JSON.parse(requestBody('anthropic', { model: 'm', messages: STEPS, tools: TOOLS, noToolCalls: true }));
+  assert.equal(last.tools.length, TOOLS.length);
+  assert.deepEqual(last.tool_choice, { type: 'none' });
+  assert.equal(JSON.parse(requestBody('anthropic', { model: 'm', messages: STEPS, tools: TOOLS })).tool_choice, undefined);
+  const openai = JSON.parse(requestBody('openai', { model: 'q', messages: STEPS, tools: TOOLS, noToolCalls: true }));
+  assert.equal(openai.tool_choice, 'none');
+  assert.equal(openai.tools.length, TOOLS.length);
+  // Nothing to choose from: no tool_choice either.
+  assert.equal(JSON.parse(requestBody('openai', { model: 'q', messages: STEPS, noToolCalls: true })).tool_choice, undefined);
+});
+
 const calls = (events: StreamEvent[]) => events.flatMap((e) => (e.kind === 'call' ? [e.call] : []));
 
 test('an Anthropic stream\'s tool calls are told once their arguments are whole, and its blocks are kept to send back', () => {

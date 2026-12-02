@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "golemdocs-desktop"
-version = "0.49.0"
+version = "0.55.0"
 dependencies = [
  "reqwest",
  "rustls",

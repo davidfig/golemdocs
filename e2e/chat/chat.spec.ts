@@ -15,6 +15,8 @@ interface FakeShell {
   routes?: { match: string; lines: string[] }[];
   /** Context windows set in Options › AI, by provider id. */
   context?: Record<string, number>;
+  /** Leaves the "AI chat" switch in Admin › Debug off, as it is for everyone until the AI is released. */
+  aiOff?: boolean;
 }
 
 declare global {
@@ -31,6 +33,8 @@ declare global {
 async function shell(page: Page, fake: FakeShell): Promise<void> {
   await page.addInitScript((fake: FakeShell) => {
     localStorage.setItem('word.vaultAsked', '1');
+    // The AI features are behind a switch in Admin › Debug until they are released (client/src/chat/enabled.ts).
+    if (!fake.aiOff) localStorage.setItem('golem.debug', JSON.stringify({ ai: true }));
     if (fake.context) localStorage.setItem('golem.chat.context', JSON.stringify(fake.context));
     window.__llm = { bodies: [], cancelled: [] };
     const waiting = new Map<string, () => void>();
@@ -80,6 +84,27 @@ const TITLE = { match: 'short title', lines: [delta('A Title')] };
 /** The messages of each request the model got. */
 const sentMessages = async (page: Page): Promise<{ role: string; content?: string | null; tool_call_id?: string; tool_calls?: unknown[] }[][]> =>
   (await page.evaluate(() => window.__llm.bodies)).map((b) => JSON.parse(b)).filter((b) => !JSON.stringify(b).includes('short title')).map((b) => b.messages);
+
+test('the AI stays hidden until the AI chat switch in Admin › Debug is on, and shows as soon as it is', async ({ app, page }) => {
+  await page.route('**/api/auth/me', (route) =>
+    route.fulfill({ json: { user: { id: 'e2e-admin', email: 'admin@example.com', name: 'Admin', isAdmin: true } } }),
+  );
+  await shell(page, { providers: [LOCAL], replies: [], aiOff: true });
+  await app.goto('?doc=welcome');
+  const item = (name: string) => page.getByRole('menu').getByRole('menuitem', { name: new RegExp(`^${name}`) });
+  await app.menubar.getByRole('menuitem', { name: /^File$/ }).click();
+  await expect(item('New Folder')).toBeVisible();
+  await expect(item('New Chat')).toHaveCount(0);
+  await expect(item('New Project')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await app.menu('Admin', 'Debug');
+  const dialog = page.locator('dialog', { hasText: 'Debug' });
+  await dialog.getByLabel('AI chat').check();
+  await dialog.getByRole('button', { name: 'Close' }).first().click();
+  await app.menu('File', 'New Chat');
+  await expect(page.getByRole('complementary', { name: /^Chat: / }).getByText('How can I help you today?')).toBeVisible();
+});
 
 test('File › New Chat opens the chat beside the document: the reply streams in, and the conversation is kept as Markdown', async ({ app, page }) => {
   await shell(page, { providers: [LOCAL], replies: [[delta('Hello '), delta('**there**.'), 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}', usage, 'data: [DONE]']] });

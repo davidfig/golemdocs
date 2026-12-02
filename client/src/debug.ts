@@ -1,8 +1,9 @@
-// Debug flags: what the on-screen debug overlays show: document status, load times and render information. They belong to this browser (kept in
-// localStorage), not the document, and are all off until switched on in View > Debug.
+// Debug flags: what the on-screen debug overlays show (document status, load times and render information), and features not yet
+// released (Features). They belong to this browser (kept in localStorage), not the document, and are all off until switched on in
+// Admin › Debug.
 
 /** The overlay a flag belongs to. */
-export type DebugPanel = 'Document' | 'Render';
+export type DebugPanel = 'Document' | 'Render' | 'Features';
 
 export const DEBUG_FLAGS = [
   { key: 'status', panel: 'Document', label: 'Status', hint: 'Sync and collaboration status, and the room' },
@@ -12,6 +13,7 @@ export const DEBUG_FLAGS = [
   { key: 'cpu', panel: 'Render', label: 'CPU time', hint: 'How long the last frame took to submit to the GPU' },
   { key: 'fps', panel: 'Render', label: 'FPS and render light', hint: 'Frame rate of the last stretch of drawing (it holds there while the canvas is idle: it only draws on demand), beside a light that flashes whenever the canvas draws' },
   { key: 'frameTimes', panel: 'Render', label: 'Slowest and dropped frames', hint: 'Slowest frame, longest gap between frames while scrolling or animating, and frames missed. Click the overlay to reset' },
+  { key: 'ai', panel: 'Features', label: 'AI chat', hint: 'Chats with AI models, projects and Options › AI (desktop app only; docs/ai-chat.md). Not released yet' },
 ] as const satisfies readonly { key: string; panel: DebugPanel; label: string; hint: string }[];
 
 export type DebugFlag = (typeof DEBUG_FLAGS)[number]['key'];

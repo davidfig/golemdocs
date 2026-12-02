@@ -141,7 +141,7 @@ import { cleanDocumentName } from './documentName.ts';
 import { PropertiesDialog } from './ui/propertiesDialog.ts';
 import { TrashActions } from './ui/trashActions.ts';
 import { VaultDialog } from './ui/vaultDialog.ts';
-import { copyText, desktopBridge, desktopUpdater, isDesktopApp, linkBridge, llmBridge } from './desktop/bridge.ts';
+import { copyText, desktopBridge, desktopUpdater, isDesktopApp, linkBridge } from './desktop/bridge.ts';
 import { printPdf } from './ui/printPdf.ts';
 import { vaultMemory } from './desktop/vaultMemory.ts';
 import { findInManifest, folderName, headingsAbove, makeLink, parseLink, pathInVault, revealPath, sectionHeadings, shownText, vaultMatches } from './desktop/vaultLink.ts';
@@ -181,6 +181,7 @@ import type { PageController, PageHost, PageResults } from './pages/controller.t
 import { isConversation, isConversationFile } from './chat/conversation.ts';
 import { CHAT_PANE, CHATS_PANE, chatPane } from './chat/mount.ts';
 import { chatHost, isChatEntry, type ChatDocument } from './chat/host.ts';
+import { aiBridge, aiOn } from './chat/enabled.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
 import { PageMemory, readsAny } from './pages/trust.ts';
@@ -986,7 +987,8 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   // A Markdown file that says `kind: conversation` is a chat with an AI model (docs/ai-chat.md), unless it was asked for as a
   // document (Open as Document).
   const chosenAsDocument = (options.localId && asDocumentIds.has(options.localId)) || (options.cloudId && asDocumentIds.has(options.cloudId));
-  if (!options.asDocument && !chosenAsDocument) {
+  // While AI is off (chat/enabled.ts) a chat's file opens as the Markdown it is.
+  if (!options.asDocument && !chosenAsDocument && aiOn()) {
     const text = conversationText(source);
     if (text !== null) return openConversation(options, text);
   }
@@ -5711,6 +5713,16 @@ onDebugFlagsChange(updateDebug);
 // Edit times names what the page was doing when an answer was held up; only while it is shown.
 followPageTasks(debugFlags().edit);
 onDebugFlagsChange(() => followPageTasks(debugFlags().edit));
+// The AI switch (chat/enabled.ts): chats show as chats, or as the notes they are. The menus and panes look again on their own.
+{
+  let aiWas = debugFlags().ai;
+  onDebugFlagsChange(() => {
+    if (debugFlags().ai === aiWas) return;
+    aiWas = debugFlags().ai;
+    library.redraw();
+    requestRender();
+  });
+}
 onThemeChange(requestRender);
 renderInfoEl.addEventListener('click', () => {
   frames.clear();
@@ -7163,7 +7175,7 @@ const chromeHost = createChromeHost({
   toggleChat: () => chats.toggle(),
   toggleChats: () => chats.toggleList(),
   newChatPane: () => chats.newPane(),
-  chatsAvailable: () => llmBridge() !== null,
+  chatsAvailable: aiOn,
   newFolder,
   newProject,
   slidesAction: (op) => slidesView.slidesOp(op),
@@ -7806,7 +7818,7 @@ input.addEventListener('contextmenu', (e) => {
 const asDocumentIds = new Set<string>();
 
 const libraryHost = {
-  isChat: (entry: LibraryEntry) => isChatEntry(entry),
+  isChat: (entry: LibraryEntry) => aiOn() && isChatEntry(entry),
   openAsDocument: (entry: LibraryEntry) => {
     for (const id of [entry.local?.id, entry.cloud?.id]) if (id) asDocumentIds.add(id);
     libraryHost.open(entry);
@@ -9237,7 +9249,7 @@ const { host: chatHostApp, readChat } = chatHost({
   rename: renameListed,
   search: async (query) => (await searchLibrary.search(query, searchableNow())).hits,
   log: (line) => void desktopBridge()?.log?.(line),
-  llm: () => llmBridge(),
+  llm: aiBridge,
   user: () => account?.name ?? account?.email?.split('@')[0] ?? guestName(),
   options: () => showOptions(focusInput, optionsCommands(), 'ai'),
   copy: (text) => void copyText(text),
@@ -9794,7 +9806,7 @@ const filesPanel = new FilesPanel({
   openToSide,
   current: openDocumentIds,
   focusEditor: focusInput,
-  projects: { available: () => llmBridge() !== null, fill: fillProject },
+  projects: { available: aiOn, fill: fillProject },
 }, library);
 
 /** On a narrow window (one pane at a time), the document's pane is brought forward: a document was opened from another pane. */
@@ -10382,7 +10394,7 @@ const paneIdOf = (s: DocumentSession): string => (s === firstSession() ? 'docume
 /** Open to the Side: the document in a new document pane to the right of the one with the keyboard, which then has it. */
 function openToSide(entry: LibraryEntry): void {
   // A chat has no document pane to open in: it opens in a chat pane as always.
-  if (isChatEntry(entry)) return libraryHost.open(entry);
+  if (aiOn() && isChatEntry(entry)) return libraryHost.open(entry);
   if (!severalPanes() || !paneSystem) return;
   const pane = paneSystem.show('document', { another: true, besidePane: paneIdOf(session), edge: 'right', focus: false });
   const s = pane ? paneSessions.get(pane) : undefined;

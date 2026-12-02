@@ -10,7 +10,8 @@ import { checkRow as check, h, segmented, tabStrip } from './dom.ts';
 import { choiceButton } from './dropdown.ts';
 import { CARET_WIDTHS, caretBlinks, caretWidth, setCaretBlinks, setCaretWidth, type CaretWidth } from './accessibilityOptions.ts';
 import { screenReaderOn, setScreenReader } from './screenReader.ts';
-import { desktopMenu, isDesktopApp, llmBridge } from '../desktop/bridge.ts';
+import { desktopMenu, isDesktopApp } from '../desktop/bridge.ts';
+import { aiBridge } from '../chat/enabled.ts';
 import { aiPane } from './aiOptions.ts';
 import { AUTO_UPDATE_CHOICES, autoUpdateMinutes, setAutoUpdateMinutes, type AutoUpdateMinutes } from '../desktop/autoUpdate.ts';
 import { IS_MAC } from './shortcuts.ts';
@@ -131,8 +132,8 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
       row(t('a11y.options.caretWidth'), widths.el),
     ),
   );
-  // Chats reach their models through the desktop app, so only it has the AI tab (docs/ai-chat.md).
-  const llm = llmBridge();
+  // Chats reach their models through the desktop app, so only it has the AI tab (docs/ai-chat.md), and only while AI is on.
+  const llm = aiBridge();
   const ai = llm ? aiPane(llm, open === 'ai') : null;
   const panes = (
     [

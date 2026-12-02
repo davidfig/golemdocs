@@ -33,6 +33,8 @@ declare global {
 async function shell(page: Page, fake: FakeOllama): Promise<void> {
   await page.addInitScript((fake: FakeOllama) => {
     localStorage.setItem('word.vaultAsked', '1');
+    // The AI features are behind a switch in Admin › Debug until they are released (client/src/chat/enabled.ts).
+    localStorage.setItem('golem.debug', JSON.stringify({ ai: true }));
     const state = (window.__ollama = { ...fake, calls: [], opened: 0, cancelled: [] });
     const providers = [...(fake.providers ?? [])];
     const made = new Map<string, number>();

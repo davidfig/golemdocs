@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { choose, seedStorage, stored } from './helpers';
 
-const FLAGS = { status: false, edit: false, load: false, pages: false, cpu: false, fps: false, frameTimes: false };
+const FLAGS = { status: false, edit: false, load: false, pages: false, cpu: false, fps: false, ai: false, frameTimes: false };
 const flags = (on: Partial<typeof FLAGS>) => JSON.stringify({ ...FLAGS, ...on });
 const renderInfo = (page: Page) => page.locator('#renderInfo');
 const statusPanels = (page: Page) => page.locator('#statusPanels .debug-panel');
@@ -138,12 +138,12 @@ test.describe('Admin ▸ Debug dialog', () => {
     await expect(debugRow(renderInfo(page), 'fps')).toBeVisible();
   });
 
-  test('the dialog groups flags under Document and Render and closes with OK', async ({ app, page }) => {
+  test('the dialog groups flags under Document, Render and Features and closes with OK', async ({ app, page }) => {
     await asAdmin(page);
     await app.goto('?doc=welcome');
     await choose(app, 'Admin', 'Debug…');
     const dialog = page.locator('dialog', { hasText: 'Debug' });
-    await expect(dialog.locator('legend')).toHaveText(['Document', 'Render']);
+    await expect(dialog.locator('legend')).toHaveText(['Document', 'Render', 'Features']);
     await dialog.getByRole('button', { name: 'OK' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(app.editor).toBeFocused();

@@ -97,6 +97,11 @@ export class LibraryStore {
   }
 
   /** Calls `listener` after every change. Returns how to stop. */
+  /** Nothing in the list changed, but how it shows did (AI turned on or off shows chats as chats or as notes): draws it again. */
+  redraw(): void {
+    for (const listener of [...this.listeners]) listener();
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

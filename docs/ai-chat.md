@@ -69,7 +69,7 @@ The file is the record; the prompt is rebuilt from it each turn.
 | Bridge | `client/src/desktop/bridge.ts` (`llmBridge`, its `ollama`) | Typed calls; a shell without these commands is "too old" |
 | Ollama commands | `desktop/src-tauri/src/llm.rs` (`ollama_status`, `ollama_request`, `ollama_pull`, `ollama_open_download`) | Whether Ollama is installed and running and the computer's memory; Ollama's own API on `localhost:11434` only, and only `version`, `tags`, `ps`, `show`, `create`; a download streamed through a `Channel` and stopped by `llm_cancel`; Ollama's download page in the browser |
 | Local models | `client/src/chat/localModels.ts` | The models offered, the one recommended for the memory, the context window, Golem's copy's name, reading Ollama's answers and download progress; pure, tested |
-| Local setup | `client/src/ui/localModelSetup.ts` | The guided setup, shown in Options › AI under "On This Computer" |
+| Local setup | `client/src/ui/localModelSetup.ts` | The guided setup, shown in Add a Model under "On This Computer" |
 | Providers | `client/src/chat/providers.ts` | Builds each API's request body (tools, tool calls and results included) and reads its stream (text deltas, tool calls, token counts, stop reason); pure, tested |
 | Tools | `client/src/chat/tools.ts` | The model's tools, run against a `ToolHost` (the vault as `chat/host.ts` gives it), the approval preview, projects' system prompt, the tool lines in the file; pure, tested |
 | Conversation | `client/src/chat/conversation.ts` | Parses and writes the file; pure, tested |
@@ -77,7 +77,7 @@ The file is the record; the prompt is rebuilt from it each turn.
 | Chat panel | `client/src/chat/view.ts`, `entry.ts` | The claude.ai-style panel (`ChatController`, one per chat pane), its own lazily loaded chunk with `chat.css`. What the panels share is module-level there: the models (`Models`, read once for all), the panels (`panels`) and the chats with a reply still coming (`live`) |
 | Chat list | `client/src/chat/list.ts`, `list.css` | The chats, newest first, the one in the chat pane last used marked: the Chats pane. Small and loaded with the pane kinds, styles included |
 | Panes | `client/src/chat/mount.ts` | The Chat pane kind (`chat`, any number) and the Chats pane (`chats`, one): makes a `ChatController` for each chat pane, keeps which chat each shows in the layout, knows the chat pane last used, and opens chats for Window › Chat, Chats and New Chat Pane, File › New Chat, the Chats pane and a conversation opened from the vault |
-| Options › AI | `client/src/ui/aiOptions.ts` (a tab of `optionsDialog.ts`, desktop only) | Adding a model: on this computer (the local setup), Anthropic with a key, or another server's OpenAI-compatible address with an optional key |
+| Options › AI | `client/src/ui/aiOptions.ts` (a tab of `optionsDialog.ts`, desktop only) | The models set up, each with Edit… and Remove (which asks first: the model's key leaves the keychain with it), and Add a Model…. Adding or changing one is a dialog of its own over Options: on this computer (the local setup), Anthropic with a key, or another server's OpenAI-compatible address with an optional key |
 | Host | `client/src/chat/host.ts` (`chatHost`, `ChatDocument`) | What the panel is given of the app: reads and saves chats in the vault, gives the tools the vault (`vaultText`, `editVaultText`), finds a chat's project, and reaches the open document only through `ChatDocument` (its kind, text, selection, and for a formatted document its outline, select, paste and delete; for a text file, Replace), so nothing else of the chat knows which editor shows it |
 | Wiring | `client/src/main.ts` (`openChatDocument`, `chatHost`, `chatPane`, `openConversation`) | Builds the `ChatDocument` from the editor that is showing, hands `chatHost` the library, opens a conversation file in the panel (leaving the document open), File › New Chat, Window › Chat, Chats and New Chat Pane (`newChat`, `toggleChat`, `toggleChats`, `newChatPane` in `chromeHost.ts`), `window.chatView.state()` (the chat pane last used), `.states()` (every chat pane) and `.file()` |
 
@@ -159,12 +159,39 @@ with a cloud model, the document's text leaves the computer with every message.
 
 ## Projects
 
-A project is a folder with a `Project.md` in it. Its text is the project's instructions, sent in the system prompt of every request
-of every chat in that folder or below it (`projectSystem` in `tools.ts`, up to a quarter of the room), read afresh each time, so an
-edit to it counts from the next message. It works like a `CLAUDE.md`, so Claude Code and Golem Docs can share one.
+A project is a folder with a `Project.md` in it. Its text (without its front matter) is the project's instructions, sent in the system
+prompt of every request of every chat in that folder or below it, read afresh each time, so an edit to it counts from the next message.
+It works like a `CLAUDE.md`, so Claude Code and Golem Docs can share one.
 
+- **New Project.** File › New Project (and New Project in the Files sidebar's right-click menus) asks nothing: it makes a folder named
+  New Project (New Project 2… when taken) where New Folder would (`FilesPanel.newProjectHere`), writes its Project.md, and puts the
+  folder's name up to be changed. The Project.md is a copy of `AI/Project Template.md` when the vault has one (front matter and
+  all), else a short built-in one (`chat.project.template`, which tells the person what to write and to keep the project's notes
+  in its folder: `fillProject` in `main.ts`). Offered where chats are (the desktop app). The documents in the folder are the
+  project's memory: there is no other store.
+
+- **Linked notes.** The first 12 notes its `[[links]]` name (`PROJECT_NOTES`; each once, embeds left out) go with it, each in a
+  `<note path="…">` (`projectPrompt` and `projectSystem` in `tools.ts`); every other note it links to is named, so the model knows it
+  is there and can read it with `read_document` when it is relevant. Link order is priority. The project takes at most half of the
+  open document's share of the room: the instructions up to a quarter, the notes the rest, each cut to fit; notes with no room left
+  are named with the others.
+- **Search.** In a project, `search_vault` puts the project's own documents first (`projectTools`), for helpers too.
+- **Model.** `model:` in the front matter (and `provider:`, an id or a label, to pick among several) names the model a new chat in the
+  project starts with: its exact id, else the only one it begins (`projectModel`). It applies until the chat's first message, and
+  not once a model is picked in the chat. Front matter is read once per project and forgotten when the vault changes.
+  When it names none of the models set up (or reachable), the chat's note under the message box says so until the chat begins or a
+  model is picked (`projectMissing` in `view.ts`), with Set Up a Model…: otherwise a misspelt name would go unnoticed.
+- **Nested projects stack**, as `CLAUDE.md` files do: a project inside another (`ChatProject.outer`, found by `projectIn`) is sent
+  the outer Project.md files' instructions first, each in a `<project folder="…">`, then its own, with "where they differ, the inner
+  one's apply". Its own come first for the room (the outer ones share what is left of the quarter, nearest first), and so do its
+  links. `model:` is the nearest one that names one (`projectNamesModel` in `view.ts`). The chat still belongs to, and is saved in,
+  the innermost project.
 - A chat's project is the nearest folder, from the chat's file up, that holds a `Project.md` (`projectIn` in `chat/host.ts`). A chat not
-  yet saved takes the open document's project, and its file is made in `<project>/Conversations/` instead of `AI/Conversations/`.
+  yet saved takes the open document's project, or the project it was begun in, and its file is made in `<project>/Conversations/`
+  instead of `AI/Conversations/`.
+- **The Chats pane** groups the chats by project (`groupChats` in `list.ts`): the group with the newest chat first, then the projects
+  with no chat yet, by name; the chats in no project are "Other chats" (just "Recents" when there are no projects). Each project's
+  heading has New Chat in that project (`ChatPane.newChat(project)`, which moves an empty chat shown there).
 - The bar under the message box shows it ("Project: <name>"); it can't be left out, since it is where the chat is. Moving the chat
   out of the folder takes it out of the project.
 
@@ -179,6 +206,7 @@ already does. About eight tools at most: small models choose worse from a long l
 | `list_folder` | A folder's folders and documents, with the dates they changed | the library |
 | `read_document` | A document as Markdown or text: the open one as it stands, any other as saved | the worker's `convert`, the text editor, or the stored bytes (`vaultText`) |
 | `search_vault` | The best matches for words or #tags, with the text around each | the search index (`SearchLibrary`) |
+| `read_chat` | A chat's messages word for word, numbered from 1 (notes on earlier messages are not numbered), without their tool lines, as many as fit the result's budget, then where to go on ("Call read_chat again with from 9"). Without a chat, this chat, and by default its messages before the latest notes, the ones the model has only as notes; another chat by its name (exactly, or a part only one chat has; else the newest are offered) and all of it. Not offered to helpers | `readChat`, `findChat` in `tools.ts` (pure, tested); the chat as a panel or a reply still coming holds it, else its file (`readChatByModel`) |
 | `create_note` | A new Markdown note (its folders too), never over a document | `storeVaultDocument` |
 | `edit_document` | Replaces one passage, found exactly once | In the open formatted document: the passage (quoted as Markdown) found among its paragraphs, even across several (`locatePassage` in `chat/docEdit.ts`), selected, and the replacement's Markdown pasted over it as HTML (`markdownHtml`), so lists and bold come through and Undo takes it back in one step. In the text editor: its Replace. Otherwise a new version of a text file kept as text |
 | `delegate` | A helper: the same model, a fresh context and the reading tools, giving back only its answer | the same loop (`runHelper`) |
@@ -222,9 +250,8 @@ One runtime is recommended, Ollama: free and open source, with Mac and Windows i
 `localhost:11434` (OpenAI-compatible at `/v1`), and an API that downloads models with progress, lists them and describes them. Jan, LM
 Studio and `llama-server` still work by their address, under "Other Server".
 
-- **Where.** Tools › Options › AI: the "Set Up a Model on This Computer…" button, and "Add a Model…", whose first kind is "On This
-  Computer". With no model set up yet, the pane opens on it (so the chat's "Set Up a Model…" lands there). One implementation,
-  `localModelSetup`. The phone app has no AI tab (`llmBridge` is null on a touch device).
+- **Where.** Tools › Options › AI › "Add a Model…", whose first kind is "On This Computer". The chat's "Set Up a Model…" opens
+  Options on the AI tab, and with no model set up yet, opens Add a Model over it at once. One implementation, `localModelSetup`. The phone app has no AI tab (`llmBridge` is null on a touch device).
 - **The steps.** A status line says whether Ollama is not installed, installed but not running (found where its installers put it), or
   running, and is checked again every 3 seconds while it is shown. Not installed: "Get Ollama" opens ollama.com/download in the browser
   (the shell opens it; the Mac web view ignores `window.open`). Running: one model, recommended for the memory, with "Other models" in
@@ -278,8 +305,11 @@ A model reads only so much at once (its context window), so a long chat is short
 - **In the file.** Notes are a turn of their own, `## Notes on earlier messages` (`NOTES_SPEAKER`), placed before the turns they did not
   cover; a combined summary is `## Summary of earlier messages` (`SUMMARY_SPEAKER`), right after the notes it combines, and stands in
   for every turn above it. Both have role `summary`. A chat summarised before notes existed has a single summary, read the same way.
-  The turns themselves stay in the file, so nothing is lost and an agent or a later milestone can still read them. The panel shows
-  each as a folded divider, "Earlier messages summarised", that opens on the notes.
+  The turns themselves stay in the file, so nothing is lost: the model reads them again word for word with `read_chat`, and so can
+  an agent. A model with tools is told so twice: in the tools' system prompt, and beside the notes, with the messages' numbers
+  (`chatRequest(…, tools)`); with the second, Inkling 2 Mini rereads at once rather than searching the vault first. qwen3:4b still
+  guesses what it said itself, so good notes matter more than the tool for small models. The panel shows each as a folded divider,
+  "Earlier messages summarised", that opens on the notes.
 - While it is written, the reply's place says "Summarising earlier messages…"; Stop ends it and keeps nothing. If the model still
   answers that the request is too long (the estimate was off), the chat is summarised once more against half the window and asked
   again; after that, the failure is shown.
@@ -326,6 +356,6 @@ that: `continueChat` in `chat/view.ts`.
   installed but not running is told to the person; the app doesn't start it.
 - The plain website: no chat (needs the relay, M4).
 - Tools can't rename, move or delete, and change a formatted document only while it is open.
-- Projects' linked notes (`[[links]]` in `Project.md`) are not sent; the model can read them with its tools.
+- Projects have no layout of panes of their own. Changes the AI makes to the project's own notes still ask first, like any other.
 - A conversation is never edited in a room: one computer writes it (M4 brings the relay for other devices).
 - Attachments, artifacts, search across chats, a "what was sent" view beyond the chips and the tool steps.

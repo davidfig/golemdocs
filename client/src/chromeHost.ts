@@ -135,6 +135,8 @@ export interface AppHooks {
   chatsAvailable(): boolean;
   /** File › New Folder: opens the Files sidebar and starts a folder there, ready to be named. */
   newFolder(): void;
+  /** File › New Project: a folder with a Project.md in the Files sidebar, ready to be named (docs/ai-chat.md, Projects). */
+  newProject(): void;
   /** Edit › Copy Link to This Moment, for the open audio or video. */
   copyMomentLink(): Promise<void>;
   slidesAction(op: SlidesOp): void;
@@ -418,7 +420,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
       if (action.kind === 'setFormMode') return app.annotating();
       if (action.kind === 'dialog') return action.name === 'find' || action.name === 'replace' || action.name === 'goTo' || action.name === 'spelling' || action.name === 'thesaurus' || action.name === 'columns' || action.name === 'paragraph' || action.name === 'font' || action.name === 'bulletsAndNumbering' || action.name === 'bordersAndShading' || action.name === 'tabs' || action.name === 'styles' || action.name === 'pageNumbers' || action.name === 'wordCount' || action.name === 'options' || action.name === 'pageSetup' || action.name === 'properties' || action.name === 'versionHistory' || action.name === 'trash' || action.name === 'vault' || action.name === 'updates' || action.name === 'pasteSpecial' || action.name === 'searchAll';
       if (action.kind === 'convert') return CONVERTIBLE.has(action.to);
-      if (action.kind === 'newChat' || action.kind === 'toggleChat' || action.kind === 'toggleChats' || action.kind === 'newChatPane') return app.chatsAvailable();
+      if (action.kind === 'newChat' || action.kind === 'toggleChat' || action.kind === 'toggleChats' || action.kind === 'newChatPane' || action.kind === 'newProject') return app.chatsAvailable();
       if (action.kind === 'insertBreak') return action.break === 'line' || action.break === 'page' || action.break === 'column';
       if (action.kind === 'viewMode') return action.mode !== 'flow' || !(app.annotating() || app.isPicture());
       return SUPPORTED.has(action.kind);
@@ -457,6 +459,8 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           return app.newRecording();
         case 'newFolder':
           return app.newFolder();
+        case 'newProject':
+          return app.newProject();
         case 'open':
           return app.dashboard();
         case 'close':

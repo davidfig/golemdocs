@@ -236,18 +236,34 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
     edit: editVaultText,
   };
 
-  /** The project a folder is in: the nearest folder, from it up, that holds a Project.md (docs/ai-chat.md, Projects). */
-  function projectIn(folderId: string | null): ChatProject | null {
+  /** Every project: each folder that holds a Project.md, by its folder's id. */
+  function projectFolders(): Map<string, ChatProject> {
+    const out = new Map<string, ChatProject>();
+    for (const e of library.entries) {
+      if (e.name.toLowerCase() !== 'project.md') continue;
+      const at = folderOf(e, library.folders);
+      if (!at || out.has(at)) continue;
+      const folders = folderPath(library.folders, at);
+      out.set(at, { name: folders[folders.length - 1]?.name ?? '', folder: folders.map((f) => f.name).join('/'), path: vaultPath(e) });
+    }
+    return out;
+  }
+
+  /**
+   * The project a folder is in: the nearest folder, from it up, that holds a Project.md, with the projects above it as its `outer`
+   * (docs/ai-chat.md, Projects).
+   */
+  function projectIn(folderId: string | null, projects = projectFolders()): ChatProject | null {
+    const found: ChatProject[] = [];
     for (let id = folderId, depth = 0; id && depth < 64; depth++) {
+      const project = projects.get(id);
+      if (project) found.push(project);
       const at = id;
-      const instructions = library.entries.find((e) => e.name.toLowerCase() === 'project.md' && folderOf(e, library.folders) === at);
-      if (instructions) {
-        const folders = folderPath(library.folders, at);
-        return { name: folders[folders.length - 1]?.name ?? '', folder: folders.map((f) => f.name).join('/'), path: vaultPath(instructions) };
-      }
       id = library.folders.find((f) => f.id === at)?.parentId ?? null;
     }
-    return null;
+    if (!found.length) return null;
+    const [nearest, ...above] = found;
+    return above.length ? { ...nearest, outer: above.reverse() } : nearest;
   }
 
   /** A free name for a chat's file: `base.md`, else " 2", " 3"… */
@@ -260,7 +276,14 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
   const host: ChatHost = {
     llm: () => app.llm(),
     user: () => app.user(),
-    chats: () => library.entries.filter(isChatEntry).map((e) => ({ key: e.key, name: e.name, updated: e.local?.updatedAt ?? e.cloud?.updatedAt ?? 0 })),
+    chats() {
+      const projects = projectFolders();
+      return library.entries.filter(isChatEntry).map((e) => ({ key: e.key, name: e.name, updated: e.local?.updatedAt ?? e.cloud?.updatedAt ?? 0, project: projectIn(folderOf(e, library.folders), projects)?.folder ?? null }));
+    },
+    projects() {
+      const projects = projectFolders();
+      return [...projects.keys()].map((id) => projectIn(id, projects)!).sort((a, b) => a.name.localeCompare(b.name));
+    },
     read: readChat,
     async save(text, key, title, folder) {
       const bytes = new TextEncoder().encode(text);

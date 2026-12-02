@@ -38,12 +38,20 @@ const messageTokens = (text: string) => estimateTokens(text) + 4;
  * for in the turns they replace, as they wrote it: models follow requirements stated in one place far better than ones spread over a
  * conversation, and a summary can drop or blur them (Laban et al. 2025, in the vault's research notes).
  */
-export function summarySystem(notes: readonly string[], requests: readonly string[] = []): string {
+export function summarySystem(notes: readonly string[], requests: readonly string[] = [], summarised = 0): string {
   const asked = requests.length ? `\n\n${REQUESTS_PREAMBLE}\n\n${requests.map((r) => `- ${r.replace(/\s*\n\s*/g, ' ')}`).join('\n')}` : '';
-  return `${SUMMARY_PREAMBLE}\n\n${notes.join('\n\n')}${asked}`;
+  const reread = summarised ? `\n\n${READ_CHAT_HINT.replace('{n}', String(summarised))}` : '';
+  return `${SUMMARY_PREAMBLE}\n\n${notes.join('\n\n')}${reread}${asked}`;
 }
 const SUMMARY_PREAMBLE = 'The earlier part of this conversation has been summarised to save space. Notes on the earlier messages:';
 const REQUESTS_PREAMBLE = 'What the person wrote in those earlier messages, in their own words (oldest first):';
+/**
+ * Said beside the notes to a model with tools: the messages are still there. Asked what it had itself said in a summarised message,
+ * Inkling 2 Mini searched the vault before reading the chat (3 times in 4) without it, and read messages 1–8 at once with it. qwen3:4b
+ * searched the vault and guessed either way (1 right in 4): small models may not reread on their own.
+ */
+const READ_CHAT_HINT =
+  'Those messages are still in this chat, word for word. When you need something the notes leave out, above all what you yourself said, call read_chat to read messages 1–{n} rather than guess or search the vault.';
 
 /** Asks the model for notes on a part of the chat (sent after those turns, with the notes before them, if any). */
 export const SUMMARY_REQUEST =
@@ -113,14 +121,16 @@ const asMessages = (turns: readonly Turn[]): ChatMessage[] => turns.filter((t) =
 
 /**
  * The request for a chat as it stands in a window of `context` tokens: its notes (if any) and the person's earlier messages (up to a
- * sixth of the room) as the system prompt, and every turn after the notes.
+ * sixth of the room) as the system prompt, and every turn after the notes. `tools`: the model has `read_chat`, and is told so.
  */
-export function chatRequest(turns: readonly Turn[], context: number): { system?: string; messages: ChatMessage[] } {
+export function chatRequest(turns: readonly Turn[], context: number, tools = false): { system?: string; messages: ChatMessage[] } {
   const at = latestSummary(turns);
   const messages = asMessages(turns.slice(at + 1));
   if (at < 0) return { messages };
   const room = context - replyReserve(context);
-  return { system: summarySystem(summaryNotes(turns), earlierRequests(turns, Math.floor(room / 6))), messages };
+  // With tools, the model is told the summarised messages (numbered as read_chat numbers them) can be read again.
+  const summarised = tools ? turns.slice(0, at).filter((t) => t.role !== 'summary').length : 0;
+  return { system: summarySystem(summaryNotes(turns), earlierRequests(turns, Math.floor(room / 6)), summarised), messages };
 }
 
 /** Whether the notes have outgrown their share (a quarter of the room), so they are combined into one summary. */

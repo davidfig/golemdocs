@@ -4,7 +4,8 @@
 // Pure: the app is reached through a ToolHost, so all of this is tested without a browser.
 
 import type { ToolCall, ToolSpec, WireMessage } from './providers.ts';
-import { cutToTokens } from './context.ts';
+import { cutToTokens, estimateTokens } from './context.ts';
+import { frontMatterOf } from './conversation.ts';
 
 /** A document in the vault, by its path (its folders and name: `Work/Plans/Q3.md`). */
 export interface VaultDocument {
@@ -102,8 +103,23 @@ const RENAME_CHAT: ToolSpec = {
   parameters: object({ name: { type: 'string', description: 'The new name: a few words, without ".md".' } }, ['name']),
 };
 
-/** The tools a chat's model is offered: reading, changing (each asked for), handing work to a helper, and naming the chat. */
-export const CHAT_TOOLS: readonly ToolSpec[] = [...READ_TOOLS, ...CHANGE_TOOLS, DELEGATE, RENAME_CHAT];
+const READ_CHAT: ToolSpec = {
+  name: 'read_chat',
+  description:
+    "Reads a chat's messages word for word, numbered from 1. Without a chat, this chat: by default its earlier messages that you were sent only as notes. " +
+    'Name another chat to read it, such as the one this chat continues. Give from and to for a stretch of messages; a long stretch is cut, and says where to go on.',
+  parameters: object(
+    {
+      chat: { type: 'string', description: 'The chat\'s name, as the list of chats shows it (without ".md"); leave it out for this chat.' },
+      from: { type: 'integer', description: 'The first message to read (1 is the first).' },
+      to: { type: 'integer', description: 'The last message to read.' },
+    },
+    [],
+  ),
+};
+
+/** The tools a chat's model is offered: reading (its chats too), changing (each asked for), handing work to a helper, and naming the chat. */
+export const CHAT_TOOLS: readonly ToolSpec[] = [...READ_TOOLS, READ_CHAT, ...CHANGE_TOOLS, DELEGATE, RENAME_CHAT];
 /** A helper's tools: reading only. */
 export const HELPER_TOOLS: readonly ToolSpec[] = READ_TOOLS;
 
@@ -120,13 +136,145 @@ export function toolsSystem(helper = false): string {
         'You can also make a note or change a document, but only when the person asks for it: they see each change and may say no. ' +
         'A change is made only by calling its tool, each time: saying it is done, or writing what a tool would show, changes nothing. ' +
         'You can rename this chat when the person asks. ' +
+        'Earlier messages you were sent only as notes are still in the chat word for word: read_chat reads them, and other chats too. ' +
         'Refer to documents by their path.';
 }
 
-/** The system prompt that brings in a project's instructions (its `Project.md`). */
-export function projectSystem(project: { name: string; folder: string; instructions: string }, budget: number): string {
-  const { text, cut } = cutToTokens(project.instructions.trim(), budget);
-  return `This chat belongs to the project "${project.name}" (the folder "${project.folder}"). Its instructions, from its Project.md:\n\n<project>\n${text}${cut ? '\n[The rest is left out: it is too long.]' : ''}\n</project>`;
+/** A project's name, folder and instructions (its Project.md without its front matter). */
+export interface ProjectText {
+  name: string;
+  folder: string;
+  instructions: string;
+}
+
+/**
+ * The system prompt that brings in a project's instructions (its `Project.md`, without its front matter), cut to `budget` tokens,
+ * then the notes it links to, each cut to what is left of `notesBudget`. Those that don't fit, and the `others` it links to that
+ * weren't read, are named, so the model can read the ones it needs with read_document. A project inside others (`outer`, the
+ * outermost first) has their instructions before its own, which come first for the room: theirs share what its own leave.
+ */
+export function projectSystem(project: ProjectText & { outer?: readonly ProjectText[] }, budget: number, notes: readonly { path: string; text: string }[] = [], notesBudget = 0, others: readonly string[] = []): string {
+  const outer = (project.outer ?? []).filter((p) => p.instructions.trim());
+  const block = (p: ProjectText, room: number, attrs: string) => {
+    const { text, cut } = cutToTokens(p.instructions.trim(), room);
+    return { body: `<project${attrs}>\n${text}${cut ? '\n[The rest is left out: it is too long.]' : ''}\n</project>`, used: estimateTokens(text) };
+  };
+  let head: string;
+  if (!outer.length) head = `This chat belongs to the project "${project.name}" (the folder "${project.folder}"). Its instructions, from its Project.md:\n\n${block(project, budget, '').body}`;
+  else {
+    // Its own instructions first for the room, then the projects around it, nearest first; shown outermost first.
+    const own = block(project, budget, ` folder="${project.folder}"`);
+    let room = budget - own.used;
+    const around = [...outer].reverse().map((p) => {
+      const b = block(p, Math.max(0, room), ` folder="${p.folder}"`);
+      room -= b.used;
+      return b.body;
+    });
+    const inside = [...outer].reverse().map((p) => `"${p.name}" (the folder "${p.folder}")`).join(', inside ');
+    head =
+      `This chat belongs to the project "${project.name}" (the folder "${project.folder}"), inside the project ${inside}. ` +
+      `Their instructions, from each Project.md, the outermost first; where they differ, the inner one's apply:\n\n${[...around.reverse(), ...(project.instructions.trim() ? [own.body] : [])].join('\n\n')}`;
+  }
+  if (!notes.length && !others.length) return head;
+  const shown: string[] = [];
+  const left: string[] = [];
+  let room = notesBudget;
+  for (const note of notes) {
+    const wrapped = (body: string, more: boolean) => `<note path="${note.path}">\n${body}${more ? '\n[The rest is left out: read_document reads it all.]' : ''}\n</note>`;
+    if (room < 100) {
+      left.push(note.path);
+      continue;
+    }
+    const { text: body, cut: more } = cutToTokens(note.text.trim(), room - 30);
+    shown.push(wrapped(body, more));
+    room -= estimateTokens(body) + 30;
+  }
+  left.push(...others);
+  const missing = left.length ? `${shown.length ? '\n\n' : ''}Also linked, not included here (read_document reads any you need): ${left.map((p) => `"${p}"`).join(', ')}.` : '';
+  return `${head}\n\nThe notes its instructions link to:\n\n${shown.join('\n\n')}${missing}`;
+}
+
+/** The notes a project's instructions link to (`[[Note]]`, `[[Note#Heading|alias]]`; not embeds, `![[…]]`), each once, in order. */
+export function projectLinks(instructions: string): string[] {
+  const out: string[] = [];
+  for (const m of instructions.matchAll(/(!?)\[\[([^\]\n]+)\]\]/g)) {
+    if (m[1]) continue;
+    const target = m[2].replace(/\|.*$/, '').replace(/#.*$/, '').trim();
+    if (target && !out.some((t) => t.toLowerCase() === target.toLowerCase())) out.push(target);
+  }
+  return out;
+}
+
+/** A project's documents first (those in its folder or below), then the rest, each in the order they came. */
+export function projectFirst<T extends { path: string }>(hits: readonly T[], folder: string): T[] {
+  const inside = `${folder.toLowerCase()}/`;
+  const ours = hits.filter((h) => h.path.toLowerCase().startsWith(inside));
+  return [...ours, ...hits.filter((h) => !ours.includes(h))];
+}
+
+/** A tool host whose `search` puts the documents in a project's folder first. */
+export function projectTools(host: ToolHost, folder: string): ToolHost {
+  return {
+    documents: () => host.documents(),
+    folders: () => host.folders(),
+    read: (path) => host.read(path),
+    search: async (query) => projectFirst(await host.search(query), folder),
+    create: (path, text) => host.create(path, text),
+    edit: (path, find, replace) => host.edit(path, find, replace),
+  };
+}
+
+/** Where a project is: its name, folder and Project.md. */
+interface ProjectPlace {
+  name: string;
+  folder: string;
+  path: string;
+}
+
+/** How many of the notes a Project.md links to are read and sent with each message; the rest are only named. */
+export const PROJECT_NOTES = 12;
+
+/**
+ * What a project puts in the system prompt (`projectSystem`): its Project.md (without its front matter), cut to a quarter of
+ * `budget`, and the first PROJECT_NOTES notes it links to with the rest of half of it; every other note it links to is named, so
+ * the model knows it is there. Empty when the Project.md is empty or can't be read.
+ */
+export async function projectPrompt(host: ToolHost, project: ProjectPlace & { outer?: readonly ProjectPlace[] }, budget: number): Promise<string> {
+  const read = async (p: ProjectPlace): Promise<ProjectText> => {
+    const markdown = await host.read(p.path).catch(() => null);
+    return { name: p.name, folder: p.folder, instructions: markdown ? frontMatterOf(markdown).body.trim() : '' };
+  };
+  const [own, ...outer] = await Promise.all([project, ...(project.outer ?? [])].map(read));
+  const instructions = own.instructions;
+  if (!instructions && !outer.some((p) => p.instructions)) return '';
+  const quarter = Math.floor(budget / 4);
+  const documents = host.documents();
+  // Its own links first, then those of the projects around it, nearest first.
+  const projectFiles = new Set([project, ...(project.outer ?? [])].map((p) => p.path.toLowerCase()));
+  const paths = [own, ...[...outer].reverse()]
+    .flatMap((p) => projectLinks(p.instructions))
+    .map((target) => findDocument(documents, target)?.path)
+    .filter((path): path is string => !!path && !projectFiles.has(path.toLowerCase()));
+  const linked = [...new Set(paths)];
+  const notes = (await Promise.all(linked.slice(0, PROJECT_NOTES).map(async (path) => ({ path, text: (await host.read(path).catch(() => null)) ?? '' })))).filter((n) => n.text.trim());
+  const used = Math.min(quarter, estimateTokens([own, ...outer].map((p) => p.instructions).join('\n\n')));
+  return projectSystem({ ...own, outer }, quarter, notes, Math.floor(budget / 2) - used, linked.slice(PROJECT_NOTES));
+}
+
+/**
+ * The model a project names in its Project.md's front matter (`model:`, and `provider:` when two providers have it, by its name or
+ * id), among the models there are: by its id exactly, else the only one whose id starts with it (`qwen3` for `qwen3:8b`). Null
+ * when it names none, or none matches.
+ */
+export function projectModel(meta: ReadonlyMap<string, string>, providers: readonly { id: string; label: string }[], models: ReadonlyMap<string, readonly { id: string }[]>): { provider: string; model: string } | null {
+  const want = meta.get('model')?.trim().toLowerCase();
+  if (!want) return null;
+  const by = meta.get('provider')?.trim().toLowerCase();
+  const offered = providers.filter((p) => !by || p.id.toLowerCase() === by || p.label.toLowerCase() === by).flatMap((p) => (models.get(p.id) ?? []).map((m) => ({ provider: p.id, model: m.id })));
+  const exact = offered.find((o) => o.model.toLowerCase() === want);
+  if (exact) return exact;
+  const starts = offered.filter((o) => o.model.toLowerCase().startsWith(want));
+  return starts.length === 1 ? starts[0] : null;
 }
 
 // --- Finding a document --------------------------------------------------------------------------------------------------------
@@ -343,6 +491,87 @@ export function declined(call: ToolCall): ToolOutcome {
   return { content: 'The person declined this change. Do not make it again unless they ask; ask what they would like instead.', line: toolLine(call.name, detailOf(call), 'declined') };
 }
 
+// --- Reading a chat ------------------------------------------------------------------------------------------------------------
+
+/** A chat as `read_chat` reads it: its name, its turns, and whether it is the chat the model is in. */
+export interface ChatToRead {
+  name: string;
+  turns: readonly { role: 'user' | 'assistant' | 'summary'; speaker: string; text: string }[];
+  /** The chat the model is in: its turns before the latest summary were sent only as notes. */
+  here: boolean;
+}
+
+const chatStem = (name: string): string =>
+  name
+    .trim()
+    .replace(/^\[\[|\]\]$/g, '')
+    .replace(/\|.*$/, '')
+    .replace(/\.md$/i, '')
+    .trim()
+    .toLowerCase();
+
+/** The chat a name the model wrote means: by its name exactly, or the only one whose name has it in. */
+export function findChat<T extends { name: string }>(chats: readonly T[], name: string): T | null {
+  const want = chatStem(name);
+  if (!want) return null;
+  const exact = chats.filter((c) => chatStem(c.name) === want);
+  if (exact.length) return exact[0];
+  const within = chats.filter((c) => chatStem(c.name).includes(want));
+  return within.length === 1 ? within[0] : null;
+}
+
+/** What goes back when a chat isn't found: the newest chats' names, to pick from. */
+export function chatNotFound(chats: readonly { name: string; updated: number }[], name: string): ToolOutcome {
+  const newest = [...chats]
+    .sort((a, b) => b.updated - a.updated)
+    .slice(0, 8)
+    .map((c) => `"${c.name.replace(/\.md$/i, '')}"`);
+  return { content: `No chat is named "${name}".${newest.length ? ` The newest chats: ${newest.join(', ')}.` : ''}`, error: true, line: toolLine('read_chat', name, 'not found') };
+}
+
+/**
+ * `read_chat`: a stretch of a chat's messages (the person's and the model's, numbered from 1; notes on earlier messages are not
+ * numbered), word for word without the tool lines, as many as fit `budget` tokens, saying where to go on when they don't all fit.
+ * Without a stretch: for the chat the model is in, its messages before the latest notes (the ones it was sent only as notes); for
+ * another chat, all of it.
+ */
+export function readChat(chat: ChatToRead, input: { from?: unknown; to?: unknown }, budget: number): ToolOutcome {
+  const name = chat.name.replace(/\.md$/i, '');
+  const detail = link(chat.name);
+  const numbered: { n: number; speaker: string; text: string }[] = [];
+  let summarised = 0;
+  chat.turns.forEach((turn) => {
+    if (turn.role === 'summary') summarised = numbered.length;
+    else numbered.push({ n: numbered.length + 1, speaker: turn.speaker || (turn.role === 'user' ? 'Person' : 'Assistant'), text: turn.role === 'assistant' ? withoutToolLines(turn.text) : turn.text });
+  });
+  const total = numbered.length;
+  if (!total) return { content: `"${name}" has no messages yet.`, line: toolLine('read_chat', detail, 'no messages') };
+  const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v) : null);
+  const asked = { from: whole(input.from), to: whole(input.to) };
+  const fallbackTo = chat.here && summarised && asked.from === null ? summarised : total;
+  const from = Math.max(1, Math.min(total, asked.from ?? 1));
+  // A last message before the first (qwen3:4b sends `to: 0` for "to the end") is no last message.
+  const to = Math.min(total, asked.to !== null && asked.to >= from ? asked.to : Math.max(from, fallbackTo));
+  const about = chat.here && summarised ? ` Messages 1–${summarised} were sent to you only as notes; the rest you have as they are.` : '';
+  const head = `Chat "${name}": ${total} messages.${about}`;
+  // As many whole messages as fit; the first always comes, cut if it must be.
+  const parts: string[] = [];
+  let used = estimateTokens(head) + 40;
+  let last = from - 1;
+  for (const turn of numbered.slice(from - 1, to)) {
+    const part = `### ${turn.n}. ${turn.speaker}\n\n${turn.text.trim()}`;
+    const cost = estimateTokens(part);
+    if (parts.length && used + cost > budget) break;
+    const { text, cut } = cutToTokens(part, Math.max(200, budget - used));
+    parts.push(cut ? `${text}\n\n[The rest of this message is left out: it is too long.]` : text);
+    used += cost;
+    last = turn.n;
+  }
+  const rest = last < to ? `\n\n[Messages ${last + 1}–${to} are left out: they did not fit. Call read_chat again with from ${last + 1}.]` : '';
+  const range = from === last ? `message ${from}` : `messages ${from}–${last}`;
+  return { content: `${head}\n\n${parts.join('\n\n')}${rest}`, line: toolLine('read_chat', detail, `${range} of ${total}`) };
+}
+
 /** The line of a helper's work, and what goes back to the model. */
 export function delegated(task: string, answer: string, budget: number): ToolOutcome {
   return { content: cutToTokens(answer, budget).text || '(The helper found nothing.)', line: toolLine('delegate', task, words(answer)) };
@@ -364,7 +593,7 @@ const LOOKS_LIKE_TOOL = /^(\s*>\s*)\[!tool\]/gim;
 export const modelProse = (text: string): string => text.replace(LOOKS_LIKE_TOOL, '$1\\[!tool]');
 
 /** The argument a tool line's detail stands for, by tool. */
-const DETAIL_ARGUMENT: Record<string, string> = { search_vault: 'query', delegate: 'task', rename_chat: 'title' };
+const DETAIL_ARGUMENT: Record<string, string> = { search_vault: 'query', delegate: 'task', rename_chat: 'name', read_chat: 'chat' };
 
 /**
  * An earlier reply as the model is sent it, when it has tools: its text, and each tool line as the call it was and what it gave, as

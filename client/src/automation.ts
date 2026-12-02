@@ -39,6 +39,8 @@ export interface AutomationContext {
   storeVault: (path: string, bytes: Uint8Array) => Promise<string>;
   /** Every folder, as a path from the top (`AI/Conversations`), with its id. */
   vaultFolders: () => { id: string; path: string }[];
+  /** A vault document's text by its path, or null when there is none. */
+  readVault: (path: string) => Promise<string | null>;
   /** The pane system (see docs/panes.md). */
   panes: () => PaneSystem | null;
 }
@@ -117,6 +119,7 @@ export interface GolemAutomation {
   vault: {
     store(path: string, text: string): Promise<string>;
     folders(): { id: string; path: string }[];
+    read(path: string): Promise<string | null>;
   };
   selection(): { text: string; caret: unknown };
   dialogs(): DialogInfo[];
@@ -363,6 +366,7 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
     vault: {
       store: (path, text) => context.storeVault(path, new TextEncoder().encode(text)),
       folders: () => context.vaultFolders(),
+      read: (path) => context.readVault(path),
     },
     selection: () => context.selection(),
     dialogs: () => listDialogs(),

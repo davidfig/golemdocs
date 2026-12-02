@@ -112,10 +112,17 @@ async function shell(page: Page, fake: FakeOllama): Promise<void> {
         case 'llm_providers':
           return providers;
         case 'llm_provider_save': {
-          const input = args.input as { kind: 'openai'; label: string; baseUrl: string };
-          const saved = { id: `p${providers.length + 1}`, kind: input.kind, label: input.label, baseUrl: input.baseUrl, hasKey: false };
-          providers.push(saved);
+          const input = args.input as { id?: string; kind: 'openai'; label: string; baseUrl: string };
+          const saved = { id: input.id ?? `p${providers.length + 1}`, kind: input.kind, label: input.label, baseUrl: input.baseUrl, hasKey: false };
+          const at = providers.findIndex((p) => p.id === saved.id);
+          if (at >= 0) providers[at] = saved;
+          else providers.push(saved);
           return saved;
+        }
+        case 'llm_provider_remove': {
+          const at = providers.findIndex((p) => p.id === args.id);
+          if (at >= 0) providers.splice(at, 1);
+          return null;
         }
         case 'llm_models':
           return JSON.stringify({ object: 'list', data: state.installed.map((id) => ({ id, created: 1 })) });
@@ -127,11 +134,13 @@ async function shell(page: Page, fake: FakeOllama): Promise<void> {
   }, fake);
 }
 
+/** Tools › Options › AI, then Add a Model…: the dialog it opens, over Options. */
 async function openAiOptions(app: { menu(a: string, b: string): Promise<void> }, page: Page) {
   await app.menu('Tools', 'Options');
-  const dialog = page.getByRole('dialog', { name: 'Options' });
-  await dialog.getByRole('tab', { name: 'AI' }).click();
-  return dialog;
+  const options = page.getByRole('dialog', { name: 'Options' });
+  await options.getByRole('tab', { name: 'AI' }).click();
+  await options.getByRole('button', { name: 'Add a Model…' }).click();
+  return page.getByRole('dialog', { name: 'Add a Model' });
 }
 
 const setStatus = (page: Page, status: FakeOllama['status']) => page.evaluate((status) => void (window.__ollama.status = status), status);
@@ -140,7 +149,7 @@ test('from nothing installed to a working model: Get Ollama, then download the o
   await shell(page, { status: { installed: false, version: null, memory: 16 * GIB }, installed: [] });
   await app.goto('?doc=welcome');
   const dialog = await openAiOptions(app, page);
-  // No models yet: the setup is open at once.
+  // A new model starts on setting one up on this computer.
   await expect(dialog.getByRole('radio', { name: 'On This Computer' })).toHaveAttribute('aria-checked', 'true');
   const status = dialog.getByRole('status').filter({ hasText: 'Ollama' });
   await expect(status).toHaveText('Ollama isn’t installed on this computer.');
@@ -170,10 +179,14 @@ test('from nothing installed to a working model: Get Ollama, then download the o
   expect(JSON.parse(create[1].body as string)).toEqual({ model: 'qwen3:8b-16k', from: 'qwen3:8b', parameters: { num_ctx: 16384 }, stream: false });
   expect(calls.find(([c]) => c === 'llm_provider_save')![1]).toEqual({ input: { kind: 'openai', label: 'Ollama', baseUrl: 'http://localhost:11434/v1' } });
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('golem.chat.context')!))).toEqual({ p1: 16384 });
-  // It is in the list of models, and a new chat starts with it.
-  await expect(dialog.locator('.wm-ai-provider').getByText('Ollama', { exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
+  // Done: it is in the list of models, and a new chat starts with it.
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(dialog).toBeHidden();
+  const options = page.getByRole('dialog', { name: 'Options' });
+  await expect(options.getByRole('list', { name: 'Models' }).getByText('Ollama', { exact: true })).toBeVisible();
+  await expect(options.getByRole('button', { name: 'Add a Model…' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(options).toBeHidden();
   await app.menu('File', 'New Chat');
   await expect(page.getByRole('complementary', { name: /^Chat: / }).getByRole('button', { name: 'Model' })).toContainText('qwen3:8b-16k');
 });
@@ -200,8 +213,7 @@ test('another model can be picked; one Ollama has already is used without downlo
   await shell(page, { status: { installed: true, version: '0.40.19', memory: 64 * GIB }, installed: ['qwen3:8b', 'llama3.2:latest'], providers: [OLLAMA] });
   await app.goto('?doc=welcome');
   const dialog = await openAiOptions(app, page);
-  // With a model set up already, the setup is a button away, and Add a Model offers it first.
-  await dialog.getByRole('button', { name: 'Add a Model…' }).click();
+  // With a model set up already, Add a Model still offers this computer first.
   await expect(dialog.getByRole('radio', { name: 'On This Computer' })).toHaveAttribute('aria-checked', 'true');
   await expect(dialog.getByRole('radio', { name: 'On This Computer' })).toBeFocused();
   const model = dialog.getByRole('button', { name: 'Model' });
@@ -218,10 +230,49 @@ test('another model can be picked; one Ollama has already is used without downlo
   expect(calls).not.toContain('llm_provider_save');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('golem.chat.context')!))).toEqual({ p9: 40960 });
   expect(await page.evaluate(() => localStorage.getItem('golem.chat.model'))).toBe('p9\nqwen3:8b-40k');
-  // Done leaves the form; the setup is a button in the pane too.
+  // Done closes it, back on Add a Model… in Options.
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Set Up a Model on This Computer…' }).click();
-  await expect(dialog.getByRole('radio', { name: 'On This Computer' })).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('dialog', { name: 'Options' }).getByRole('button', { name: 'Add a Model…' })).toBeFocused();
+});
+
+test('a model is changed in its own dialog: Escape leaves it as it was, Save keeps the change; Remove asks, then takes it off the list', async ({ app, page }) => {
+  const JAN = { id: 'p4', kind: 'openai' as const, label: 'Jan', baseUrl: 'http://localhost:1337/v1', hasKey: false };
+  await shell(page, { status: { installed: true, version: '0.40.19', memory: 16 * GIB }, installed: [], providers: [JAN] });
+  await app.goto('?doc=welcome');
+  await app.menu('Tools', 'Options');
+  const options = page.getByRole('dialog', { name: 'Options' });
+  await options.getByRole('tab', { name: 'AI' }).click();
+  const models = options.getByRole('list', { name: 'Models' });
+  await expect(models.getByRole('listitem')).toHaveCount(1);
+  await expect(models).toContainText('http://localhost:1337/v1');
+  await options.getByRole('button', { name: 'Edit Jan' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit Jan' });
+  // A model being changed is what it is: no setting up on this computer, and its name has the keyboard.
+  await expect(edit.getByRole('radio', { name: 'On This Computer' })).toHaveCount(0);
+  await expect(edit.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await expect(edit.getByRole('textbox', { name: 'Address' })).toHaveValue('http://localhost:1337/v1');
+  // Escape closes only this dialog, and the keyboard goes back to Edit.
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeHidden();
+  await expect(options).toBeVisible();
+  await expect(options.getByRole('button', { name: 'Edit Jan' })).toBeFocused();
+  // Enter in a field saves.
+  await options.getByRole('button', { name: 'Edit Jan' }).click();
+  await edit.getByRole('spinbutton', { name: 'Context size (tokens)' }).fill('32768');
+  await edit.getByRole('spinbutton', { name: 'Context size (tokens)' }).press('Enter');
+  await expect(edit).toBeHidden();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('golem.chat.context')!))).toEqual({ p4: 32768 });
+  // Remove asks first: Cancel keeps it (and the keyboard on its Remove), Remove takes it off.
+  await options.getByRole('button', { name: 'Remove Jan' }).click();
+  const sure = page.getByRole('alertdialog', { name: 'Remove Jan?' });
+  await sure.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sure).toBeHidden();
+  await expect(options.getByRole('button', { name: 'Remove Jan' })).toBeFocused();
+  await options.getByRole('button', { name: 'Remove Jan' }).click();
+  await sure.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(models.getByText('No models yet.', { exact: false })).toBeVisible();
+  await expect(options.getByRole('button', { name: 'Add a Model…' })).toBeFocused();
 });
 
 test('a shell too old for the setup says to update the app', async ({ app, page }) => {

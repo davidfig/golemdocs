@@ -9,11 +9,11 @@ import { choiceButton } from '../ui/dropdown.ts';
 import { announce } from '../ui/announce.ts';
 import { t, type MessageKey } from '../i18n/index.ts';
 import { LlmError, ShellTooOldError, type LlmBridge, type LlmProvider } from '../desktop/bridge.ts';
-import { addUsage, nestHeadings, newConversation, NOTES_SPEAKER, parseConversation, SUMMARY_SPEAKER, TITLE_REQUEST, titleFrom, titleFromReply, writeConversation, type Conversation, type Role } from './conversation.ts';
+import { addUsage, frontMatterOf, nestHeadings, newConversation, NOTES_SPEAKER, parseConversation, SUMMARY_SPEAKER, TITLE_REQUEST, titleFrom, titleFromReply, writeConversation, type Conversation, type Role } from './conversation.ts';
 import { briefRequest, chatRequest, DEFAULT_CONTEXT, documentBudget, documentSystem, estimateTokens, foldRequest, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from './context.ts';
 import { contextSize } from './contextSetting.ts';
 import { failureDetail, failureKind, modelIds, requestBody, StreamReader, type ChatMessage, type ChatRequest, type StepMessage, type StreamEvent, type ToolCall, type ToolResult, type WireMessage } from './providers.ts';
-import { CHAT_TOOLS, changes, chatTitle, declined, delegated, HELPER_TOOLS, MAX_STEPS, previewChange, projectSystem, modelProse, replyMessages, replyPieces, runTool, toolLine, toolsSystem, withoutToolLines, type ChangePreview, type ReplyPiece, type ToolHost, type ToolOutcome } from './tools.ts';
+import { CHAT_TOOLS, changes, chatNotFound, chatTitle, declined, delegated, findChat, HELPER_TOOLS, projectModel, projectPrompt, projectTools, readChat, MAX_STEPS, previewChange, modelProse, replyMessages, replyPieces, runTool, toolLine, toolsSystem, withoutToolLines, type ChangePreview, type ReplyPiece, type ToolHost, type ToolOutcome } from './tools.ts';
 import { renderMarkdown, settledLength } from './markdown.ts';
 import { AUTO_CHANGES_CHANGED, autoChanges, setAutoChanges } from './changeSetting.ts';
 import { PROVIDERS_CHANGED } from '../ui/aiOptions.ts';
@@ -40,8 +40,10 @@ export interface ChatHost {
   llm(): LlmBridge | null;
   /** The person's name, as their turns are headed. */
   user(): string;
-  /** The conversations in AI/Conversations. */
+  /** Every chat in the vault, with the project each is in. */
   chats(): ChatListing[];
+  /** Every project: each folder with a Project.md. */
+  projects(): ChatProject[];
   /** A conversation file's text, by its key; null when it can't be read. */
   read(key: string): Promise<string | null>;
   /**
@@ -71,6 +73,8 @@ export interface ChatProject {
   folder: string;
   /** Its Project.md's path. */
   path: string;
+  /** The projects it is inside (a Project.md in a folder above), the outermost first: their instructions come before its own. */
+  outer?: readonly ChatProject[];
 }
 
 /** What the model is given of the open document with the next message, as the chips above the message box show it. */
@@ -153,6 +157,7 @@ const TOOL_LABELS: Record<string, MessageKey> = {
   edit_document: 'chat.tool.editDocument',
   delegate: 'chat.tool.delegate',
   rename_chat: 'chat.tool.renameChat',
+  read_chat: 'chat.tool.readChat',
 };
 
 /** Two pieces of a reply, a blank line apart. */
@@ -179,6 +184,8 @@ interface Session {
   autoName: string | null;
   /** A chat not yet saved: the project it was begun in (its file goes in that project's folder). */
   project?: ChatProject | null;
+  /** A model was picked in this chat (so its project's `model:` no longer applies). */
+  picked?: boolean;
   /** Allow for This Chat was chosen: the model's changes in this chat are made without asking, until it is closed. */
   allowChanges?: boolean;
   /** Its first message being written from another chat (Continue in New Chat): the request's id, and whether Stop was pressed. */
@@ -257,6 +264,8 @@ class Models {
 }
 
 const shared = new Models();
+/** Each project's Project.md front matter, by its path, once read (null while it is being read); cleared when the vault changes. */
+const projectMetas = new Map<string, ReadonlyMap<string, string> | null>();
 /** The shell's model calls, as the first chat panel was given them (the same for every panel). */
 let chatLlm: (() => LlmBridge | null) | null = null;
 /** Every chat panel there is, so a chat is shown in one at most, and a reply drawn wherever its chat is shown. */
@@ -386,6 +395,7 @@ export class ChatController {
         this.modelButton.set(value);
         const [provider, model] = value.split(SEP);
         localStorage.setItem(MODEL_KEY, value);
+        this.session.picked = true;
         // A chat not yet begun takes the model picked; one under way is sent to it from now on.
         this.session.conversation.meta.set('provider', provider);
         this.session.conversation.meta.set('model', model);
@@ -560,14 +570,27 @@ export class ChatController {
   }
 
   /** New Chat: an empty chat, made a file when its first message is sent. */
-  newChat(): void {
+  /** A new chat; in `project`, its file goes in that project's Conversations folder (an empty chat shown is moved there). */
+  newChat(project?: ChatProject): void {
     this.showMenu(false);
-    if (!this.session.conversation.turns.length && !this.session.streaming && !this.session.briefing && !this.session.continues) return this.focus();
-    this.show(this.blank());
+    const s = this.session;
+    if (!s.key && !s.conversation.turns.length && !s.streaming && !s.briefing && !s.continues) {
+      if (project) {
+        s.project = project;
+        s.picked = false;
+        this.showAttached();
+        if (shared.loaded) this.pickModel();
+      }
+      return this.focus();
+    }
+    const next = this.blank();
+    if (project) next.project = project;
+    this.show(next);
   }
 
   /** The library changed: the list of chats is drawn again (a chat's new name, another device's chat). */
   refresh(): void {
+    projectMetas.clear();
     const name = this.session.key ? this.host.chats().find((c) => c.key === this.session.key)?.name : undefined;
     if (name && name !== this.session.name) {
       this.session.name = name;
@@ -620,6 +643,14 @@ export class ChatController {
       const [provider, model] = value.split(SEP);
       return (shared.models.get(provider) ?? []).some((m) => m.id === model);
     };
+    // A chat not yet begun in a project whose Project.md names a model starts with it, until a model is picked in the chat.
+    if (!this.session.conversation.turns.length && !this.session.picked) {
+      const wanted = this.projectWants(this.session);
+      if (wanted) {
+        meta.set('provider', wanted.provider);
+        meta.set('model', wanted.model);
+      }
+    }
     const own = this.chosen();
     let value = own ? own.provider + SEP + own.model : '';
     if (!has(value)) {
@@ -638,6 +669,62 @@ export class ChatController {
       }
     }
     this.modelButton.set(value);
+  }
+
+  /**
+   * The model a chat's project names in its Project.md's front matter (`model:`, and `provider:` when given), among the models set
+   * up; null when it names none or none matches. Read once and kept (until the vault changes): the first time, the model is picked
+   * again once it has been read.
+   */
+  private projectWants(s: Session): ModelChoice | null {
+    const named = this.projectNamesModel(s);
+    return named ? projectModel(named.meta, shared.providers, shared.models) : null;
+  }
+
+  /**
+   * The front matter that names a chat's model, with the project it is from: the nearest Project.md, from the chat's own project
+   * outward, that has a `model:`. Null when none does, or while one that comes first is still being read (each is read once and
+   * kept until the vault changes; the model is picked again when it has been).
+   */
+  private projectNamesModel(s: Session): { meta: ReadonlyMap<string, string>; project: ChatProject } | null {
+    const project = this.projectOf(s);
+    if (!project) return null;
+    const levels = [project, ...[...(project.outer ?? [])].reverse()];
+    for (const level of levels) {
+      if (projectMetas.has(level.path)) continue;
+      projectMetas.set(level.path, null);
+      void this.host
+        .tools()
+        .read(level.path)
+        .catch(() => null)
+        .then((text) => {
+          projectMetas.set(level.path, text ? frontMatterOf(text).meta : new Map());
+          if (this.session === s && shared.loaded) {
+            this.pickModel();
+            this.updateControls();
+          }
+        });
+    }
+    for (const level of levels) {
+      const meta = projectMetas.get(level.path);
+      if (!meta) return null;
+      if (meta.get('model')?.trim()) return { meta, project: level };
+    }
+    return null;
+  }
+
+  /**
+   * The model a chat not yet begun is told to start with by its project's Project.md (`model:`) when none of the models set up is
+   * it, with the project's name: a misspelt or missing model would otherwise go unnoticed, the chat quietly starting with another.
+   * Null once a model is picked in the chat, or when the project names none or one that is set up.
+   */
+  private projectMissing(): { model: string; name: string } | null {
+    const s = this.session;
+    if (s.conversation.turns.length || s.picked) return null;
+    const named = this.projectNamesModel(s);
+    const model = named?.meta.get('model')?.trim();
+    if (!named || !model || projectModel(named.meta, shared.providers, shared.models)) return null;
+    return { model, name: named.project.name };
   }
 
   private chosen(session = this.session): ModelChoice | null {
@@ -851,6 +938,7 @@ export class ChatController {
     else if (shared.loading || !shared.loaded) this.setNote(shared.error ?? '');
     else if (!shared.providers.length) this.setNote(t('chat.noProviders'), { label: t('chat.setUp'), run: () => this.host.options() });
     else if (!this.chosen()) this.setNote(t('chat.noModels'), { label: t('chat.setUp'), run: () => this.host.options() });
+    else if (this.projectMissing()) this.setNote(t('chat.projectModelMissing', this.projectMissing()!), { label: t('chat.setUp'), run: () => this.host.options() });
     else if (this.note.textContent && !this.note.querySelector('button')) {
       // a message from loading stays until the next one
     } else this.setNote('');
@@ -916,13 +1004,13 @@ export class ChatController {
     // What goes with every request, first what changes least (so a server can reuse its work on the start of the request): what
     // the model can do and the project's instructions in the system prompt, then the conversation, and the open document, as it
     // stands now, with the newest message (never into the file).
-    const tools = this.host.tools();
+    const project = this.projectOf(s);
+    // In a project, search_vault shows its own documents first (for helpers too).
+    const tools = project ? projectTools(this.host.tools(), project.folder) : this.host.tools();
     const modelKey = provider.id + SEP + choice.model;
     // Tools take about a thousand tokens of every request: a model with a small window (under about 4k) goes without them.
     const useTools = !shared.noTools.has(modelKey) && TOOLS_TOKENS * 4 <= context;
-    const project = this.projectOf(s);
-    const instructions = project ? await tools.read(project.path).catch(() => null) : null;
-    const fixed = [useTools ? toolsSystem() : '', project && instructions?.trim() ? projectSystem({ ...project, instructions }, Math.floor(documentBudget(context) / 2)) : ''].filter(Boolean).join('\n\n');
+    const fixed = [useTools ? toolsSystem() : '', project ? await projectPrompt(tools, project, documentBudget(context)) : ''].filter(Boolean).join('\n\n');
     const open = this.attached().document;
     const documentText = open ? documentSystem({ name: open, text: await this.host.documentText() }, documentBudget(context)) : '';
     const extra = requestTokens({ system: joined(fixed, documentText), messages: [] }) + (useTools ? TOOLS_TOKENS : 0);
@@ -939,7 +1027,7 @@ export class ChatController {
       this.drawStreaming(streaming, el.querySelector<HTMLElement>('.wm-chat-reply')!);
       ChatController.viewer(s)?.scrollToEnd();
     };
-    const sent = chatRequest(s.conversation.turns, context);
+    const sent = chatRequest(s.conversation.turns, context, useTools);
     const system = joined(fixed, sent.system ?? '');
     // Earlier replies with their tool steps as the calls they were (`replyMessages`), or, to a model without tools, without them.
     const history = withDocument(
@@ -1047,7 +1135,25 @@ export class ChatController {
       return delegated(task, await this.runHelper(llm, provider, model, context, task, streaming, tools, budget), budget);
     }
     if (call.name === 'rename_chat') return this.renameByModel(s, call).catch(failed);
+    if (call.name === 'read_chat') return this.readChatByModel(s, call, budget).catch(failed);
     return runTool(call, tools, budget).catch(failed);
+  }
+
+  /**
+   * The `read_chat` tool: this chat's messages as it holds them (a reply being written is not one yet), or another chat's from its
+   * file, as `readChat` gives them.
+   */
+  private async readChatByModel(s: Session, call: ToolCall, budget: number): Promise<ToolOutcome> {
+    const asked = String(call.input.chat ?? '').trim();
+    const here = !asked || (!!s.key && findChat([{ name: s.name }], asked) !== null);
+    if (here) return readChat({ name: s.key ? s.name : t('chat.newTitle'), turns: s.conversation.turns, here: true }, call.input, budget);
+    const chats = this.host.chats();
+    const found = findChat(chats, asked);
+    if (!found) return chatNotFound(chats, asked);
+    const shown = [...panels].find((p) => p.session.key === found.key)?.session ?? [...live].find((other) => other.key === found.key);
+    const text = shown ? null : await this.host.read(found.key);
+    if (!shown && text === null) return { content: `"${found.name}" could not be read.`, error: true, line: toolLine('read_chat', found.name, 'failed') };
+    return readChat({ name: found.name, turns: shown ? shown.conversation.turns : parseConversation(text!).turns, here: false }, call.input, budget);
   }
 
   /** The `rename_chat` tool: the chat's file is renamed at once (after its save), as the header's Rename does. */

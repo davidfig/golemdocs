@@ -3,7 +3,7 @@
 // loaded; the chat panel itself (chat/entry.ts) is fetched the first time a chat pane is made, from Window › Chat, File › New Chat, the
 // Chats pane, a conversation opened from the vault, or a layout that had one.
 
-import type { ChatController, ChatHost } from './view.ts';
+import type { ChatController, ChatHost, ChatProject } from './view.ts';
 import { t } from '../i18n/index.ts';
 import { iconButton } from '../ui/dom.ts';
 import { registerPaneKind } from '../panes/kinds.ts';
@@ -31,8 +31,8 @@ export interface ChatPane {
   toggleList(): void;
   /** Window › New Chat Pane: a new chat in a pane of its own, beside the chat pane last used. */
   newPane(): Promise<void>;
-  /** File › New Chat: a new chat in the chat pane last used (or a new one). */
-  newChat(): Promise<void>;
+  /** File › New Chat: a new chat in the chat pane last used (or a new one); in `project`, one that goes in its folder. */
+  newChat(project?: ChatProject): Promise<void>;
   /** A conversation opened (from the vault, or the Chats pane): brought forward where it is shown, else shown in the chat pane last used, or a new pane beside it. */
   openChat(key: string, text?: string, beside?: boolean): Promise<void>;
   /** The library changed: names and the list follow. */
@@ -59,10 +59,10 @@ export function chatPane(app: ChatPaneApp): ChatPane {
   let last: string | null = null;
   /** The chat the last chat pane closed showed: Window › Chat opens it again. */
   let closedKey: string | null = null;
-  let list: ChatList | null = null;
+  let list: ChatList<ChatProject> | null = null;
 
   const lastPanel = (): ChatController | null => (last ? (panels.get(last) ?? null) : null);
-  const drawList = () => list?.render(app.host.chats(), lastPanel()?.key ?? null);
+  const drawList = () => list?.render(app.host.chats(), lastPanel()?.key ?? null, app.host.projects());
   const used = (id: string) => {
     if (last === id) return;
     last = id;
@@ -131,7 +131,10 @@ export function chatPane(app: ChatPaneApp): ChatPane {
       { beside: 'document', edge: 'right' },
     ],
     create: () => {
-      list = new ChatList((key, beside) => void openChat(key, undefined, beside));
+      list = new ChatList<ChatProject>(
+        (key, beside) => void openChat(key, undefined, beside),
+        (project) => void newChat(project),
+      );
       const add = iconButton('wm-pane-button', NEW_ICON, t('chat.new'));
       add.addEventListener('click', () => void newChat());
       drawList();
@@ -188,9 +191,9 @@ export function chatPane(app: ChatPaneApp): ChatPane {
     panes.show(CHATS_PANE, { focus });
   }
 
-  async function newChat(): Promise<void> {
+  async function newChat(project?: ChatProject): Promise<void> {
     const chat = await lastShown();
-    chat?.newChat();
+    chat?.newChat(project);
     focusLast();
   }
 

@@ -407,7 +407,7 @@ export function acceptList(): string {
 }
 
 /** What can still be done with no document open: opening or making one, the account, and the app's own settings and views. */
-const WITHOUT_DOCUMENT = new Set<Action['kind']>(['new', 'newChat', 'toggleChat', 'toggleChats', 'newChatPane', 'newRecording', 'newFolder', 'open', 'scripts', 'runScript', 'import', 'importFolder', 'openSample', 'openSaved', 'syncNow', 'signIn', 'signOut', 'subscribe', 'manageSubscription', 'clearLocalData', 'downloadAll', 'toggleFilesPanel', 'toggleFooter', 'toggleToolbars']);
+const WITHOUT_DOCUMENT = new Set<Action['kind']>(['new', 'newChat', 'toggleChat', 'toggleChats', 'newChatPane', 'newRecording', 'newFolder', 'newProject', 'open', 'scripts', 'runScript', 'import', 'importFolder', 'openSample', 'openSaved', 'syncNow', 'signIn', 'signOut', 'subscribe', 'manageSubscription', 'clearLocalData', 'downloadAll', 'toggleFilesPanel', 'toggleFooter', 'toggleToolbars']);
 const DIALOGS_WITHOUT_DOCUMENT = new Set<string>(['options', 'trash', 'vault', 'updates', 'searchAll']);
 
 /** Whether the action means anything with no document open (after File › Close). */
@@ -471,6 +471,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'downloadAll':
       case 'toggleFilesPanel':
       case 'newFolder':
+      case 'newProject':
       case 'toggleFooter':
       case 'toggleToolbars':
         return true;
@@ -499,6 +500,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'downloadAll':
       case 'toggleFilesPanel':
       case 'newFolder':
+      case 'newProject':
       case 'toggleFooter':
       case 'toggleToolbars':
         return true;
@@ -575,6 +577,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
     case 'toggleChats':
     case 'newChatPane':
     case 'newFolder':
+    case 'newProject':
     case 'open':
     case 'close':
     case 'openSample':

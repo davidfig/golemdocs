@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { requestBody, StreamReader, type StreamEvent, type ToolCall } from '../src/chat/providers.ts';
-import { CHAT_TOOLS, changes, chatTitle, declined, delegated, findDocument, HELPER_TOOLS, notePath, previewChange, modelProse, projectSystem, replyMessages, replyPieces, runTool, toolLine, withoutToolLines, nothingToChange, type EditOutcome, type ToolHost } from '../src/chat/tools.ts';
+import { CHAT_TOOLS, changes, chatNotFound, chatTitle, declined, delegated, findChat, findDocument, HELPER_TOOLS, readChat, notePath, previewChange, modelProse, projectFirst, projectLinks, projectModel, projectPrompt, PROJECT_NOTES, projectSystem, projectTools, replyMessages, replyPieces, runTool, toolLine, withoutToolLines, nothingToChange, type EditOutcome, type ToolHost } from '../src/chat/tools.ts';
 
 // --- A vault to run the tools against ------------------------------------------------------------------------------------------
 
@@ -117,6 +117,56 @@ test('only the tools that change something are asked about, and a helper can onl
   assert.ok(CHAT_TOOLS.length <= 8, 'small models choose worse from a long list');
 });
 
+const chatTurns = (n: number, summaryAfter?: number) =>
+  Array.from({ length: n }, (_, i) => i).flatMap((i) => [
+    ...(i === summaryAfter ? [{ role: 'summary' as const, speaker: 'Notes on earlier messages', text: 'They planned a launch.' }] : []),
+    i % 2 === 0 ? { role: 'user' as const, speaker: 'David', text: `Question ${i + 1}` } : { role: 'assistant' as const, speaker: 'qwen3-4b', text: `Answer ${i + 1}\n\n> [!tool] read_document: [[Plan]] → 7 words\n\nDone ${i + 1}.` },
+  ]);
+
+test('read_chat reads this chat\'s messages sent only as notes by default, numbered, without tool lines', () => {
+  const out = readChat({ name: 'Launch.md', turns: chatTurns(6, 4), here: true }, {}, 4000);
+  assert.match(out.content, /^Chat "Launch": 6 messages\. Messages 1–4 were sent to you only as notes/);
+  assert.match(out.content, /### 1\. David\n\nQuestion 1\n\n### 2\. qwen3-4b\n\nAnswer 2\n\nDone 2\./);
+  assert.ok(out.content.includes('### 4. qwen3-4b') && !out.content.includes('### 5.'));
+  assert.ok(!out.content.includes('[!tool]'), 'tool lines are left out');
+  assert.equal(out.line, '> [!tool] read_chat: [[Launch]] → messages 1–4 of 6');
+  // A stretch asked for, and the notes are not numbered.
+  const later = readChat({ name: 'Launch.md', turns: chatTurns(6, 4), here: true }, { from: 5, to: '6' }, 4000);
+  assert.ok(later.content.includes('### 5. David\n\nQuestion 5') && later.content.includes('### 6.') && !later.content.includes('They planned'));
+});
+
+test('read_chat reads all of another chat, and says where to go on when the messages do not fit', () => {
+  assert.match(readChat({ name: 'Old', turns: chatTurns(3), here: false }, {}, 4000).line, /messages 1–3 of 3$/);
+  const long = chatTurns(40).map((t) => ({ ...t, text: `${t.text} ${'word '.repeat(60)}` }));
+  const out = readChat({ name: 'Old', turns: long, here: false }, { from: 3 }, 500);
+  const last = Number(/Call read_chat again with from (\d+)/.exec(out.content)![1]);
+  assert.ok(last > 3 && last < 40);
+  assert.ok(out.content.includes('### 3.') && !out.content.includes(`### ${last}.`));
+  assert.ok(out.content.includes(`[Messages ${last}–40 are left out`));
+  // One message too long for the budget comes cut, rather than nothing.
+  const huge = readChat({ name: 'Old', turns: [{ role: 'user', speaker: 'David', text: 'x '.repeat(5000) }], here: false }, {}, 300);
+  assert.match(huge.content, /### 1\. David[\s\S]*left out: it is too long/);
+  assert.equal(readChat({ name: 'Empty', turns: [], here: false }, {}, 300).line, '> [!tool] read_chat: [[Empty]] → no messages');
+  // A last message before the first (a small model's `to: 0`) reads to the end.
+  assert.match(readChat({ name: 'Old', turns: chatTurns(3), here: false }, { from: 1, to: 0 }, 4000).line, /messages 1–3 of 3$/);
+  assert.match(readChat({ name: 'Old', turns: chatTurns(5), here: false }, { from: 4, to: 2 }, 4000).line, /messages 4–5 of 5$/);
+});
+
+test('a chat named by the model is found by its name, or by a part only one chat has; else the newest are offered', () => {
+  const chats = [
+    { key: 'a', name: 'Launch Planning.md', updated: 3 },
+    { key: 'b', name: 'Launch Planning 2.md', updated: 5 },
+    { key: 'c', name: 'Party invitation.md', updated: 1 },
+  ];
+  assert.equal(findChat(chats, 'launch planning')?.key, 'a');
+  assert.equal(findChat(chats, '[[Launch Planning 2]]')?.key, 'b');
+  assert.equal(findChat(chats, 'party')?.key, 'c');
+  assert.equal(findChat(chats, 'Launch'), null);
+  assert.match(chatNotFound(chats, 'Launch').content, /No chat is named "Launch"\. The newest chats: "Launch Planning 2", "Launch Planning", "Party invitation"\./);
+  // Its line in the file goes back to the model as the call it was.
+  assert.deepEqual(replyMessages('> [!tool] read_chat: [[Launch Planning]] → messages 1–4 of 6', 0)[0], { role: 'assistant', content: '', calls: [{ id: 'h0_0', name: 'read_chat', input: { chat: 'Launch Planning' } }] });
+});
+
 test('the name the model gives a chat is one line, without .md', () => {
   assert.equal(chatTitle(call('rename_chat', { name: '  Notes on\nthe Q3 plan.md ' })), 'Notes on the Q3 plan');
   assert.equal(chatTitle(call('rename_chat', {})), '');
@@ -177,6 +227,97 @@ test('a project\'s instructions are sent with its name and folder, cut to their 
   assert.match(text, /project "Golem" \(the folder "Work\/Golem"\)/);
   assert.match(text, /<project>\nBe brief\.\n<\/project>/);
   assert.match(projectSystem({ name: 'P', folder: 'P', instructions: 'x '.repeat(5000) }, 50), /The rest is left out/);
+});
+
+test('a project\'s linked notes go with its instructions, cut to their budget, and those left out are named', () => {
+  const notes = [
+    { path: 'Work/Golem/Style.md', text: 'Short sentences.' },
+    { path: 'Work/Golem/Long.md', text: 'word '.repeat(4000) },
+    { path: 'Work/Golem/Late.md', text: 'Never shown.' },
+  ];
+  const text = projectSystem({ name: 'Golem', folder: 'Work/Golem', instructions: 'Be brief.' }, 1000, notes, 400);
+  assert.match(text, /<note path="Work\/Golem\/Style\.md">\nShort sentences\.\n<\/note>/);
+  assert.match(text, /<note path="Work\/Golem\/Long\.md">[\s\S]*read_document reads it all/);
+  assert.match(text, /Also linked, not included here \(read_document reads any you need\): "Work\/Golem\/Late\.md"/);
+  assert.doesNotMatch(text, /Never shown/);
+});
+
+test('a project\'s links: each once, without embeds, headings or aliases', () => {
+  assert.deepEqual(projectLinks('See [[Style]] and [[Plans/Q3#Goals|the goals]], ![[cat.png]], and [[style]] again.'), ['Style', 'Plans/Q3']);
+  assert.equal(projectLinks(Array.from({ length: 40 }, (_, i) => `[[n${i}]]`).join(' ')).length, 40);
+});
+
+test('a project\'s prompt reads its Project.md without front matter and the notes it links to', async () => {
+  const { host } = vault({
+    'Golem/Project.md': '---\nmodel: qwen3\n---\nWrite for [[Readers]]. See [[Missing]] and [[Project]].',
+    'Golem/Readers.md': 'People who code.',
+  });
+  const text = await projectPrompt(host, { name: 'Golem', folder: 'Golem', path: 'Golem/Project.md' }, 4000);
+  assert.match(text, /<project>\nWrite for \[\[Readers\]\]/);
+  assert.doesNotMatch(text, /model: qwen3/);
+  assert.match(text, /<note path="Golem\/Readers\.md">\nPeople who code\.\n<\/note>/);
+  assert.doesNotMatch(text, /note path="Golem\/Project\.md"/);
+  const empty = vault({ 'E/Project.md': '---\nmodel: x\n---\n' });
+  assert.equal(await projectPrompt(empty.host, { name: 'E', folder: 'E', path: 'E/Project.md' }, 4000), '');
+});
+
+test('a project with many links sends the first notes and names every other one, so the model can read it', async () => {
+  const files: Record<string, string> = { 'P/Project.md': Array.from({ length: PROJECT_NOTES + 3 }, (_, i) => `[[N${i}]]`).join(' ') };
+  for (let i = 0; i < PROJECT_NOTES + 3; i++) files[`P/N${i}.md`] = `Note ${i}.`;
+  const text = await projectPrompt(vault(files).host, { name: 'P', folder: 'P', path: 'P/Project.md' }, 100000);
+  assert.match(text, new RegExp(`<note path="P/N${PROJECT_NOTES - 1}\\.md">`));
+  assert.doesNotMatch(text, new RegExp(`<note path="P/N${PROJECT_NOTES}\\.md">`));
+  assert.match(text, new RegExp(`not included here \\(read_document reads any you need\\): "P/N${PROJECT_NOTES}\\.md", "P/N${PROJECT_NOTES + 1}\\.md", "P/N${PROJECT_NOTES + 2}\\.md"\\.`));
+});
+
+test('a project inside another has the outer one\'s instructions first, and the notes both link to, its own first', async () => {
+  const { host } = vault({
+    'Work/Project.md': 'Be formal. See [[House Style]].',
+    'Work/House Style.md': 'No jargon.',
+    'Work/Acme/Project.md': '---\nmodel: qwen3\n---\nAcme wants short answers. See [[Acme Brief]].',
+    'Work/Acme/Acme Brief.md': 'A shop.',
+  });
+  const outer = [{ name: 'Work', folder: 'Work', path: 'Work/Project.md' }];
+  const text = await projectPrompt(host, { name: 'Acme', folder: 'Work/Acme', path: 'Work/Acme/Project.md', outer }, 4000);
+  assert.match(text, /project "Acme" \(the folder "Work\/Acme"\), inside the project "Work" \(the folder "Work"\)/);
+  assert.ok(text.indexOf('<project folder="Work">\nBe formal.') < text.indexOf('<project folder="Work/Acme">\nAcme wants short answers.'));
+  assert.ok(text.indexOf('<note path="Work/Acme/Acme Brief.md">') < text.indexOf('<note path="Work/House Style.md">'));
+  assert.doesNotMatch(text, /model: qwen3/);
+  // Short of room, its own instructions are kept whole and the outer ones are cut.
+  const tight = projectSystem({ name: 'A', folder: 'W/A', instructions: 'Own rule.', outer: [{ name: 'W', folder: 'W', instructions: 'word '.repeat(2000) }] }, 60);
+  assert.match(tight, /<project folder="W\/A">\nOwn rule\.\n<\/project>/);
+  assert.match(tight, /<project folder="W">[\s\S]*The rest is left out/);
+});
+
+test('in a project, search shows its documents first', async () => {
+  const hits = [{ path: 'Other/a.md' }, { path: 'Golem/b.md' }, { path: 'Golemish/c.md' }, { path: 'golem/d.md' }];
+  assert.deepEqual(
+    projectFirst(hits, 'Golem').map((h) => h.path),
+    ['Golem/b.md', 'golem/d.md', 'Other/a.md', 'Golemish/c.md'],
+  );
+  const { host } = vault({ 'Work/chat.md': 'chat', 'Golem/chat.md': 'chat' });
+  assert.deepEqual(
+    (await projectTools(host, 'Golem').search('chat')).map((h) => h.path),
+    ['Golem/chat.md', 'Work/chat.md'],
+  );
+});
+
+test('a project\'s model: by its exact id, else the only one it begins, among one provider when it names one', () => {
+  const providers = [
+    { id: 'ollama', label: 'Ollama' },
+    { id: 'anthropic', label: 'Anthropic' },
+  ];
+  const models = new Map([
+    ['ollama', [{ id: 'qwen3:4b' }, { id: 'qwen3:8b' }, { id: 'inkling-2-mini:latest' }]],
+    ['anthropic', [{ id: 'claude-opus-5-5' }]],
+  ]);
+  const meta = (pairs: Record<string, string>) => new Map(Object.entries(pairs));
+  assert.deepEqual(projectModel(meta({ model: 'qwen3:8b' }), providers, models), { provider: 'ollama', model: 'qwen3:8b' });
+  assert.deepEqual(projectModel(meta({ model: 'inkling' }), providers, models), { provider: 'ollama', model: 'inkling-2-mini:latest' });
+  assert.equal(projectModel(meta({ model: 'qwen3' }), providers, models), null);
+  assert.equal(projectModel(meta({ model: 'claude-opus-5-5', provider: 'Ollama' }), providers, models), null);
+  assert.deepEqual(projectModel(meta({ model: 'claude-opus-5-5', provider: 'anthropic' }), providers, models), { provider: 'anthropic', model: 'claude-opus-5-5' });
+  assert.equal(projectModel(meta({}), providers, models), null);
 });
 
 // --- In the chat's file ----------------------------------------------------------------------------------------------------------

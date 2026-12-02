@@ -103,6 +103,7 @@ dev builds, where they say "isn't available yet"). Update this list as actions a
 - Window › Chats (`toggleChats`): shows or hides the list of chats, in the desktop app
 - Window › New Chat Pane (`newChatPane`): a new chat in a pane of its own, beside the chat pane last used, in the desktop app
 - File › New Folder (`newFolder`, ⇧⌘N in the desktop app): a folder in the Files sidebar, in the folder of the row last picked
+- File › New Project (`newProject`; also in the Files sidebar's right-click menus): as New Folder, with a Project.md in it from `AI/Project Template.md` or the built-in one, in the desktop app (docs/ai-chat.md, Projects)
 - Audio menu (`audio`; a kept audio file): Edit Audio, Save (MP3 and other lossy files), Record, Delete, Trim to and Silence Selection, Label, Generate (Silence, Tone), Effects (Change Volume, Normalize, Fade In, Fade Out, Reverse, Speed and Pitch, Equalizer, Compressor, Take Noise Sample, Reduce Noise), Zoom In, Out, to Selection and to Whole File, Spectrogram; Undo, Redo, Cut, Copy, Paste and Select All while editing ([audio-editing.md](audio-editing.md))
 
 ## Still needs work

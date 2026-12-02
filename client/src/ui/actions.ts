@@ -433,6 +433,8 @@ export type Action =
   | { kind: 'newRecording' }
   /** File › New Folder: in the Files sidebar, where the person is in it. */
   | { kind: 'newFolder' }
+  /** File › New Project: a folder with a Project.md (docs/ai-chat.md, Projects), where New Folder would make one. */
+  | { kind: 'newProject' }
   | { kind: 'slides'; op: SlidesOp }
   /** How the selected shapes (and the next ones) look; null is none. */
   | { kind: 'vectorStyle'; fill?: string | null; stroke?: string | null; strokeWidth?: number; strokeStyle?: string; fillType?: 'solid' | 'linear' | 'radial' }

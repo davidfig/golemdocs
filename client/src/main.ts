@@ -7073,6 +7073,7 @@ const chromeHost = createChromeHost({
   newChatPane: () => chats.newPane(),
   chatsAvailable: () => llmBridge() !== null,
   newFolder,
+  newProject,
   slidesAction: (op) => slidesView.slidesOp(op),
   engine: kindEngine,
   openSelection,
@@ -7554,6 +7555,23 @@ const spellMenu = new SpellMenu({
 function newFolder(): void {
   if (!paneShowing('files')) paneSystem?.show('files', { focus: false });
   filesPanel.newFolderHere();
+}
+/** File › New Project: as New Folder, with a Project.md in the folder (docs/ai-chat.md, Projects). */
+function newProject(): void {
+  if (!paneShowing('files')) paneSystem?.show('files', { focus: false });
+  filesPanel.newProjectHere();
+}
+/** A new project's notes, copied from `AI/Project Template.md` when the vault has one. */
+const PROJECT_TEMPLATE = 'AI/Project Template.md';
+/** Writes a new project's Project.md in `folderId`: the vault's template when there is one, else the built-in one. */
+async function fillProject(folderId: string): Promise<void> {
+  const template = library.entries.find((e) => vaultPath(e).toLowerCase() === PROJECT_TEMPLATE.toLowerCase());
+  const bytes = template ? await storedBytes(template).catch(() => null) : null;
+  const text = bytes ? new TextDecoder().decode(bytes) : `${t('chat.project.template')}\n`;
+  const info = await saveSaved({ name: 'Project.md', bytes: new TextEncoder().encode(text), owner: account?.id, folderId });
+  library.putLocal(info);
+  void refreshLibrary();
+  if (account) scheduleUpload(info.id);
 }
 function toggleFilesPanel(): void {
   paneSystem?.toggle('files');
@@ -9531,6 +9549,7 @@ const filesPanel = new FilesPanel({
   },
   current: openDocumentIds,
   focusEditor: focusInput,
+  projects: { available: () => llmBridge() !== null, fill: fillProject },
 }, library);
 
 /** On a narrow window (one pane at a time), the document's pane is brought forward: a document was opened from another pane. */
@@ -10133,6 +10152,11 @@ installAutomation({
   ping: () => worker.ping(),
   storeVault: (path, bytes) => storeVaultDocument(path, bytes, null),
   vaultFolders: () => library.folders.map((f) => ({ id: f.id, path: folderPath(library.folders, f.id).map((p) => p.name).join('/') })),
+  async readVault(path) {
+    const entry = library.entries.find((e) => vaultPath(e) === path);
+    const bytes = entry ? await storedBytes(entry) : null;
+    return bytes ? new TextDecoder().decode(bytes) : null;
+  },
 });
 
 // Lower-level hooks the end-to-end tests read (camera, pages, editors' state); agents should prefer `window.golem`.

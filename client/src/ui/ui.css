@@ -2164,6 +2164,127 @@ html.wm-titlebar .wm-corner {
   padding: 3px 0;
 }
 
+/* --- Tools > Options > AI (see aiOptions.ts) ------------------------------------------------------ */
+
+/* The models set up: one row each, its name over its address, and its buttons on the same line. */
+.wm-ai-models {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--wm-border);
+  border-radius: 5px;
+  background: var(--wm-field-bg);
+}
+
+.wm-ai-model {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+}
+
+.wm-ai-model + .wm-ai-model {
+  border-top: 1px solid var(--wm-border);
+}
+
+/* Its width comes from the dialog, never from a long address (which is cut short instead). */
+.wm-ai-model-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  contain: inline-size;
+}
+
+.wm-ai-model-name {
+  font-weight: 600;
+}
+
+.wm-ai-model-detail {
+  overflow: hidden;
+  color: var(--wm-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wm-ai-none {
+  padding: 8px;
+  color: var(--wm-muted);
+}
+
+.wm-options-row.wm-ai-add {
+  justify-content: flex-start;
+  padding-top: 8px;
+}
+
+/* Add a Model and Edit <name>: the kind on top, then the labels and fields in two columns (or the setup for this computer). The
+   width stays the same whichever kind is picked. */
+.wm-ai-dialog {
+  width: min(480px, calc(100vw - 32px));
+}
+
+.wm-ai-dialog .wm-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wm-ai-kind .wm-segmented {
+  display: flex;
+}
+
+.wm-ai-kind .wm-segment {
+  flex: 1;
+}
+
+.wm-ai-form {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: center;
+}
+
+.wm-ai-form[hidden],
+.wm-ai-field[hidden],
+.wm-ai-local-setup[hidden] {
+  display: none;
+}
+
+/* A label and its field are the grid's two cells; the label element still names the field. */
+.wm-ai-field {
+  display: contents;
+}
+
+.wm-ai-form .wm-input {
+  margin-bottom: 0;
+}
+
+.wm-ai-form-hint {
+  grid-column: 2;
+  margin: -2px 0 0;
+}
+
+.wm-ai-local p {
+  margin: 0 0 8px;
+}
+
+.wm-ai-local .wm-options-row {
+  padding: 4px 0;
+}
+
+.wm-ai-local .wm-dropdown {
+  margin-left: auto;
+}
+
+.wm-ai-local-actions {
+  justify-content: flex-start;
+}
+
+.wm-ai-local-progress {
+  margin-top: 8px;
+}
+
 /* --- Tools > Options > Edit List (see replacementsDialog.ts) --------------------------------------- */
 
 .wm-replacements {

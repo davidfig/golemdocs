@@ -352,6 +352,7 @@ export class Chrome {
       a('file.newChat', t('chat.newMenu'), { kind: 'newChat' }, { icon: 'comment', tooltip: t('chat.newTip'), visible: () => llmBridge() !== null }),
       // ⇧⌘N only in the desktop app: a browser keeps it for a new private window.
       a('file.newFolder', t('chrome.file.newFolder'), { kind: 'newFolder' }, { icon: 'newFolder', ...(isDesktopApp() && { shortcut: 'Mod+Shift+N' }) }),
+      a('file.newProject', t('chat.project.newMenu'), { kind: 'newProject' }, { tooltip: t('chat.project.newTip'), visible: () => llmBridge() !== null }),
       a('file.open', t('chrome.file.open'), { kind: 'open' }, { icon: 'open', shortcut: 'Mod+O', tooltip: t('chrome.file.open.tip') }),
       // Only the desktop app gets Mod+W: in a browser the key closes the tab, and a page can't take it.
       a('file.close', t('chrome.file.close'), { kind: 'close' }, { tooltip: t('chrome.file.close.tip'), ...(isDesktopApp() && { shortcut: 'Mod+W' }) }),
@@ -943,6 +944,7 @@ export class Chrome {
           cmd('file.newRecording'),
           cmd('file.newChat'),
           cmd('file.newFolder'),
+          cmd('file.newProject'),
           cmd('file.open'),
           this.openRecentItem(),
           cmd('file.close'),

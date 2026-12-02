@@ -67,6 +67,8 @@ export interface FilesPanelHost {
   /** The trash, shown as the tree's last entry. */
   trash: TrashActions;
   focusEditor(): void;
+  /** New Project (docs/ai-chat.md, Projects): whether it is offered (where chats are), and writing a new project's Project.md. */
+  projects?: { available(): boolean; fill(folderId: string): Promise<void> };
 }
 
 /** How long to wait after a change before listing again, so a run of saves is one listing. */
@@ -569,6 +571,7 @@ export class FilesPanel {
       'separator',
       ...newMenuItems((kind) => this.host.newDocument(folder.id, kind)),
       { label: t('panels.dashboard.newFolder'), run: () => void this.newFolder(folder.id) },
+      ...this.newProjectItem(folder.id),
       'separator',
       { label: t('panels.dashboard.import'), run: () => this.host.importFile(folder.id) },
       { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(folder.id) },
@@ -580,6 +583,7 @@ export class FilesPanel {
     return [
       ...newMenuItems((kind) => this.host.newDocument(null, kind)),
       { label: t('panels.dashboard.newFolder'), run: () => void this.newFolder(null) },
+      ...this.newProjectItem(null),
       'separator',
       { label: t('panels.dashboard.import'), run: () => this.host.importFile(null) },
       { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(null) },
@@ -642,6 +646,16 @@ export class FilesPanel {
    * picked (a folder itself, or the folder a document is in), or at the top level when no row has been. Trash is left first.
    */
   newFolderHere(): void {
+    void this.newFolder(this.folderHere());
+  }
+
+  /** File › New Project: as New Folder, a folder where the person is in the tree, with a Project.md in it, ready to be named. */
+  newProjectHere(): void {
+    void this.newProject(this.folderHere());
+  }
+
+  /** Where New Folder and New Project put a folder (see newFolderHere). Trash is left first. */
+  private folderHere(): string | null {
     if (this.inTrash) this.leaveTrash();
     const row = this.tabStop;
     let parentId: string | null = null;
@@ -653,7 +667,29 @@ export class FilesPanel {
     // A folder that can't take a new one (locked inside an encrypted one, or out of reach) gives way to the top level.
     const target = parentId === null ? null : this.folders.find((f) => f.id === parentId);
     if (target && target.locked) parentId = null;
-    void this.newFolder(parentId);
+    return parentId;
+  }
+
+  private newProjectItem(parentId: string | null): PopupItem[] {
+    return this.host.projects?.available() ? [{ label: t('chat.project.new'), run: () => void this.newProject(parentId) }] : [];
+  }
+
+  /** A new project in `parentId`: a folder named New Project (New Project 2… when taken) with a Project.md, open and ready to be named. */
+  private async newProject(parentId: string | null): Promise<void> {
+    const projects = this.host.projects;
+    if (!projects) return;
+    await this.run(async () => {
+      const taken = new Set(this.folders.filter((f) => f.parentId === parentId).map((f) => f.name.toLowerCase()));
+      const base = t('chat.project.newName');
+      let name = base;
+      for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+      const folder = await createFolder(this.host.account() !== null, name, parentId);
+      this.folders = [...this.folders, folder];
+      await projects.fill(folder.id);
+      if (parentId !== null) this.toggleFolder(parentId, true);
+      this.toggleFolder(folder.id, true);
+      this.renaming = folder.id;
+    });
   }
 
   /** A new folder in `parentId`, open and ready to be named. */

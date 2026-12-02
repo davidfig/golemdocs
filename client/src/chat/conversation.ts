@@ -50,6 +50,12 @@ function readMeta(frontMatter: string | null): Map<string, string> {
   return meta;
 }
 
+/** A Markdown file's front matter (its simple `key: value` pairs) and its body after it: a project's Project.md, say. */
+export function frontMatterOf(markdown: string): { meta: Map<string, string>; body: string } {
+  const { frontMatter, body } = splitFrontMatter(markdown);
+  return { meta: readMeta(frontMatter), body };
+}
+
 function writeValue(value: string): string {
   // Plain when YAML reads it back as the same string; quoted otherwise.
   if (value !== '' && /^[\w./@+-][\w ./@+:,-]*$/.test(value) && !/[:]\s|\s$/.test(value) && !/^(true|false|null|yes|no|~)$/i.test(value)) return value;

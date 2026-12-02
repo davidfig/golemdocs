@@ -330,7 +330,7 @@ test('the model reads the vault with tools: each step shows in the reply, and th
   await expect(panel.locator('.wm-chat-assistant strong')).toHaveText('Friday');
   // The tools were offered; each result went back to the model with its call's id.
   const bodies = (await page.evaluate(() => window.__llm.bodies)).map((b) => JSON.parse(b));
-  expect(bodies[0].tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(['list_folder', 'read_document', 'search_vault', 'create_note', 'edit_document', 'delegate', 'rename_chat']);
+  expect(bodies[0].tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(['list_folder', 'read_document', 'search_vault', 'read_chat', 'create_note', 'edit_document', 'delegate', 'rename_chat']);
   const steps = await sentMessages(page);
   expect(steps[1].at(-2)).toMatchObject({ role: 'assistant', content: 'Let me look.', tool_calls: [{ id: 't1', function: { name: 'read_document' } }] });
   expect(steps[1].at(-1)).toMatchObject({ role: 'tool', tool_call_id: 't1', content: expect.stringContaining('Ship the chat on Friday.') });
@@ -343,6 +343,34 @@ test('the model reads the vault with tools: each step shows in the reply, and th
   await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain('Let me look.\n\n> [!tool] read_document: [[Tools Test/Plan]] → 7 words\n\n> [!tool] search_vault: zebra → nothing found\n\nIt ships on **Friday**.');
   // The turn keeps its steps; a later request sends them as text, so the model knows what it looked at.
   expect(await page.evaluate(() => window.chatView.state()!.turns[1].text)).toContain('> [!tool] read_document:');
+});
+
+test('the model reads another chat word for word with read_chat, and the step shows in its reply', async ({ app, page }) => {
+  const source = `Drinks ${Date.now()}`;
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [[delta('Bring lemonade, and ice.')], [delta(source)], [toolCall('c1', 'read_chat', { chat: source }), finish('tool_calls')], [delta('You said **lemonade**.'), finish('stop')], [delta('Drinks Recall')]],
+  });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('What should I bring?');
+  await box.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.name)).toBe(`${source}.md`);
+  await panel.getByRole('button', { name: 'New Chat' }).click();
+  await box.fill('What did we say about drinks?');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant strong')).toHaveText('lemonade');
+  // The other chat's messages went back to the model, numbered and word for word.
+  const steps = await sentMessages(page);
+  const result = steps.flat().find((m) => m.role === 'tool' && m.tool_call_id === 'c1');
+  expect(result?.content).toContain(`Chat "${source}": 2 messages.`);
+  expect(result?.content).toMatch(/### 1\. .+\n\nWhat should I bring\?/);
+  expect(result?.content).toContain('### 2. qwen3-4b\n\nBring lemonade, and ice.');
+  await expect(panel.locator('.wm-chat-assistant .wm-chat-tool')).toContainText(`Read the chat ${source}`);
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain(`> [!tool] read_chat: [[${source}]] → messages 1–2 of 2`);
 });
 
 test('asked to, the model renames the chat: its file and header take the name, and the automatic name does not undo it', async ({ app, page }) => {
@@ -703,6 +731,102 @@ test('a chat begun beside a project\'s document follows its Project.md, and is k
   await expect.poll(() => page.evaluate(() => window.golem.vault.folders().map((f) => f.path))).toContain('Project Test/Conversations');
 });
 
+test('the Chats pane groups chats by project; New Chat in a project follows its Project.md and the notes it links to', async ({ app, page }) => {
+  await shell(page, { providers: [LOCAL], replies: [[delta('Bonjour.'), finish('stop')]], routes: [{ match: 'short title', lines: [delta('French Greeting')] }] });
+  await app.goto('?doc=welcome');
+  await page.evaluate(async () => {
+    await window.golem.vault.store('Garden/Project.md', '---\nmodel: qwen3\n---\nAnswer in French. Follow [[Garden Style]].\n');
+    await window.golem.vault.store('Garden/Garden Style.md', 'Short sentences.\n');
+  });
+  await app.menu('Window', 'Chats');
+  const list = page.getByRole('navigation', { name: 'Chats' });
+  await expect(list.getByRole('heading', { name: 'Garden' })).toBeVisible();
+  // No chat outside a project yet: no "Other chats" group.
+  await expect(list.getByRole('heading', { name: 'Other chats' })).toHaveCount(0);
+  await list.getByRole('button', { name: 'New chat in Garden' }).click();
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
+  await expect(panel.getByRole('group', { name: 'Sent with your message' })).toContainText('Project: Garden');
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await expect(box).toBeFocused();
+  await box.fill('Hello');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant')).toContainText('Bonjour.');
+  const system = (await sentMessages(page))[0][0].content ?? '';
+  expect(system).toContain('<project>\nAnswer in French. Follow [[Garden Style]].\n</project>');
+  expect(system).not.toContain('model: qwen3');
+  expect(system).toContain('<note path="Garden/Garden Style.md">\nShort sentences.\n</note>');
+  // The chat is kept in the project's folder, and listed under it.
+  await expect(list.getByRole('list', { name: 'Garden' }).getByRole('button', { name: /^French Greeting/ })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.golem.vault.folders().map((f) => f.path))).toContain('Garden/Conversations');
+});
+
+test('a Project.md that names a model not set up says so in a new chat, until the chat begins', async ({ app, page }) => {
+  await shell(page, { providers: [LOCAL], replies: [[delta('Hi.'), finish('stop')]], routes: [TITLE] });
+  await app.goto('?doc=welcome');
+  await page.evaluate(() => window.golem.vault.store('Garden/Project.md', '---\nmodel: inkling\n---\nAnswer in French.\n'));
+  await app.menu('Window', 'Chats');
+  await page.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'New chat in Garden' }).click();
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
+  const note = panel.locator('.wm-chat-note');
+  await expect(note).toContainText('Garden’s Project.md asks for the model “inkling”, which isn’t set up or can’t be reached.');
+  await expect(note.getByRole('button', { name: 'Set Up a Model…' })).toBeVisible();
+  // The chat starts with another model all the same, and the note goes once it has begun.
+  await expect(panel.getByRole('button', { name: 'Model', exact: true })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Hello');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant')).toContainText('Hi.');
+  await expect(note).toBeHidden();
+});
+
+test('a project inside another follows both Project.md files, the outer first, and the outer one\'s model', async ({ app, page }) => {
+  await shell(page, { providers: [LOCAL], replies: [[delta('Fine.'), finish('stop')]], routes: [TITLE] });
+  await app.goto('?doc=welcome');
+  await page.evaluate(async () => {
+    await window.golem.vault.store('Work/Project.md', '---\nmodel: inkling\n---\nBe formal.\n');
+    await window.golem.vault.store('Work/Acme/Project.md', 'Acme wants short answers.\n');
+  });
+  await app.menu('Window', 'Chats');
+  await page.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'New chat in Acme' }).click();
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
+  await expect(panel.getByRole('group', { name: 'Sent with your message' })).toContainText('Project: Acme');
+  // The model comes from the outer Project.md, since the inner one names none.
+  await expect(panel.locator('.wm-chat-note')).toContainText('Work’s Project.md asks for the model “inkling”');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Hello');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant')).toContainText('Fine.');
+  const system = (await sentMessages(page))[0][0].content ?? '';
+  expect(system).toContain('inside the project "Work"');
+  expect(system.indexOf('<project folder="Work">\nBe formal.')).toBeGreaterThan(-1);
+  expect(system.indexOf('<project folder="Work">')).toBeLessThan(system.indexOf('<project folder="Work/Acme">\nAcme wants short answers.'));
+  await expect.poll(() => page.evaluate(() => window.golem.vault.folders().map((f) => f.path))).toContain('Work/Acme/Conversations');
+});
+
+test('File › New Project makes a folder with a Project.md where you are, from the vault\'s template when there is one', async ({ app, page }) => {
+  await shell(page, { providers: [LOCAL] });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Project');
+  // A folder named New Project, its name up to be changed, with the built-in Project.md in it.
+  const field = page.getByRole('textbox', { name: 'Folder name' });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('New Project');
+  await field.fill('Garden');
+  await field.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.golem.vault.read('Garden/Project.md'))).toMatch(/^This folder is a project\. Chats in it follow this note/);
+  // It is a project at once: listed in the Chats pane with its New Chat.
+  await app.menu('Window', 'Chats');
+  await expect(page.getByRole('navigation', { name: 'Chats' }).getByRole('button', { name: 'New chat in Garden' })).toBeVisible();
+  // With AI/Project Template.md in the vault, a new project starts from it. It goes where you are: in Garden, picked last.
+  await page.evaluate(() => window.golem.vault.store('AI/Project Template.md', '---\nmodel: qwen3\n---\nOur house rules.\n'));
+  await app.menu('File', 'New Project');
+  await expect(field).toHaveValue('New Project');
+  await field.fill('Beds');
+  await field.press('Enter');
+  await expect.poll(() => page.evaluate(() => window.golem.vault.read('Garden/Beds/Project.md'))).toBe('---\nmodel: qwen3\n---\nOur house rules.\n');
+});
+
 test('a model whose server refuses tools is asked again without them, and from then on', async ({ app, page }) => {
   await shell(page, {
     providers: [LOCAL],
@@ -815,10 +939,11 @@ test('with no model set up, the chat says so and Set Up opens Options on its AI 
   await expect(page.getByRole('status').filter({ hasText: 'No model is set up yet.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
   await page.getByRole('button', { name: 'Set Up a Model…' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Options' });
-  await expect(dialog.getByRole('tab', { name: 'AI' })).toHaveAttribute('aria-selected', 'true');
-  await expect(dialog.getByText('No models yet.')).toBeVisible();
-  // With none, the form is open already, on setting one up on this computer (e2e/chat/localModel.spec.ts).
+  const options = page.getByRole('dialog', { name: 'Options' });
+  await expect(options.getByRole('tab', { name: 'AI' })).toHaveAttribute('aria-selected', 'true');
+  await expect(options.getByText('No models yet.', { exact: false })).toBeVisible();
+  // With none, Add a Model is open already, on setting one up on this computer (e2e/chat/localModel.spec.ts).
+  const dialog = page.getByRole('dialog', { name: 'Add a Model' });
   await expect(dialog.getByRole('radio', { name: 'On This Computer' })).toHaveAttribute('aria-checked', 'true');
   // A new model's context size starts at its kind's default, until one is typed.
   await dialog.getByRole('radio', { name: 'Anthropic' }).click();

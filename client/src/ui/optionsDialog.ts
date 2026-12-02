@@ -127,7 +127,7 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
   );
   // Chats reach their models through the desktop app, so only it has the AI tab (docs/ai-chat.md).
   const llm = llmBridge();
-  const ai = llm ? aiPane(llm) : null;
+  const ai = llm ? aiPane(llm, open === 'ai') : null;
   const panes = (
     [
       [t('dialogs.options.general'), general],

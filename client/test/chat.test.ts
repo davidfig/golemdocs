@@ -2,8 +2,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addUsage, isConversation, isConversationFile, nestHeadings, NOTES_SPEAKER, titleFromReply, newConversation, parseConversation, SUMMARY_SPEAKER, titleFrom, writeConversation } from '../src/chat/conversation.ts';
+import { addUsage, frontMatterOf, isConversation, isConversationFile, nestHeadings, NOTES_SPEAKER, titleFromReply, newConversation, parseConversation, SUMMARY_SPEAKER, titleFrom, writeConversation } from '../src/chat/conversation.ts';
 import { BRIEF_REQUEST, briefRequest, chatRequest, cutToTokens, documentBudget, documentSystem, earlierRequests, estimateTokens, foldRequest, latestSummary, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from '../src/chat/context.ts';
+import { groupChats } from '../src/chat/list.ts';
 import { failureDetail, failureKind, modelIds, requestBody, StreamReader } from '../src/chat/providers.ts';
 import { inline, parseMarkdown, settledLength } from '../src/chat/markdown.ts';
 
@@ -334,6 +335,10 @@ test('long chats: each compaction adds notes on its own turns, and a summary com
   assert.deepEqual(summaryNotes(turns), ['First notes.', 'Second notes.']);
   const sent = chatRequest(turns, 8192).system!;
   assert.ok(sent.indexOf('First notes.') < sent.indexOf('Second notes.'));
+  // A model with tools is told, beside the notes, that the messages they stand for can be read again, numbered as read_chat numbers them.
+  assert.ok(!sent.includes('read_chat'));
+  const summarised = turns.slice(0, turns.lastIndexOf(turns.find((t) => t.text === 'Second notes.')!)).filter((t) => t.role !== 'summary').length;
+  assert.ok(chatRequest(turns, 8192, true).system!.includes(`call read_chat to read messages 1–${summarised} rather than guess`));
   assert.equal(planCompaction([...turns, ...longChat(3, 100)], 1024)!.previous, 'First notes.\n\nSecond notes.');
   // A combined summary replaces the notes before it; notes after it add to it.
   const folded = [...turns, fold('All of it.'), ...longChat(1, 50), notes('Third notes.')];
@@ -451,4 +456,38 @@ test('the selection: quoted at the start of the message, and split back out to b
   // A message that is only a quote is shown as it is.
   assert.deepEqual(splitSelection('> just a quote'), { quote: '', message: '> just a quote' });
   assert.match(withSelection('Q', 'word '.repeat(1000), 50), /^> word[^\n]* …\n\nQ$/);
+});
+
+test('a Markdown file\'s front matter is read apart from its body', () => {
+  const { meta, body } = frontMatterOf('---\nmodel: "qwen3:8b"\nprovider: ollama\n---\n# Golem\n\nBe brief.');
+  assert.equal(meta.get('model'), 'qwen3:8b');
+  assert.equal(meta.get('provider'), 'ollama');
+  assert.match(body, /^# Golem/);
+  assert.equal(frontMatterOf('No front matter.').meta.size, 0);
+});
+
+test('the list of chats is grouped by project: the newest first, then projects with no chat yet', () => {
+  const projects = [
+    { name: 'Zebra', folder: 'Z' },
+    { name: 'Golem', folder: 'Work/Golem' },
+    { name: 'Alpha', folder: 'A' },
+  ];
+  const chats = [
+    { key: '1', name: 'Old loose', updated: 1 },
+    { key: '2', name: 'Golem old', updated: 2, project: 'Work/Golem' },
+    { key: '3', name: 'Newest loose', updated: 5, project: null },
+    { key: '4', name: 'Golem new', updated: 4, project: 'Work/Golem' },
+    { key: '5', name: 'Gone project', updated: 3, project: 'Deleted' },
+  ];
+  const groups = groupChats(chats, projects);
+  assert.deepEqual(
+    groups.map((g) => [g.project?.name ?? null, g.chats.map((c) => c.key)]),
+    [
+      [null, ['3', '5', '1']],
+      ['Golem', ['4', '2']],
+      ['Alpha', []],
+      ['Zebra', []],
+    ],
+  );
+  assert.deepEqual(groupChats([], []), []);
 });

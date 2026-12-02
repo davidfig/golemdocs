@@ -36,6 +36,8 @@ export interface MediaOpenSpec {
 export interface MediaViewerHooks {
   /** What the Playback menu shows changed (playing, muted, captions). */
   changed(): void;
+  /** The play position moved (as it plays, or a seek), or the waveform arrived: the Overview pane's map follows. */
+  moved?(): void;
   /** The play position, now and then and when it stops, to reopen it there. */
   position?(seconds: number, duration: number): void;
   /** Whether captions should show when there are any (a setting that follows the account). */
@@ -196,6 +198,20 @@ export class MediaViewer {
     return Number.isFinite(d) ? d : 0;
   }
 
+  /** What the Overview pane's map draws (mediaMap.ts): the file's address, its waveform's peaks if it has one, its pictures' size. */
+  get mapSource(): { url: string; peaks: Float32Array | null; video: { width: number; height: number } | null } | null {
+    if (!this.spec || !this.media || this.failed) return null;
+    const video = this.showsVideo && this.media instanceof HTMLVideoElement && this.media.videoWidth ? { width: this.media.videoWidth, height: this.media.videoHeight } : null;
+    return { url: this.spec.url, peaks: this.peaks, video };
+  }
+
+  /** Plays from `seconds` on (a press on the map). */
+  seekTo(seconds: number): void {
+    if (!this.media || !this.duration) return;
+    this.media.currentTime = Math.max(0, Math.min(this.duration, seconds));
+    this.showTime();
+  }
+
   /** Whether the file has pictures (a video file of sound alone plays as audio once its element says so). */
   get showsVideo(): boolean {
     return this.media instanceof HTMLVideoElement && !this.el.classList.contains('wm-media-audio');
@@ -268,6 +284,7 @@ export class MediaViewer {
         media.pause();
       }
       this.showTime();
+      this.hooks.moved?.();
       if (Math.abs(media.currentTime - this.lastPosition) >= 5) this.remember();
     });
     for (const event of ['play', 'pause', 'volumechange', 'ratechange', 'ended']) media.addEventListener(event, changed);
@@ -599,6 +616,7 @@ export class MediaViewer {
         void context.close();
       }
       this.drawWave();
+      this.hooks.moved?.();
     } catch {
       /* not decodable here: the plain bar stays */
     }

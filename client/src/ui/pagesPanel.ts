@@ -10,6 +10,10 @@
 // they leave. Each item says which page of how many it is (aria-posinset, aria-setsize), so a screen reader still hears the whole
 // list. The focused item and the one being dragged are kept while they are scrolled away, so neither the focus nor a drag is lost.
 // Thumbnails are drawn lazily, only for the items there are.
+//
+// A picture or drawing zoomed in has a box on its thumbnail over the part in view (`setViewBox`), and a press or drag on the
+// thumbnail moves the view there (`PagesPanelHost.pan`), as a navigator does. It is only seen: the view is moved from the keyboard
+// in the picture itself.
 
 import { t } from '../i18n/index.ts';
 import { h, toggleClass } from './dom.ts';
@@ -33,11 +37,23 @@ export interface PagesPanelHost {
   remove(index: number): void;
   /** Gives the keyboard back to the document. */
   focusEditor(): void;
+  /** Moves the view so its middle is at (`fx`, `fy`), fractions of page `index` across and down (a press on its view box's thumbnail). */
+  pan?(index: number, fx: number, fy: number): void;
+}
+
+/** The part of a page in view, as fractions of its width and height (0 to 1). */
+export interface ViewBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 interface Item {
   el: HTMLLIElement;
   canvas: HTMLCanvasElement;
+  /** The box over the part of the page in view (see setViewBox). */
+  box: HTMLElement;
   label: HTMLElement;
   remove: HTMLButtonElement;
   page: PanelPage;
@@ -86,8 +102,12 @@ export class PagesPanel {
   private frame = 0;
   private dragFrom = -1;
   private dropAt: { item: Item; after: boolean } | null = null;
+  /** The page with a view box, and the box (null: none). */
+  private viewBox: { index: number; box: ViewBox } | null = null;
+  /** A press on a thumbnail moved the view: the click that ends it doesn't also go to the page. */
+  private panned = false;
   /** Flow's map (flowMap.ts), shown in place of the list while `mapMode`. */
-  private map: HTMLElement | null = null;
+  private readonly maps: HTMLElement[] = [];
   private mapMode = false;
 
   constructor(private readonly host: PagesPanelHost) {
@@ -121,17 +141,21 @@ export class PagesPanel {
     if (visible) this.wake();
   }
 
-  /** Puts Flow's map in the panel, to be shown in place of the list (see setMapMode). */
+  /**
+   * Puts a map in the panel, to be shown in place of the list (see setMapMode): Flow's, and those of what has no pages (a text
+   * file's, a workbook's, a recording's). Each shows and hides itself; at most one shows at a time.
+   */
   attachMap(map: HTMLElement): void {
-    this.map = map;
+    this.maps.push(map);
     this.el.append(map);
   }
 
-  /** F6 brings the keyboard here: to Flow's map when it shows (false otherwise, for the region's first control). */
+  /** F6 brings the keyboard here: to the map that shows (false otherwise, for the region's first control). */
   focusMap(): boolean {
-    if (!this.mapMode || !this.map || this.map.hidden || this.el.hidden) return false;
-    this.map.focus();
-    return document.activeElement === this.map;
+    const map = this.maps.find((m) => !m.hidden);
+    if (!this.mapMode || !map || this.el.hidden) return false;
+    map.focus();
+    return document.activeElement === map;
   }
 
   /** Shows Flow's map in place of the list of pages (the map shows and hides itself; see FlowMap.setVisible). */
@@ -209,6 +233,28 @@ export class PagesPanel {
   /** Items kept for reuse would come back with pictures drawn before a change: they are let go. */
   private forgetSpare(): void {
     this.spare.length = 0;
+  }
+
+  /** The part of page `index` in view, shown as a box on its thumbnail; null for none (all of it is in view). */
+  setViewBox(index: number, box: ViewBox | null): void {
+    const was = this.viewBox;
+    if (!box && !was) return;
+    if (box && was && was.index === index && was.box.x === box.x && was.box.y === box.y && was.box.width === box.width && was.box.height === box.height) return;
+    this.viewBox = box && { index, box };
+    for (const item of this.shown.values()) this.showBox(item);
+  }
+
+  private showBox(item: Item): void {
+    const view = this.viewBox?.index === item.index ? this.viewBox.box : null;
+    item.box.hidden = !view;
+    item.el.classList.toggle('wm-pages-navigating', !!view);
+    if (!view) return;
+    const x = Math.max(0, view.x);
+    const y = Math.max(0, view.y);
+    item.box.style.left = `${x * 100}%`;
+    item.box.style.top = `${y * 100}%`;
+    item.box.style.width = `${(Math.min(1, view.x + view.width) - x) * 100}%`;
+    item.box.style.height = `${(Math.min(1, view.y + view.height) - y) * 100}%`;
   }
 
   /** The page in view. Scrolls the panel to it, unless the pointer is in the panel (where it is being scrolled by hand). */
@@ -300,6 +346,7 @@ export class PagesPanel {
     this.number(item, index);
     toggleClass(item.el, 'wm-pages-current', index === this.current);
     item.el.setAttribute('aria-selected', String(index === this.current));
+    this.showBox(item);
     // In the list in page order, so the items read (and are found) in order.
     let before: Item | null = null;
     for (const [other, shown] of this.shown) if (other > index && (!before || other < before.index)) before = shown;
@@ -320,9 +367,39 @@ export class PagesPanel {
     const canvas = h('canvas', { class: 'wm-pages-thumb' });
     const label = h('span', { class: 'wm-pages-number' });
     const remove = h('button', { class: 'wm-pages-delete', text: '×', attrs: { type: 'button', tabindex: '-1' } });
-    const el = h('li', { class: 'wm-pages-item', attrs: { role: 'option', tabindex: '-1' } }, h('div', { class: 'wm-pages-frame' }, canvas, remove), label);
-    const item: Item = { el, canvas, label, remove, page: { width: 0, height: 0 }, index: -1, stale: true };
-    el.addEventListener('click', () => this.host.go(item.index));
+    const box = h('div', { class: 'wm-pages-viewbox', attrs: { 'aria-hidden': 'true', hidden: '' } });
+    const frame = h('div', { class: 'wm-pages-frame' }, canvas, box, remove);
+    const el = h('li', { class: 'wm-pages-item', attrs: { role: 'option', tabindex: '-1' } }, frame, label);
+    const item: Item = { el, canvas, box, label, remove, page: { width: 0, height: 0 }, index: -1, stale: true };
+    el.addEventListener('click', () => {
+      if (this.panned) {
+        this.panned = false;
+        return;
+      }
+      this.host.go(item.index);
+    });
+    // On a thumbnail with a view box: a press brings the view there, and a drag moves it on (the keyboard stays in the picture).
+    const panAt = (e: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      this.host.pan?.(item.index, Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)));
+    };
+    frame.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || this.viewBox?.index !== item.index || !this.host.pan || (e.target as Element).closest('.wm-pages-delete')) return;
+      e.preventDefault();
+      this.panned = true;
+      frame.setPointerCapture(e.pointerId);
+      panAt(e);
+      const move = (ev: PointerEvent) => panAt(ev);
+      const end = () => {
+        frame.removeEventListener('pointermove', move);
+        frame.removeEventListener('pointerup', end);
+        frame.removeEventListener('pointercancel', end);
+      };
+      frame.addEventListener('pointermove', move);
+      frame.addEventListener('pointerup', end);
+      frame.addEventListener('pointercancel', end);
+    });
     el.addEventListener('dragstart', (e) => {
       if (!this.editable) return e.preventDefault();
       this.dragFrom = item.index;

@@ -4,7 +4,15 @@
 
 ### Added
 
-- Two documents side by side. Window › Split Right (or Split Down) on a document opens a second document pane, and Open to the Side opens a document beside the one you are in: Alt-click it (Option-click on a Mac) in Files or on the Documents screen, press Alt+Enter on it in Files, or choose Open to the Side from its right-click menu. Each document is edited, saved and spell checked on its own, and keeps its own view (Print Layout or Flow). The window's title, the ruler and the status bar follow the document you are working in; the address bar and Back stay with the first pane. What the other panes have open comes back the next time you open Golem Docs on that computer. A narrow window still shows one pane at a time.
+- Two documents side by side. Window › Split Right (or Split Down) on a document opens a second document pane, sharing the room of the first equally, and Open to the Side opens a document beside the one you are in: Alt-click it (Option-click on a Mac) in Files or on the Documents screen, press Alt+Enter on it in Files, or choose Open to the Side from its right-click menu. Each document is edited, saved and spell checked on its own, and keeps its own view (Print Layout or Flow). The window's title, the ruler and the status bar follow the document you are working in; the address bar and Back stay with the first pane. What the other panes have open comes back the next time you open Golem Docs on that computer. A narrow window still shows one pane at a time.
+- The pane you are working in is easy to spot: its title bar is tinted and underlined in the accent colour.
+- The Overview pane now has something for every kind of file. A text file shows a map of all its lines, like a code editor's minimap. A workbook shows its sheet drawn small, with a box over the cells on screen that you can drag in any direction. Audio shows its whole waveform running down the pane, and a video a strip of its frames, with the play position marked: click anywhere on it to jump there. Zoomed in on a picture or drawing, its thumbnail shows a box over the part on screen: click or drag on the thumbnail to move around it. Each one works from the keyboard too, and a screen reader hears what it is and where you are.
+
+### Fixed
+
+- A workbook that opens as the page loads now starts at its first cell, rather than scrolled down and to the right.
+- Dragging a pane onto the line between two other panes now puts it between them, even while you drag along the panes' title bars, rather than adding it as a tab to one of them. The box that shows where it will go sits across that line, over both panes.
+- When the window editing a workbook, deck, PDF or picture in your account opens another file or closes that pane, your other window (or the next person) can edit it straight away rather than after half a minute.
 
 ## 0.54.1 - 2026-11-30
 

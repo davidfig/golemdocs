@@ -129,4 +129,9 @@ export const ROOM_CLOSE = {
   badMessage: 4004,
   /** The same session connected again (after a sleep or a network change) before the room heard this connection drop: it is let go. */
   replaced: 4005,
+  /**
+   * Sent by the client: its page is going away (a reload, a closed tab), so it may be back in a moment as a new page. A watched room
+   * keeps the document for its holder a while, as for a dropped connection; 1000, a page leaving the room it stays on, does not.
+   */
+  pageGone: 4006,
 } as const;

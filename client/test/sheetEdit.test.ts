@@ -6,7 +6,8 @@ import { Worksheet } from '../src/sheet/model/worksheet.ts';
 import { History, nextSheetName, sheetNameProblem } from '../src/sheet/edit.ts';
 import { changeDecimals, look } from '../src/sheet/format/styleChange.ts';
 import { parseInput } from '../src/sheet/input.ts';
-import { TileCache, cellTile, overviewTile } from '../src/sheet/tiles.ts';
+import { TileCache, cellTile, drawCells, overviewTile } from '../src/sheet/tiles.ts';
+import { mapColors } from '../src/sheet/mapColors.ts';
 import { inkSpans } from '../src/sheet/cellText.ts';
 import { trimTiles } from '../src/sheet/renderer.ts';
 import { copyRange, parseTabbed } from '../src/sheet/clipboard.ts';
@@ -175,6 +176,27 @@ test('overview tiles: the cells as laid out, text a bar a word where it shows', 
   const far = overviewTile(b, 0, sheet, { level: 6, tx: 0, ty: 0 }, cache).rgba;
   assert.ok(far[0] < 255 && far[0] > 0, 'a level up is the mean of what it covers');
   assert.equal(far[3], 255, 'and opaque on the sheet');
+});
+
+test('the Overview pane\'s map of a sheet: any number of texels each way, the same as an overview tile where they overlap', () => {
+  const { book: b, sheet, history } = book();
+  history.apply(0, { kind: 'input', range: { r0: 0, c0: 0, r1: 99, c1: 0 }, text: 'some text here' });
+  const cache = new TileCache(b);
+  // A band 100 texels wide and 40 tall, two points a texel: what a level 2 tile shows of the same corner.
+  const band = drawCells(b, sheet, 0, 0, 2, cache, undefined, 100, 40);
+  assert.equal(band.length, 100 * 40 * 4);
+  const tile = overviewTile(b, 0, sheet, { level: 2, tx: 0, ty: 0 }, cache).rgba;
+  for (const [x, y] of [[3, 7], [20, 10], [60, 30]]) assert.equal(band[(y * 100 + x) * 4], tile[(y * 256 + x) * 4], `texel ${x},${y}`);
+  assert.ok(band.some((v, i) => i % 4 === 0 && v < 255), 'the text shows');
+});
+
+test('the sheet map\'s colours: the page past the sheet\'s end, Dark Pages flipped, contrast colours two', () => {
+  // A white texel, a black one, and one past the end of the sheet (transparent).
+  const rgba = new Uint8Array([255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 0]);
+  assert.deepEqual([...mapColors(rgba, false)], [255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255]);
+  const dark = mapColors(rgba, true);
+  assert.ok(dark[0] < 80 && dark[4] > 180, 'white turns dark, black light');
+  assert.deepEqual([...mapColors(rgba, false, { page: 0x000000, text: 0xffff00 })], [0, 0, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255]);
 });
 
 test('an overview tile sent to the page can be asked for again', () => {

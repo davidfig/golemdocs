@@ -133,6 +133,7 @@ Commit `a6d62c7a` ("Contain multiplayer") removed every second way to reach a ro
 - `handoffFailed` (4001): the flusher did not upload in 15 s; the room closes it and carries on without its edits. The flusher's local document is not lost but is only merged later as a separate copy.
 - Joining times out after 20 s (`joinMs`); `joinNetwork` then returns null and the document is edited as a plain one.
 - A disconnect from a shared room with fewer than two people left starts a 30 s grace period (`settleAt`) so a dropped connection can come back before the epoch ends.
+- In a watched room, a holder whose connection drops keeps the document for the same grace (`holderGone`), in case it is only reconnecting, and the same account coming back (a reloaded page, a new client) holds it at once. A page going away counts as that too, since it may be a reload: the browser closes its sockets with 1001, and the page leaves its rooms on `pagehide` with `ROOM_CLOSE.pageGone` (the layout worker's and those it holds itself, a workbook's or a text file's). Only a socket closed with 1000, a page leaving a room it stays on (a pane closed, another file opened in it), is not waited for: the next session holds the document now, the same account's first (`RoomCore.disconnect`'s `code`, from `webSocketClose`).
 - Durable Object eviction: the log and meta are in SQLite, peer state in WebSocket attachments, `Room`'s constructor re-adds open sockets, and an alarm drives snapshot, handoff deadline and settle.
 
 ## Invariants and gotchas

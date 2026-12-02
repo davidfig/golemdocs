@@ -39,7 +39,7 @@ import { allows, listChoices, validationAt } from './validation.ts';
 import { resolveColor } from './model/theme.ts';
 import type { CellBox } from './formula/engine.ts';
 import { mapWorkbook, workbookImage } from './image.ts';
-import { cellTile, printData, overviewTile, TileCache } from './tiles.ts';
+import { cellTile, drawCells, printData, overviewTile, TileCache } from './tiles.ts';
 import type { BookInfo, CellContent, Changed, EditOp, FromWorker, SheetInfo, ToWorker } from './protocol.ts';
 import { loadSheet, readWorkbook } from './xlsx/read.ts';
 import { writeWorkbook } from './xlsx/write.ts';
@@ -379,6 +379,14 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         const cells = m.keys.filter((k) => k.level === 0).map((k) => cellTile(book!, m.sheet, sheet, k, cache!, conditional));
         const overview = m.keys.filter((k) => k.level > 0).map((k) => overviewTile(book!, m.sheet, sheet, k, cache!, conditional));
         post({ t: 'tiles', id: m.id, cells, overview }, overview.map((o) => o.rgba.buffer as ArrayBuffer).filter((b, i, all) => b.byteLength && all.indexOf(b) === i));
+        return;
+      }
+      case 'mapPicture': {
+        const sheet = book.sheets[m.sheet];
+        if (!sheet || !isWorksheet(sheet)) return post({ t: 'mapPicture', id: m.id, rgba: new Uint8Array(0) });
+        const conditional = sheet.conditional.length && engine ? painterFor(m.sheet, sheet) : undefined;
+        const rgba = drawCells(book, sheet, m.x, m.y, m.texel, cache, conditional, m.w, m.h);
+        post({ t: 'mapPicture', id: m.id, rgba }, [rgba.buffer as ArrayBuffer]);
         return;
       }
       case 'styles':

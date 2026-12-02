@@ -171,7 +171,7 @@ golem.panes.split(id, edge?, kind?)  a new pane beside pane id ("right" by defau
 golem.panes.move(id, target)      into another pane's group ({ pane, index? }), beside it ({ pane, edge }) or { window: edge }
 golem.panes.focus(id) / close(id) gives a pane the keyboard / closes it (not the document)
 golem.panes.maximize(id?) / evenOut()  Maximize Pane (again to restore) / Even Out Panes
-golem.panes.resize(id, by)        moves the divider after pane id's group by \`by\` px
+golem.panes.resize(id, by)        moves the divider after pane id's group (before it, for the last) by \`by\` px
 golem.panes.restore(layout)       puts back a layout read with layout()
 
 Commands run through the same checks as the menus. Read results back with outline(), text() or dialogs(); for

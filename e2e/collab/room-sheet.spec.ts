@@ -66,3 +66,27 @@ test('a workbook is held by one device: the other watches it, sees each save, ca
   await expect.poll(() => cell(a.page, 0, 1)).toBe('99');
   await context.close();
 });
+
+test('a window holding a workbook keeps it through a reload, and hands it to the account\'s other window at once when it opens another file', async ({ browser }) => {
+  const person = await newPerson(browser, 'sheet-gone');
+  await person.page.goto('/?doc=welcome');
+  await person.app.ready();
+  await dropFile(person.page, { name: 'gone.xlsx', buffer: readFileSync(resolve(process.cwd(), 'client/test/fixtures/sheets/scenarios.xlsx')), mimeType: 'application/octet-stream' });
+  await waitForOpen(person.app, 'gone.xlsx');
+  await expect.poll(async () => (await state(person.page)).loaded).toBe(true);
+  // A second window of the account watches it.
+  const { context, a, b } = await secondDevice(browser, person);
+  await expect(banner(b)).toBeVisible({ timeout: 30_000 });
+  // The first window reloads: it holds the workbook again, and the second still watches (it is not handed over on the way).
+  await a.page.reload();
+  await a.ready();
+  await expect.poll(async () => (await state(a.page)).loaded, { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await roomOf(a.page))?.watching ?? null, { timeout: 30_000 }).toBe(false);
+  await expect(banner(a)).toBeHidden();
+  await expect(banner(b)).toBeVisible();
+  // The first window opens another file: it has let the workbook go, and the second holds it now, not half a minute later.
+  await a.page.evaluate(() => window.golem.doc.open('welcome'));
+  await expect(banner(b)).toBeHidden({ timeout: 8_000 });
+  await expect.poll(async () => (await roomOf(b.page))?.watching ?? null, { timeout: 8_000 }).toBe(false);
+  await context.close();
+});

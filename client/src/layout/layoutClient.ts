@@ -248,7 +248,11 @@ export class LayoutChannel {
    */
   setReflow(width: number | null, measure?: number | null, breaks?: boolean, view?: { page: number; x: number; y: number; screen: number }): void {
     this.flow = { ...this.flow, width, ...(measure !== undefined && { measure }), ...(breaks !== undefined && { breaks }) };
-    this.connection.send({ type: 'reflow', ...this.docField(), width, ...(measure !== undefined && { measure }), ...(breaks !== undefined && { breaks }), ...(view && { view }) });
+    // With nothing open here (a pane showing a text file or a workbook, whose editors lay them out themselves), it is only kept for the
+    // next document opened (`sendFlow`): sent unnamed, the worker would take it as every document's, and lay out another pane's
+    // document at this pane's width and zoom.
+    if (this.doc <= 0) return;
+    this.connection.send({ type: 'reflow', doc: this.doc, width, ...(measure !== undefined && { measure }), ...(breaks !== undefined && { breaks }), ...(view && { view }) });
   }
 
   /** Focus mode: whether selections carry the band of the paragraph being written (`SelectionUpdate.band`). */

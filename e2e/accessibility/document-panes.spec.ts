@@ -35,6 +35,9 @@ test.describe('Several document panes', () => {
     expect(reached).toBe(true);
     await expect.poll(async () => (await documentPanes(page))[1]!.active).toBe(true);
     await expect(page).toHaveTitle(/^What’s New/);
+    // Seen too: the header of the pane with the keyboard is marked (tinted, with a line along its bottom), and only that one.
+    await expect(page.locator('.wm-pane-header.wm-pane-active')).toHaveCount(1);
+    await expect(page.locator('.wm-pane-header.wm-pane-active')).toContainText('What’s New in Golem Docs');
   });
 
   test('typing goes to the document in the pane with the keyboard, and golem.doc.in reads each pane’s own', async ({ app, page }) => {

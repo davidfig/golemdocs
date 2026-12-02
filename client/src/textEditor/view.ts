@@ -28,7 +28,9 @@ import { encodeTable } from './encoding.ts';
 import { TextDocument } from './textDocument.ts';
 import type { TextEncoding } from '../formats/textFiles.ts';
 import type { Change } from './textDocument.ts';
-import { LineRenderer } from './glRenderer.ts';
+import { LineRenderer, levelColor } from './glRenderer.ts';
+import { MAP_BLOCK, MAP_COLUMNS, drawMapRows, textMapPieces, type MapColors, type MapRow } from './textMap.ts';
+import type { MapPiece } from '../ui/flowMapLayout.ts';
 import { MAX_SYNTAX_BYTES, syntaxOf } from './syntax/languages.ts';
 import type { LineFrame } from './glRenderer.ts';
 import type { MonoFonts } from './fonts.ts';
@@ -397,6 +399,43 @@ export class TextEditorView {
     const k = this.deps.camera.zoom * CSS_PX_PER_POINT;
     const top = this.topInset() / k;
     return { x: content.x, y: -top, width: content.width, height: content.height + top };
+  }
+
+  // --- The map in the Overview pane (textMap.ts) ---
+
+  private mapCache: { key: string; pieces: MapPiece[] } | null = null;
+
+  /** The file's blocks for the Overview pane's map, in the view's space; the same list while nothing about them changed. */
+  mapPieces(): MapPiece[] {
+    if (!this.index) return [];
+    const key = `${this.version}/${this.scene.totalRows}/${this.entriesList.count}/${this.wrap}/${this.scene.columns}/${!!this.renderer.syntax}`;
+    if (this.mapCache?.key === key) return this.mapCache.pieces;
+    const pieces = textMapPieces({ count: this.entriesList.count, top: (entry) => this.scene.top(entry) }, MAP_COLUMNS * CELL);
+    this.mapCache = { key, pieces };
+    return pieces;
+  }
+
+  /** A block of the map drawn into `w` by `h` pixels. */
+  mapPixels(piece: MapPiece, w: number, h: number, colors: MapColors): Uint8ClampedArray<ArrayBuffer> | null {
+    const index = this.index;
+    if (!index) return null;
+    const rows: MapRow[] = [];
+    const first = piece.id * MAP_BLOCK;
+    const firstRow = this.scene.rowsBefore(first);
+    const end = Math.min(this.entriesList.count, first + MAP_BLOCK);
+    for (let entry = first; entry < end; entry++) {
+      const line = this.entriesList.lineOf(entry);
+      // A line not read yet (the file is still being indexed) is a blank row.
+      if (line >= index.available && !index.done) continue;
+      const laid = this.scene.layout(line);
+      const color = levelColor(laid.text);
+      const own = this.renderer.syntax?.(line, laid.text) ?? null;
+      // At the line's place as the view has it now, within the rows it was given.
+      const at = this.scene.rowsBefore(entry) - firstRow;
+      const given = this.scene.rowsOf(entry);
+      laid.rows.slice(0, given).forEach((row, k) => rows.push({ at: at + k, text: laid.text, row, color, colors: own }));
+    }
+    return drawMapRows(rows, w, h, (LINE * h) / Math.max(1, piece.height), (CELL * w) / Math.max(1, piece.width), colors);
   }
 
   /** Whether long lines are broken to fit the width (else the view scrolls sideways). */

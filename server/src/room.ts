@@ -359,20 +359,23 @@ export class Room {
     }
   }
 
-  async webSocketClose(socket: WebSocketHandle): Promise<void> {
-    await this.forget(socket);
+  async webSocketClose(socket: WebSocketHandle, code?: number): Promise<void> {
+    await this.forget(socket, code);
   }
 
   async webSocketError(socket: WebSocketHandle): Promise<void> {
     await this.forget(socket);
   }
 
-  /** A connection ended: out of the room, and out of the map (which would otherwise keep every socket the object ever had). */
-  private async forget(socket: WebSocketHandle): Promise<void> {
+  /**
+   * A connection ended (closing with `code`, when it closed rather than failed): out of the room, and out of the map (which would
+   * otherwise keep every socket the object ever had).
+   */
+  private async forget(socket: WebSocketHandle, code?: number): Promise<void> {
     if (this.listeners.delete(socket)) return;
     const peer = this.peers.get(socket);
     this.peers.delete(socket);
-    if (peer) await this.core.disconnect(peer);
+    if (peer) await this.core.disconnect(peer, code);
   }
 
   async alarm(): Promise<void> {

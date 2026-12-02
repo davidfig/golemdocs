@@ -65,7 +65,7 @@ async function setup(options: { graceMs?: number } = {}) {
       },
       close(code) {
         this.closed = code;
-        void core.disconnect(this);
+        void core.disconnect(this, code);
       },
       persist() {},
     };
@@ -539,6 +539,28 @@ test('the holder’s own account, back (the page was reloaded), holds the docume
   assert.equal(holderOf(a2), 'a2');
   assert.equal(holderOf(c), 'a2');
   assert.equal(t.store.meta().holderGone, null);
+});
+
+test('a holder that leaves its room on purpose hands it over at once, its own account first; a page going away (a reload) is waited for', async () => {
+  const t = await setup({ graceMs: 30_000 });
+  const a = await t.join('a', 'editor', 'objects', 'ann');
+  await t.join('b', 'editor', undefined, 'bob');
+  const a2 = await t.join('a2', 'editor', undefined, 'ann');
+  // A page going away (the browser's 1001, or the page's own pageGone) may be a reload: the document waits for it.
+  a.close(ROOM_CLOSE.pageGone);
+  await tick();
+  assert.equal(t.store.meta().holder?.client, 'a', 'kept for a reloaded page');
+  const a3 = await t.join('a3', 'editor', undefined, 'ann');
+  assert.equal(holderOf(a3), 'a3', 'which holds it again at once');
+  // Leaving the room on purpose (1000: a pane closed): the same account's other window holds it now, not bob.
+  a3.close(1000);
+  await tick();
+  assert.equal(holderOf(a2), 'a2');
+  assert.equal(t.store.meta().holderGone, null);
+  // And with only someone else left: theirs at once.
+  a2.close(1000);
+  await tick();
+  assert.equal(t.store.meta().holder?.client, 'b');
 });
 
 test('the holder leaving an otherwise empty room frees it; and someone taking over when the holder is gone holds it at once', async () => {

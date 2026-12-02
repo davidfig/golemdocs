@@ -2,7 +2,10 @@
 // its menu), the address and Back staying the first pane's, each pane's document coming back after a reload, and closing a pane.
 
 import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { expect, test, type App } from '../fixtures';
+import { dropFile, waitForOpen } from '../files/helpers';
 
 type Pane = { id: string; kind: string; title: string; active: boolean };
 
@@ -39,6 +42,9 @@ test.describe('Several document panes', () => {
     expect(second.active).toBe(true);
     await expect(page.locator('.wm-document').getByText('No document is open')).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/welcome');
+    // The two share the room the first had, equally.
+    const widths = await page.evaluate(() => window.golem.panes.list().filter((p) => p.kind === 'document').map((p) => p.rect!.width));
+    expect(Math.abs(widths[0]! - widths[1]!)).toBeLessThanOrEqual(1);
     // Closed, it is gone and the first pane is all there is.
     await app.menu('Window', 'Close Pane');
     await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs']);
@@ -151,5 +157,37 @@ test.describe('Several document panes', () => {
     await app.idle();
     expect(await viewIn(1)).toBe('flow');
     expect(await viewIn(0)).toBe('print');
+  });
+
+  test('a workbook opens to the side, and after a reload both panes show it from its first cell', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    const buffer = readFileSync(resolve(process.cwd(), 'client/test/fixtures/sheets/pivots.xlsx'));
+    await dropFile(page, { name: 'pivots.xlsx', buffer, mimeType: 'application/octet-stream' });
+    await waitForOpen(app, 'pivots.xlsx');
+    await page.evaluate(() => window.golem.panes.show('files'));
+    await expect(row(page, 'pivots')).toBeVisible();
+    await row(page, 'pivots').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['pivots.xlsx', 'pivots.xlsx']);
+    await app.idle();
+    // `sheetEditor` is the workbook of the pane with the keyboard: the middle of A1 is drawn near that pane's top, not above or
+    // left of it (null until the pane has drawn its cells).
+    const a1Shown = async (): Promise<void> => {
+      const a1 = () => page.evaluate(() => (window as unknown as { sheetEditor: { pointOf(r: number, c: number): { x: number; y: number } | null } }).sheetEditor.pointOf(0, 0));
+      await expect.poll(a1).not.toBeNull();
+      const at = (await a1())!;
+      expect(at.x).toBeGreaterThan(0);
+      expect(at.y).toBeGreaterThan(0);
+      expect(at.y).toBeLessThan(120);
+    };
+    await a1Shown();
+    // After a reload both open again before their panes have a size, and still at A1.
+    await page.reload();
+    await app.ready();
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['pivots.xlsx', 'pivots.xlsx']);
+    await app.idle();
+    await a1Shown();
+    await clickPane(page, 1);
+    await expect.poll(async () => (await documentPanes(page))[1]!.active).toBe(true);
+    await a1Shown();
   });
 });

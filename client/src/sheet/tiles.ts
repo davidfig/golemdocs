@@ -347,18 +347,19 @@ function overviewPixels(book: Workbook, index: number, sheet: Worksheet, key: Ti
 
 /**
  * An overview tile drawn from its cells: each texel the share of it each fill, border and word covers, as the page draws
- * them at level 0 when rows are too small for text (renderer.ts, `buildCells`). Text is measured roughly (`ROUGH_MEASURE`).
+ * them at level 0 when rows are too small for text (renderer.ts, `buildCells`). Text is measured roughly (`ROUGH_MEASURE`). A tile
+ * is OVERVIEW_TILE texels square; the Overview pane's map of the sheet asks for `nx` by `ny` (sheetMap in view.ts).
  */
-export function drawCells(book: Workbook, sheet: Worksheet, x0: number, y0: number, texel: number, cache: TileCache, conditional?: ConditionalPainter): Uint8Array {
-  const n = OVERVIEW_TILE;
-  const span = texel * n;
+export function drawCells(book: Workbook, sheet: Worksheet, x0: number, y0: number, texel: number, cache: TileCache, conditional?: ConditionalPainter, nx = OVERVIEW_TILE, ny = nx): Uint8Array {
+  const spanX = texel * nx;
+  const spanY = texel * ny;
   const { rowSizes: rows, colSizes: cols } = sheet;
-  const color = new Float32Array(n * n * 3).fill(1);
+  const color = new Float32Array(nx * ny * 3).fill(1);
   const paint = (ax0: number, ay0: number, ax1: number, ay1: number, rgb: number, opacity: number) => {
     const i0 = Math.max(0, Math.floor((ax0 - x0) / texel));
-    const i1 = Math.min(n - 1, Math.ceil((ax1 - x0) / texel) - 1);
+    const i1 = Math.min(nx - 1, Math.ceil((ax1 - x0) / texel) - 1);
     const j0 = Math.max(0, Math.floor((ay0 - y0) / texel));
-    const j1 = Math.min(n - 1, Math.ceil((ay1 - y0) / texel) - 1);
+    const j1 = Math.min(ny - 1, Math.ceil((ay1 - y0) / texel) - 1);
     const r = ((rgb >> 16) & 255) / 255;
     const g = ((rgb >> 8) & 255) / 255;
     const b = (rgb & 255) / 255;
@@ -370,7 +371,7 @@ export function drawCells(book: Workbook, sheet: Worksheet, x0: number, y0: numb
         const tx = x0 + i * texel;
         const f = ((Math.min(ax1, tx + texel) - Math.max(ax0, tx)) / texel) * fy * opacity;
         if (f <= 0) continue;
-        const k = (j * n + i) * 3;
+        const k = (j * nx + i) * 3;
         color[k] += (r - color[k]) * f;
         color[k + 1] += (g - color[k + 1]) * f;
         color[k + 2] += (b - color[k + 2]) * f;
@@ -380,9 +381,9 @@ export function drawCells(book: Workbook, sheet: Worksheet, x0: number, y0: numb
 
   // The cells the tile shows, those whose text may spill into it, and the first cells of merged ranges reaching it.
   let r0 = rows.indexAt(y0);
-  const r1 = rows.endAt(y0 + span) + 1;
+  const r1 = rows.endAt(y0 + spanY) + 1;
   let c0 = cols.indexAt(Math.max(0, x0 - SPILL_REACH));
-  const c1 = cols.endAt(x0 + span + SPILL_REACH) + 1;
+  const c1 = cols.endAt(x0 + spanX + SPILL_REACH) + 1;
   for (const m of sheet.merges) {
     if (m.r0 < r1 && m.r1 >= r0 && m.c0 < c1 && m.c1 >= c0) {
       r0 = Math.min(r0, m.r0);
@@ -425,14 +426,14 @@ export function drawCells(book: Workbook, sheet: Worksheet, x0: number, y0: numb
   // Opaque where the sheet is, transparent past its end.
   const width = cols.total();
   const height = rows.total();
-  const out = new Uint8Array(n * n * 4);
-  for (let j = 0; j < n; j++) {
+  const out = new Uint8Array(nx * ny * 4);
+  for (let j = 0; j < ny; j++) {
     const ty = y0 + j * texel;
     const fy = Math.max(0, Math.min(1, (height - ty) / texel));
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < nx; i++) {
       const tx = x0 + i * texel;
       const fx = Math.max(0, Math.min(1, (width - tx) / texel));
-      const k = j * n + i;
+      const k = j * nx + i;
       out[k * 4] = Math.round(color[k * 3] * 255);
       out[k * 4 + 1] = Math.round(color[k * 3 + 1] * 255);
       out[k * 4 + 2] = Math.round(color[k * 3 + 2] * 255);

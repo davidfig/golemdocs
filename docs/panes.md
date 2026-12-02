@@ -140,7 +140,7 @@ Each stage ships on its own, behind the full e2e suite, with the app working as 
 | 1 | **Pane layout, one document.** The layout tree, dividers, groups with tabs, moving, the commands, F6, kept per device. Pane kinds: the document area (as one pane, holding today's single document), Chat, Chats, Files, Pages, Comments, Search. `sidebarResize.ts` and the panels' own toggles go. | Chats beside the document, any number of them; panels moved and sized anywhere | 1–2 weeks |
 | 2 | **`DocumentSession` extracted** ([plan](panes-stage-2.md)). Pure refactor: one session, everything per-document moved into it. No behaviour change. | Nothing | 1–2 weeks; the riskiest |
 | 3 | **Drawing several sessions** ([plan](panes-stage-3.md)) on the one canvas, by pane rectangle; the worker's map of documents. Ground work only (steps 1–4: the worker's documents by number, Flow per document, a channel per document, drawing in a rectangle); the canvas, pointers, sessions by pane and the second pane itself go with stage 4 (decided with David). | Nothing yet | days |
-| 4 | **Editing in any pane** ([plan](panes-stage-4.md)): the overlay editors per session (text, sheet, slides, media, page), selection, undo, find, rooms and autosave per session. Takes in stage 2's steps 11 and 15 ([plan](panes-stage-2.md)): the session builds its editors and is made after what it uses. Done: Split Right and Split Down on a document, and Open to the Side (Alt-click, Alt+Enter, a menu item in Files and on the Documents screen). | Edit any document in any pane | 1–2 weeks |
+| 4 | **Editing in any pane** ([plan](panes-stage-4.md)): the overlay editors per session (text, sheet, slides, media, page), selection, undo, find, rooms and autosave per session. Takes in stage 2's steps 11 and 15 ([plan](panes-stage-2.md)): the session builds its editors and is made after what it uses. Done: Split Right and Split Down on a document (the new pane and the one it splits share its room equally), and Open to the Side (Alt-click, Alt+Enter, a menu item in Files and on the Documents screen). | Edit any document in any pane | 1–2 weeks |
 | 5 | **Memory limits**: textures given back for hidden panes, documents closed past the limit and reopened when shown. | Many documents open without slowing down | days |
 | 6 | **One document in two panes**: one session, a camera per pane. | The same document in two places (top and bottom of a long report) | days to a week |
 
@@ -186,12 +186,15 @@ How it differs from the plan above, and the rules it keeps:
   window (or on a narrow window) there is no header at all, so the app with only the document open looks as it did. The document
   (a kind with `titledByWindow`) alone in its group has no header either, since the window's title already names it; it gets one
   when it shares its group with other tabs, or when another document is showing beside it.
-- **Drop targets**: over a group, its tab bar stacks; the quarter of it nearest an edge splits there; the middle stacks. The
-  window's own sides take only their outermost 6 px (and, at the bottom, the status bar below the panes), so a group reaching
-  the window's edge (Files down to the bottom) keeps its own edge there.
+- **Drop targets**: within 24 px of a side another group is beyond (the divider between them included, and the header row
+  too), the pane goes beside the group on that side: aiming for the line between two panes puts it between them, even while
+  the tab is dragged along the headers. Otherwise, over a group, its tab bar stacks; the quarter of it nearest an edge splits
+  there; the middle stacks. The window's own sides take only their outermost 6 px (and, at the bottom, the status bar below the
+  panes), so a group reaching the window's edge (Files down to the bottom) keeps its own edge there.
 - **The drop box**: while a tab is dragged, the box shows where the pane will be and how big: beside a group or along the
-  window's edge, its own rect in the layout the drop would make (`layoutAfter`, placed as `draw` places); onto tabs, the group it
-  joins.
+  window's edge, its own rect in the layout the drop would make (`layoutAfter`, placed as `draw` places), and, going between two
+  groups, at that size but centred on the line between them, over both (`straddle`), so it reads as between them rather than as a
+  smaller copy of one; onto tabs, the group it joins.
 - **Moving without dragging**: Move Pane Left/Right/Up/Down step into the neighbouring group; Move Next To › a pane › a side (or As a
   Tab) puts it straight beside any other pane (`PaneSystem.nextToChoices`, shared by the Window menu and each pane's menu). Along a
   split, a pane put beside another asks for its own size and neither is halved: the document takes up the difference.

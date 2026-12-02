@@ -51,6 +51,8 @@ import './panes.css';
 /** The height of a group's tab bar. */
 export const HEADER = 28;
 const DIVIDER = 4;
+/** How near the side of a group, in CSS pixels, a dragged pane is put beside it there whatever else is under the pointer. */
+const SNAP = 24;
 /** How far an arrow key moves a divider (Shift: four times as far). */
 const STEP = 16;
 const VERSION = 1;
@@ -242,7 +244,10 @@ export class PaneSystem {
     const anchorOf = (paneId: string) => findPane(this.layout, paneId)?.group.id;
     let layout: Layout | null = null;
     if (options.besidePane && anchorOf(options.besidePane)) {
-      layout = insert(this.layout, pane, { group: anchorOf(options.besidePane)!, edge: options.edge ?? 'right' }, newId('g'), size);
+      // Another of a kind that grows (a second document) shares the room of the one it goes beside equally, sized as drawn now.
+      const halves = !!options.another && !!spec.grows;
+      const from = halves ? remember(this.layout, this.placed.sizes) : this.layout;
+      layout = insert(from, pane, { group: anchorOf(options.besidePane)!, edge: options.edge ?? 'right' }, newId('g'), halves ? 'half' : size);
     } else if (place && 'stack' in place && anchorOf(place.stack)) {
       layout = insert(this.layout, pane, { group: anchorOf(place.stack)! }, newId('g'));
     } else if (place && 'beside' in place && anchorOf(place.beside)) {
@@ -492,10 +497,12 @@ export class PaneSystem {
   resizeBetween(paneId: string, by: number): boolean {
     const found = findPane(this.layout, paneId);
     if (!found) return false;
-    const divider = this.placed.dividers.find((d) => {
+    const holds = (d: Divider, side: 'index' | 'next') => {
       const node = d.path.reduce<Layout | null>((n, i) => (n?.type === 'split' ? n.children[i] : null), this.layout);
-      return node?.type === 'split' && groups(node.children[d.index]).includes(found.group);
-    });
+      return node?.type === 'split' && groups(node.children[d[side]]).includes(found.group);
+    };
+    // The divider after the pane's group; for the last one in its row or column, the one before it.
+    const divider = this.placed.dividers.find((d) => holds(d, 'index')) ?? this.placed.dividers.find((d) => holds(d, 'next'));
     if (!divider) return false;
     this.set(resize(remember(this.layout, this.placed.sizes), divider.path, divider.index, divider.next, by, divider.sizes, (n, dir) => this.minOf(n, dir)));
     return true;
@@ -1070,6 +1077,19 @@ export class PaneSystem {
     if (x < EDGE) return { root: 'left' };
     if (x > box.width - EDGE) return { root: 'right' };
     for (const [id, r] of this.placed.groups) {
+      // The divider between two groups counts as the edge of each, so the drop never goes blank on the way across it.
+      if (x < r.x - DIVIDER || x > r.x + r.width + DIVIDER || y < r.y - DIVIDER || y > r.y + r.height + DIVIDER) continue;
+      // Near a side that another group is on the far side of (the divider between them, header and all): beside it there. Aiming
+      // for the line between two panes is how one is put between them, and a tab is dragged along the headers, where the rest of a
+      // group's width stacks it.
+      const inner = (edge: Edge) => (edge === 'left' ? r.x > EDGE : edge === 'right' ? r.x + r.width < box.width - EDGE : edge === 'top' ? r.y > EDGE : r.y + r.height < box.height - EDGE);
+      const near: [Edge, number][] = [
+        ['left', x - r.x],
+        ['right', r.x + r.width - x],
+        ['bottom', r.y + r.height - y],
+      ];
+      const side = near.filter(([edge, d]) => d < SNAP && inner(edge)).sort((a, b) => a[1] - b[1])[0];
+      if (side) return { group: id, edge: side[0] };
       if (x < r.x || x > r.x + r.width || y < r.y || y > r.y + r.height) continue;
       // On the tabs: stacked there, before the tab under the pointer.
       const top = this.chromes.get(id)?.header.hidden ? 0 : HEADER;
@@ -1122,9 +1142,12 @@ export class PaneSystem {
     const layout = paneId ? this.layoutAfter(paneId, drop) : null;
     if (!layout || layout === this.layout) return null;
     const { root } = this.options;
-    const placed = place(layout, { x: 0, y: 0, width: root.clientWidth, height: root.clientHeight }, this.placeOptions());
+    const width = root.clientWidth;
+    const height = root.clientHeight;
+    const placed = place(layout, { x: 0, y: 0, width, height }, this.placeOptions());
     const group = findPane(layout, paneId!)?.group;
-    return (group && placed.groups.get(group.id)) ?? null;
+    const r = (group && placed.groups.get(group.id)) ?? null;
+    return r && !('root' in drop) ? straddle(r, this.placed.groups.get(drop.group), drop.edge!, width, height, DIVIDER) : r;
   }
 
 
@@ -1258,4 +1281,21 @@ function setRect(el: HTMLElement, r: Rect): void {
   el.style.top = `${r.y}px`;
   el.style.width = `${r.width}px`;
   el.style.height = `${r.height}px`;
+}
+
+/**
+ * The drop box for a pane put beside `target` on `edge`: where it will be, but when another group is on the far side of that edge,
+ * centred on the line between the two, so it plainly goes between them rather than reading as a smaller copy of one (it keeps the
+ * size it will have, and stays in the window).
+ */
+export function straddle(r: Rect, target: Rect | undefined, edge: Edge, width: number, height: number, divider = 0): Rect {
+  if (!target) return r;
+  const across = edge === 'left' || edge === 'right';
+  // The middle of the divider: the same line whichever of the two groups the pointer is over, so the box doesn't jump as it crosses.
+  const half = divider / 2;
+  const line = edge === 'left' ? target.x - half : edge === 'right' ? target.x + target.width + half : edge === 'top' ? target.y - half : target.y + target.height + half;
+  // At the window's own side there is nothing beyond to share the line with: the box stays where the pane will be.
+  if (line <= 1 + half || line >= (across ? width : height) - 1 - half) return r;
+  if (across) return { ...r, x: Math.max(0, Math.min(width - r.width, line - r.width / 2)) };
+  return { ...r, y: Math.max(0, Math.min(height - r.height, line - r.height / 2)) };
 }

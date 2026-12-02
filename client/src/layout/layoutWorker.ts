@@ -1419,8 +1419,9 @@ class OpenDocument {
     this.net.presence(selection);
   }
 
-  leave(): void {
-    this.net?.leave();
+  /** Leaves the document's room (`pageGone`: the page is going away, and may be back in a moment). */
+  leave(pageGone = false): void {
+    this.net?.leave(pageGone);
   }
 
   /**
@@ -3499,7 +3500,8 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       if (target) target.released();
       break;
     case 'leave':
-      for (const entry of docsFor(message.doc)) entry.leave();
+      // Only the page going away asks this (main.ts, pagehide): it may be back in a moment, as a reloaded page.
+      for (const entry of docsFor(message.doc)) entry.leave(true);
       break;
     case 'close':
       for (const entry of docsFor(message.doc)) drop(entry);

@@ -10,6 +10,8 @@ import type { SpellIssue } from '../layout/protocol.ts';
 import type { TextEditorDeps, TextEditorView, TextRoom, TextRoomOptions } from './view.ts';
 import type { ForcedColors } from '../webgl/program.ts';
 import type { PaneOrigin } from '../webgl/pageRenderer.ts';
+import type { MapPiece } from '../ui/flowMapLayout.ts';
+import type { MapColors } from './textMap.ts';
 
 export type TextSource = { encoding: TextEncoding; bom: boolean; original: Uint8Array | null };
 
@@ -139,6 +141,16 @@ export class TextEditor {
   }
 
   /** The area the text fills, in points, for the camera to be kept within. */
+  /** The file's blocks for the Overview pane's map (textMap.ts). */
+  mapPieces(): MapPiece[] {
+    return this.view?.mapPieces() ?? [];
+  }
+
+  /** A block of the map drawn into `w` by `h` pixels. */
+  mapPixels(piece: MapPiece, w: number, h: number, colors: MapColors): Uint8ClampedArray<ArrayBuffer> | null {
+    return this.view?.mapPixels(piece, w, h, colors) ?? null;
+  }
+
   bounds(): Rect {
     return this.view?.bounds() ?? { x: 0, y: 0, width: 0, height: 0 };
   }

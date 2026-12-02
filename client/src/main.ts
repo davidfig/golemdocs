@@ -173,6 +173,9 @@ import { TextEditor } from './textEditor/handle.ts';
 import { SheetEditor } from './sheet/handle.ts';
 import type { AudioEditor } from './media/edit/audioEditor.ts';
 import { MediaViewer, spokenTime, type CaptionTrack } from './media/viewer.ts';
+import { FrameStrip, drawSoundPiece, mediaMapPieces } from './media/mediaMap.ts';
+import { darkPageColor } from './webgl/program.ts';
+import type { MapPiece } from './ui/flowMapLayout.ts';
 import type { PageController, PageHost, PageResults } from './pages/controller.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
@@ -1407,8 +1410,8 @@ function roomStateChanged(state: RoomState, s: DocumentSession = session): void 
 }
 
 
-function leaveSheetRoom(s: DocumentSession = session): void {
-  s.sheetRoomHandle?.client.leave();
+function leaveSheetRoom(s: DocumentSession = session, pageGone = false): void {
+  s.sheetRoomHandle?.client.leave(pageGone);
   s.sheetRoomHandle = null;
   s.sheetRoomDoc = null;
 }
@@ -1494,8 +1497,8 @@ async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> 
   }
 }
 
-function leaveTextRoom(s: DocumentSession = session): void {
-  s.textRoomHandle?.client.leave();
+function leaveTextRoom(s: DocumentSession = session, pageGone = false): void {
+  s.textRoomHandle?.client.leave(pageGone);
   s.textRoomHandle = null;
 }
 
@@ -1604,7 +1607,9 @@ const openDocuments = (): OpenDocument[] => sessions().map((s) => s.doc);
 const sharedLive = (): boolean => session.doc.room?.mode === 'shared';
 
 
-// Every pane's document is kept and leaves its room, not only the one with the keyboard.
+// Every pane's document is kept and leaves its room, not only the one with the keyboard: the layout worker's rooms, and those
+// the page holds itself (a workbook's, a deck's, an audio file's, a text file's). Each says the page is going away (`pageGone`), so
+// a watched room keeps the document for a reloaded page rather than handing it to another window at once.
 window.addEventListener('pagehide', () => {
   for (const s of sessions()) {
     rememberView(s);
@@ -1612,6 +1617,8 @@ window.addEventListener('pagehide', () => {
     void s.docWords?.flush(true);
     saveIfEdited(s);
     s.channel.leave();
+    leaveSheetRoom(s, true);
+    leaveTextRoom(s, true);
   }
   letPageGo();
 });
@@ -8305,6 +8312,7 @@ const MAX_MEDIA_POSITIONS = 200;
 function makeMediaViewer(viewport: HTMLElement): MediaViewer {
   return new MediaViewer(viewport, {
     changed: () => requestRender(),
+    moved: () => requestRender(),
     position: (seconds, duration) => rememberMediaPosition(seconds, duration),
     captionsOn: () => {
       try {
@@ -9403,26 +9411,110 @@ const pagesPanel = new PagesPanel({
   move: (index, to) => (slidesView.active ? slidesView.moveSlide(index, to) : changePages(index, { op: 'move', to })),
   remove: (index) => (slidesView.active ? slidesView.deleteSlide(index) : changePages(index, { op: 'delete' })),
   focusEditor: focusInput,
+  // A picture or drawing zoomed in: the view's middle to that point of it (its thumbnail's view box, set in syncPagesPanel).
+  pan: (index, fx, fy) => {
+    const page = session.pages[index];
+    if (!page) return;
+    const k = session.view.camera.zoom * CSS_PX_PER_POINT;
+    session.view.camera.x = page.x + fx * page.width - session.view.width / k / 2;
+    session.view.camera.y = page.y + fy * page.height - session.view.height / k / 2;
+    clampView();
+    session.view.userMoved = true;
+    requestRender();
+  },
 });
 
 // In Flow the pages panel shows the whole document as a map instead, with its headings written large (see ui/flowMap.ts).
-const flowMap = new FlowMap({
-  draw: (piece, width, height) => thumbnailPixels(piece as GpuPage, width, height),
-  scrollTo: (top) => {
+/** Scrolling the active pane's view from a map: to a place (points), or by the wheel (CSS pixels). */
+const mapScrolls = {
+  scrollTo: (top: number) => {
     session.view.camera.y = top;
     clampView();
     session.view.userMoved = true;
     requestRender();
   },
-  scrollBy: (cssDy) => {
+  scrollBy: (cssDy: number) => {
     session.view.camera.panBy(0, cssDy);
     clampView();
     session.view.userMoved = true;
     requestRender();
   },
+};
+const flowMap = new FlowMap({
+  draw: (piece, width, height) => thumbnailPixels(piece as GpuPage, width, height),
+  ...mapScrolls,
   focusEditor: focusInput,
 });
 pagesPanel.attachMap(flowMap.el);
+// A text file has no pages: the Overview pane shows its map instead, every character a mark (see textEditor/textMap.ts).
+const textMap = new FlowMap(
+  {
+    draw: (piece, width, height) => textView.mapPixels(piece, width, height, { dark: pagesDark(), forced: forcedColors() }),
+    ...mapScrolls,
+    focusEditor: focusInput,
+  },
+  { label: () => t('panels.pages.textMap') },
+);
+pagesPanel.attachMap(textMap.el);
+// A workbook: its sheet drawn small in bands down it, with a box over the cells in view that moves both ways (sheet/view.ts).
+const sheetMap = new FlowMap(
+  {
+    draw: (piece, width, height) => sheetView.mapPixels(piece, width, height, pagesDark(), forcedColors()),
+    scrollTo: (top, left) => sheetView.scrollMapTo(top, left),
+    scrollBy: (cssDy, cssDx) => sheetView.scrollMapBy(cssDy, cssDx),
+    focusEditor: focusInput,
+  },
+  { label: () => t('panels.pages.sheetMap') },
+);
+pagesPanel.attachMap(sheetMap.el);
+// Audio or video: its time down the panel, as a waveform or a strip of frames, the box at the play position (media/mediaMap.ts).
+const mediaMap = new FlowMap(
+  {
+    draw: (piece, width, height) => mediaMapPixels(piece, width, height),
+    scrollTo: (top) => mediaView.seekTo(top),
+    scrollBy: (cssDy) => mediaView.seekTo(mediaView.currentTime + Math.sign(cssDy) * MEDIA_MAP_STEP_S),
+    focusEditor: focusInput,
+  },
+  { label: () => t('panels.pages.mediaMap'), valueText: () => spokenTime(mediaView.currentTime) },
+);
+pagesPanel.attachMap(mediaMap.el);
+/** How far the arrow keys and the wheel over the media map move the play position. */
+const MEDIA_MAP_STEP_S = 5;
+/** The media map's pieces, kept while the file, its length, its waveform and its pictures' size stay the same. */
+let mediaPieces: { key: string; pieces: MapPiece[] } | null = null;
+/** The hidden copy of the video its frames are taken from, for the file it was made for. */
+let frameStrip: { url: string; strip: FrameStrip } | null = null;
+
+function currentMediaPieces(): MapPiece[] {
+  const source = mediaView.mapSource;
+  const duration = mediaView.duration;
+  if (!source || !duration) return [];
+  // Sound fits the panel's height, so its pieces follow the panel's size.
+  const panel = { width: mediaMap.el.clientWidth, height: mediaMap.el.clientHeight };
+  const key = `${source.url}|${duration}|${!!source.peaks}|${source.video ? `${source.video.width}x${source.video.height}` : `${panel.width}x${panel.height}`}`;
+  if (mediaPieces?.key !== key) mediaPieces = { key, pieces: mediaMapPieces(duration, source.video, panel) };
+  return mediaPieces.pieces;
+}
+
+function mediaMapPixels(piece: MapPiece, width: number, height: number): Uint8ClampedArray<ArrayBuffer> | null | undefined {
+  const source = mediaView.mapSource;
+  if (!source) return null;
+  if (source.video) {
+    if (frameStrip?.url !== source.url) {
+      frameStrip?.strip.close();
+      frameStrip = { url: source.url, strip: new FrameStrip(source.url, () => {}) };
+    }
+    return frameStrip.strip.frame(piece, width, height);
+  }
+  const forced = forcedColors();
+  const dark = pagesDark();
+  const colors = forced
+    ? { page: forced.page, wave: forced.text, tick: forced.text }
+    : { page: dark ? darkPageColor(0xffffff) : 0xffffff, wave: MEDIA_WAVE_RGB, tick: dark ? darkPageColor(0xa3abbf) : 0xa3abbf };
+  return drawSoundPiece(source.peaks, mediaView.duration, piece, width, height, colors);
+}
+/** The waveform's colour in the map: the player's own (viewer.ts, waveImage). */
+const MEDIA_WAVE_RGB = 0x5b8def;
 
 // The document's headings beside it, to see its shape and move around it (View › Outline; see ui/outlinePanel.ts).
 const outlinePanel = new OutlinePanel({
@@ -9475,6 +9567,9 @@ onThemeChange(() => {
   // The thumbnails and the map turn dark or light with Dark Pages.
   pagesPanel.recolor();
   flowMap.recolor();
+  textMap.recolor();
+  sheetMap.recolor();
+  mediaMap.recolor();
 });
 drawLayer.onUpdate(() => pagesPanel.refresh()); // a picture's shapes are in its thumbnail
 
@@ -9754,15 +9849,21 @@ function updateFooter(): void {
  */
 function pagesAvailable(): boolean {
   if (session.doc.none) return false;
-  if (slidesView.active) return true;
+  if (slidesView.active || textView.active || sheetView.active) return true;
+  if (mediaView.active) return mediaView.duration > 0 && !mediaView.failed;
   return !textView.active && (session.pages.length > 0 || (loadingScreen.visible && !pagesPanel.el.hidden));
 }
 
 /** Keeps the pages panel in step with the document: shown or not, editable or not, and marking the page in view. */
 function syncPagesPanel(): void {
+  // Only a picture's or drawing's thumbnail has a view box (set below): never a slide's or a page's left from one.
+  if (!isPicture() && !isDrawing()) pagesPanel.setViewBox(0, null);
   if (slidesView.active) {
     pagesPanel.setMapMode(false);
     flowMap.setVisible(false);
+    textMap.setVisible(false);
+    sheetMap.setVisible(false);
+    mediaMap.setVisible(false);
     // A deck: the slide strip, always in step with the slides and marking the one in hand.
     const shown = paneShowing('pages') && pagesAvailable();
     pagesPanel.setVisible(shown);
@@ -9779,6 +9880,49 @@ function syncPagesPanel(): void {
   }
   panelStrip = null;
   const shown = paneShowing('pages') && pagesAvailable();
+  // A text file: its map (every character a mark), with the box over the rows in view.
+  // What has no pages shows a map of its own: a text file's, a workbook's (at most one of them at a time).
+  const text = shown && textView.active;
+  const sheet = shown && sheetView.active;
+  const media = shown && !text && !sheet && mediaView.active;
+  textMap.setVisible(text);
+  sheetMap.setVisible(sheet);
+  mediaMap.setVisible(media);
+  // A video's frames are taken only while its map shows.
+  if (!media && frameStrip) {
+    frameStrip.strip.close();
+    frameStrip = null;
+  }
+  if (media) {
+    pagesPanel.setMapMode(true);
+    pagesPanel.setVisible(true);
+    flowMap.setVisible(false);
+    mediaMap.setPages(currentMediaPieces());
+    mediaMap.setView(mediaView.currentTime, 0);
+    return;
+  }
+  if (text) {
+    pagesPanel.setMapMode(true);
+    pagesPanel.setVisible(true);
+    flowMap.setVisible(false);
+    textMap.setPages(textView.mapPieces());
+    textMap.setView(session.view.camera.y, session.view.height / (session.view.camera.zoom * CSS_PX_PER_POINT));
+    return;
+  }
+  // A workbook: its sheet's map, with the box over the cells in view.
+  if (sheet) {
+    pagesPanel.setMapMode(true);
+    pagesPanel.setVisible(true);
+    flowMap.setVisible(false);
+    const { pieces, width } = sheetView.mapPieces();
+    sheetMap.setPages(pieces);
+    const view = sheetView.mapView();
+    if (view) {
+      sheetMap.setView(view.top, view.height);
+      sheetMap.setAcross({ left: view.left, width: view.width, total: width });
+    }
+    return;
+  }
   // In Flow the panel shows the map of the whole document instead of its pages.
   const map = shown && reflowing() && !sheetView.active && !mediaView.active && !pageView.active;
   pagesPanel.setMapMode(map);
@@ -9790,6 +9934,14 @@ function syncPagesPanel(): void {
   if (map) flowMap.setView(session.view.camera.y, session.view.height / (session.view.camera.zoom * CSS_PX_PER_POINT));
   if (!shown || map) return;
   pagesPanel.setEditable(session.annotating);
+  // A picture or drawing zoomed in: a box on its thumbnail over the part in view (none while all of it shows).
+  const picture = isPicture() || isDrawing() ? session.pages[0] : undefined;
+  if (picture) {
+    const k = session.view.camera.zoom * CSS_PX_PER_POINT;
+    const box = { x: (session.view.camera.x - picture.x) / picture.width, y: (session.view.camera.y - picture.y) / picture.height, width: session.view.width / k / picture.width, height: session.view.height / k / picture.height };
+    const whole = box.x <= 0.001 && box.y <= 0.001 && box.x + box.width >= 0.999 && box.y + box.height >= 0.999;
+    pagesPanel.setViewBox(0, whole ? null : box);
+  }
   const view = `${session.view.camera.x}/${session.view.camera.y}/${session.view.camera.zoom}/${session.pages.length}`;
   if (view === panelCamera) return;
   panelCamera = view;
@@ -9951,6 +10103,10 @@ registerDocumentPane({
     // (the worker answers a request sent before the document is closed).
     rememberView(s);
     saveIfEdited(s);
+    // Its workbook's or text file's room is left, as when another document opens in it: otherwise the room still counts it, and
+    // the next pane to open the file watches this one, gone, as if it were another device.
+    leaveTextRoom(s);
+    leaveSheetRoom(s);
     if (s === session) {
       // The active pane closed: the first one has the keyboard again.
       const first = firstSession();

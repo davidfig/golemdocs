@@ -54,6 +54,49 @@ test.describe('Panes', () => {
     await expect(page.locator('.wm-files')).toBeHidden();
   });
 
+  test('golem.panes.resize moves the divider after a pane, or for the last in its row the one before it', async ({ app, page }) => {
+    await withPanes(app);
+    const width = async (id: string) => (await pane(page, id)).rect!.width;
+    const pages = await width('pages');
+    expect(await page.evaluate(() => window.golem.panes.resize('pages', 40))).toBe(true);
+    await expect.poll(() => width('pages')).toBeGreaterThan(pages + 30);
+    // The document is last: the divider left of it moves, 40 px further left, and it grows.
+    const doc = await width('document');
+    expect(await page.evaluate(() => window.golem.panes.resize('document', -40))).toBe(true);
+    await expect.poll(() => width('document')).toBeGreaterThan(doc + 30);
+  });
+
+  test('dragged along the headers onto the line between two panes, a pane goes between them, not into either', async ({ app, page }) => {
+    await withPanes(app);
+    const pages = (await pane(page, 'pages')).rect!;
+    const ws = (await page.locator('#workspace').boundingBox())!;
+    // Files' tab, along the header row, to the divider between Overview and the document.
+    const line = ws.x + pages.x + pages.width + 2;
+    const from = (await tab(page, 'Files').boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 + 10, { steps: 3 });
+    await page.mouse.move(line, ws.y + pages.y + 14, { steps: 12 });
+    // While it is held there, the box shows it going between the two: across the line, over both.
+    const drop = (await page.locator('.wm-pane-drop').boundingBox())!;
+    expect(drop.x).toBeLessThan(line - 20);
+    expect(drop.x + drop.width).toBeGreaterThan(line + 20);
+    // A little either side of the line, over one pane then the other: the same place, the box doesn't shift.
+    await page.mouse.move(line - 8, ws.y + pages.y + 14, { steps: 2 });
+    const before = (await page.locator('.wm-pane-drop').boundingBox())!;
+    await page.mouse.move(line + 8, ws.y + pages.y + 14, { steps: 2 });
+    const after = (await page.locator('.wm-pane-drop').boundingBox())!;
+    expect(Math.abs(after.x - before.x)).toBeLessThan(0.5);
+    expect(Math.abs(after.width - before.width)).toBeLessThan(0.5);
+    await page.mouse.move(line, ws.y + pages.y + 14, { steps: 2 });
+    await page.mouse.up();
+    await expect.poll(async () => (await pane(page, 'files')).group).not.toBe((await pane(page, 'pages')).group);
+    expect((await pane(page, 'files')).group).not.toBe((await pane(page, 'document')).group);
+    const [p, f, d] = await Promise.all(['pages', 'files', 'document'].map(async (id) => (await pane(page, id)).rect!.x));
+    expect(p).toBeLessThan(f);
+    expect(f).toBeLessThan(d);
+  });
+
   test('while dragging, the box shows the pane at the size it will have; onto tabs, the size of the group it joins', async ({ app, page }) => {
     await withPanes(app);
     const files = (await pane(page, 'files')).rect!;

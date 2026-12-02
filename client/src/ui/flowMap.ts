@@ -10,6 +10,10 @@
 //
 // For a screen reader it is one scroll bar for the document (the arrows, Page Up and Down, Home and End move the document). The
 // headings drawn on it are left out: the outline panel lists them.
+//
+// The same map shows what has no pages of its own (see docs/architecture/rendering.md): a text file's lines, a workbook's sheet in
+// bands down it, an audio or video file's time running down the panel. Each is its own map, with a host that cuts it into pieces
+// and draws them. A sheet also scrolls sideways, so its box can be narrower than the map (`setAcross`).
 
 import { t } from '../i18n/index.ts';
 import { h } from './dom.ts';
@@ -19,10 +23,13 @@ import { itemsBetween } from './thumbList.ts';
 export interface FlowMapHost {
   /** A piece's picture; null if it can't be drawn, undefined if it isn't ready yet (asked again in a moment). */
   draw(piece: MapPiece, width: number, height: number): Uint8ClampedArray<ArrayBuffer> | null | undefined;
-  /** Scrolls the document so `top` (points) is at the top of the view (kept in the document's bounds by the host). */
-  scrollTo(top: number): void;
-  /** Scrolls the document by a distance in CSS pixels, as the wheel over it would. */
-  scrollBy(cssDy: number): void;
+  /**
+   * Scrolls the document so `top` (points) is at the top of the view (kept in the document's bounds by the host), and, for a map
+   * whose box can be narrower than it (`setAcross`), `left` at its left.
+   */
+  scrollTo(top: number, left?: number): void;
+  /** Scrolls the document by a distance in CSS pixels, as the wheel over it would (`cssDx` sideways, for a map that scrolls so). */
+  scrollBy(cssDy: number, cssDx?: number): void;
   /** Gives the keyboard back to the document. */
   focusEditor(): void;
 }
@@ -73,10 +80,24 @@ const LABEL_GAP = 14;
 /** How far the arrow keys scroll the document, in CSS pixels. */
 const ARROW_STEP = 40;
 
+/** What the map is a map of, for a screen reader: Flow's document unless another name is given. */
+export interface FlowMapOptions {
+  label?: () => string;
+  /** What a screen reader says of where the view is (a recording's play position as a time), instead of a percentage. */
+  valueText?: () => string;
+}
+
+/** The part of the map's width in view, for a map that also scrolls sideways: from `left`, `width` wide, of `total` (points). */
+export interface MapAcross {
+  readonly left: number;
+  readonly width: number;
+  readonly total: number;
+}
+
 export class FlowMap {
   readonly el = h('div', {
     class: 'wm-flowmap',
-    attrs: { role: 'scrollbar', tabindex: '0', 'aria-label': t('panels.pages.map'), 'aria-orientation': 'vertical', 'aria-controls': 'canvas', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' },
+    attrs: { role: 'scrollbar', tabindex: '0', 'aria-orientation': 'vertical', 'aria-controls': 'canvas', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' },
   });
   /** Everything that moves with the map: the pictures, the view's box and the labels. */
   private readonly track = h('div', { class: 'wm-flowmap-track', attrs: { 'aria-hidden': 'true' } });
@@ -96,15 +117,22 @@ export class FlowMap {
   private viewTop = 0;
   private viewHeight = 0;
   private scroll = 0;
-  /** While the box is dragged: how far down the box the pointer took it. */
+  /** The part of the width in view, when the map scrolls sideways too. */
+  private across: MapAcross | null = null;
+  /** While the box is dragged: how far down the box the pointer took it (and, scrolling sideways too, how far across). */
   private grab: number | null = null;
+  private grabX = 0;
   private timer = 0;
   /** When the timer fires. */
   private due = 0;
   /** When the pieces last changed: pictures that are only out of date wait until they have been still for REDRAW_DELAY. */
   private changedAt = 0;
 
-  constructor(private readonly host: FlowMapHost) {
+  constructor(
+    private readonly host: FlowMapHost,
+    private readonly options: FlowMapOptions = {},
+  ) {
+    this.el.setAttribute('aria-label', (options.label ?? (() => t('panels.pages.map')))());
     this.el.hidden = true;
     this.track.append(this.box);
     this.el.append(this.track);
@@ -154,6 +182,14 @@ export class FlowMap {
     if (top === this.viewTop && height === this.viewHeight) return;
     this.viewTop = top;
     this.viewHeight = height;
+    this.place();
+  }
+
+  /** The part of the width in view, for a map that also scrolls sideways (a sheet); null for one that doesn't. */
+  setAcross(across: MapAcross | null): void {
+    const was = this.across;
+    if (was === across || (was && across && was.left === across.left && was.width === across.width && was.total === across.total)) return;
+    this.across = across;
     this.place();
   }
 
@@ -246,8 +282,18 @@ export class FlowMap {
     const boxBottom = toMap(this.pieces, this.tops, this.viewTop + this.viewHeight);
     this.box.style.top = `${boxTop}px`;
     this.box.style.height = `${Math.max(4, boxBottom - boxTop)}px`;
+    // Narrower than the map when the view shows only part of its width.
+    const across = this.across;
+    const boxLeft = across && across.total > 0 ? (Math.max(0, across.left) / across.total) * this.width : 0;
+    const boxWidth = across && across.total > 0 ? Math.max(4, Math.min(this.width - boxLeft, (across.width / across.total) * this.width)) : this.width;
+    this.box.style.left = `${boxLeft}px`;
+    this.box.style.right = 'auto';
+    this.box.style.width = `${boxWidth}px`;
+    this.box.classList.toggle('wm-flowmap-view-across', !!across);
     this.box.hidden = !n;
     this.el.setAttribute('aria-valuenow', String(Math.round(progress * 100)));
+    const said = this.options.valueText?.();
+    if (said !== undefined && this.el.getAttribute('aria-valuetext') !== said) this.el.setAttribute('aria-valuetext', said);
 
     const top = this.scroll - OVERSCAN;
     const bottom = this.scroll + panel + OVERSCAN;
@@ -392,7 +438,9 @@ export class FlowMap {
     if (e.button !== 0 || !this.pieces.length) return;
     // Like a scroll bar, a press leaves the keyboard in the document (preventDefault stops the press taking the focus).
     e.preventDefault();
-    const y = e.clientY - this.el.getBoundingClientRect().top;
+    const rect = this.el.getBoundingClientRect();
+    const y = e.clientY - rect.top;
+    const x = e.clientX - rect.left;
     // A heading's label: its heading goes to the top of the view.
     const label = (e.target as Element).closest?.('.wm-flowmap-label') as HTMLElement | null;
     if (label) {
@@ -402,11 +450,18 @@ export class FlowMap {
     }
     const boxTop = toMap(this.pieces, this.tops, this.viewTop) - this.scroll;
     const boxHeight = this.box.offsetHeight;
+    const boxLeft = this.box.offsetLeft;
+    const boxWidth = this.box.offsetWidth;
+    const across = this.across;
+    const onBox = y >= boxTop && y <= boxTop + boxHeight && (!across || (x >= boxLeft && x <= boxLeft + boxWidth));
     // On the box, it is picked up where it was pressed; elsewhere it is brought there, centred on the pointer, and can be dragged on.
-    if (y >= boxTop && y <= boxTop + boxHeight) this.grab = y - boxTop;
-    else {
+    if (onBox) {
+      this.grab = y - boxTop;
+      this.grabX = x - boxLeft;
+    } else {
       this.grab = boxHeight / 2;
-      this.moveBox(y);
+      this.grabX = boxWidth / 2;
+      this.moveBox(y, x);
     }
     this.el.setPointerCapture(e.pointerId);
     this.el.classList.add('wm-flowmap-dragging');
@@ -414,7 +469,8 @@ export class FlowMap {
 
   private drag(e: PointerEvent): void {
     if (this.grab === null) return;
-    this.moveBox(e.clientY - this.el.getBoundingClientRect().top);
+    const rect = this.el.getBoundingClientRect();
+    this.moveBox(e.clientY - rect.top, e.clientX - rect.left);
   }
 
   private release(e: PointerEvent): void {
@@ -424,15 +480,31 @@ export class FlowMap {
     if (this.el.hasPointerCapture(e.pointerId)) this.el.releasePointerCapture(e.pointerId);
   }
 
-  /** Scrolls the document so the box's top is where the pointer, less where it holds the box, is in the panel. */
-  private moveBox(pointerY: number): void {
+  /**
+   * Scrolls the document so the box's top is where the pointer, less where it holds the box, is in the panel (and its left, for
+   * a map that scrolls sideways too).
+   */
+  private moveBox(pointerY: number, pointerX = 0): void {
     const n = this.pieces.length;
     const first = this.pieces[0];
     const last = this.pieces[n - 1];
     if (!first || !last) return;
     const progress = progressForBox(pointerY - (this.grab ?? 0), this.box.offsetHeight, this.tops[n], this.el.clientHeight);
     const room = Math.max(0, last.y + last.height - first.y - this.viewHeight);
-    this.host.scrollTo(first.y + progress * room);
+    const across = this.across;
+    const left = across && this.width ? ((pointerX - this.grabX) / this.width) * across.total : undefined;
+    this.host.scrollTo(first.y + progress * room, left);
+  }
+
+  /** How far Page Up and Down move: most of the view, or, where the box is only a place (a recording's), most of the panel's worth of map. */
+  private pageStep(): number {
+    if (this.viewHeight > 0) return this.viewHeight * 0.9;
+    const n = this.pieces.length;
+    const first = this.pieces[0];
+    const last = this.pieces[n - 1];
+    const mapHeight = this.tops[n] ?? 0;
+    if (!first || !last || !mapHeight) return 0;
+    return ((last.y + last.height - first.y) * Math.min(1, this.el.clientHeight / mapHeight)) * 0.9;
   }
 
   private wheel(e: WheelEvent): void {
@@ -449,8 +521,10 @@ export class FlowMap {
     let to: number | null = null;
     if (e.key === 'ArrowDown') this.host.scrollBy(ARROW_STEP);
     else if (e.key === 'ArrowUp') this.host.scrollBy(-ARROW_STEP);
-    else if (e.key === 'PageDown') to = this.viewTop + this.viewHeight * 0.9;
-    else if (e.key === 'PageUp') to = this.viewTop - this.viewHeight * 0.9;
+    else if (e.key === 'ArrowRight' && this.across) this.host.scrollBy(0, ARROW_STEP);
+    else if (e.key === 'ArrowLeft' && this.across) this.host.scrollBy(0, -ARROW_STEP);
+    else if (e.key === 'PageDown') to = this.viewTop + this.pageStep();
+    else if (e.key === 'PageUp') to = this.viewTop - this.pageStep();
     else if (e.key === 'Home' && first) to = first.y - this.viewHeight;
     else if (e.key === 'End' && last) to = last.y + last.height - this.viewHeight;
     else if (e.key === 'Escape') {
@@ -458,6 +532,6 @@ export class FlowMap {
       return;
     } else return;
     e.preventDefault();
-    if (to !== null) this.host.scrollTo(to);
+    if (to !== null) this.host.scrollTo(to, e.key === 'Home' && this.across ? 0 : undefined);
   }
 }

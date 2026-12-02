@@ -49,14 +49,12 @@ test('a folder’s public link shows its tree; links inside it open in the tab, 
   await expect(page.getByRole('status').filter({ hasText: 'Downloaded 2 files' })).toBeVisible();
 
   // A link to a file of the folder: opened here, with its own address, and Back goes back.
-  await clickTopLink(page);
-  await expect(page).toHaveTitle('Ideas.md (view only) · Project');
+  await clickTopLink(page, () => expect(page).toHaveTitle('Ideas.md (view only) · Project', { timeout: 3000 }));
   await expect(page).toHaveURL(/[?&]path=Notes%2FIdeas\.md/);
   await expect(tree(page).getByRole('link', { name: 'Ideas.md' })).toHaveAttribute('aria-current', 'page');
 
   // A link to a document outside the folder: said, and nothing opens.
-  await clickTopLink(page);
-  await expect(page.getByRole('status').filter({ hasText: 'outside this shared folder' })).toBeVisible();
+  await clickTopLink(page, () => expect(page.getByRole('status').filter({ hasText: 'outside this shared folder' })).toBeVisible({ timeout: 3000 }));
   await expect(page).toHaveTitle('Ideas.md (view only) · Project');
 
   await page.goBack();
@@ -137,8 +135,7 @@ test('a person with a folder shared view-only opens it from Shared with me, and 
   await expect(reader.page.getByRole('button', { name: 'Files' })).toHaveAttribute('aria-expanded', 'false');
   await reader.page.getByRole('button', { name: 'Files' }).click();
   await expect(tree(reader.page)).toBeVisible();
-  await clickTopLink(reader.page);
-  await expect(reader.page).toHaveTitle('Ideas.md (view only) · Project');
+  await clickTopLink(reader.page, () => expect(reader.page).toHaveTitle('Ideas.md (view only) · Project', { timeout: 3000 }));
   // A person's view-only share downloads too: the file shown, and the whole folder.
   const [one] = await Promise.all([reader.page.waitForEvent('download'), reader.page.getByRole('button', { name: 'Download', exact: true }).click()]);
   expect(one.suggestedFilename()).toBe('Ideas.md');

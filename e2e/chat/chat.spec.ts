@@ -1077,7 +1077,7 @@ test('a project inside another follows both Project.md files, the outer first, a
 });
 
 test('File › New Project makes a folder with a Project.md where you are, from the vault\'s template when there is one', async ({ app, page }) => {
-  await shell(page, { providers: [LOCAL] });
+  await shell(page, { providers: [LOCAL], replies: [] });
   await app.goto('?doc=welcome');
   await app.menu('File', 'New Project');
   // A folder named New Project, its name up to be changed, with the built-in Project.md in it.

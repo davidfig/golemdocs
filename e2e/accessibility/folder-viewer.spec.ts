@@ -64,8 +64,7 @@ test('the folder page’s tree is a named landmark worked from the keyboard, and
   await expect(tree).toBeVisible();
 
   // A link out of the folder is said in a status line.
-  await clickTopLink(page);
-  await expect(page.getByRole('status').filter({ hasText: 'That link goes to a document outside this shared folder.' })).toHaveCount(1);
+  await clickTopLink(page, () => expect(page.getByRole('status').filter({ hasText: 'That link goes to a document outside this shared folder.' })).toHaveCount(1, { timeout: 3000 }));
   await owner.context.close();
   await stranger.close();
 });

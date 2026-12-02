@@ -392,11 +392,20 @@ export async function folderProject(page: Page): Promise<string> {
   return projectId;
 }
 
-/** Clicks the link at the top of the folder viewer's first page (`bigLink`). */
-export async function clickTopLink(page: Page): Promise<void> {
+/**
+ * Clicks the link at the top of the folder viewer's first page (`bigLink`) until `then` holds (what the click does: a status
+ * line, a new title). On a busy machine the first click can come before the page is drawn, and a fixed wait for it isn't enough.
+ */
+export async function clickTopLink(page: Page, then: () => Promise<void>): Promise<void> {
   const canvas = page.locator('.wm-folder-doc canvas');
   await expect(canvas).toBeVisible();
-  await page.waitForTimeout(500);
+  await expect(async () => {
+    await clickTopLinkOnce(page, canvas);
+    await then();
+  }).toPass({ intervals: [500, 1000, 2000], timeout: 30_000 });
+}
+
+async function clickTopLinkOnce(page: Page, canvas: Locator): Promise<void> {
   const box = (await canvas.boundingBox())!;
   // In Flow the text starts at the top of the view, below 24 CSS px of padding: its first line is about 34 px down.
   // On a page, fitted to the width at most, the first text line is an inch (and a bit) down, which is under a ninth of its width.

@@ -126,6 +126,8 @@ test.describe('comments in downloaded files', () => {
   test('HTML writes comments as <mark class="comment"> elements with author, text and thread', { tag: '@heavy' }, async ({ app }) => {
     await richDocument(app);
     await app.menu('File', 'Convert To', 'Web Page');
+    // Converted before it is downloaded (on a busy machine the download could otherwise still get the Word document).
+    await expect.poll(() => app.page.evaluate(() => window.golem.state().kind), { timeout: 20_000 }).toBe('html');
     const file = await app.download(() => app.menu('File', 'Download'));
     expect(file.name).toMatch(/\.html$/);
     expect(file.text).toContain('data-comment="note on alpha"');

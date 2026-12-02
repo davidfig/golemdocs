@@ -9,6 +9,7 @@
    health, /api/auth/*, /api/webhooks/polar         (no session)
    authenticate (session cookie -> user id)  ->  same-origin check on writes
       /api/rooms/:id[/document|/media/:hash] -> sharing.resolveAccess -> roomGate -> Durable Object `Room`
+      /api/relay?role=host|remote (WebSocket, origin checked) -> joinRelay -> Durable Object `Relay` (one per account)
       /api/subscription|checkout|portal      -> subscriptions.ts
       /api/admin/*  (isAdmin, checked once for the prefix) -> billing, analytics, feedback
       /api/feedback, /api/preferences, /api/reading, /api/script-claims, /api/live-marker
@@ -95,6 +96,8 @@ Hand-rolled OAuth/OIDC (no libraries); setup per provider in [server/AUTH.md](..
 
 **Folder shares.** A folder may be shared too ([Folder sharing](../folder-sharing.md)): `folder_shares` (one row per owner, folder and person, `viewer` or `editor`, with its own `view_token` while view-only and the person's `local_name` for their vault copy) and `folder_links` (one public token per folder), migration `0017_folder_shares.sql`, in `folderShares.ts`. Membership is not stored: `accessFor` (`sharing.ts`) looks up the person's folder shares from a document's owner and walks the document's folder ancestry in the owner's database (`folderShareAbove`), so whatever is in the folder now is shared, and a document moved out is not; the best of a direct share and a folder share wins, and the owner's database is read only when the person has a folder share from that owner. The owner manages `/api/folders/:id/shares[/:userId]` and `/api/folders/:id/link` (`sharedFolders.ts`); the person lists, leaves and labels theirs and reads the tree at `/api/shared-folders[/:owner/:folder[/tree]]`. Editors add documents into the owner's folder (`POST /api/documents?owner=&folder=`, against the owner's storage and sync) and folders (`PUT /api/shared-folders/:owner/:folder/folders/:id`), and rename or delete only what they added (`created_by`, user migration 10); nothing in a shared folder is moved by anyone but the owner. The viewer reads `/api/folder-view/:token` and `/api/folder-public/:token` (`handleFolderView`): the tree as paths inside the folder, never an id (with `owner`, who shared it, on the person's share only: a public link names nobody), and `…/file?path=`, and `…/page?path=` for an HTML page's kept results (`pageResults`, as `/api/view|public/:token/page`); both answer `x-robots-tag: noindex`. Deleting a folder drops its shares and link (`forgetFolders`). `server/test/folderSharing.test.ts` covers it.
 
+**AI relay.** `relay.ts` is a second Durable Object, `Relay` (binding `RELAYS`, one per account by `idFromName(userId)`), with the hibernation WebSocket API; each socket's attachment keeps its role and, for a host, its offer. `relayCore.ts` holds the rules, tested alone in `server/test/relayCore.test.ts`. See [AI relay](../ai-relay.md).
+
 ## Key files
 
 | Path | Role |
@@ -105,6 +108,7 @@ Hand-rolled OAuth/OIDC (no libraries); setup per provider in [server/AUTH.md](..
 | `server/src/userDb.ts`, `schema.ts`, `folders.ts`, `preferences.ts`, `reading.ts` | per-user D1, migrations, folders, settings, reading places |
 | `server/src/authRoutes.ts`, `providers.ts`, `accounts.ts`, `session.ts`, `auth.ts`, `crypto.ts` | sign-in |
 | `server/src/sharing.ts`, `roomGate.ts`, `room.ts`, `roomCore.ts`, `roomMedia.ts`, `snapshot.ts` | access rules and rooms |
+| `server/src/relay.ts`, `relayCore.ts` | the account's AI relay: a Durable Object that passes model calls between a browser's chat and a computer lending its models, reading and storing none of them ([AI relay](../ai-relay.md)) |
 | `server/src/folderShares.ts`, `sharedFolders.ts` | folder shares and public folder links, the person's shared folders, the folder viewer's routes |
 | `server/src/subscriptions.ts`, `billing.ts`, `analytics.ts`, `feedback.ts` | payments and admin |
 | `server/src/storage.ts` | the account storage limit |

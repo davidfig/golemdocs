@@ -13,7 +13,7 @@ export const DEBUG_FLAGS = [
   { key: 'cpu', panel: 'Render', label: 'CPU time', hint: 'How long the last frame took to submit to the GPU' },
   { key: 'fps', panel: 'Render', label: 'FPS and render light', hint: 'Frame rate of the last stretch of drawing (it holds there while the canvas is idle: it only draws on demand), beside a light that flashes whenever the canvas draws' },
   { key: 'frameTimes', panel: 'Render', label: 'Slowest and dropped frames', hint: 'Slowest frame, longest gap between frames while scrolling or animating, and frames missed. Click the overlay to reset' },
-  { key: 'ai', panel: 'Features', label: 'AI chat', hint: 'Chats with AI models, projects and Options › AI (desktop app only; docs/ai-chat.md). Not released yet' },
+  { key: 'ai', panel: 'Features', label: 'AI chat', hint: 'Chats with AI models, projects and Options › AI (in a browser, through a computer that lends its models; docs/ai-chat.md). Not released yet' },
 ] as const satisfies readonly { key: string; panel: DebugPanel; label: string; hint: string }[];
 
 export type DebugFlag = (typeof DEBUG_FLAGS)[number]['key'];

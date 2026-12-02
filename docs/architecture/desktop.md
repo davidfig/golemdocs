@@ -218,3 +218,4 @@ pnpm desktop:dev
 | `desktop/src-tauri/src/menu.rs` | builds the native menu bar from the snapshot; sends clicks back |
 | `desktop/src-tauri/src/llm.rs` | the AI chat's model calls: providers, keys in the Keychain, streamed requests over a `Channel`, cancelling (see [AI chat](../ai-chat.md)) |
 | `desktop/src-tauri/src/web.rs` | the AI chat's `web_fetch`: a page or file fetched for the model, public addresses only (checked, the connection pinned to them, each redirect checked too), signed out, capped at 20 MB and 30 seconds, stopped like a model call (unit tests inside; see [AI chat](../ai-chat.md)) |
+| `client/src/chat/relay/host.ts` | the desktop app lending its models to the account's other devices: calls from the relay answered through `llm.rs` and `web.rs`, never setup or keys (see [AI relay](../ai-relay.md)) |

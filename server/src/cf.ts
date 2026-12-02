@@ -88,6 +88,8 @@ export interface Env {
   FILES: R2Bucket;
   /** One collaboration room per cloud document (see room.ts). */
   ROOMS: DurableObjectNamespace;
+  /** One AI relay per account (see relay.ts, docs/ai-relay.md). Optional: a server without it has no chat on the website. */
+  RELAYS?: DurableObjectNamespace;
   /** The built client (wrangler.jsonc's assets), in production only: the Worker serves /view through it (sharePreview.ts). */
   ASSETS?: { fetch(request: Request | string): Promise<Response> };
   CF_ACCOUNT_ID: string;

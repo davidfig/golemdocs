@@ -17,7 +17,7 @@ import { pageText } from './webPage.ts';
 import { chatTools, CORE_TOOLS, mayAsk, personGave, placeChange, previewStep, webAnswer, chatNotFound, chatTitle, declined, delegated, findChat, HELPER_TOOLS, projectModel, projectPrompt, projectTools, readChat, MAX_STEPS, previewChange, modelProse, replyMessages, replyPieces, runTool, toolLine, toolsSystem, withoutToolLines, type ChangePreview, type ReplyPiece, type ToolHost, type ToolOutcome } from './tools.ts';
 import { renderMarkdown, settledLength } from './markdown.ts';
 import { AUTO_CHANGES_CHANGED, autoChanges, setAutoChanges } from './changeSetting.ts';
-import { PROVIDERS_CHANGED } from '../ui/aiOptions.ts';
+import { PROVIDERS_CHANGED } from './enabled.ts';
 import './chat.css';
 
 import { NEW_ICON, type ChatListing } from './list.ts';
@@ -967,11 +967,14 @@ export class ChatController {
     this.stop.hidden = !busy;
     this.send.disabled = !ready || !this.input.value.trim();
     this.modelButton.el.disabled = !llm || busy || !shared.providers.length;
+    // Through the relay, models are set up on the computer that lends them, so there is no Set Up button here (docs/ai-relay.md).
+    const remote = !!llm && 'remote' in llm && llm.remote === true;
+    const setUp = remote ? undefined : { label: t('chat.setUp'), run: () => this.host.options() };
     if (!llm) this.setNote(t('chat.inBrowser'));
     else if (shared.loading || !shared.loaded) this.setNote(shared.error ?? '');
-    else if (!shared.providers.length) this.setNote(t('chat.noProviders'), { label: t('chat.setUp'), run: () => this.host.options() });
-    else if (!this.chosen()) this.setNote(t('chat.noModels'), { label: t('chat.setUp'), run: () => this.host.options() });
-    else if (this.projectMissing()) this.setNote(t('chat.projectModelMissing', this.projectMissing()!), { label: t('chat.setUp'), run: () => this.host.options() });
+    else if (!shared.providers.length) this.setNote(remote ? t('chat.relay.noComputer') : t('chat.noProviders'), setUp);
+    else if (!this.chosen()) this.setNote(t('chat.noModels'), setUp);
+    else if (this.projectMissing()) this.setNote(t('chat.projectModelMissing', this.projectMissing()!), setUp);
     else if (this.note.textContent && !this.note.querySelector('button')) {
       // a message from loading stays until the next one
     } else this.setNote('');

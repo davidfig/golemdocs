@@ -18,11 +18,12 @@ plan, its reasons and the decisions behind it are kept in the owner's notes ("Lo
   to storage or sync: it is kept, synced, versioned and encrypted like any other note.
 - **Off until released.** Everything here is behind the "AI chat" switch in Admin › Debug (`ai` in `client/src/debug.ts`, kept in this
   browser only), so it can be on main and used for a while before anyone else sees it. `client/src/chat/enabled.ts` is the one check
-  (`aiBridge`, `aiOn`): the menus, the chat panes, Options › AI, File › New Project, chats shown as chats in Files and on the Documents
+  (`aiBridge`, `aiOn`, `aiShell` for what only the desktop app has): the menus, the chat panes, Options › AI, File › New Project, chats shown as chats in Files and on the Documents
   screen all go through it, never `llmBridge` directly. With it off a chat's file opens as the Markdown it is. The e2e specs in
   `e2e/chat/` turn it on. Its What's New lines wait in *What's New, when it ships* below, not in `CHANGELOG.md`, which everyone sees.
-- **The plain website has no chat yet.** It can't reach the shell. Remote conversations (a browser or phone driving a chat that runs on
-  a computer) come later, over a relay; see *Later*.
+- **On the website, through the relay.** A browser can't reach a shell, so signed in, its chat uses the models of one of the person's
+  computers that lends them, through a per-account relay ([ai-relay.md](ai-relay.md)): the chat runs in the browser as it does in the
+  app, and only the model calls go to the computer. Signed out, a browser has no AI.
 
 ## The conversation file
 
@@ -92,7 +93,7 @@ The file is the record; the prompt is rebuilt from it each turn.
 
 A chat is a pane ([panes.md](panes.md)), the Chat kind, first shown on the right of the document, so a chat and a document are
 read side by side. Like any pane it can be moved, stacked as a tab, sized by its divider (pointer or arrow keys) and reached with F6,
-and the layout keeps it from one start to the next. In a browser, where the app can't reach a model, a kept chat pane is dormant and
+and the layout keeps it from one start to the next. Where the app has no AI (a browser signed out), a kept chat pane is dormant and
 takes no room.
 
 - **Several chat panes**, each showing one chat, and **a chat in one pane at most**: opening a chat already shown brings its pane
@@ -118,7 +119,8 @@ Laid out like claude.ai:
   (Stop while a reply streams). An empty chat shows the composer in the middle of the panel under a greeting, as claude.ai does.
 - **Several at once:** a reply keeps streaming, and is saved, when another chat is shown in its pane or the pane is closed; showing
   its chat again, in any pane, picks it up.
-- **Without a model** it says so and offers Options › AI. **In a browser** the chat isn't offered.
+- **Without a model** it says so and offers Options › AI. **In a browser** it says no computer is lending its models, with no button
+  (they are set up on the computer); signed out, the chat isn't offered.
 
 Keyboard and screen readers: each panel (`complementary`, named for its chat: "Chat: {name}") is one F6 stop, landing in the
 composer; the conversation is a `log` region, and a finished reply is announced. The drop-down (a group, "Chat actions") takes the
@@ -421,7 +423,7 @@ that: `continueChat` in `chat/view.ts`.
 | M1 | Chat view, conversation files, providers through the shell (Anthropic and OpenAI-compatible) | Built, not yet tried against a real model |
 | M2 | Projects (`Project.md`), the open document and selection as context, the token budget, summarising long chats, read-only tools | Built |
 | M3 | Tools that change documents, approved by the person; subagents (`delegate`) | Built |
-| M4 | Remote conversations over a per-account relay: one host writes, paired devices send turns | — |
+| M4 | The website's chat uses a computer's models over a per-account relay ([ai-relay.md](ai-relay.md)) | Built |
 | M5 | Commands on the host, recipes, approvals by passkey or Face ID / Touch ID | — |
 
 ## Not done
@@ -429,14 +431,15 @@ that: `continueChat` in `chat/view.ts`.
 - iOS: the commands are registered for the desktop shell only.
 - The local setup has not been tried in the Windows app, nor on an 8 or 16 GB computer (only the picks for them are tested). Ollama
   installed but not running is told to the person; the app doesn't start it.
-- The plain website: no chat (needs the relay, M4).
+- The website's chat needs a computer of the person's lending its models and open; what it sends passes through our server (no
+  end-to-end encryption yet, see [ai-relay.md](ai-relay.md)). Phones don't use the relay yet.
 - Tools can't run a script (`run_script`, see *Planned tools*), and change a formatted document only while it is open. `web_fetch`
   doesn't run a page's scripts (a page drawn by them has no text), can't sign in, and checks a site's addresses before it connects
   but follows no address it wasn't given (each redirect is checked). An edit of several passages to
   an open formatted document is made a passage at a time: if one doesn't take (rare: the document didn't show it within two seconds),
   those already made stay, and the model is told how many.
 - Projects have no layout of panes of their own. Changes the AI makes to the project's own notes still ask first, like any other.
-- A conversation is never edited in a room: one computer writes it (M4 brings the relay for other devices).
+- A conversation is never edited in a room: the session running the chat writes it.
 - Attachments, artifacts, search across chats, a "what was sent" view beyond the chips and the tool steps.
 
 ## What's New, when it ships
@@ -454,3 +457,4 @@ To release: remove the switch (`ai` in `debug.ts`, and `chat/enabled.ts` down to
 - AI chats can look in your vault: the model lists folders, finds files by name, searches your documents (for words, an exact phrase or a pattern, line by line), reads them a stretch at a time and follows their links when your question needs them, and each step shows in its reply. It can also make a note, change a document, move or rename one (the links to it follow) or send one to Trash, but only after you click Allow on the change it shows you (several changes asked for at once share one card, allowed or not together; or Allow for This Chat, to stop asking in that chat; Tools › Options › AI can stop it asking at all, though moving and deleting always ask); a change to the open document can be undone with Edit › Undo. For a task that reads a lot, it can hand the reading to a helper and get back just the answer. Ask it to rename the chat and it will.
 - Set up an AI model that runs on your own computer in a few clicks: Tools › Options › AI › Add a Model › On This Computer finds Ollama, a free app, links to its download if you don't have it, and downloads the model that suits your computer's memory, with its progress and a Cancel button. The model's context size is set for you, so long chats are summarised before the model would lose their start. Jan, LM Studio and other servers still work under Other Server.
 - Projects for AI chats: put a Project.md in a folder, and every chat in that folder follows its instructions, along with the notes it links to. A chat you start while a document in that folder is open, or with New Chat beside the project's name in Window › Chats, is kept in the project's Conversations folder. The Chats list is grouped by project, the AI searches the project's documents first, and `model:` at the top of the Project.md picks the model its new chats start with (a new chat says so when no model of that name is set up). A project inside another follows both Project.md files, the outer one's first. File › New Project makes one in the folder you're in, from your AI/Project Template.md when you have one.
+- AI chats on the website: signed in, golemdocs.com can chat with the models of one of your computers. In the Golem Docs app there, turn on Tools › Options › AI › Let my other devices use these models, and give the computer a name; the website lists its models as “Jan on Studio Mac”. API keys never leave that computer, and while the app is open, what the chat sends passes through the Golem Docs server to reach it.

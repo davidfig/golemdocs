@@ -182,7 +182,7 @@ import { isConversation, isConversationFile } from './chat/conversation.ts';
 import { CHAT_PANE, CHATS_PANE, chatPane } from './chat/mount.ts';
 import { chatHost, isChatEntry, type ChatDocument, type PlaceItem } from './chat/host.ts';
 import type { PlaceOutcome } from './chat/tools.ts';
-import { aiBridge, aiOn } from './chat/enabled.ts';
+import { aiBridge, aiOn, updateRelay } from './chat/enabled.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
 import { PageMemory, readsAny } from './pages/trust.ts';
@@ -2186,6 +2186,8 @@ async function connect(lookup: Promise<User | null> = currentUser()): Promise<vo
   account = signedIn && plan?.sync !== false ? signedIn : null;
   accountResolved = true;
   markAccountKnown();
+  // Signed in, a browser's chat reaches a computer's models through the relay, and this computer may lend its own (docs/ai-relay.md).
+  updateRelay({ signedIn: signedIn !== null });
   // Signed in (again): the open document's word history goes to the account once more, if it was refused before.
   if (account) session.docWords?.retry();
   loadLiveOwner();
@@ -5732,6 +5734,7 @@ onDebugFlagsChange(() => followPageTasks(debugFlags().edit));
   onDebugFlagsChange(() => {
     if (debugFlags().ai === aiWas) return;
     aiWas = debugFlags().ai;
+    updateRelay();
     if (aiWas) void checkConversations();
     library.redraw();
     requestRender();

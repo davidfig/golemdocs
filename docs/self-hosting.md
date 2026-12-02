@@ -11,7 +11,7 @@ The server is one Cloudflare Worker. It also serves the app itself, so your addr
 | Workers | the app's files and the API |
 | D1 (one database, `golemdocs-directory`) | accounts, sessions, sharing, and each person's list of documents and folders |
 | R2 (one bucket, `golemdocs-files`) | the documents, their pictures and their history |
-| Durable Objects (SQLite) | a room for each document while people edit it together |
+| Durable Objects (SQLite) | a room for each document while people edit it together, and each account's AI relay |
 
 **Cloudflare only, for now.** The server is built on Cloudflare's Workers, D1, R2 and Durable Objects. Cloudflare's open-source runtime, workerd, could run it elsewhere, but it has no D1 or R2, so that would need adapters for both (SQLite, and a folder or any S3-compatible storage). Miniflare, which `pnpm dev --local` uses, has them all but is for development and testing only. If someone asks to host it without Cloudflare, David will work out a plan for it.
 

@@ -18,6 +18,7 @@ import { handleScriptClaims } from './scriptClaims.ts';
 import { handleLiveMarker } from './liveMarker.ts';
 import { handleReading } from './reading.ts';
 import { Room } from './room.ts';
+import { Relay, joinRelay } from './relay.ts';
 import { handleSite } from './site.ts';
 import { sharePreview } from './sharePreview.ts';
 import { joinRoom, roomHeaders } from './roomGate.ts';
@@ -105,6 +106,14 @@ const routes: ExportedHandler = {
         if (!access) throw new HttpError(404, 'not found');
         await requireOwnerSync(env, userId, access.ownerId);
         return await handleRoomMedia(request, env, access.ownerId, docId, access.role, mediaMatch[2]!);
+      }
+
+      // GET /api/relay?role=host|remote: the AI relay of this account (relay.ts, docs/ai-relay.md). Cookies ride along on
+      // cross-site WebSocket handshakes, so the origin is checked here, as a room's is.
+      if (path === '/api/relay') {
+        if (request.method !== 'GET') throw new HttpError(404, 'not found');
+        if (request.headers.get('origin') !== url.origin) throw new HttpError(403, 'bad origin');
+        return joinRelay(env, request, userId, url.searchParams.get('role') ?? '');
       }
 
       const roomMatch = /^\/api\/rooms\/([^/]+)(\/document)?$/.exec(path);
@@ -291,5 +300,5 @@ const handler: ExportedHandler = {
   },
 };
 
-export { Room };
+export { Room, Relay };
 export default handler;

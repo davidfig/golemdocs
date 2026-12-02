@@ -7,6 +7,7 @@ export * from './history.ts';
 export * from './collab.ts';
 export * from './replica.ts';
 export * from './multiplayer.ts';
+export * from './relay.ts';
 export * from './objects.ts';
 export * from './textOps.ts';
 export * from './versionPolicy.ts';

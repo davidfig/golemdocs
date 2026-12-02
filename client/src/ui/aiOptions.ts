@@ -13,9 +13,9 @@ import { DEFAULT_CONTEXT, MIN_CONTEXT } from '../chat/context.ts';
 import { contextSize, setContextSize } from '../chat/contextSetting.ts';
 import { autoChanges, setAutoChanges } from '../chat/changeSetting.ts';
 import { localModelSetup } from './localModelSetup.ts';
+import { offerModelsAgain, PROVIDERS_CHANGED, updateRelay } from '../chat/enabled.ts';
+import { computerName, lendOn, setComputerName, setLendOn } from '../chat/relay/lend.ts';
 
-/** Sent on `window` when the providers change, so an open chat reads its models again. */
-export const PROVIDERS_CHANGED = 'golem-llm-providers';
 
 /** What a new model is: one on this computer through Ollama (set up step by step, then kept as an `openai` provider), or a provider kind. */
 type Kind = LlmProvider['kind'] | 'local';
@@ -38,6 +38,7 @@ export function aiPane(llm: LlmBridge, addAtOnce = false): HTMLElement {
     { class: 'wm-options-pane' },
     h('fieldset', {}, h('legend', { text: t('chat.options.models') }), list, h('div', { class: 'wm-options-row wm-ai-add' }, add), h('p', { class: 'wm-hint', text: t('chat.options.hint') })),
     h('fieldset', {}, h('legend', { text: t('chat.options.changes') }), checkRow(t('chat.options.autoChanges'), autoChanges(), setAutoChanges), h('p', { class: 'wm-hint', text: t('chat.options.autoChangesHint') })),
+    lendFieldset(),
   );
 
   function changed(): void {
@@ -70,6 +71,34 @@ export function aiPane(llm: LlmBridge, addAtOnce = false): HTMLElement {
     if (addAtOnce && !providers.length) modelDialog(llm, null, changed, add);
   });
   return pane;
+}
+
+/**
+ * Other Devices: this computer lends its models to the account's other sessions (a browser, another computer) through the relay
+ * (docs/ai-relay.md), under a name they see it by. Off until the person turns it on, and kept for this computer only.
+ */
+function lendFieldset(): HTMLElement {
+  const name = h('input', { class: 'wm-input', attrs: { type: 'text', maxlength: '100', autocomplete: 'off', spellcheck: 'false' } });
+  name.value = computerName();
+  name.disabled = !lendOn();
+  name.addEventListener('change', () => {
+    setComputerName(name.value);
+    name.value = computerName();
+    offerModelsAgain();
+  });
+  const lend = checkRow(t('chat.relay.lend'), lendOn(), (on) => {
+    setLendOn(on);
+    name.disabled = !on;
+    updateRelay();
+  });
+  return h(
+    'fieldset',
+    {},
+    h('legend', { text: t('chat.relay.otherDevices') }),
+    lend,
+    h('label', { class: 'wm-options-row' }, h('span', { text: t('chat.relay.computerName') }), name),
+    h('p', { class: 'wm-hint', text: t('chat.relay.lendHint') }),
+  );
 }
 
 /**

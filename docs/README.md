@@ -40,6 +40,7 @@ Start with the [architecture overview](architecture.md): the goals, the packages
 | [slides.md](slides.md) | Slides (`.pptx`), built on its branch; the plan for the rest: own model with master/layout inheritance, reusing the vector editor, document text layout and sheet charts; presenting |
 | [live-blocks.md](live-blocks.md) | Plan: computed blocks kept up to date across the vault, in every document type: sources, hosts, the vault graph, where updates run |
 | [ai-chat.md](ai-chat.md) | The AI chat, laid out like claude.ai: conversations as Markdown files, models reached through the desktop shell (Anthropic or OpenAI-compatible, local or cloud), keys in the Keychain; milestones M1–M5 |
+| [ai-relay.md](ai-relay.md) | The AI relay: the website's chat uses the models of one of the person's computers, through a per-account Durable Object that only routes; keys stay on the computer |
 | [panes.md](panes.md) | Plan: a pane system (any number of resizable, movable panes holding documents, chats, Files, Pages, Comments, Search) and several documents open at once, in six stages |
 | [html-pages.md](html-pages.md) | Plan: HTML pages that run in the app in a sandbox, embed parts of other documents by live-block addresses, and can be shared; own and foreign pages and what each may do |
 | [panes.md](panes.md) | The pane system: splits, tabbed groups, moving and resizing panes, pane kinds; stage 1 built, then several documents at once in stages |

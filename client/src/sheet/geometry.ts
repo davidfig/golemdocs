@@ -232,3 +232,16 @@ export class SheetGeometry {
     return k;
   }
 }
+
+/**
+ * Where to scroll along one axis so a cell, from `start` to `end` (points, in the scrolling part), is in a view `view` points long
+ * that is scrolled to `scroll`: as little as will do, nothing if it shows already. A view of no length yet (a pane just made, the
+ * page just loaded, before it has a size) has nothing to bring the cell into, so it stays where it is: measured from a length of
+ * nothing, the cell would be pushed past the start, and a workbook would open scrolled away from its first cell.
+ */
+export function revealScroll(start: number, end: number, scroll: number, view: number): number {
+  if (!(view > 0)) return scroll;
+  if (start < scroll) return start;
+  if (end > scroll + view) return Math.max(0, end - view);
+  return scroll;
+}

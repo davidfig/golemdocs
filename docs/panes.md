@@ -139,8 +139,8 @@ Each stage ships on its own, behind the full e2e suite, with the app working as 
 | --- | --- | --- | --- |
 | 1 | **Pane layout, one document.** The layout tree, dividers, groups with tabs, moving, the commands, F6, kept per device. Pane kinds: the document area (as one pane, holding today's single document), Chat, Chats, Files, Pages, Comments, Search. `sidebarResize.ts` and the panels' own toggles go. | Chats beside the document, any number of them; panels moved and sized anywhere | 1–2 weeks |
 | 2 | **`DocumentSession` extracted** ([plan](panes-stage-2.md)). Pure refactor: one session, everything per-document moved into it. No behaviour change. | Nothing | 1–2 weeks; the riskiest |
-| 3 | **Drawing several sessions** on the one canvas, by pane rectangle; the worker's map of documents. A second document pane opens read-only. | Two documents side by side, the second for reading | 1 week |
-| 4 | **Editing in any pane**: the overlay editors per session (text, sheet, slides, media, page), selection, undo, find, rooms and autosave per session. | Edit any document in any pane | 1–2 weeks |
+| 3 | **Drawing several sessions** ([plan](panes-stage-3.md)) on the one canvas, by pane rectangle; the worker's map of documents. Ground work only (steps 1–4: the worker's documents by number, Flow per document, a channel per document, drawing in a rectangle); the canvas, pointers, sessions by pane and the second pane itself go with stage 4 (decided with David). | Nothing yet | days |
+| 4 | **Editing in any pane** ([plan](panes-stage-4.md)): the overlay editors per session (text, sheet, slides, media, page), selection, undo, find, rooms and autosave per session. Takes in stage 2's steps 11 and 15 ([plan](panes-stage-2.md)): the session builds its editors and is made after what it uses. Done: Split Right and Split Down on a document (the new pane and the one it splits share its room equally), and Open to the Side (Alt-click, Alt+Enter, a menu item in Files and on the Documents screen). | Edit any document in any pane | 1–2 weeks |
 | 5 | **Memory limits**: textures given back for hidden panes, documents closed past the limit and reopened when shown. | Many documents open without slowing down | days |
 | 6 | **One document in two panes**: one session, a camera per pane. | The same document in two places (top and bottom of a long report) | days to a week |
 
@@ -163,9 +163,9 @@ The code is in `client/src/panes/`:
 | File | What it does |
 | --- | --- |
 | `layout.ts` | The tree and every change to it, pure (tested in `client/test/paneLayout.test.ts`): `insert`, `move`, `remove`, `activate`, `resize`, `evenOut`, `normalize`, `parse` (a saved layout is checked: unknown kinds and duplicates are dropped), and `place`, which turns the tree and the workspace's box into a rectangle per group and per divider |
-| `kinds.ts` | The registry: `registerPaneKind` with a `PaneKind` (`id`, `title`, `min`, `size`, `grows`, `single`, `fixed`, `available`, `home`, `create`, `closed`). `create` gets a `PaneHost` and returns a `PaneView` (`el`, `actions`, `title`, `focus`, `regions`, `setVisible`, `resized`, `dispose`). Chat and Chats register here later, with no change to the core |
+| `kinds.ts` | The registry: `registerPaneKind` with a `PaneKind` (`id`, `title`, `min`, `size`, `grows`, `single`, `fixed`, `splits` (a kind of one that Split still makes another of: the document pane), `available`, `home`, `create`, `closed`). `create` gets a `PaneHost` and returns a `PaneView` (`el`, `lead`, `actions`, `title`, `focus`, `regions`, `setVisible`, `resized`, `dispose`). Chat and Chats register here later, with no change to the core |
 | `paneSystem.ts` | `PaneSystem`: draws the groups, tab bars and dividers in `#workspace`; dragging tabs, dividers, the keyboard, the pane menu, maximizing, the narrow-window switcher, F6 regions and saving the layout |
-| `documentPane.ts` | The document pane, written against `DocumentSession` / `DocumentSessions` with one session (`main`) behind it until stage 2 |
+| `documentPane.ts` | The document pane, written against `DocumentSession` / `DocumentSessions`; the session behind it is `session/documentSession.ts`'s class (one, `main`, until stage 3) |
 | `commands.ts` | The Window menu's commands (`window.*`) and the menu itself |
 | `panes.css` | Frames, tab bars, dividers, the drop indicator, the switcher; forced colours and reduced motion |
 
@@ -186,12 +186,15 @@ How it differs from the plan above, and the rules it keeps:
   window (or on a narrow window) there is no header at all, so the app with only the document open looks as it did. The document
   (a kind with `titledByWindow`) alone in its group has no header either, since the window's title already names it; it gets one
   when it shares its group with other tabs, or when another document is showing beside it.
-- **Drop targets**: over a group, its tab bar stacks; the quarter of it nearest an edge splits there; the middle stacks. The
-  window's own sides take only their outermost 6 px (and, at the bottom, the status bar below the panes), so a group reaching
-  the window's edge (Files down to the bottom) keeps its own edge there.
+- **Drop targets**: within 24 px of a side another group is beyond (the divider between them included, and the header row
+  too), the pane goes beside the group on that side: aiming for the line between two panes puts it between them, even while
+  the tab is dragged along the headers. Otherwise, over a group, its tab bar stacks; the quarter of it nearest an edge splits
+  there; the middle stacks. The window's own sides take only their outermost 6 px (and, at the bottom, the status bar below the
+  panes), so a group reaching the window's edge (Files down to the bottom) keeps its own edge there.
 - **The drop box**: while a tab is dragged, the box shows where the pane will be and how big: beside a group or along the
-  window's edge, its own rect in the layout the drop would make (`layoutAfter`, placed as `draw` places); onto tabs, the group it
-  joins.
+  window's edge, its own rect in the layout the drop would make (`layoutAfter`, placed as `draw` places), and, going between two
+  groups, at that size but centred on the line between them, over both (`straddle`), so it reads as between them rather than as a
+  smaller copy of one; onto tabs, the group it joins.
 - **Moving without dragging**: Move Pane Left/Right/Up/Down step into the neighbouring group; Move Next To › a pane › a side (or As a
   Tab) puts it straight beside any other pane (`PaneSystem.nextToChoices`, shared by the Window menu and each pane's menu). Along a
   split, a pane put beside another asks for its own size and neither is halved: the document takes up the difference.
@@ -202,8 +205,10 @@ How it differs from the plan above, and the rules it keeps:
   beside, the side and its size (`places`). A kind with no remembered place goes to its first `home` that exists.
 - **Pane kinds in stage 1**: document (fixed, cannot be closed), Files, Pages, Outline, Comments, Search (Search All Documents, no
   longer a dialog), Layers, Chat and Chats (`chat/mount.ts`; see [ai-chat.md](ai-chat.md)) (the picture tools' and the vector editor's panels in one pane). Their own close buttons, headers and
-  resize handles are gone (`ui/sidebarResize.ts` is removed); a pane's own buttons (Files' Back, New Folder, Collapse) go in its
-  header as `actions`.
+  resize handles are gone (`ui/sidebarResize.ts` is removed); a pane's own buttons go in its
+  header: `lead` right after its title (Files' Back, New Folder), `actions` at the far end by its menu (Files' Collapse All), kept
+  apart so buttons with different jobs aren't pressed for each other. A pane alone in its group keeps its title its own width
+  (`.wm-pane-single`) for this; when the bar folds, both sets go in the pane's menu.
 - **Kept per device** in `localStorage` under `word.panes` (`{ version: 1, layout, places }`), not in `SYNCED_KEYS`. The first time,
   the layout is built from the old `word.filesPanel`, `word.pagesPanel` and `word.layersPanel` choices and widths.
 - **Narrow windows** (`narrow()` from `ui/popup.ts`) show the active pane alone, with a list at the top (`choiceButton`) to pick

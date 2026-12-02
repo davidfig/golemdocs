@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SYNCED_KEYS } from '../src/settingsSync.ts';
-import { FLOW_DEFAULTS, FLOW_KEY, flowOptions, lineCharacters, LINE_LENGTHS, OUTLINE_KEY, parseFlowOptions, setFlowOption } from '../src/ui/flowOptions.ts';
+import { FLOW_DEFAULTS, FLOW_KEY, flowOptions, lineCharacters, LINE_LENGTHS, OUTLINE_KEY, parseFlowOptions, setFlowOption, TYPEWRITER_POSITIONS, typewriterFraction } from '../src/ui/flowOptions.ts';
 import { headingAt, sameHeadings } from '../src/ui/outlineHeadings.ts';
 
 test('Flow options follow the account', () => {
@@ -16,6 +16,7 @@ test('with nothing kept, Flow fills the window and shows page breaks, with the w
   assert.equal(FLOW_DEFAULTS.pageBreaks, true);
   assert.equal(FLOW_DEFAULTS.focus, false);
   assert.equal(FLOW_DEFAULTS.typewriter, false);
+  assert.equal(FLOW_DEFAULTS.typewriterAt, 'middle');
   assert.equal(FLOW_DEFAULTS.outline, false);
 });
 
@@ -24,6 +25,15 @@ test('a kept choice is read; a missing, unknown or unreadable one takes its defa
   assert.deepEqual(parseFlowOptions('{"lineLength":"huge","pageBreaks":"yes"}'), FLOW_DEFAULTS);
   assert.deepEqual(parseFlowOptions('not json'), FLOW_DEFAULTS);
   assert.deepEqual(parseFlowOptions('[1,2]'), FLOW_DEFAULTS);
+});
+
+test('the typewriter line is kept where chosen, from near the top down to the middle', () => {
+  assert.equal(parseFlowOptions('{"typewriter":true,"typewriterAt":"top"}').typewriterAt, 'top');
+  assert.equal(parseFlowOptions('{"typewriterAt":"bottom"}').typewriterAt, 'middle', 'an unknown place takes the middle');
+  const fractions = TYPEWRITER_POSITIONS.map(typewriterFraction);
+  assert.deepEqual(fractions, [...fractions].sort((a, b) => a - b), 'listed top to middle');
+  assert.equal(typewriterFraction('middle'), 0.5);
+  assert.ok(typewriterFraction('top') > 0 && typewriterFraction('top') < 0.25, 'near the top, with a few lines still showing above');
 });
 
 test('line lengths get shorter to longer, and Full Width has no cap', () => {

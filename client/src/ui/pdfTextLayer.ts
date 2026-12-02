@@ -18,7 +18,8 @@ export interface PdfTextPage {
 
 export interface PdfTextHost {
   camera: Camera;
-  canvas: HTMLCanvasElement;
+  /** The view's surface (where the document shows, taking the pointer; the drawing canvas lies under the panes). */
+  canvas: HTMLElement;
   page(id: number): PdfTextPage | undefined;
   /** The picked text now reads this. */
   setText(text: string): void;

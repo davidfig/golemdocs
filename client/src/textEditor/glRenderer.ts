@@ -5,6 +5,7 @@
 
 import { GlyphList, RectList, packColor } from '@golemdocs/layout';
 import { DARK_PAGE_RGB, type ForcedColors } from '../webgl/program.ts';
+import type { PaneOrigin } from '../webgl/pageRenderer.ts';
 import { CARET, REMOTE_ALPHA, REMOTE_FLAG, REMOTE_WIDTH, SELECTION, SQUIGGLE_COLORS, squiggleRects } from '../webgl/overlayColors.ts';
 import type { TextMark } from '../layout/protocol.ts';
 import { RectBatch, RectBatchRenderer } from '../webgl/shapes/rectBatch.ts';
@@ -52,6 +53,8 @@ export function levelColor(text: string): number {
 /** What the view says about the text on screen. */
 export interface DrawState {
   darkPages: boolean;
+  /** Where the view starts on the canvas, when it shares the canvas with other panes (see `PageRenderer.render`); else the whole canvas. */
+  at?: PaneOrigin;
   /** The system's contrast colors (Windows' contrast themes), which the text and its marks are drawn in, or null. */
   forced?: ForcedColors | null;
   caretVisible: boolean;
@@ -264,9 +267,17 @@ export class LineRenderer {
     const frame: LineFrame = { chunks: 0, glyphs: 0, drawCalls: 0, pending: false };
     this.freeOverlays();
     const page = state.forced ? state.forced.page : state.darkPages ? DARK_PAGE_RGB : 0xffffff;
-    gl.viewport(0, 0, camera.width, camera.height);
+    const at = state.at;
+    const paneY = at ? at.canvasHeight - at.y - camera.height : 0;
+    gl.viewport(at?.x ?? 0, paneY, camera.width, camera.height);
     gl.clearColor(((page >> 16) & 255) / 255, ((page >> 8) & 255) / 255, (page & 255) / 255, 1);
+    // Only the view is cleared: other panes on the canvas keep what they drew.
+    if (at) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(at.x, paneY, camera.width, camera.height);
+    }
     gl.clear(gl.COLOR_BUFFER_BIT);
+    if (at) gl.disable(gl.SCISSOR_TEST);
     const entries = this.entries();
     if (!this.lineIndex() || !entries.count) return frame;
 

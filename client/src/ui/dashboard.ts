@@ -89,6 +89,9 @@ export interface DashboardHost {
   /** The document open behind the dashboard (its ids in this browser and in the account), whose folder the dashboard starts in. */
   currentDocument(): { localId: string | null; cloudId: string | null };
   open(entry: LibraryEntry): void;
+  /** Whether a document can open in a pane of its own beside the one with the keyboard (docs/panes-stage-4.md), and opening it there. */
+  canOpenToSide?(): boolean;
+  openToSide?(entry: LibraryEntry): void;
   /** Called as the dashboard opens: draws any thumbnail still waiting for a pause in typing (the open document's card shows it). Resolves when it is stored. */
   settleThumbnail?(): Promise<void>;
   /** The pointer is on this document: a chance to start fetching what opening it needs. */
@@ -1053,11 +1056,15 @@ export class Dashboard {
       else setFileName(title, entry.name);
       open = h('button', { class: 'wm-card-open', attrs: { type: 'button', 'aria-label': chat ? t('panels.dashboard.openChat', { name: shown }) : t('panels.dashboard.open', { name: entry.name }) } }, thumb, h('span', { class: 'wm-card-name', title: chat ? t('panels.files.chatItem', { name: shown }) : entry.name }, fileIcon(entry.name, chat ? 'chat' : undefined), title), h('span', { class: 'wm-card-meta', text: meta }));
       warmOnHover(open, () => this.host.warm(entry));
-      open.addEventListener('click', () => {
+      open.addEventListener('click', (e) => {
         this.leave();
-        this.host.open(entry);
+        // Alt-click (Option on a Mac) opens it in a pane beside, as in the Files pane.
+        if (e.altKey && !chat && this.host.canOpenToSide?.()) this.host.openToSide?.(entry);
+        else this.host.open(entry);
       });
     }
+    // Open to the Side, as in the Files pane's menu: after Open.
+    const toSide = () => (this.host.canOpenToSide?.() ? [{ label: t('panels.files.openToSide'), run: () => (this.leave(), this.host.openToSide?.(entry)) }] : []);
 
     const badges = h('div', { class: 'wm-badges' });
     // Audio or video in the vault too big for the account: opened, and shown in Finder, and nothing else (it is renamed, moved and deleted there).
@@ -1066,6 +1073,7 @@ export class Dashboard {
       const card = h('article', { class: 'wm-card' }, open, badges);
       this.cardMenu(card, () => [
         { label: t('panels.files.openItem'), run: () => open.click() },
+        ...toSide(),
         ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ], entry.name);
       return card;
@@ -1096,9 +1104,10 @@ export class Dashboard {
     // The same commands, in the same order, as a document's menu in the Files pane (filesPanel.ts, fileItems).
     this.cardMenu(card, () => [
       { label: t('panels.files.openItem'), run: () => open.click() },
+      // A chat opens in a chat pane; Open as Document stands in for Open to the Side.
       ...(this.host.isChat?.(entry) && this.host.openAsDocument
         ? [{ label: t('panels.files.openAsDocument'), run: () => (this.leave(), this.host.openAsDocument!(entry)) }]
-        : []),
+        : toSide()),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
       ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => rename.click() }]),

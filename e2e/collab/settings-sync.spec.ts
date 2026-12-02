@@ -35,7 +35,7 @@ async function another(browser: Browser, email: string, options: Parameters<Brow
   return { context, page, app: new App(page) };
 }
 
-test('a setting made on one computer is there on the next, and the status bar is one of them', async ({ browser }) => {
+test('a setting made on one computer is there on the next, and the status bar is one of them', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'settings');
   await person.app.blank();
   await expect(person.page.locator('#footer')).toBeVisible();
@@ -102,7 +102,7 @@ test('settings from the account show at once, without loading the page again, an
   await person.context.close();
 });
 
-test('a language from the account shows from the next load', async ({ browser }) => {
+test('a language from the account shows from the next load', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'language');
   await person.app.blank();
   // This browser's own language goes up first, or it would land on top of the one put in the account below.
@@ -125,7 +125,7 @@ test('a language from the account shows from the next load', async ({ browser })
   await person.context.close();
 });
 
-test('what the account has ignored in the open document is kept when something more is ignored in it', async ({ browser }) => {
+test('what the account has ignored in the open document is kept when something more is ignored in it', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'ignored');
   const { app, page } = person;
   await app.blank();
@@ -165,7 +165,7 @@ test('what the account has ignored in the open document is kept when something m
   await person.context.close();
 });
 
-test('a view mode from the account leaves a picture where it is', async ({ browser }) => {
+test('a view mode from the account leaves a picture where it is', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'viewmode');
   const { app, page } = person;
   await app.goto('?doc=welcome');
@@ -185,7 +185,7 @@ test('a view mode from the account leaves a picture where it is', async ({ brows
   await person.context.close();
 });
 
-test('the language showing can be chosen again after the account saved another for the next load', async ({ browser }) => {
+test('the language showing can be chosen again after the account saved another for the next load', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'language-back');
   const { app, page } = person;
   await app.goto('?doc=welcome');

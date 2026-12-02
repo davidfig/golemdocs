@@ -14,27 +14,41 @@ import type { PaneInfo, PaneSystem } from './panes/paneSystem.ts';
 
 export const AUTOMATION_VERSION = 1;
 
+/** What `golem.doc` can do with a document: the active document pane's, or a given pane's (`golem.doc.in`). */
+export interface GolemDoc {
+  outline(): Promise<OutlineNode[] | null>;
+  text(): Promise<string>;
+  markdown(): Promise<string>;
+  select(paragraph: number, from?: number, to?: number): Promise<void>;
+  open(source: string, timeoutMs?: number): Promise<void>;
+  wordHistory(): Promise<WordHistoryInfo | null>;
+}
+
 /** What main.ts gives the API. */
 export interface AutomationContext {
   registry: CommandRegistry;
-  loaded: () => boolean;
+  /**
+   * Each call about the document takes the document pane it is about (`pane`, a pane id from `golem.panes.list()`), or the
+   * active one when it names none; one that names no document pane throws.
+   */
+  loaded: (pane?: string) => boolean;
   status: () => string;
   selection: () => { text: string; caret: unknown };
   /** The open document's paragraphs, or null when it has none (a PDF, a plain text file, a workbook). */
-  outline: () => Promise<OutlineNode[] | null>;
+  outline: (pane?: string) => Promise<OutlineNode[] | null>;
   /** The open document as plain text, or as Markdown; rejects when its kind can't be written that way. */
-  text: () => Promise<string>;
-  markdown: () => Promise<string>;
+  text: (pane?: string) => Promise<string>;
+  markdown: (pane?: string) => Promise<string>;
   /** Selects in paragraph `paragraph` (an index from `outline`) from `from` to `to` (model offsets). */
-  select: (paragraph: number, from: number, to: number) => void;
+  select: (paragraph: number, from: number, to: number, pane?: string) => void;
   /** Opens a document by its source (`local:<id>`, a sample's name such as `welcome`). */
-  open: (source: string) => void;
+  open: (source: string, pane?: string) => void;
   /** How many documents have begun opening so far. */
   opensBegun: () => number;
   /** Resolves once the layout worker has handled every message sent so far. */
   ping: () => Promise<void>;
   /** The open document's word history (wordHistory.ts), once loaded, or null when its writing is not kept. */
-  wordHistory: () => Promise<WordHistoryInfo | null>;
+  wordHistory: (pane?: string) => Promise<WordHistoryInfo | null>;
   /** Stores a document's bytes by its vault path, as a script or the desktop vault does (making its folders); its key. */
   storeVault: (path: string, bytes: Uint8Array) => Promise<string>;
   /** Every folder, as a path from the top (`AI/Conversations`), with its id. */
@@ -108,13 +122,9 @@ export interface GolemAutomation {
     list(filter?: string): CommandInfo[];
     run(id: string): boolean;
   };
-  doc: {
-    outline(): Promise<OutlineNode[] | null>;
-    text(): Promise<string>;
-    markdown(): Promise<string>;
-    select(paragraph: number, from?: number, to?: number): Promise<void>;
-    open(source: string, timeoutMs?: number): Promise<void>;
-    wordHistory(): Promise<WordHistoryInfo | null>;
+  doc: GolemDoc & {
+    /** The document in document pane `paneId` (`golem.panes.list()` gives the ids): the same calls, about that pane's document. */
+    in(paneId: string): GolemDoc;
   };
   vault: {
     store(path: string, text: string): Promise<string>;
@@ -151,6 +161,7 @@ golem.doc.markdown()              the whole document as Markdown (word processin
 golem.doc.select(p, from?, to?)   selects in paragraph p (an outline index), from/to as offsets in it; waits for it
 golem.doc.open(source)            opens a document ("welcome", "local:<id>", ...) and waits until it is laid out
 golem.doc.wordHistory()           the words at the end of each day written in it ({ today, days }), or null if not kept
+golem.doc.in(paneId)              the same calls, about the document in document pane paneId (golem.panes.list() gives the ids)
 golem.vault.store(path, text)     saves a document by its vault path ("Notes/Plan.md") as a script would, making its folders; its key
 golem.vault.folders()             every folder as a path from the top, with its id
 golem.selection()                 the selected text and the caret
@@ -163,7 +174,7 @@ golem.panes.split(id, edge?, kind?)  a new pane beside pane id ("right" by defau
 golem.panes.move(id, target)      into another pane's group ({ pane, index? }), beside it ({ pane, edge }) or { window: edge }
 golem.panes.focus(id) / close(id) gives a pane the keyboard / closes it (not the document)
 golem.panes.maximize(id?) / evenOut()  Maximize Pane (again to restore) / Even Out Panes
-golem.panes.resize(id, by)        moves the divider after pane id's group by \`by\` px
+golem.panes.resize(id, by)        moves the divider after pane id's group (before it, for the last) by \`by\` px
 golem.panes.restore(layout)       puts back a layout read with layout()
 
 Commands run through the same checks as the menus. Read results back with outline(), text() or dialogs(); for
@@ -307,9 +318,9 @@ const frame = (): Promise<void> => new Promise((resolve) => {
 export function createAutomation(context: AutomationContext): GolemAutomation {
   const { registry } = context;
 
-  async function waitIdle(timeoutMs = 30_000): Promise<void> {
+  async function waitIdle(timeoutMs = 30_000, pane?: string): Promise<void> {
     const until = performance.now() + timeoutMs;
-    while (!context.loaded()) {
+    while (!context.loaded(pane)) {
       if (performance.now() > until) throw new Error(`golem.waitIdle: the document did not finish loading in ${timeoutMs} ms (status: ${context.status() || 'none'})`);
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
@@ -317,6 +328,30 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
     await frame();
     await frame();
   }
+
+  /** The document in document pane `pane`, or in the active one. */
+  const docOf = (pane?: string): GolemDoc => ({
+    outline: () => context.outline(pane),
+    text: () => context.text(pane),
+    markdown: () => context.markdown(pane),
+    async select(paragraph, from = 0, to = from) {
+      context.select(paragraph, from, to, pane);
+      await waitIdle(30_000, pane);
+    },
+    async open(source, timeoutMs = 30_000) {
+      // The source is read (perhaps fetched) before the document begins to open and `loaded` is cleared: wait for that first.
+      const before = context.opensBegun();
+      const until = performance.now() + timeoutMs;
+      context.open(source, pane);
+      while (context.opensBegun() === before) {
+        if (performance.now() > until) throw new Error(`golem.doc.open: "${source}" did not begin to open in ${timeoutMs} ms (status: ${context.status() || 'none'})`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await waitIdle(Math.max(until - performance.now(), 1000), pane);
+    },
+    wordHistory: () => context.wordHistory(pane),
+  });
+  const doc = docOf();
 
   return {
     version: AUTOMATION_VERSION,
@@ -342,27 +377,7 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
       list: (filter) => listCommands(registry, filter),
       run: (id) => runCommand(registry, id),
     },
-    doc: {
-      outline: () => context.outline(),
-      text: () => context.text(),
-      markdown: () => context.markdown(),
-      async select(paragraph, from = 0, to = from) {
-        context.select(paragraph, from, to);
-        await waitIdle();
-      },
-      async open(source, timeoutMs = 30_000) {
-        // The source is read (perhaps fetched) before the document begins to open and `loaded` is cleared: wait for that first.
-        const before = context.opensBegun();
-        const until = performance.now() + timeoutMs;
-        context.open(source);
-        while (context.opensBegun() === before) {
-          if (performance.now() > until) throw new Error(`golem.doc.open: "${source}" did not begin to open in ${timeoutMs} ms (status: ${context.status() || 'none'})`);
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        await waitIdle(Math.max(until - performance.now(), 1000));
-      },
-      wordHistory: () => context.wordHistory(),
-    },
+    doc: { ...doc, in: (paneId) => docIn(context, docOf, paneId) },
     vault: {
       store: (path, text) => context.storeVault(path, new TextEncoder().encode(text)),
       folders: () => context.vaultFolders(),
@@ -373,6 +388,16 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
     waitIdle,
     panes: paneApi(context.panes),
   };
+}
+
+/** `golem.doc.in(paneId)`: the document in a given document pane, asked of that pane's session whichever pane is active. */
+function docIn(context: AutomationContext, docOf: (pane: string) => GolemDoc, paneId: string): GolemDoc {
+  const panes = context.panes()?.list() ?? [];
+  const pane = panes.find((p) => p.id === paneId);
+  const documents = panes.filter((p) => p.kind === 'document').map((p) => p.id);
+  if (!pane) throw new Error(`golem.doc.in: no pane "${paneId}"; the document panes are ${documents.join(', ') || 'none'}`);
+  if (pane.kind !== 'document') throw new Error(`golem.doc.in: pane "${paneId}" is ${pane.kind}, not a document; the document panes are ${documents.join(', ') || 'none'}`);
+  return docOf(paneId);
 }
 
 function paneApi(get: () => PaneSystem | null): GolemAutomation['panes'] {

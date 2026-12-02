@@ -37,6 +37,7 @@ test('a book opens on another device where it was left, and going back on that o
   await first.page.goto('/?doc=welcome');
   await first.app.ready();
   await importFile(first.app, buildEpub());
+  await first.app.run('view.print'); // a book starts in Flow, which has no pages to turn
   await first.app.press('PageDown', 7);
   await expect.poll(() => pageInView(first.page)).toBe(8);
   // Sent a few seconds after the reading settles.
@@ -45,6 +46,7 @@ test('a book opens on another device where it was left, and going back on that o
   // The same book on another computer (its own copy of the file): it opens on page 8, and says why.
   const second = await anotherDevice(browser, first.email);
   await importFile(second.app, buildEpub());
+  await second.app.run('view.print');
   await expect.poll(() => pageInView(second.page), { timeout: 15_000 }).toBe(8);
   await expect(second.page.locator('.wm-toast')).toContainText('another device');
 

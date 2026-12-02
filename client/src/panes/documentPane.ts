@@ -11,6 +11,8 @@ export interface DocumentSession {
   readonly id: string;
   /** Its view: the rulers and the viewport with the canvas and what is drawn over it. */
   readonly el: HTMLElement;
+  /** The part of `el` the document shows in, named after it when the pane is not the first. */
+  readonly viewport: HTMLElement;
   /** The document's name, or what the pane is called with none open. */
   title(): string;
   /** Gives the document the keyboard. */
@@ -23,8 +25,14 @@ export interface DocumentSession {
 
 /** The sessions open now. */
 export interface DocumentSessions {
-  /** The session a document pane shows: by the id it kept, or the one open now. */
-  get(id?: string): DocumentSession;
+  /** The session a document pane shows, by the id it kept; with none, the first pane's. Undefined for an id no longer open. */
+  get(id?: string): DocumentSession | undefined;
+  /** A new session, for another document pane (docs/panes-stage-4.md), with the pane's id, which it keeps across restarts. */
+  create(pane: string): DocumentSession;
+  /** The pane showing session `id` was closed: let it go. */
+  release(id: string): void;
+  /** Whether Split Right and Split Down make another document pane (docs/panes-stage-4.md). */
+  splits(): boolean;
 }
 
 /** The pane state a document pane keeps: which session it shows. */
@@ -44,17 +52,31 @@ export function registerDocumentPane(sessions: DocumentSessions): void {
     // One document at a time until several can be open (docs/panes.md, stages 2 to 6).
     single: true,
     fixed: true,
+    splits: () => sessions.splits(),
     unnamed: true,
     titledByWindow: true,
     create(host, state): PaneView {
-      const session = sessions.get((state as DocumentPaneState | undefined)?.session);
-      host.save({ session: session.id } satisfies DocumentPaneState);
+      // The pane keeps which session it shows, by id, and asks for it each time: a new open makes a new session behind the same id.
+      // The first document pane shows the first session; another (or one whose session is gone, after a reload) gets a new one.
+      const kept = (state as DocumentPaneState | undefined)?.session;
+      const id = (kept !== undefined && sessions.get(kept)?.id) || (host.id === DOCUMENT_PANE ? sessions.get()!.id : sessions.create(host.id).id);
+      host.save({ session: id } satisfies DocumentPaneState);
+      const session = (): DocumentSession => sessions.get(id) ?? sessions.get()!;
       return {
-        el: session.el,
-        title: () => session.title(),
-        focus: () => session.focus(),
-        regions: () => session.regions(),
-        setVisible: (visible) => session.setVisible?.(visible),
+        el: session().el,
+        title: () => {
+          const shown = session();
+          const name = shown.title();
+          // Another document pane is a region of the page (the first is its `main`), named after its document for a screen reader.
+          if (host.id !== DOCUMENT_PANE && shown.viewport.getAttribute('aria-label') !== name) shown.viewport.setAttribute('aria-label', name);
+          return name;
+        },
+        focus: () => session().focus(),
+        regions: () => session().regions(),
+        setVisible: (visible) => session().setVisible?.(visible),
+        dispose: () => {
+          if (host.id !== DOCUMENT_PANE) sessions.release(id);
+        },
       };
     },
   });

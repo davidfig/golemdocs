@@ -49,6 +49,19 @@ test('a pane put beside another along the split asks for its own size; the other
   assert.equal(placed.groups.get('g4')!.width, 200);
 });
 
+test('a second document put beside the first shares its room equally, along the split or across it', () => {
+  const grows = (g: Group) => g.panes.some((p) => p.kind === 'document');
+  const right = insert(sample(), { id: 'doc2', kind: 'document' }, { group: 'g3', edge: 'right' }, 'g4', 'half') as Split;
+  assert.deepEqual(right.sizes, [200, 160, 320, 320]);
+  const wide = place(right, { ...box, width: 1400 }, { grows, divider: 0 });
+  assert.equal(wide.groups.get('g1')!.width, 200);
+  assert.equal(wide.groups.get('g3')!.width, wide.groups.get('g4')!.width);
+  const down = insert(sample(), { id: 'doc2', kind: 'document' }, { group: 'g3', edge: 'bottom' }, 'g4', 'half');
+  const placed = place(down, box, { grows, divider: 0 });
+  assert.equal(placed.groups.get('g3')!.height, 300);
+  assert.equal(placed.groups.get('g4')!.height, 300);
+});
+
 test('splitting across the direction makes a nested split', () => {
   const layout = insert(sample(), { id: 'comments', kind: 'comments' }, { group: 'g3', edge: 'bottom' }, 'g4', 100);
   const inner = (layout as Split).children[2] as Split;
@@ -161,4 +174,27 @@ test('findPane and panes read in order', () => {
   assert.deepEqual(panes(layout).map((p) => p.id), ['files', 'pages', 'document']);
   assert.equal(findPane(layout, 'pages')!.group.id, 'g2');
   assert.equal(findPane(layout, 'nope'), null);
+});
+
+test('the drop box for a pane going between two others is centred on the line between them; at the window\'s side it stays put', async () => {
+  const { straddle } = await import('../src/panes/paneSystem.ts');
+  const target = { x: 200, y: 0, width: 300, height: 600 };
+  const landing = { x: 500, y: 0, width: 240, height: 600 };
+  // Right of the target, with a pane beyond: across the line at 500.
+  assert.deepEqual(straddle(landing, target, 'right', 1000, 600), { x: 380, y: 0, width: 240, height: 600 });
+  // Left of it: across the line at 200.
+  assert.equal(straddle({ ...landing, x: 200 }, target, 'left', 1000, 600).x, 80);
+  // Below, across a line between two rows.
+  assert.equal(straddle({ x: 200, y: 300, width: 300, height: 100 }, { x: 200, y: 0, width: 300, height: 300 }, 'bottom', 1000, 600).y, 250);
+  // At the window's edge there is no line to share: where the pane will be.
+  const edge = { x: 760, y: 0, width: 240, height: 600 };
+  assert.deepEqual(straddle(edge, { x: 500, y: 0, width: 500, height: 600 }, 'right', 1000, 600), edge);
+  // Never past the window.
+  assert.equal(straddle({ x: 60, y: 0, width: 240, height: 600 }, { x: 0, y: 0, width: 60, height: 600 }, 'right', 1000, 600).x, 0);
+  // With a 4 px divider between two groups (one ends at 500, the next starts at 504), right of the first and left of the second
+  // are the same place: the box doesn't move as the pointer crosses from one to the other.
+  const left = straddle(landing, target, 'right', 1000, 600, 4);
+  const right = straddle({ ...landing, x: 504 }, { x: 504, y: 0, width: 300, height: 600 }, 'left', 1000, 600, 4);
+  assert.equal(left.x, right.x);
+  assert.equal(left.x, 502 - 120);
 });

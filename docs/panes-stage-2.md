@@ -126,17 +126,47 @@ every step the app behaves exactly as before; the full e2e suite runs before the
 
 6. **`DocumentSession` class in `client/src/session/`, holding the `OpenDocument`.** `current` becomes `session.doc` (a mechanical
    rename, done and merged in one go to keep the conflict window short). A `let session` global points at the one session.
+   Done: `session/documentSession.ts` holds `OpenDocument`, `OpenAsk` (with `Jump` and `EditedPicture`) and `noDocument()`, and the
+   class `DocumentSession` holds `doc`. It is also the pane system's session (it implements `panes/documentPane.ts`'s
+   `DocumentSession`: id, element, title, focus, F6 regions), so the document pane is given it directly rather than a stand-in
+   object. `session` is a `const` (one session, whose `doc` changes on each open). The rename went through the TypeScript language
+   service (about 360 references), after renaming the locals that were called `session` (journal sessions, the vector editor's)
+   to `journalSession` and `vectorSession` so nothing reads a local in its place.
 7. **Pages and layout:** `pages`, `pagesById`, `expectedPages`, `keepPages`, `annotating`, `formMode`, `loaded`, the shelf's pages,
-   the renderer's images, and `applyLayout`, move in; the worker callbacks object becomes the session's `fromWorker`.
+   the renderer's images, and `applyLayout`, move in; the worker callbacks object becomes the session's `fromWorker`. Done, first
+   half: `pages`, `pagesById`, `expectedPages`, `keepPages`, `annotating`, `formMode`, `loaded` and the page shelf are the session's
+   fields (`session.pages`...), and `session` is declared where the document's state starts in `main.ts`, ahead of everything that
+   reads it. Second half, done: the page bookkeeping of `applyLayout` is `session.applyPages(update)` (new pages made ready,
+   dropped ones let go of, the order taken; the session is given the GL context and the glyph atlases), and `applyLayout` keeps
+   what shows the pages (panels, arrangement, the view held on the kept place), which is the view's (step 12). The pictures'
+   textures are the session's (`session.images`), which the one renderer is pointed at when a document opens. Not done: the
+   worker's callbacks as the session's `fromWorker`. They close over the open in progress (`opening`, its start time, its
+   options) and call some thirty functions of `main.ts`; moving them now would only pass all of those in. They move with
+   opening itself (step 14), when an open makes a session and the worker talks to each one (stage 3).
 8. **Selection:** `selection`, the selection facts, `comments`, undo flags and `applySelection`'s document part move in. The rest of
-   `applySelection` becomes a `selectionChanged` event that the dialogs and panels listen to only for the active session.
+   `applySelection` becomes a `selectionChanged` event that the dialogs and panels listen to only for the active session. Done:
+   `session.takeSelection(update)` keeps the selection (`session.selection`, the `SelectionLayer`, now made by the session) and
+   what is true there (`selectionFormat`, `comments`, `painting`, `inTable`, `sectionColumns`, `sectionPage`, `link`, `math`,
+   `canUndo`, `canRedo`, `defaultTabStop`), then calls its `onSelectionChanged` listeners. `main.ts` listens with `showSelection`
+   (the rest of what `applySelection` did: panels, dialogs, menus, the caret's blink, the view). With one session every listener
+   hears it; choosing the active session's is stage 3's. `session` is now declared right after the glyph atlases, since the
+   selection layer is set up at start-up.
 9. **Saving and rooms:** the autosave, shared and thumbnail timers, `documentEdited`, `saveIfEdited`, `saveInBrowser`'s document part,
-   the room handles and their join and leave functions, `watchedNext` / `watchedOpening`.
+   the room handles and their join and leave functions, `watchedNext` / `watchedOpening`. Done for the state: the autosave and
+   shared-upload timers, the thumbnail's quiet runner and the thumbnail being drawn, the text and sheet room handles with
+   `sheetRoomDoc`, and `watchedNext` / `watchedOpening` are the session's. The `saving` chain and `savesInFlight` stay the app's
+   (decided above), as do `roomSnapshots` / `roomRetries` (by library entry). The functions (`documentEdited`, `saveIfEdited`,
+   `saveInBrowser`, joining and leaving rooms) stay in `main.ts`, reading the session's state: each calls a dozen of the app's
+   pieces (the library, the uploads queue, the account, the chrome), so they move once the session is made with those to hand
+   (step 15), rather than being handed them one by one now.
 10. **Everything else per document**, a group per commit: live blocks (`liveProblems`, `liveForeign`, `liveProblemTold`), pictures and
     drawings (picture, Draw and drawing undo, `baseFor`, `embeddedDrawing`), Markdown source, audio and media, book reading, word
     counts and history.
 11. **The editors and overlays are built by the session** (one session, so still one of each), each given the session's camera
-    rather than the global.
+    rather than the global. Moved to stage 4 (decided with David): since step 14 each open makes a new session, so editors built
+    by the session would have to be built once and handed over on every open, which makes them the pane's, not the document's;
+    stage 4 ("the overlay editors per session") is where each document gets its own. They already use `session.view.camera`
+    (step 12), the pane's camera, which every session in the pane shares.
 
 The AI chat (`client/src/chat/host.ts`) reaches the document only through `openChatDocument()` in `main.ts`, the one place that
 looks at which editor is active. When the session exists, build it from `activeSession()`; nothing else of the chat's changes.
@@ -145,19 +175,53 @@ looks at which editor is active. When the session exists, build it from `activeS
 
 12. **`DocumentView`** holding the camera, `bounds`, the grid, `cameraPlaced`, `userMoved`, `keepHeldAt`, `pendingView`, the reading
     place and the reflow width last sent, with `clampView`, `reveal`, `pageAt`, `arrange`, `placeCamera` and the reading functions as
-    its methods. Its size comes from its rectangle (the document pane's frame), not from `canvas.clientWidth`.
+    its methods. Its size comes from its rectangle (the document pane's frame), not from `canvas.clientWidth`. Done before step
+    11 (whose editors are to be given the session's camera, which is the view's): `session/documentView.ts`'s `DocumentView` is
+    `session.view`, holding the camera, `bounds`, the grid and its state, `cameraPlaced`, `userMoved`, `keepHeldAt`,
+    `outlineJump`, `pendingView` / `viewRestored`, the reading hold, and what Flow and focus mode last told the worker. Not done
+    yet: the functions as its methods, and its size from its rectangle (the canvas is still the view's size; the two are the
+    same while there is one document pane). Second half, done: the view's size is its frame's (`DocumentView.width` / `height`,
+    the document pane's viewport), which every `canvas.clientWidth` / `clientHeight` reads now (the canvas fills the viewport, so
+    the numbers are the same until stage 3 draws several panes on one canvas); `pageAt` and `reveal` are its methods. `clampView`,
+    `arrange` and `placeCamera` stay in `main.ts`: each asks which editor holds the document, so they move with the editors
+    (stage 4).
 13. **`render` split** into the app's frame (scheduling, stats, chrome) and `view.draw()` (the document, its overlays, the caret mirror),
-    called for the one view.
+    called for the one view. Done: `render` is the app's frame (scheduling, frame stats, the chrome, the panes and panels, the
+    layers panel, debug), and calls `drawView(session)` (what Flow and focus mode tell the worker, then the pages or the editor
+    holding the document) before the chrome and `placeOverlays(session)` (the form, PDF, handle, frame, crop and Draw layers, the
+    reading layer and the textarea at the caret) after it, since the chrome can change the viewport's size. Both take the session,
+    so the frame can call them for each pane in stage 3.
 
 **D. Opening and closing ★**
 
 14. **Closing apart from opening.** `beginOpen` becomes `session.dispose()` (save, leave rooms, close editors, free pages) and
-    `new DocumentSession(...)`. Nothing open is a session of its own kind, so close is no longer an open.
-15. **Session made after everything it uses**, so the start-up order no longer depends on the first open being last.
+    `new DocumentSession(...)`. Nothing open is a session of its own kind, so close is no longer an open. Done, first half: each
+    open makes a new session (`session = session.next(doc, keep)`), and the one before is let go of: its save timers stop (what they
+    would have saved was saved as the open began, and before, one firing after the switch saved the new document early), its word
+    history is closed, and its pages are freed. What goes on is handed over: the view, the selection layer and the pictures'
+    textures (the pane's, drawn by whichever document it shows; the editors were given the view's camera when they were built), the
+    room and which save of a watched document is being opened, those listening to the selection, and the blocks' problems (by
+    source, as before). Decided with David: a changed drawing opened again in place carries its old pages over (`keep.pages`), so
+    nothing flashes blank until the new ones are laid out, and a changed picture or drawing keeps its picture history and in-place
+    drawing (`keep.picture`). What one open hands the next goes in its ask, not on the session (which the next open replaces): a
+    Markdown note's Insert › Drawing opens the note again with `OpenAsk.newDrawing`, the drawings it had, so the new one is opened
+    for drawing once it shows (found by `vector-embedded.spec.ts` when it was set on the session). Likewise the document pane keeps
+    the id of the session it shows and asks for the session each time (`panes/documentPane.ts`), rather than the session it was
+    made with (found by `accessibility/panes.spec.ts`: the pane's title, and so its divider's name, stayed the first session's). Not done yet: saving, leaving rooms and closing the editors are still `beginOpen`'s, ahead of
+    `next`; and closing is still opening "none". Moved to stage 3: closing a document pane is where a session has to be let go of
+    with nothing opened after it; until then File › Close keeps opening the empty document under the No Document screen, which
+    every command, `golem.waitIdle` and the first layout already handle, rather than adding a session with no document to all of
+    them for no change anyone sees.
+15. **Session made after everything it uses**, so the start-up order no longer depends on the first open being last. Moved to
+    stage 4 with step 11 (decided with David): the session is made at start-up, before the editors, because the selection layer
+    and the camera are set up early; it can be made last only once it builds the editors.
 
 **E. Tests and automation**
 
-16. **`window.golem.doc` and the e2e hooks follow the active session**, with `golem.doc.in(paneId)` ready for stage 3.
+16. **`window.golem.doc` and the e2e hooks follow the active session**, with `golem.doc.in(paneId)` ready for stage 3. Done: the
+    automation context's functions and the `window` hooks read `session` when called (it is a `let`, replaced on each open), so
+    they follow the session shown. `golem.doc.in(paneId)` checks the pane is a document pane (naming the document panes when it is
+    not) and answers as `golem.doc`, the one session's; stage 3 gives it that pane's session (`createAutomation`, `docIn`).
 
 ## For stage 3, found on the way
 

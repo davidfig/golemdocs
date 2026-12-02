@@ -115,10 +115,11 @@ test.describe('Overview', () => {
     await expect(panel(app)).toBeVisible();
     const thumb = app.page.locator('.wm-pages-thumb').first();
     const before = (await thumb.boundingBox())!.width;
-    const edge = (await app.page.getByRole('separator', { name: 'Resize Overview and Welcome to Golem Docs' }).boundingBox())!;
+    // The Overview starts to the right of the document: its divider is on its left, and dragging it left widens it.
+    const edge = (await app.page.getByRole('separator', { name: 'Resize Welcome to Golem Docs and Overview' }).boundingBox())!;
     await app.page.mouse.move(edge.x + edge.width / 2, edge.y + 100);
     await app.page.mouse.down();
-    await app.page.mouse.move(edge.x + edge.width / 2 + 100, edge.y + 100, { steps: 4 });
+    await app.page.mouse.move(edge.x + edge.width / 2 - 100, edge.y + 100, { steps: 4 });
     await app.page.mouse.up();
     await expect.poll(async () => Math.round((await thumb.boundingBox())!.width)).toBe(Math.round(before + 100));
     // Drawn again at the new size, not stretched.

@@ -51,6 +51,8 @@ import './panes.css';
 /** The height of a group's tab bar. */
 export const HEADER = 28;
 const DIVIDER = 4;
+/** How near the side of a group, in CSS pixels, a dragged pane is put beside it there whatever else is under the pointer. */
+const SNAP = 24;
 /** How far an arrow key moves a divider (Shift: four times as far). */
 const STEP = 16;
 const VERSION = 1;
@@ -95,6 +97,7 @@ interface Frame {
 interface GroupChrome {
   header: HTMLElement;
   tabs: HTMLElement;
+  lead: HTMLElement;
   actions: HTMLElement;
   menu: HTMLButtonElement;
   close: HTMLButtonElement;
@@ -112,6 +115,9 @@ type Place = { stack: string } | { beside: string; edge: Edge; size: number };
 
 let lastId = 0;
 const newId = (prefix: string): string => `${prefix}${Date.now().toString(36)}${(++lastId).toString(36)}`;
+
+/** A pane of `kind` is in the layout already. */
+const existingOfKind = (layout: Layout, kind: string): boolean => panes(layout).some((p) => p.kind === kind);
 
 export class PaneSystem {
   private layout: Layout;
@@ -221,22 +227,28 @@ export class PaneSystem {
 
   // --- Changing ----------------------------------------------------------------------------------------
 
-  /** Shows a pane of `kind`: brings one forward if there is one (a single kind), or adds it where it was last, or at its home. Its id. */
-  show(kind: string, options: { focus?: boolean; state?: unknown; edge?: Edge; besidePane?: string } = {}): string | null {
+  /**
+   * Shows a pane of `kind`: brings one forward if there is one (a single kind), or adds it where it was last, or at its home. Its id.
+   * `another`: adds one even of a single kind (a second document pane), with an id of its own.
+   */
+  show(kind: string, options: { focus?: boolean; state?: unknown; edge?: Edge; besidePane?: string; another?: boolean } = {}): string | null {
     const spec = paneKind(kind);
     if (!spec) return null;
-    const existing = spec.single ? panes(this.layout).find((p) => p.kind === kind) : undefined;
+    const existing = spec.single && !options.another ? panes(this.layout).find((p) => p.kind === kind) : undefined;
     if (existing) {
       this.reveal(existing.id, options.focus);
       return existing.id;
     }
-    const pane: PaneRef = { id: spec.single ? kind : newId('p'), kind, ...(options.state !== undefined && { state: options.state }) };
+    const pane: PaneRef = { id: spec.single && !existingOfKind(this.layout, kind) ? kind : newId('p'), kind, ...(options.state !== undefined && { state: options.state }) };
     const size = spec.size ?? DEFAULT_SIZE;
     const place = options.besidePane ? null : this.places[kind];
     const anchorOf = (paneId: string) => findPane(this.layout, paneId)?.group.id;
     let layout: Layout | null = null;
     if (options.besidePane && anchorOf(options.besidePane)) {
-      layout = insert(this.layout, pane, { group: anchorOf(options.besidePane)!, edge: options.edge ?? 'right' }, newId('g'), size);
+      // Another of a kind that grows (a second document) shares the room of the one it goes beside equally, sized as drawn now.
+      const halves = !!options.another && !!spec.grows;
+      const from = halves ? remember(this.layout, this.placed.sizes) : this.layout;
+      layout = insert(from, pane, { group: anchorOf(options.besidePane)!, edge: options.edge ?? 'right' }, newId('g'), halves ? 'half' : size);
     } else if (place && 'stack' in place && anchorOf(place.stack)) {
       layout = insert(this.layout, pane, { group: anchorOf(place.stack)! }, newId('g'));
     } else if (place && 'beside' in place && anchorOf(place.beside)) {
@@ -267,17 +279,18 @@ export class PaneSystem {
     const found = findPane(this.layout, paneId);
     if (!found) return false;
     const pane = found.group.panes[found.index];
-    const spec = paneKind(pane.kind);
-    if (spec?.fixed) return false;
+    if (this.fixed(pane)) return false;
     this.places[pane.kind] = this.placeOf(pane.id);
     const layout = remove(this.layout, paneId);
     if (!layout) return false;
     const hadFocus = this.frames.get(paneId)?.el.contains(document.activeElement);
     const title = this.title(pane);
     this.set(layout);
-    if (byPerson) spec?.closed?.();
+    if (byPerson) paneKind(pane.kind)?.closed?.();
     if (this.activeId === paneId) {
-      const next = this.shownPane(found.group) ?? panes(this.layout).find((p) => paneKind(p.kind)?.grows) ?? panes(this.layout)[0];
+      // The group as it is now (`found` is from before the close, and would still name the closed pane).
+      const group = findGroup(this.layout, found.group.id);
+      const next = (group && this.shownPane(group)) ?? panes(this.layout).find((p) => paneKind(p.kind)?.grows) ?? panes(this.layout)[0];
       this.activeId = next.id;
       if (hadFocus) this.focus(next.id);
     }
@@ -350,7 +363,12 @@ export class PaneSystem {
   /** Whether Close Pane would close it (not the document). */
   canClose(paneId: string): boolean {
     const found = findPane(this.layout, paneId);
-    return !!found && !paneKind(found.group.panes[found.index].kind)?.fixed;
+    return !!found && !this.fixed(found.group.panes[found.index]);
+  }
+
+  /** It can't be closed: of a kind that can't, and the last of it (one document pane stays; a second one can go). */
+  private fixed(pane: PaneRef): boolean {
+    return !!paneKind(pane.kind)?.fixed && panes(this.layout).filter((p) => p.kind === pane.kind).length <= 1;
   }
 
   /** Whether Move Pane toward `edge` would do anything. */
@@ -426,14 +444,16 @@ export class PaneSystem {
     const pane = found.group.panes[found.index];
     const spec = paneKind(pane.kind);
     if (!spec) return null;
-    if (spec.single) return this.move(paneId, { group: found.group.id, edge }) ? paneId : null;
-    return this.show(pane.kind, { besidePane: paneId, edge, focus: true });
+    const another = !!spec.single && !!spec.splits?.();
+    if (spec.single && !another) return this.move(paneId, { group: found.group.id, edge }) ? paneId : null;
+    return this.show(pane.kind, { besidePane: paneId, edge, focus: true, another });
   }
 
   canSplit(paneId: string): boolean {
     const found = findPane(this.layout, paneId);
     if (!found || this.narrow.matches) return false;
-    return !paneKind(found.group.panes[found.index].kind)?.single || found.group.panes.length > 1;
+    const spec = paneKind(found.group.panes[found.index].kind);
+    return !spec?.single || !!spec.splits?.() || found.group.panes.length > 1;
   }
 
   /** Next Pane and Previous Pane: the keyboard to the next pane with something to show, in reading order. */
@@ -478,10 +498,12 @@ export class PaneSystem {
   resizeBetween(paneId: string, by: number): boolean {
     const found = findPane(this.layout, paneId);
     if (!found) return false;
-    const divider = this.placed.dividers.find((d) => {
+    const holds = (d: Divider, side: 'index' | 'next') => {
       const node = d.path.reduce<Layout | null>((n, i) => (n?.type === 'split' ? n.children[i] : null), this.layout);
-      return node?.type === 'split' && groups(node.children[d.index]).includes(found.group);
-    });
+      return node?.type === 'split' && groups(node.children[d[side]]).includes(found.group);
+    };
+    // The divider after the pane's group; for the last one in its row or column, the one before it.
+    const divider = this.placed.dividers.find((d) => holds(d, 'index')) ?? this.placed.dividers.find((d) => holds(d, 'next'));
     if (!divider) return false;
     this.set(resize(remember(this.layout, this.placed.sizes), divider.path, divider.index, divider.next, by, divider.sizes, (n, dir) => this.minOf(n, dir)));
     return true;
@@ -662,11 +684,12 @@ export class PaneSystem {
 
   private groupChrome(groupId: string): GroupChrome {
     const tabs = h('div', { class: 'wm-pane-tabs', attrs: { role: 'tablist', 'aria-label': t('panes.tabs') } });
-    const actions = h('div', { class: 'wm-pane-actions' });
+    const lead = h('div', { class: 'wm-pane-actions wm-pane-lead' });
+    const actions = h('div', { class: 'wm-pane-actions wm-pane-trail' });
     const menu = iconButton('wm-pane-button', 'M2.5 6h.01M6 6h.01M9.5 6h.01', t('panes.menu'));
     menu.setAttribute('aria-haspopup', 'menu');
     const close = iconButton('wm-pane-button', CLOSE_ICON, t('panes.close'));
-    const header = h('div', { class: 'wm-pane-header', attrs: { 'data-group': groupId } }, tabs, actions, menu, close);
+    const header = h('div', { class: 'wm-pane-header', attrs: { 'data-group': groupId } }, tabs, lead, actions, menu, close);
     menu.addEventListener('click', () => {
       const group = findGroup(this.layout, groupId);
       const pane = group && this.shownPane(group);
@@ -682,7 +705,7 @@ export class PaneSystem {
     tabs.addEventListener('keydown', (e) => this.tabKeys(groupId, e));
     // Dropping on the bar stacks the pane there, before the tab under the pointer.
     this.options.root.append(header);
-    return { header, tabs, actions, menu, close };
+    return { header, tabs, lead, actions, menu, close };
   }
 
   private drawHeader(group: Group, chrome: GroupChrome, shown: PaneRef | null): void {
@@ -694,11 +717,16 @@ export class PaneSystem {
       chrome.tabs.classList.toggle('wm-pane-single', list.length === 1);
     }
     const view = shown && this.frames.get(shown.id)?.view;
+    const lead = view?.lead ?? [];
     const actions = view?.actions ?? [];
-    if (actions.length !== chrome.actions.childElementCount || actions.some((a, i) => chrome.actions.children[i] !== a)) chrome.actions.replaceChildren(...actions);
+    for (const [box, buttons] of [
+      [chrome.lead, lead],
+      [chrome.actions, actions],
+    ] as const)
+      if (buttons.length !== box.childElementCount || buttons.some((a, i) => box.children[i] !== a)) box.replaceChildren(...buttons);
     // Too narrow for several tabs and the pane's own buttons: the buttons go in the pane's menu (showMenu) instead.
-    chrome.actions.hidden = false;
-    if (list.length > 1 && actions.length && chrome.tabs.scrollWidth > chrome.tabs.clientWidth + 1) chrome.actions.hidden = true;
+    chrome.lead.hidden = chrome.actions.hidden = false;
+    if (list.length > 1 && (lead.length || actions.length) && chrome.tabs.scrollWidth > chrome.tabs.clientWidth + 1) chrome.lead.hidden = chrome.actions.hidden = true;
     // Tabs keep their width and the strip scrolls: the chosen one is kept in sight.
     const chosen = chrome.tabs.querySelector<HTMLElement>('[aria-selected="true"]');
     if (chosen) {
@@ -707,7 +735,7 @@ export class PaneSystem {
       else if (chosen.offsetLeft + chosen.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = chosen.offsetLeft + chosen.offsetWidth - strip.clientWidth;
     }
     const spec = shown && paneKind(shown.kind);
-    chrome.close.hidden = !spec || !!spec.fixed;
+    chrome.close.hidden = !spec || !shown || this.fixed(shown);
     if (shown) chrome.close.ariaLabel = chrome.close.title = t('panes.closeNamed', { title: this.title(shown) });
     chrome.header.classList.toggle('wm-pane-active', !!shown && shown.id === this.activeId);
   }
@@ -715,8 +743,7 @@ export class PaneSystem {
   private tab(pane: PaneRef, selected: boolean): HTMLElement {
     const label = h('span', { class: 'wm-pane-tab-label', text: this.title(pane) });
     const tab = h('div', { class: 'wm-pane-tab', attrs: { role: 'tab', 'aria-selected': String(selected), 'aria-controls': `wm-pane-${pane.id}`, tabindex: selected ? '0' : '-1', 'data-pane': pane.id } }, label);
-    const spec = paneKind(pane.kind);
-    if (!spec?.fixed) {
+    if (!this.fixed(pane)) {
       // The keyboard closes a tab with Delete; the cross is for the pointer.
       tab.setAttribute('aria-keyshortcuts', 'Delete');
       const x = iconButton('wm-pane-tab-close', CLOSE_ICON, t('panes.closeNamed', { title: this.title(pane) }));
@@ -803,10 +830,11 @@ export class PaneSystem {
     const active = document.activeElement as HTMLElement | null;
     const moved = (el: HTMLElement) => !!active && el.contains(active);
     let refocus = false;
-    for (let i = 0; i < at; i++) {
-      if (wanted[i].nextElementSibling === (wanted[i + 1] ?? null) && i + 1 <= at) continue;
+    // Before the anchor, from it backwards: each goes just before the one after it, so none is left behind where it was.
+    for (let i = at - 1; i >= 0; i--) {
+      if (wanted[i].nextElementSibling === wanted[i + 1]) continue;
       refocus ||= moved(wanted[i]);
-      root.insertBefore(wanted[i], anchor);
+      root.insertBefore(wanted[i], wanted[i + 1]);
     }
     let after: Element = anchor;
     for (let i = at + 1; i < wanted.length; i++) {
@@ -893,12 +921,11 @@ export class PaneSystem {
   /** The pane's menu (from its header's ⋯ button or a right click on its tab): the Window menu's commands for this pane. */
   private showMenu(paneId: string, x: number, y: number, back: HTMLElement): void {
     const item = (label: string, run: () => void, disabled = false): PopupItem => ({ label, run, disabled });
-    const spec = paneKind(findPane(this.layout, paneId)?.group.panes[findPane(this.layout, paneId)!.index].kind ?? '');
     // The pane's own buttons, when its bar has no room for them.
     const group = findPane(this.layout, paneId)?.group;
     const folded = group && this.chromes.get(group.id)?.actions.hidden && this.shownPane(group)?.id === paneId;
     const own: PopupItem[] = folded
-      ? [...(this.frames.get(paneId)?.view?.actions ?? [])].filter((b) => !b.hidden).map((b) => item(b.getAttribute('aria-label') ?? b.title, () => b.click(), (b as HTMLButtonElement).disabled))
+      ? [...(this.frames.get(paneId)?.view?.lead ?? []), ...(this.frames.get(paneId)?.view?.actions ?? [])].filter((b) => !b.hidden).map((b) => item(b.getAttribute('aria-label') ?? b.title, () => b.click(), (b as HTMLButtonElement).disabled))
       : [];
     const items: PopupItem[] = [
       ...own,
@@ -922,7 +949,7 @@ export class PaneSystem {
       'separator',
       item(this.maximized ? t('panes.restore') : t('panes.maximize'), () => this.toggleMaximized(paneId)),
       item(t('panes.evenOut'), () => this.evenOut()),
-      item(t('panes.closePane'), () => this.close(paneId), !!spec?.fixed),
+      item(t('panes.closePane'), () => this.close(paneId), !this.canClose(paneId)),
     ];
     showPopupMenu(items, x, y, t('panes.menu'), () => {
       if (back.isConnected) back.focus();
@@ -1003,10 +1030,14 @@ export class PaneSystem {
       target = this.dropAt(ev.clientX, ev.clientY);
       this.showDrop(target, paneId);
     };
+    let done = false;
     const finish = (commit: boolean) => {
+      if (done) return;
+      done = true;
       tab.removeEventListener('pointermove', moveTo);
       tab.removeEventListener('pointerup', up);
       tab.removeEventListener('pointercancel', cancel);
+      tab.removeEventListener('lostpointercapture', cancel);
       window.removeEventListener('keydown', escape, true);
       if (tab.hasPointerCapture(pointer)) tab.releasePointerCapture(pointer);
       ghost?.remove();
@@ -1031,6 +1062,8 @@ export class PaneSystem {
     tab.addEventListener('pointermove', moveTo);
     tab.addEventListener('pointerup', up);
     tab.addEventListener('pointercancel', cancel);
+    // The tab redrawn away mid-drag (its title changed) loses the pointer: the drag ends rather than staying stuck.
+    tab.addEventListener('lostpointercapture', cancel);
     window.addEventListener('keydown', escape, true);
   }
 
@@ -1048,6 +1081,19 @@ export class PaneSystem {
     if (x < EDGE) return { root: 'left' };
     if (x > box.width - EDGE) return { root: 'right' };
     for (const [id, r] of this.placed.groups) {
+      // The divider between two groups counts as the edge of each, so the drop never goes blank on the way across it.
+      if (x < r.x - DIVIDER || x > r.x + r.width + DIVIDER || y < r.y - DIVIDER || y > r.y + r.height + DIVIDER) continue;
+      // Near a side that another group is on the far side of (the divider between them, header and all): beside it there. Aiming
+      // for the line between two panes is how one is put between them, and a tab is dragged along the headers, where the rest of a
+      // group's width stacks it.
+      const inner = (edge: Edge) => (edge === 'left' ? r.x > EDGE : edge === 'right' ? r.x + r.width < box.width - EDGE : edge === 'top' ? r.y > EDGE : r.y + r.height < box.height - EDGE);
+      const near: [Edge, number][] = [
+        ['left', x - r.x],
+        ['right', r.x + r.width - x],
+        ['bottom', r.y + r.height - y],
+      ];
+      const side = near.filter(([edge, d]) => d < SNAP && inner(edge)).sort((a, b) => a[1] - b[1])[0];
+      if (side) return { group: id, edge: side[0] };
       if (x < r.x || x > r.x + r.width || y < r.y || y > r.y + r.height) continue;
       // On the tabs: stacked there, before the tab under the pointer.
       const top = this.chromes.get(id)?.header.hidden ? 0 : HEADER;
@@ -1100,9 +1146,12 @@ export class PaneSystem {
     const layout = paneId ? this.layoutAfter(paneId, drop) : null;
     if (!layout || layout === this.layout) return null;
     const { root } = this.options;
-    const placed = place(layout, { x: 0, y: 0, width: root.clientWidth, height: root.clientHeight }, this.placeOptions());
+    const width = root.clientWidth;
+    const height = root.clientHeight;
+    const placed = place(layout, { x: 0, y: 0, width, height }, this.placeOptions());
     const group = findPane(layout, paneId!)?.group;
-    return (group && placed.groups.get(group.id)) ?? null;
+    const r = (group && placed.groups.get(group.id)) ?? null;
+    return r && !('root' in drop) ? straddle(r, this.placed.groups.get(drop.group), drop.edge!, width, height, DIVIDER) : r;
   }
 
 
@@ -1236,4 +1285,21 @@ function setRect(el: HTMLElement, r: Rect): void {
   el.style.top = `${r.y}px`;
   el.style.width = `${r.width}px`;
   el.style.height = `${r.height}px`;
+}
+
+/**
+ * The drop box for a pane put beside `target` on `edge`: where it will be, but when another group is on the far side of that edge,
+ * centred on the line between the two, so it plainly goes between them rather than reading as a smaller copy of one (it keeps the
+ * size it will have, and stays in the window).
+ */
+export function straddle(r: Rect, target: Rect | undefined, edge: Edge, width: number, height: number, divider = 0): Rect {
+  if (!target) return r;
+  const across = edge === 'left' || edge === 'right';
+  // The middle of the divider: the same line whichever of the two groups the pointer is over, so the box doesn't jump as it crosses.
+  const half = divider / 2;
+  const line = edge === 'left' ? target.x - half : edge === 'right' ? target.x + target.width + half : edge === 'top' ? target.y - half : target.y + target.height + half;
+  // At the window's own side there is nothing beyond to share the line with: the box stays where the pane will be.
+  if (line <= 1 + half || line >= (across ? width : height) - 1 - half) return r;
+  if (across) return { ...r, x: Math.max(0, Math.min(width - r.width, line - r.width / 2)) };
+  return { ...r, y: Math.max(0, Math.min(height - r.height, line - r.height / 2)) };
 }

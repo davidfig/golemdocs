@@ -17,8 +17,8 @@ for (const [name, buffer] of [['photo.png', buildPng(40, 30)], ['dot.svg', Buffe
     await app.menu('Window', 'Files Sidebar');
     await row(page, 'Document1').click();
     await expect.poll(() => app.text()).toContain('A document');
-    const box = (await page.locator('#viewport canvas').first().boundingBox())!;
-    await row(page, name).dragTo(page.locator('#viewport canvas').first(), { targetPosition: { x: box.width / 2, y: 120 } });
+    const box = (await page.locator('#canvas').first().boundingBox())!;
+    await row(page, name).dragTo(page.locator('#canvas').first(), { targetPosition: { x: box.width / 2, y: 120 } });
     const popup = page.getByRole('dialog', { name: `What should be done with ${name}?` });
     await expect(popup).toBeVisible();
     await popup.getByRole('button', { name: 'Insert in the document' }).click();
@@ -39,8 +39,8 @@ test('a picture that was cropped in the picture tools can be dragged in too', as
   await app.menu('Window', 'Files Sidebar');
   await row(page, 'Document1').click();
   await expect.poll(() => app.text()).toContain('A document');
-  const box = (await page.locator('#viewport canvas').first().boundingBox())!;
-  await row(page, 'edited.jpg').last().dragTo(page.locator('#viewport canvas').first(), { targetPosition: { x: box.width / 2, y: 120 } });
+  const box = (await page.locator('#canvas').first().boundingBox())!;
+  await row(page, 'edited.jpg').last().dragTo(page.locator('#canvas').first(), { targetPosition: { x: box.width / 2, y: 120 } });
   const popup = page.getByRole('dialog', { name: 'What should be done with edited.jpg?' });
   await popup.getByRole('button', { name: 'Insert in the document' }).click();
   await expect(popup).toBeHidden();
@@ -59,8 +59,8 @@ test('a HEIC photo, cropped, can be dragged in too', async ({ app, page }) => {
   await app.menu('Window', 'Files Sidebar');
   await row(page, 'Document1').click();
   await expect.poll(() => app.text()).toContain('A document');
-  const box = (await page.locator('#viewport canvas').first().boundingBox())!;
-  await row(page, 'edited.jpg').last().dragTo(page.locator('#viewport canvas').first(), { targetPosition: { x: box.width / 2, y: 120 } });
+  const box = (await page.locator('#canvas').first().boundingBox())!;
+  await row(page, 'edited.jpg').last().dragTo(page.locator('#canvas').first(), { targetPosition: { x: box.width / 2, y: 120 } });
   const popup = page.getByRole('dialog', { name: 'What should be done with edited.jpg?' });
   await popup.getByRole('button', { name: 'Insert in the document' }).click();
   await expect(popup).toBeHidden();

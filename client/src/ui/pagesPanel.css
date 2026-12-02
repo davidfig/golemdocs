@@ -71,6 +71,23 @@ html[data-pages='dark'] .wm-pages-thumb {
   color: var(--wm-muted);
 }
 
+/* A picture zoomed in: the part in view, over its thumbnail, as Flow's map marks it (.wm-flowmap-view). */
+.wm-pages-viewbox {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--wm-hot-border);
+  background: color-mix(in srgb, var(--wm-hot-border) 14%, transparent);
+  pointer-events: none;
+}
+
+.wm-pages-viewbox[hidden] {
+  display: none;
+}
+
+.wm-pages-navigating .wm-pages-frame {
+  cursor: grab;
+}
+
 .wm-pages-current .wm-pages-frame {
   border-color: var(--wm-hot-border);
 }
@@ -215,6 +232,11 @@ html[data-pages='dark'] .wm-flowmap-piece {
   cursor: grab;
 }
 
+/* A sheet's map: the box is only as wide as the part of the sheet in view, so it has sides too. */
+.wm-flowmap-view-across {
+  border-inline: 1px solid var(--wm-hot-border);
+}
+
 .wm-flowmap-dragging .wm-flowmap-view {
   background: color-mix(in srgb, var(--wm-hot-border) 24%, transparent);
   cursor: grabbing;
@@ -262,7 +284,8 @@ html[data-pages='dark'] .wm-flowmap-piece {
 }
 
 @media (forced-colors: active) {
-  .wm-flowmap-view {
+  .wm-flowmap-view,
+  .wm-pages-viewbox {
     border: 2px solid Highlight;
     background: transparent;
   }

@@ -46,7 +46,10 @@ import { pathsByUid } from '../vector/nodes.ts';
 import type { VectorFrame, VectorLayer } from './vectorLayer.ts';
 
 export interface VectorEditorHost {
-  canvas: HTMLCanvasElement;
+  /** Its document pane is the active one (several panes may each have a drawing open): only then do keys reach it. */
+  isActive?(): boolean;
+  /** The view's surface (where the document shows, taking the pointer; the drawing canvas lies under the panes). */
+  canvas: HTMLElement;
   layer: VectorLayer;
   /** The drawing was changed (from `base`, when it is a change made here): save it. */
   changed(scene: Scene, base?: Scene): void;
@@ -288,7 +291,7 @@ export class VectorEditor {
   private newStop = 0;
 
   private readonly keys = (e: KeyboardEvent) => {
-    if (!this.scene || isFormField(e.target) || modalOpen()) return;
+    if (!this.scene || isFormField(e.target) || modalOpen() || this.host.isActive?.() === false) return;
     if (this.key(e)) {
       e.preventDefault();
       e.stopPropagation();

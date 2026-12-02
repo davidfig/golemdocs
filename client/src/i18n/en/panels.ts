@@ -16,6 +16,9 @@ export const panels = {
   'panels.pages.page': 'Page {number}',
   'panels.pages.delete': 'Delete page {number}',
   'panels.pages.map': 'Document overview',
+  'panels.pages.textMap': 'File overview',
+  'panels.pages.sheetMap': 'Sheet overview',
+  'panels.pages.mediaMap': 'Timeline overview',
   'panels.outline.label': 'Outline',
   'panels.outline.empty': 'No headings yet. Paragraphs in a Heading style show here.',
   'panels.files.label': 'Files',
@@ -26,6 +29,7 @@ export const panels = {
   'panels.files.openItem': 'Open',
   'panels.files.openAsDocument': 'Open as Document',
   'panels.files.chatItem': '{name} (chat)',
+  'panels.files.openToSide': 'Open to the Side',
   'panels.files.openFolder': 'Open folder',
   'panels.files.closeFolder': 'Close folder',
 

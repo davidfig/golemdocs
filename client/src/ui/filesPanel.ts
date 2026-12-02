@@ -38,6 +38,9 @@ export interface FilesPanelHost {
   isChat?(entry: LibraryEntry): boolean;
   /** Opens a chat as a Markdown document instead of in the chat panel. */
   openAsDocument?(entry: LibraryEntry): void;
+  /** Whether a document can open in a pane of its own beside the one with the keyboard (docs/panes-stage-4.md), and opening it there. */
+  canOpenToSide?(): boolean;
+  openToSide?(entry: LibraryEntry): void;
   /** The pointer is on this document: a chance to start fetching what opening it needs. */
   warm(entry: LibraryEntry): void;
   /** Starts a blank document, to be filed in `folderId` (null: the top level) when it is first saved. */
@@ -91,7 +94,8 @@ export class FilesPanel {
   private readonly notice = h('p', { class: 'wm-files-notice', attrs: { role: 'status' } });
   /** Back from Trash to the documents. */
   private readonly back = iconButton('wm-pane-button', 'M7.5 2L3.5 6l4 4', t('panels.files.backToFiles'));
-  private readonly collapse = iconButton('wm-pane-button', 'M4 1.5H10.5V8M1.5 4H8V10.5H1.5ZM3.5 7.25H6', t('panels.files.collapseAll'));
+  // Two chevrons folding in: nothing like the folder of New Folder, which sits apart from it by the title.
+  private readonly collapse = iconButton('wm-pane-button', 'M3.5 1.5L6 4L8.5 1.5M3.5 10.5L6 8L8.5 10.5', t('panels.files.collapseAll'));
   /** A folder with a plus: File › New Folder, in the folder of the row last picked. */
   private readonly addFolder = iconButton('wm-pane-button', 'M1.5 2.5H4.5L5.5 3.5H10.5V10H1.5ZM6 5V8.5M4.25 6.75H7.75', t('panels.dashboard.newFolder'));
   /** Trash, below the tree. */
@@ -115,6 +119,8 @@ export class FilesPanel {
   private revealed = '';
   /** The row Tab goes to in the tree (one row at a time is in the tab order): the last one focused. */
   private tabStop: string | null = null;
+  /** Whether any folder in the tree is open, for Collapse All. */
+  private anyOpen = false;
   /** Where the documents and Trash were scrolled to before the page was loaded, until they are put back there. */
   private treeRestore = new ScrollRestore(null);
   private trashRestore = new ScrollRestore(null);
@@ -142,7 +148,6 @@ export class FilesPanel {
       // Storage unavailable: the folders start closed.
     }
     this.inTrash = this.loadView().trash;
-    // The collapse button is a stacked box with a minus: the usual sign for closing every folder in a tree.
     this.collapse.addEventListener('click', () => this.collapseAll());
     this.addFolder.addEventListener('click', () => this.newFolderHere());
     this.back.addEventListener('click', () => this.leaveTrash());
@@ -185,9 +190,14 @@ export class FilesPanel {
     }
   }
 
-  /** Buttons for its pane's bar: back from Trash, New Folder, Collapse All. */
+  /** Buttons right after its pane's title: back from Trash, New Folder. */
+  get lead(): HTMLElement[] {
+    return [this.back, this.addFolder];
+  }
+
+  /** Buttons at the far end of its pane's bar: Collapse All, away from New Folder so one isn't pressed for the other. */
   get actions(): HTMLElement[] {
-    return [this.back, this.addFolder, this.collapse];
+    return [this.collapse];
   }
 
   /** Its pane's title. */
@@ -314,6 +324,9 @@ export class FilesPanel {
     const here = this.host.current();
     const rows = treeRows(this.folders, this.entries, this.expanded);
     this.tree.replaceChildren(...rows.map((row) => this.row(row, here)));
+    // Only folders that show count: an id kept for a folder since deleted or moved away leaves nothing to collapse.
+    this.anyOpen = rows.some((row) => row.kind === 'folder' && row.open);
+    this.collapse.disabled = !this.anyOpen;
     this.empty.hidden = rows.length > 0 || this.inTrash;
     this.showWhere();
     if (this.inTrash) this.renderTrash();
@@ -392,8 +405,18 @@ export class FilesPanel {
       // A locked encrypted folder opens by being unlocked (a locked document does, through `open`).
       if (folder && row.folder.locked) void showUnlock();
       else if (folder) this.toggleFolder(row.folder.id);
+      // Alt-click (Option on a Mac) opens it in a pane beside, since Command-click is the menu; Alt+Enter from the keyboard.
+      else if (e.altKey && this.host.canOpenToSide?.()) this.host.openToSide?.(row.item);
       else this.host.open(row.item);
     });
+    if (!folder)
+      el.addEventListener('keydown', (event) => {
+        const e = event as KeyboardEvent;
+        if (e.key !== 'Enter' || !e.altKey || !this.host.canOpenToSide?.()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.host.openToSide?.(row.item);
+      });
     onContextMenu(el, (e) => {
       el.focus({ preventScroll: true });
       this.menuAt(e.clientX, e.clientY, folder ? this.folderItems(row.folder, row.open) : this.fileItems(row.item), el);
@@ -541,10 +564,11 @@ export class FilesPanel {
 
   private fileItems(entry: LibraryEntry): PopupItem[] {
     // Audio or video in the vault only: renamed, moved and deleted in Finder, not here.
-    if (entry.vault) return [{ label: t('panels.files.openItem'), run: () => this.host.open(entry) }, ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : [])];
+    const toSide: PopupItem[] = this.host.canOpenToSide?.() ? [{ label: t('panels.files.openToSide'), run: () => this.host.openToSide?.(entry) }] : [];
+    if (entry.vault) return [{ label: t('panels.files.openItem'), run: () => this.host.open(entry) }, ...toSide, ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : [])];
     const items: PopupItem[] = [
       { label: t('panels.files.openItem'), run: () => this.host.open(entry) },
-      ...(this.host.isChat?.(entry) && this.host.openAsDocument ? [{ label: t('panels.files.openAsDocument'), run: () => this.host.openAsDocument!(entry) }] : []),
+      ...(this.host.isChat?.(entry) && this.host.openAsDocument ? [{ label: t('panels.files.openAsDocument'), run: () => this.host.openAsDocument!(entry) }] : toSide),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(entry.cloud && !entry.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.share(entry.cloud!.id, entry.cloud!.name) }] : []),
       ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => this.startRename(`doc:${entry.key}`) }]),
@@ -575,6 +599,8 @@ export class FilesPanel {
       'separator',
       { label: t('panels.dashboard.import'), run: () => this.host.importFile(folder.id) },
       { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(folder.id) },
+      // Last, as in the list's own menu, so the rest stays in step with the folder's menu in File › Open.
+      this.collapseItem(),
     ];
   }
 
@@ -587,7 +613,14 @@ export class FilesPanel {
       'separator',
       { label: t('panels.dashboard.import'), run: () => this.host.importFile(null) },
       { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(null) },
+      // With Import rather than alone (no group of one).
+      this.collapseItem(),
     ];
+  }
+
+  /** Collapse All for a right click, as the button on the pane's bar does. */
+  private collapseItem(): PopupItem {
+    return { label: t('panels.files.collapseAll'), run: () => this.collapseAll(), disabled: !this.anyOpen };
   }
 
   // --- Changes -------------------------------------------------------------------------------
@@ -782,9 +815,12 @@ export class FilesPanel {
   /** Closes every folder, so only the top level shows. */
   private collapseAll(): void {
     if (!this.expanded.size) return;
+    // The button greys out once there is nothing left to collapse: the keyboard goes on to the tree rather than being lost.
+    const fromButton = document.activeElement === this.collapse;
     this.expanded.clear();
     this.saveExpanded();
     this.render();
+    if (fromButton) this.tree.querySelector<HTMLElement>('.wm-files-row[tabindex="0"]')?.focus();
   }
 
   private toggleFolder(id: string, open = !this.expanded.has(id)): void {

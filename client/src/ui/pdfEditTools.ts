@@ -20,8 +20,11 @@ export interface ToolPage {
 }
 
 export interface PdfEditToolsHost {
+  /** Its document pane is the active one (several may show a PDF's pages): only then do keys reach it. */
+  isActive?(): boolean;
   camera: Camera;
-  canvas: HTMLCanvasElement;
+  /** The view's surface (where the document shows, taking the pointer; the drawing canvas lies under the panes). */
+  canvas: HTMLElement;
   page(id: number): ToolPage | undefined;
   /** The page under a point of the view (CSS px), and the point on it (points). */
   pageAt(cssX: number, cssY: number): { page: ToolPage; x: number; y: number } | null;
@@ -374,8 +377,8 @@ export class PdfEditTools {
   }
 
   private key(e: KeyboardEvent): void {
-    // Keys typed in a box, or pressed in a dialog, are theirs.
-    if (isFormField(e.target) || modalOpen()) return;
+    // Keys typed in a box, or pressed in a dialog, are theirs; another pane's PDF tools leave them alone.
+    if (isFormField(e.target) || modalOpen() || this.host.isActive?.() === false) return;
     if (e.key === 'Escape' && (this.tool || this.object)) {
       if (this.tool) this.choose(null);
       else this.host.send({ kind: 'pdfPutDown' });

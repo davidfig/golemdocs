@@ -131,8 +131,11 @@ export function normalize(layout: Layout): Layout | null {
   return layout;
 }
 
-/** Puts a pane into the layout at `target`; `size` is the new group's, when it makes one. */
-export function insert(layout: Layout, pane: PaneRef, target: Target, newGroupId: string, size = DEFAULT_SIZE): Layout {
+/**
+ * Puts a pane into the layout at `target`; `size` is the new group's, when it makes one, or `'half'` to share the room of the
+ * group it goes beside equally with it (a second document beside the first).
+ */
+export function insert(layout: Layout, pane: PaneRef, target: Target, newGroupId: string, size: number | 'half' = DEFAULT_SIZE): Layout {
   const root = clone(layout);
   const group = findGroup(root, target.group);
   if (!group) return root;
@@ -146,10 +149,29 @@ export function insert(layout: Layout, pane: PaneRef, target: Target, newGroupId
   return normalize(beside(root, group, fresh, target.edge, size))!;
 }
 
-/** Puts `node` beside `anchor` (anywhere in `root`) on `edge`, taking `size` from the anchor. Returns the new root. */
-export function beside(root: Layout, anchor: Layout, node: Layout, edge: Edge, size = DEFAULT_SIZE): Layout {
+/**
+ * Puts `node` beside `anchor` (anywhere in `root`) on `edge`, taking `size` from the anchor, or with `'half'` half of the anchor's
+ * size, so the two share its room equally. Returns the new root.
+ */
+export function beside(root: Layout, anchor: Layout, node: Layout, edge: Edge, size: number | 'half' = DEFAULT_SIZE): Layout {
   const direction = axis(edge);
   const parent = parentOf(root, anchor);
+  if (size === 'half') {
+    if (parent && parent.split.direction === direction) {
+      const { split, index } = parent;
+      const half = split.sizes[index] / 2;
+      split.sizes[index] = half;
+      const at = before(edge) ? index : index + 1;
+      split.children.splice(at, 0, node);
+      split.sizes.splice(at, 0, half);
+      return root;
+    }
+    const half = (parent ? parent.split.sizes[parent.index] : DEFAULT_SIZE * 4) / 2;
+    const split: Split = { type: 'split', direction, children: before(edge) ? [node, anchor] : [anchor, node], sizes: [half, half] };
+    if (!parent) return split;
+    parent.split.children[parent.index] = split;
+    return root;
+  }
   // Along a split that already runs this way, the new part asks for its own size and the anchor keeps its: sizes are what each part
   // wants, and placing them gives what is over or short to the part that grows (the document), so a side pane put beside another
   // doesn't halve it.

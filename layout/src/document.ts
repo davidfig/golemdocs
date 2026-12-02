@@ -30,7 +30,7 @@ import { cjkLangOf, type FieldValues, type LayoutContext, type RunStyle } from '
 import { isCjk, type CjkLang } from './fonts/cjk.ts';
 import { addEmoji, MAYBE_EMOJI } from './fonts/emoji.ts';
 import type { FaceMetrics } from './fonts/faceMetrics.ts';
-import { REFLOW_BREAK_GAP, REFLOW_SIDE, REFLOW_VERTICAL, REFLOW_VERTICAL_MEASURED, reflowBreaks, reflowMeasure, reflowPieceWidth, reflowWidth } from './reflow.ts';
+import { REFLOW_BREAK_GAP, REFLOW_SIDE, REFLOW_VERTICAL, REFLOW_VERTICAL_MEASURED, reflowDefaults, reflowPieceWidth, type Reflow } from './reflow.ts';
 import { emitLine, layoutParagraph, ParagraphCache, type FloatSpec, type ParagraphLayout, emitBoxBottom, emitBoxJoin, emitBoxTop, sameBox, type BorderBox } from './paragraph.ts';
 import { clearTableStyles, cutBox, emitBox, emitRow, emitRowSlice, flattenBlocks, layoutBox, layoutTable, type BoxLayout, type TableLayout } from './table.ts';
 
@@ -111,8 +111,8 @@ export interface PageStart {
 }
 
 /** `bodySize`: the document's body text size in points, which Flow's line length is measured in. */
-function geometry(props: SectionProperties, previous: SectionGeometry | undefined, bodySize = 11): SectionGeometry {
-  const reflow = reflowPieceWidth(bodySize);
+function geometry(props: SectionProperties, previous: SectionGeometry | undefined, bodySize = 11, flow: Reflow = reflowDefaults()): SectionGeometry {
+  const reflow = reflowPieceWidth(bodySize, flow);
   if (reflow !== null) {
     const height = twips(props.pageSize?.h, 15840);
     const contentWidth = Math.max(reflow - 2 * REFLOW_SIDE, 36);
@@ -620,9 +620,20 @@ export class LayoutSession {
     return (this.ctx.resolver.run(undefined).size ?? 20) / 2;
   }
 
+  /**
+   * Flow's settings for this document alone (each document pane has its own width), or null to use those set with `setReflow`.
+   * The caller lays the document out again after changing them.
+   */
+  reflow: Reflow | null = null;
+
+  /** Flow's settings this document is laid out with. */
+  flow(): Reflow {
+    return this.reflow ?? reflowDefaults();
+  }
+
   /** How wide Flow lays this document's pieces out with the settings as they are now, or null while Flow is off. */
   flowWidth(): number | null {
-    return reflowPieceWidth(this.bodySize());
+    return reflowPieceWidth(this.bodySize(), this.flow());
   }
 
   /**
@@ -915,13 +926,14 @@ export class LayoutSession {
     }
 
     // Flow view (web): one unbroken column; page and section breaks are ignored.
-    const flowing = reflowWidth() !== null;
+    const flow = this.flow();
+    const flowing = flow.width !== null;
     const bodySize = this.bodySize();
-    const flowTop = reflowMeasure() === null ? REFLOW_VERTICAL : REFLOW_VERTICAL_MEASURED;
+    const flowTop = flow.measure === null ? REFLOW_VERTICAL : REFLOW_VERTICAL_MEASURED;
     /** Flow view: a faint dashed rule across the column where a page or section break would have started a page. */
     const breakRule = () => {
       // At the very bottom of a piece there is no room for it: the cut between pieces is no place for a rule anyway.
-      if (!flowing || !reflowBreaks() || atTop || y + REFLOW_BREAK_GAP > bottom) return;
+      if (!flowing || !flow.breaks || atTop || y + REFLOW_BREAK_GAP > bottom) return;
       closeBox();
       y += REFLOW_BREAK_GAP / 2;
       const color = packColor(0xa0a0a0);
@@ -1255,7 +1267,7 @@ export class LayoutSession {
           openPage(resume);
         } else {
           closeColumns();
-          section = geometry(sb.properties, sections[s - 1], bodySize);
+          section = geometry(sb.properties, sections[s - 1], bodySize, flow);
           sections[s] = section;
           firstOfSection = true;
           previous = null;

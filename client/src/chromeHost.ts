@@ -30,8 +30,8 @@ export interface AppHooks {
   nothingOpen(): boolean;
   /** Chooses the folder a new document is filed in: `folderId`, or (left out) the open document's. */
   prepareNew(folderId: string | null | undefined): Promise<void>;
-  canvas: HTMLCanvasElement;
-  camera: Camera;
+  /** The active document's view: its camera, and its size in CSS pixels (the pane's, not the canvas's). */
+  view(): { camera: Camera; width: number; height: number };
   pages(): readonly GpuPage[];
   bounds(): Bounds;
   open(source: DocumentSource): void;
@@ -371,15 +371,13 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
 
   /** The page at the middle of the view (or nearest to it). */
   const currentPage = (): GpuPage | null => {
-    const { canvas, camera } = app;
-    const center = camera.toDocument(canvas.clientWidth / 2, canvas.clientHeight / 2);
+    const { camera, width, height } = app.view();
+    const center = camera.toDocument(width / 2, height / 2);
     return nearestPage(app.pages(), center.x, center.y);
   };
 
   const zoomTo = (to: ZoomTarget): void => {
-    const { canvas, camera } = app;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
+    const { camera, width, height } = app.view();
     if (typeof to === 'number') {
       camera.zoomAt(width / 2, height / 2, to / camera.zoom);
     } else if (to === 'allPages') {
@@ -584,8 +582,8 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
         case 'zoom':
           return zoomTo(action.to);
         case 'zoomBy': {
-          const { canvas, camera } = app;
-          camera.zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, action.factor);
+          const { camera, width, height } = app.view();
+          camera.zoomAt(width / 2, height / 2, action.factor);
           app.viewChanged();
           return;
         }

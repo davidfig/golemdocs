@@ -210,23 +210,32 @@ test.describe('while the page asks who is signed in', () => {
         if (button && !button.hidden && button.dataset.signedIn === 'false') w.sawSignIn = true;
       }, 5);
     });
-  /** The sign-in check answers late, as on a slow connection. */
-  const slowSignInCheck = (page: Page) =>
-    page.route('**/api/auth/me', async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+  /**
+   * The sign-in check answers late, as on a slow connection: held until `answer()` lets it go (not for a set time, which a busy
+   * machine's slow page load could outlast, so the check would be answered before the test had looked).
+   */
+  const slowSignInCheck = async (page: Page): Promise<{ answer: () => void }> => {
+    let answer = (): void => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route('**/api/auth/me', async (route) => {
+      await held;
       await route.continue();
     });
+    return { answer: () => answer() };
+  };
 
   test('someone signed in never sees "Sign in" flash: the corner shows them from the start', async ({ browser }) => {
     const person = await newPerson(browser, 'flash');
     await person.app.goto('?doc=welcome');
     await expect(person.page.locator('.wm-account')).toHaveAttribute('data-signed-in', 'true');
     await watchForSignIn(person.page);
-    await slowSignInCheck(person.page);
+    const check = await slowSignInCheck(person.page);
+    const answered = person.page.waitForResponse('**/api/auth/me');
     await person.page.reload();
     await person.app.ready();
     await expect(person.page.locator('.wm-account')).toHaveAttribute('data-signed-in', 'true');
-    await person.page.waitForResponse('**/api/auth/me');
+    check.answer();
+    await answered;
     await expect(person.page.locator('.wm-account')).toHaveAttribute('data-signed-in', 'true');
     expect(await person.page.evaluate(() => (window as unknown as { sawSignIn: boolean }).sawSignIn)).toBe(false);
     await person.context.close();
@@ -234,10 +243,11 @@ test.describe('while the page asks who is signed in', () => {
 
   test('a guest sees nothing in the corner until the answer comes, then Sign in', async ({ browser }) => {
     const { context, page, app } = await guest(browser);
-    await slowSignInCheck(page);
+    const check = await slowSignInCheck(page);
     const answered = page.waitForResponse('**/api/auth/me');
     await app.goto('?doc=welcome');
     await expect(page.locator('.wm-account')).toBeHidden();
+    check.answer();
     await answered;
     await expect(signInButton(page)).toBeVisible();
     await context.close();

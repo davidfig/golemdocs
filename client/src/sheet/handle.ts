@@ -7,6 +7,8 @@ import type { Action, FormatState, SheetOp } from '../ui/actions.ts';
 import type { SheetEditorDeps, SheetEditorView } from './view.ts';
 import type { Region } from '../ui/focusRegions.ts';
 import type { ForcedColors } from '../webgl/program.ts';
+import type { PaneOrigin } from '../webgl/pageRenderer.ts';
+import type { MapPiece } from '../ui/flowMapLayout.ts';
 
 export class SheetEditor {
   private view: SheetEditorView | null = null;
@@ -115,8 +117,9 @@ export class SheetEditor {
     return this.view?.isOpen ? this.view.printPdf() : null;
   }
 
-  draw(darkPages: boolean, forced: ForcedColors | null = null): void {
-    this.view?.draw(darkPages, forced);
+  /** `at`: where the view is on the canvas (see `PageRenderer.render`); left out, the whole canvas. */
+  draw(darkPages: boolean, forced: ForcedColors | null = null, at?: PaneOrigin): void {
+    this.view?.draw(darkPages, forced, at);
   }
 
   bounds(): { x: number; y: number; width: number; height: number } {
@@ -207,6 +210,29 @@ export class SheetEditor {
 
   columnEdge(col: number): { x: number; y: number; width: number } | null {
     return this.view?.columnEdge(col) ?? null;
+  }
+
+  /** The part of the sheet in view, for the Overview pane's map (sheetMap: see SheetEditorView.mapView). */
+  mapView(): { top: number; left: number; width: number; height: number } | null {
+    return this.view?.mapView() ?? null;
+  }
+
+  /** The sheet in bands for the map, and its width in points. */
+  mapPieces(): { pieces: MapPiece[]; width: number } {
+    return this.view?.mapPieces() ?? { pieces: [], width: 0 };
+  }
+
+  /** A band's picture: undefined while it is being drawn. */
+  mapPixels(piece: MapPiece, w: number, h: number, dark: boolean, forced: ForcedColors | null = null): Uint8ClampedArray<ArrayBuffer> | null | undefined {
+    return this.view ? this.view.mapPixels(piece, w, h, dark, forced) : null;
+  }
+
+  scrollMapTo(top: number, left?: number): void {
+    this.view?.scrollMapTo(top, left);
+  }
+
+  scrollMapBy(cssDy: number, cssDx = 0): void {
+    this.view?.scrollMapBy(cssDy, cssDx);
   }
 
   pointOf(row: number, col: number): { x: number; y: number } | null {

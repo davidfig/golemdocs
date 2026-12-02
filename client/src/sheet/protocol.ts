@@ -376,6 +376,8 @@ export type ToWorker =
   | { t: 'pageSetup'; id: number; sheet: number }
   /** The active sheet's top left (its first tile, and the sizes of its columns and rows), for its thumbnail. */
   | { t: 'thumbnail'; id: number; sheet: number }
+  /** A part of a sheet drawn small for the Overview pane's map: `w` by `h` texels of `texel` points each, from (x, y) in points. */
+  | { t: 'mapPicture'; id: number; sheet: number; x: number; y: number; texel: number; w: number; h: number }
   /** What the sheet prints: its pages, and the tiles and sizes of the cells on them. */
   | { t: 'print'; id: number; sheet: number }
   /** The workbook written as another of the grid's formats (File › Convert To): .xlsx, or its active sheet as CSV or TSV. */
@@ -417,6 +419,8 @@ export type FromWorker =
   | { t: 'savedAs'; id: number; file: ArrayBuffer }
   | { t: 'print'; id: number; data: PrintData }
   | { t: 'thumbnail'; id: number; tile: CellTile | null; cols: number[]; rows: number[] }
+  /** RGBA, `w` by `h`; transparent past the sheet's end. Empty for a sheet that is not a worksheet. */
+  | { t: 'mapPicture'; id: number; rgba: Uint8Array }
   | { t: 'pageSetup'; id: number; setup: PageSetup; area: CellRange | null; titleRows: [number, number] | null; titleCols: [number, number] | null }
   | ({ t: 'solve'; id: number } & SolverOutcome)
   | { t: 'styles'; id: number; styles: [number, DrawStyle][] }

@@ -3,7 +3,8 @@
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { listCommands, nearIds, runCommand } from '../src/automation.ts';
+import { createAutomation, listCommands, nearIds, runCommand, type AutomationContext } from '../src/automation.ts';
+import type { PaneSystem } from '../src/panes/paneSystem.ts';
 import { DEFAULT_STATE, type ChromeHost, type ChromeState } from '../src/ui/actions.ts';
 import { CommandRegistry } from '../src/ui/commands.ts';
 import { newRequest, openMarkdown, posted, send, startWorker, stopWorker, waitFor } from './workerHarness.ts';
@@ -103,4 +104,28 @@ test('a ping is answered after every message sent before it', async () => {
   const pong = posted.findIndex((m, i) => i >= from && m.type === 'pong');
   const selection = posted.findIndex((m, i) => i >= from && m.type === 'selection' && m.doc === doc);
   assert.ok(selection >= 0 && selection < pong, 'the selection the command made came first');
+});
+
+test('golem.doc.in(pane) answers about the document in that document pane, not the active one, and names the document panes when asked for another', async () => {
+  const panes = [
+    { id: 'main', kind: 'document', title: 'Plan.docx', group: 'g1', active: true, visible: true, rect: null },
+    { id: 'files', kind: 'files', title: 'Files', group: 'g2', active: false, visible: true, rect: null },
+    { id: 'side', kind: 'document', title: 'Notes.md', group: 'g3', active: false, visible: true, rect: null },
+  ];
+  // Each pane's own document: the context is asked with the pane's id, or with none for the active one.
+  const texts: Record<string, string> = { active: 'the plan', main: 'the plan', side: 'the notes' };
+  const context = {
+    registry: registry().r,
+    loaded: () => true,
+    status: () => '',
+    outline: async () => null,
+    text: async (pane?: string) => texts[pane ?? 'active'],
+    panes: () => ({ list: () => panes }) as unknown as PaneSystem,
+  } as unknown as AutomationContext;
+  const golem = createAutomation(context);
+  assert.equal(await golem.doc.text(), 'the plan');
+  assert.equal(await golem.doc.in('main').text(), 'the plan');
+  assert.equal(await golem.doc.in('side').text(), 'the notes');
+  assert.throws(() => golem.doc.in('files'), /pane "files" is files, not a document; the document panes are main, side/);
+  assert.throws(() => golem.doc.in('nowhere'), /no pane "nowhere"; the document panes are main, side/);
 });

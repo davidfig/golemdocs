@@ -50,8 +50,8 @@ export const isDrawTool = (op: string): op is DrawTool => (DRAW_TOOLS as readonl
 
 export interface DrawHost {
   camera: Camera;
-  /** The view's canvas: the pointer is taken from it while a tool is picked. */
-  canvas: HTMLCanvasElement;
+  /** The view's surface (where the document shows; the drawing canvas lies under the panes): the pointer is taken from it while a tool is picked. */
+  canvas: HTMLElement;
   /** The picture's page: where it is, in points. */
   page(): { x: number; y: number; width: number; height: number } | undefined;
   /** What the next shape is drawn with. */

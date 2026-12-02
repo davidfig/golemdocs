@@ -25,6 +25,9 @@ import { onScreenReaderChange, SCREEN_READER_SHORTCUT, screenReaderOn } from '..
 import type { Region } from '../ui/focusRegions.ts';
 import { darkPageColor } from '../webgl/program.ts';
 import type { ForcedColors } from '../webgl/program.ts';
+import type { MapPiece } from '../ui/flowMapLayout.ts';
+import { mapColors } from './mapColors.ts';
+import type { PaneOrigin } from '../webgl/pageRenderer.ts';
 import { cellMessage, chartMessage, rangeMessage, sheetMessage } from './a11y.ts';
 import type { Action, FormatState, SheetOp } from '../ui/actions.ts';
 import { CSS_PX_PER_POINT } from '../view/camera.ts';
@@ -38,7 +41,7 @@ import { dateInput } from './input.ts';
 import { CellFonts } from './fonts.ts';
 import type { BorderChange, StyleChange } from './format/styleChange.ts';
 import type { PasteWhat } from './pasteCells.ts';
-import { HEADER_HEIGHT, SheetGeometry } from './geometry.ts';
+import { HEADER_HEIGHT, SheetGeometry, revealScroll } from './geometry.ts';
 import type { Hit } from './geometry.ts';
 import { FILL_HANDLE, SheetRenderer, choicesButton, dropTarget, filterButton } from './renderer.ts';
 import { FilterCard } from './filterCard.ts';
@@ -148,6 +151,10 @@ const BORDER_OPS = {
 
 /** Ctrl+; (⌘; on a Mac, where Excel's Control+; works too): today's date. By the character or the key, so any layout has it. */
 const isDateKey = (e: KeyboardEvent): boolean => (e.ctrlKey || (IS_MAC && e.metaKey)) && !e.altKey && (e.key === ';' || (e.code === 'Semicolon' && !e.shiftKey));
+
+/** The least of a sheet its map in the Overview pane shows, in columns and rows, however few cells it has. */
+const MAP_MIN_COLS = 8;
+const MAP_MIN_ROWS = 30;
 
 export class SheetEditorView {
   readonly el = h('div', { class: 'wm-sheet', attrs: { hidden: '' } });
@@ -522,7 +529,7 @@ export class SheetEditorView {
     return { x: 0, y: 0, width: g.x(cols) - g.frozenWidth + extraX, height: g.y(rows) - g.frozenHeight + extraY };
   }
 
-  draw(darkPages: boolean, forced: ForcedColors | null = null): void {
+  draw(darkPages: boolean, forced: ForcedColors | null = null, at?: PaneOrigin): void {
     const g = this.geometry;
     const info = this.info;
     if (!g || !info) return;
@@ -534,6 +541,7 @@ export class SheetEditorView {
     const chartsKey = `${this.sheetIndex}:${this.bookVersion}`;
     if ((info.charts || info.sparklines) && this.charts.key !== chartsKey) void this.loadCharts(chartsKey);
     const pending = this.renderer.draw({
+      ...(at && { at }),
       charts: this.chartScenes(),
       sparklines: this.charts.sheet === this.sheetIndex && info.sparklines ? this.charts.sparklines : null,
       chart: this.chart,
@@ -606,6 +614,76 @@ export class SheetEditorView {
     return !!this.book;
   }
 
+  // --- The map in the Overview pane (ui/flowMap.ts) ---
+
+  /** The map's pieces, kept while nothing about them changes, and the pictures drawn or asked for (by piece, version and size). */
+  private mapCache: { key: string; pieces: MapPiece[]; width: number } | null = null;
+  private readonly mapPictures = new Map<string, Uint8ClampedArray<ArrayBuffer> | null | undefined>();
+
+  /** The part of the sheet in view, in points: its top and left as the sheet has them (the frozen rows and columns included). */
+  mapView(): { top: number; left: number; width: number; height: number } | null {
+    const g = this.geometry;
+    if (!g) return null;
+    const { camera } = this.deps;
+    const scale = camera.zoom * CSS_PX_PER_POINT;
+    const width = Math.max(0, camera.width / camera.dpr - (this.renderer.headerWidth || 40)) / scale;
+    const height = Math.max(0, camera.height / camera.dpr - g.headerHeight - this.offsetTop - TABS_BAR) / scale;
+    return { top: camera.y + g.frozenHeight, left: camera.x + g.frozenWidth, width, height };
+  }
+
+  /**
+   * The sheet in square bands down it: its cells, and at least the first MAP_MIN_COLS columns and MAP_MIN_ROWS rows, so a nearly
+   * empty sheet has a map of some size. Never the view's size: a map of the sheet doesn't change as it is zoomed (a view wider
+   * than the map has its box cut at the map's edge). The same list while the workbook and the sheet are the same.
+   */
+  mapPieces(): { pieces: MapPiece[]; width: number } {
+    const g = this.geometry;
+    const info = this.info;
+    if (!g || !info) return { pieces: [], width: 0 };
+    const width = Math.max(g.x(Math.max(MAP_MIN_COLS, info.cols)), 1);
+    const height = Math.max(g.y(Math.max(MAP_MIN_ROWS, info.rows)), 1);
+    const band = Math.max(width, 200);
+    const key = `${this.sheetIndex}:${this.bookVersion}:${Math.round(width)}:${Math.ceil(height / band)}`;
+    if (this.mapCache?.key === key) return this.mapCache;
+    const pieces: MapPiece[] = [];
+    for (let y = 0, id = 0; y < height; y += band, id++) pieces.push({ id, y, width, height: Math.min(band, height - y) });
+    this.mapCache = { key, pieces, width };
+    if (this.mapPictures.size > 200) this.mapPictures.clear();
+    return this.mapCache;
+  }
+
+  /** A piece's picture, `w` by `h`: undefined while the worker draws it (asked for here, the first time), null if it can't be. */
+  mapPixels(piece: MapPiece, w: number, h: number, dark: boolean, forced: ForcedColors | null = null): Uint8ClampedArray<ArrayBuffer> | null | undefined {
+    if (!this.worker || !this.book) return null;
+    const key = `${this.sheetIndex}:${this.bookVersion}:${piece.id}:${piece.width}:${w}x${h}:${dark}:${forced ? `${forced.page}/${forced.text}` : ''}`;
+    if (this.mapPictures.has(key)) return this.mapPictures.get(key);
+    this.mapPictures.set(key, undefined);
+    const texel = piece.width / w;
+    this.ask<Extract<FromWorker, { t: 'mapPicture' }>>({ t: 'mapPicture', id: this.id(), sheet: this.sheetIndex, x: 0, y: piece.y, texel, w, h })
+      .then((reply) => this.mapPictures.set(key, reply.rgba.length ? mapColors(reply.rgba, dark, forced) : null))
+      .catch(() => this.mapPictures.set(key, null));
+    return undefined;
+  }
+
+  /** Scrolls so the view's top left is at (top, left) in the sheet's points (the frozen part stays put). */
+  scrollMapTo(top: number, left?: number): void {
+    const g = this.geometry;
+    if (!g) return;
+    const { camera } = this.deps;
+    camera.y = Math.max(0, top - g.frozenHeight);
+    if (left !== undefined) camera.x = Math.max(0, left - g.frozenWidth);
+    this.deps.render();
+  }
+
+  /** Scrolls by CSS pixels, as the wheel would. */
+  scrollMapBy(cssDy: number, cssDx = 0): void {
+    const { camera } = this.deps;
+    const scale = camera.zoom * CSS_PX_PER_POINT;
+    camera.y = Math.max(0, camera.y + cssDy / scale);
+    camera.x = Math.max(0, camera.x + cssDx / scale);
+    this.deps.render();
+  }
+
   /** Scrolls so a cell is in view (with the frozen panes accounted for). */
   private reveal(cell = this.active): void {
     const g = this.geometry;
@@ -614,18 +692,9 @@ export class SheetEditorView {
     const scale = camera.zoom * CSS_PX_PER_POINT;
     const viewWidth = camera.width / camera.dpr - (this.renderer.headerWidth || 40) - g.frozenWidth * scale;
     const viewHeight = camera.height / camera.dpr - g.headerHeight - this.offsetTop - TABS_BAR - g.frozenHeight * scale;
-    if (cell.col >= g.frozenCols) {
-      const x0 = g.x(cell.col) - g.frozenWidth;
-      const x1 = g.x(cell.col + 1) - g.frozenWidth;
-      if (x0 < camera.x) camera.x = x0;
-      else if (x1 > camera.x + viewWidth / scale) camera.x = Math.max(0, x1 - viewWidth / scale);
-    }
-    if (cell.row >= g.frozenRows) {
-      const y0 = g.y(cell.row) - g.frozenHeight;
-      const y1 = g.y(cell.row + 1) - g.frozenHeight;
-      if (y0 < camera.y) camera.y = y0;
-      else if (y1 > camera.y + viewHeight / scale) camera.y = Math.max(0, y1 - viewHeight / scale);
-    }
+    // A view not sized yet keeps where it is (revealScroll).
+    if (cell.col >= g.frozenCols) camera.x = revealScroll(g.x(cell.col) - g.frozenWidth, g.x(cell.col + 1) - g.frozenWidth, camera.x, viewWidth / scale);
+    if (cell.row >= g.frozenRows) camera.y = revealScroll(g.y(cell.row) - g.frozenHeight, g.y(cell.row + 1) - g.frozenHeight, camera.y, viewHeight / scale);
   }
 
   private async loadContent(): Promise<void> {

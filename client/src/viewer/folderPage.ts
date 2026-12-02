@@ -25,7 +25,9 @@ import { mountSignIn } from '../ui/signIn.ts';
 import { archivePlace, firstFile, folderTree, resolveFolderLink, type TreeFolder } from './folderLinks.ts';
 import { archiveFiles, zipDocuments, type ArchiveDoc } from '../storage/archive.ts';
 import { saveFile } from '../ui/saveFile.ts';
-import { savedViewMode } from '../ui/viewMode.ts';
+import type { DocumentKind } from '../ui/actions.ts';
+import { kindFromName } from '../ui/formats.ts';
+import { savedViewMode, type SavedViewMode } from '../ui/viewMode.ts';
 import { CHECK_MS, downloader, downloading, PAGE_TITLE, printShown, PUBLIC_CHECK_MS, say, sayIn, siteTheme, toFile } from './page.ts';
 import { PageHeader, type Sharer } from './pageHeader.ts';
 import { sharedPageHtml, showSharedPage, type SharedPage } from './sharedPage.ts';
@@ -218,9 +220,9 @@ export async function showFolder(params: URLSearchParams, locale: string): Promi
   let shown: { path: string; etag: string | null; stored: Uint8Array | null } | null = null;
   let opening = 0;
   const theme = siteTheme();
-  // Print Layout or Flow, as the person chose it in the editor; one picked here stays for the next file opened. The page grid is
-  // left when another file opens, as in the editor.
-  let view = savedViewMode();
+  // Print Layout or Flow, as the person chose it in the editor for each kind of file; one picked here stays for the next file of
+  // that kind opened here (never saved). The page grid is left when another file opens, as in the editor.
+  const picked = new Map<DocumentKind, SavedViewMode>();
 
   // The live line for the file shown (live.ts): each save of it makes the page check at once.
   let live: LiveLine | null = null;
@@ -264,6 +266,7 @@ export async function showFolder(params: URLSearchParams, locale: string): Promi
     if (ticket !== opening || ended) return;
     if (!bytes) return void sayIn(docEl, t('app.openSharedFailed', { message: '' }));
     const name = fileName(path);
+    const kind = kindFromName(name);
     const title = t('viewer.viewOnlyTitle', { name });
     document.title = `${title} · ${tree.name}`;
     header.setTitle(name, tree.name);
@@ -291,9 +294,9 @@ export async function showFolder(params: URLSearchParams, locale: string): Promi
       barTitle: false,
       fullScreen: true,
       statusBar: true,
-      view,
-      onView: (picked) => {
-        if (picked !== 'grid') view = picked;
+      view: picked.get(kind) ?? savedViewMode(kind),
+      onView: (view) => {
+        if (view !== 'grid') picked.set(kind, view);
       },
       waited,
       heading: section || undefined,

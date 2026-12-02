@@ -188,7 +188,7 @@ test('an open viewer lets the document go once the owner removes the person in t
   await guest.context.close();
 });
 
-test('an open viewer lets the document go once the person leaves it from their dashboard', async ({ browser }) => {
+test('an open viewer lets the document go once the person leaves it from their dashboard', { tag: '@heavy' }, async ({ browser }) => {
   const owner = await newPerson(browser, 'owner');
   const guest = await newPerson(browser, 'guest');
   await guest.page.goto('/?doc=welcome');

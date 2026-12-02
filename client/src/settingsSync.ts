@@ -26,7 +26,8 @@ const KEYS = [
   'word.spelling.ignored.v1', // what is ignored in each document, by the document's account id
   'golem.newKinds', // the types File › New offers, last used first
   'golem.newVersion.off', // "Don't show again" on the new-version note
-  'word.viewMode',
+  'word.viewMode', // the view every kind of file shared before each kept its own: still the default for a paged kind with none
+  'word.viewModes', // View › Print Layout / Flow, for each kind of file
   'word.formattingMarks',
   'word.ruler',
   'word.collapsePages', // View › Hide Space Between Pages

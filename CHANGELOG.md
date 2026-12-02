@@ -1,6 +1,26 @@
 # What’s New in Golem Docs
 
-## 0.54.0 - Unreleased
+## 0.55.0 - Unreleased
+
+### Added
+
+- Two documents side by side. Window › Split Right (or Split Down) on a document opens a second document pane, sharing the room of the first equally, and Open to the Side opens a document beside the one you are in: Alt-click it (Option-click on a Mac) in Files or on the Documents screen, press Alt+Enter on it in Files, or choose Open to the Side from its right-click menu. Each document is edited, saved and spell checked on its own, and keeps its own view (Print Layout or Flow). The window's title, the ruler and the status bar follow the document you are working in; the address bar and Back stay with the first pane. What the other panes have open comes back the next time you open Golem Docs on that computer. A narrow window still shows one pane at a time.
+- The pane you are working in is easy to spot: its title bar is tinted and underlined in the accent colour.
+- The Overview pane now has something for every kind of file. A text file shows a map of all its lines, like a code editor's minimap. A workbook shows its sheet drawn small, with a box over the cells on screen that you can drag in any direction. Audio shows its whole waveform running down the pane, and a video a strip of its frames, with the play position marked: click anywhere on it to jump there. Zoomed in on a picture or drawing, its thumbnail shows a box over the part on screen: click or drag on the thumbnail to move around it. Each one works from the keyboard too, and a screen reader hears what it is and where you are.
+
+### Fixed
+
+- A workbook that opens as the page loads now starts at its first cell, rather than scrolled down and to the right.
+- Dragging a pane onto the line between two other panes now puts it between them, even while you drag along the panes' title bars, rather than adding it as a tab to one of them. The box that shows where it will go sits across that line, over both panes.
+- When the window editing a workbook, deck, PDF or picture in your account opens another file or closes that pane, your other window (or the next person) can edit it straight away rather than after half a minute.
+
+## 0.54.1 - 2026-11-30
+
+### Changed
+
+- Files sidebar: New Folder now sits right next to the Files title and Collapse All at the far end of the bar, with a new chevron icon, so the two are no longer pressed by mistake. Collapse All is greyed out when no folder is open, and is also in the right-click menu of a folder and of the list.
+
+## 0.54.0 - 2026-11-29
 
 ### Added
 
@@ -9,10 +29,13 @@
 - Clicking anywhere in a pane gives it the keyboard, so the arrow keys move through its files or pages straight away. With the keyboard, F6 goes from pane to pane, the arrow keys choose a pane's tab (Delete closes it), and the arrow keys move a focused divider (Enter evens out the two sides). A screen reader hears when a pane opens, closes or moves.
 - On a phone or a narrow window one pane shows at a time; choose which from the list at the top.
 - The page sidebar is now called Overview (Window › Overview, Alt+P), whatever the view. In Flow view it shows a map of the whole document as it is laid out now, with a box over the part on screen and the headings written large enough to read. Click or drag on it to move through the document, or click a heading to go to it.
+- Typewriter Scrolling can keep the line you are writing near the top of the window or a third of the way down, not only in the middle. Choose where from View › Flow Options or Tools › Options › View.
 - The list of types New makes (the arrow beside New, and New document in the right-click menus) has a search box at the top: type part of a type's name or extension to find it, and press Enter to make the first one left.
 
 ### Changed
 
+- Print Layout or Flow is now remembered for each kind of file, so Markdown can open in Flow while Word documents open in Print Layout. Markdown, plain text, web pages, e-books and other files with no pages of their own start in Flow until you choose otherwise.
+- The Overview pane now starts on the right of the document, instead of the left, on a computer that has not arranged its panes yet.
 - Files Sidebar, Overview (the page sidebar) and Outline have moved from the View menu to the Window menu.
 - Edit › Search All Documents opens in a pane beside the document instead of a dialog, so its results stay in view while you work.
 - Comments, the Overview and the Layers panel can be moved and resized like any other pane.
@@ -32,6 +55,8 @@
 
 ### Fixed
 
+- The headings in File › Convert To (Documents, Pictures and so on) are lined up with the items below them instead of straddling the gray strip at the left of the menu.
+- Spelling no longer marks possessives of correctly spelled English words, such as “yesterday's” and “tomorrow's”.
 - Clicking the document's name in the menu bar to rename it no longer moves the name or shows a box much wider than it: the box fits the name and stays centred as you type, growing on both sides, so the name is already where it will be once renamed. Erasing the whole name leaves an empty box to type the new one in.
 - Converting a document to an Excel workbook or a PowerPoint deck now says what changed once it has opened, as other conversions do, rather than only that it is ready.
 - Pressing Tab in the Overview moves to its next control instead of typing a tab into the document.

@@ -103,7 +103,7 @@ test.describe('Insert ▸ Equation', () => {
     expect(count((await docx(app)).xml, 'm:oMath')).toBe(0);
   });
 
-  test('inserting an equation is one undo step', async ({ app }) => {
+  test('inserting an equation is one undo step', { tag: '@heavy' }, async ({ app }) => {
     await app.type('text');
     await insertEquation(app, 'a+b');
     await expect.poll(async () => count((await docx(app)).xml, 'm:oMath')).toBe(1);

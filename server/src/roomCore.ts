@@ -197,10 +197,15 @@ export class RoomCore {
     }
   }
 
-  async disconnect(peer: Peer): Promise<void> {
+  /**
+   * A connection ended. `code` is how its socket closed, when known: 1000 is a page leaving the room on purpose and staying where it
+   * is (a pane closed, another file opened in it), so a watched room's holder is not waited for. Anything else may come back: a
+   * dropped connection, or a page going away (1001 from the browser, `pageGone` from the page), which may be a reload.
+   */
+  async disconnect(peer: Peer, code?: number): Promise<void> {
     if (!this.peers.delete(peer) || peer.state.client === null) return;
     this.broadcast({ type: 'people', people: this.people() });
-    if (this.watched) return this.departedWatched(peer);
+    if (this.watched) return this.departedWatched(peer, code === 1000);
     await this.afterDeparture();
   }
 
@@ -299,8 +304,8 @@ export class RoomCore {
     this.setHolder(next);
   }
 
-  /** Someone left a watched room. */
-  private departedWatched(peer: Peer): void {
+  /** Someone left a watched room (on purpose, when `deliberate`: it is not coming back on that connection). */
+  private departedWatched(peer: Peer, deliberate = false): void {
     const meta = this.meta;
     if (meta.takeOver?.by === peer.state.client) {
       this.store.setMeta({ takeOver: null });
@@ -310,6 +315,12 @@ export class RoomCore {
     // Nobody left to watch: nothing to wait for. Someone taking over: theirs now (what the holder had not saved went with it).
     if (this.members.length === 0) return this.setHolder(null);
     if (meta.takeOver && meta.takeOver.by !== peer.state.client) return this.handOver(meta.takeOver.by);
+    // Gone on purpose, and not coming back (the page closed its pane, or opened another file there): the next session holds it now,
+    // the same person's first (their other window or device) and otherwise anyone who may edit.
+    if (deliberate) {
+      const own = this.members.find((p) => p.state.userId === peer.state.userId && this.canEdit(p));
+      return this.setHolder(own ?? this.nextHolder());
+    }
     // It may only be reconnecting: it keeps the document for a while.
     this.store.setMeta({ holderGone: this.host.now() + this.timings.graceMs });
     this.reschedule();

@@ -511,9 +511,10 @@ export class RoomClient {
     this.announce();
   }
 
-  leave(): void {
+  /** Leaves the room: on purpose (1000), or, with `pageGone`, because the page is going away and may be back in a moment. */
+  leave(pageGone = false): void {
     this.closedByUs = true;
-    this.socket?.close(1000);
+    this.socket?.close(pageGone ? ROOM_CLOSE.pageGone : 1000);
     this.socket = null;
   }
 }

@@ -2,7 +2,7 @@
   "name": "@golemdocs/pdf",
   "private": true,
   "description": "PDF reader, editor and writer (private workspace package, not on npm)",
-  "version": "0.53.0",
+  "version": "0.54.1",
   "license": "MIT",
   "type": "module",
   "exports": {

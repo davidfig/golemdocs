@@ -16,7 +16,7 @@ import { AUTO_UPDATE_CHOICES, autoUpdateMinutes, setAutoUpdateMinutes, type Auto
 import { IS_MAC } from './shortcuts.ts';
 import { inAppMenuOnMac, keepMenuInFullScreen, setInAppMenuOnMac, setKeepMenuInFullScreen } from './fullScreen.ts';
 import { scrollPastEndOn, setScrollPastEnd } from './scrollOptions.ts';
-import { flowOptions, LINE_LENGTHS, setFlowOption, type FlowOptions, type LineLength } from './flowOptions.ts';
+import { flowOptions, LINE_LENGTHS, setFlowOption, TYPEWRITER_POSITIONS, type FlowOptions, type LineLength, type TypewriterAt } from './flowOptions.ts';
 import { footerWordPeriod, setFooterWordPeriod } from './footerWords.ts';
 import { WORD_PERIODS, type WordPeriod } from '../wordHistory.ts';
 import { showDialog } from './popup.ts';
@@ -78,7 +78,12 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
     setFlowOption('lineLength', v as LineLength);
   });
   lineLength.set(flowOptions().lineLength);
-  const flowCheck = (label: string, key: keyof Omit<FlowOptions, 'lineLength'>) => check(label, flowOptions()[key], (on) => setFlowOption(key, on));
+  const typewriterAt = choiceButton({ label: t('dialogs.options.typewriterAt'), groups: () => [{ values: [...TYPEWRITER_POSITIONS] }], name: (v) => t(`dialogs.options.typewriterAt.${v as TypewriterAt}`), width: 200 }, (v) => {
+    typewriterAt.set(v);
+    setFlowOption('typewriterAt', v as TypewriterAt);
+  });
+  typewriterAt.set(flowOptions().typewriterAt);
+  const flowCheck = (label: string, key: keyof Omit<FlowOptions, 'lineLength' | 'typewriterAt'>) => check(label, flowOptions()[key], (on) => setFlowOption(key, on));
   const fieldset = (legend: string, ...children: HTMLElement[]) => h('fieldset', {}, h('legend', { text: legend }), ...children);
   const row = (label: string, control: HTMLElement) => h('div', { class: 'wm-options-row' }, h('span', { text: label }), control);
   const pane = (...fieldsets: HTMLElement[]) => h('div', { class: 'wm-options-pane' }, ...fieldsets);
@@ -98,6 +103,7 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
       flowCheck(t('dialogs.options.flowPageBreaks'), 'pageBreaks'),
       flowCheck(t('dialogs.options.focusMode'), 'focus'),
       flowCheck(t('dialogs.options.typewriter'), 'typewriter'),
+      row(t('dialogs.options.typewriterAt'), typewriterAt.el),
       h('p', { class: 'wm-hint', text: t('dialogs.options.flowHint') }),
     ),
   );

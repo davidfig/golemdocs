@@ -23,9 +23,9 @@ test.describe("Flow's map", () => {
     const map = page.getByRole('scrollbar', { name: 'Document overview' });
     await expect(map).toBeVisible();
     // The pieces are drawn, and the first heading is written over them.
-    await expect(page.locator('.wm-flowmap-piece').first()).toBeVisible();
-    await expect(page.locator('.wm-flowmap-label').first()).toHaveText('Welcome to Golem Docs');
-    await expect(page.locator('.wm-flowmap-view')).toBeVisible();
+    await expect(page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-piece').first()).toBeVisible();
+    await expect(page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-label').first()).toHaveText('Welcome to Golem Docs');
+    await expect(page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-view')).toBeVisible();
     // The list of pages is out of sight while the map shows, and back in Print Layout.
     await expect(page.getByRole('listbox', { name: 'Pages' })).toBeHidden();
     await app.run('view.print');
@@ -40,7 +40,7 @@ test.describe("Flow's map", () => {
     await app.idle();
     await openPanel(app);
     const map = page.getByRole('scrollbar', { name: 'Document overview' });
-    const box = (await page.locator('.wm-flowmap-track').boundingBox())!;
+    const box = (await page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-track').boundingBox())!;
     // Near the end of the map, at its right edge (past the labels, which are only as wide as their text).
     const panel = (await map.boundingBox())!;
     await page.mouse.click(panel.x + panel.width - 4, box.y + box.height - 8);
@@ -50,7 +50,7 @@ test.describe("Flow's map", () => {
     // The last label: its heading comes to the top of the view.
     await page.keyboard.press('Home');
     await app.idle();
-    const label = page.locator('.wm-flowmap-label').last();
+    const label = page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-label').last();
     const text = (await label.textContent())!;
     await label.click();
     await app.idle();
@@ -94,7 +94,7 @@ test.describe("Flow's map", () => {
       const samples: [shown: number, blank: number][] = [];
       (window as unknown as { mapSamples: typeof samples }).mapSamples = samples;
       const check = () => {
-        const map = document.querySelector<HTMLElement>('.wm-flowmap');
+        const map = document.querySelector<HTMLElement>('.wm-flowmap:not([hidden])');
         if (!map || map.hidden) return;
         const r = map.getBoundingClientRect();
         const shown = [...map.querySelectorAll<HTMLCanvasElement>('canvas.wm-flowmap-piece')].filter((c) => {
@@ -104,7 +104,7 @@ test.describe("Flow's map", () => {
         samples.push([shown.length, shown.filter((c) => !drawn.has(c)).length]);
       };
       const watch = setInterval(() => {
-        const map = document.querySelector('.wm-flowmap');
+        const map = document.querySelector('.wm-flowmap:not([hidden])');
         if (!map) return;
         clearInterval(watch);
         new MutationObserver(check).observe(map, { attributes: true, childList: true, subtree: true });
@@ -144,9 +144,9 @@ test.describe("Flow's map", () => {
     await openPanel(app);
     const pieces = await page.evaluate(() => (window as unknown as { pages: unknown[] }).pages.length);
     expect(pieces).toBeGreaterThan(300);
-    await expect(page.locator('.wm-flowmap-piece').first()).toBeVisible();
-    expect(await page.locator('.wm-flowmap-piece').count()).toBeLessThan(20);
-    expect(await page.locator('.wm-flowmap-label').count()).toBeLessThan(120);
+    await expect(page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-piece').first()).toBeVisible();
+    expect(await page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-piece').count()).toBeLessThan(20);
+    expect(await page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-label').count()).toBeLessThan(120);
     // Half way down the panel: the document goes about half way through, and the map follows with new pictures.
     const panel = (await page.getByRole('scrollbar', { name: 'Document overview' }).boundingBox())!;
     await page.mouse.click(panel.x + panel.width - 4, panel.y + panel.height / 2);
@@ -154,6 +154,6 @@ test.describe("Flow's map", () => {
     const now = Number(await page.getByRole('scrollbar', { name: 'Document overview' }).getAttribute('aria-valuenow'));
     expect(now).toBeGreaterThan(35);
     expect(now).toBeLessThan(65);
-    expect(await page.locator('.wm-flowmap-piece').count()).toBeLessThan(20);
+    expect(await page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-piece').count()).toBeLessThan(20);
   });
 });

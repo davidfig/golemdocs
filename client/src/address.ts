@@ -22,6 +22,36 @@ export function rememberLastDoc(doc: string): void {
   }
 }
 
+const PANE_DOCS_KEY = 'golemdocs.paneDocs';
+
+/** What each document pane but the first had open on this device, by the pane's id (the first pane's is the address's). */
+function paneDocs(): Record<string, string> {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(PANE_DOCS_KEY) ?? '{}');
+    return kept && typeof kept === 'object' && !Array.isArray(kept) ? Object.fromEntries(Object.entries(kept).filter((e): e is [string, string] => typeof e[1] === 'string')) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The document a pane other than the first had open on this device (`local:<id>`, ...), to open in it again when it is shown. */
+export function paneDoc(pane: string): string | null {
+  return paneDocs()[pane] ?? null;
+}
+
+/** Remembers what a pane other than the first has open (null: nothing, or the pane was closed). */
+export function rememberPaneDoc(pane: string, doc: string | null): void {
+  const docs = paneDocs();
+  if (doc === null) delete docs[pane];
+  else docs[pane] = doc;
+  try {
+    if (Object.keys(docs).length) localStorage.setItem(PANE_DOCS_KEY, JSON.stringify(docs));
+    else localStorage.removeItem(PANE_DOCS_KEY);
+  } catch {
+    // Storage unavailable: the pane comes back with nothing open.
+  }
+}
+
 /** The built-in documents with an address of their own (the welcome text and changelog); the app is at `/` for everything else. (`/privacy` and `/terms` redirect to the plain pages under `/home`, see public/_redirects.) */
 const PAGE_PATHS: Record<string, string> = { welcome: '/welcome', changelog: '/changelog' };
 

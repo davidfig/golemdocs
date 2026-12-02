@@ -26,8 +26,11 @@ export interface FormPage {
 }
 
 export interface FormLayerHost {
+  /** Its document pane is the active one (several may show a PDF's pages): only then do keys reach it. */
+  isActive?(): boolean;
   camera: Camera;
-  canvas: HTMLCanvasElement;
+  /** The view's surface (where the document shows, taking the pointer; the drawing canvas lies under the panes). */
+  canvas: HTMLElement;
   page(id: number): FormPage | undefined;
   /** The page under a point of the view (CSS px), and the point on it (points). */
   pageAt(cssX: number, cssY: number): { page: FormPage; x: number; y: number } | null;
@@ -555,7 +558,7 @@ export class FormLayer {
   }
 
   private key(e: KeyboardEvent): void {
-    if (!this.fields || this.mode !== 'edit') return;
+    if (!this.fields || this.mode !== 'edit' || this.host.isActive?.() === false) return;
     // Keys typed in a box (a field's name, the text of a PDF being edited) or a dialog are theirs.
     if (isFormField(e.target) || modalOpen()) return;
     if (e.key === 'Escape' && (this.placing || this.selected)) {

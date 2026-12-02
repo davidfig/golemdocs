@@ -3,4 +3,4 @@
 
 export { ChatController } from './view.ts';
 export { storedText } from './storedText.ts';
-export { locatePassage, markdownHtml, markdownPlain, repeatsOutside } from './docEdit.ts';
+export { editText, locatePassage, locatePassages, markdownHtml, markdownPlain, repeatsOutside } from './docEdit.ts';

@@ -76,6 +76,78 @@ export function repeatsOutside(outside: readonly string[], find: string, replace
     .some((line) => line.length >= REPEAT_MIN && !quoted.has(line) && elsewhere.has(line));
 }
 
+/** A passage as the model quoted it, and what goes in its place. */
+export interface PassageEdit {
+  find: string;
+  replace: string;
+}
+
+/** Why a set of edits can't be made, and which of them (from 0, as the model gave them) it is about. */
+export interface EditsRefused {
+  fail: 'notFound' | 'many' | 'overlap' | 'repeats';
+  at: number;
+}
+
+/** Spans (`start`..`end` in order, each with the edit it is for) that overlap: the later one's edit, or -1. */
+function overlapping<T>(spans: readonly { at: number; span: T }[], before: (a: T, b: T) => number, endsAfter: (a: T, b: T) => boolean): number {
+  const order = [...spans].sort((a, b) => before(a.span, b.span));
+  for (let j = 1; j < order.length; j++) if (endsAfter(order[j - 1]!.span, order[j]!.span)) return order[j]!.at;
+  return -1;
+}
+
+/**
+ * A text file with several passages replaced at once, each found exactly once in the text as it is now and none overlapping
+ * another; or why not, and nothing is changed. Each replacement goes where its passage was, so one can't land in another's.
+ */
+export function editText(text: string, edits: readonly PassageEdit[]): { text: string } | EditsRefused {
+  const spans: { at: number; span: { start: number; end: number } }[] = [];
+  for (const [at, edit] of edits.entries()) {
+    const n = text.split(edit.find).length - 1;
+    if (n !== 1) return { fail: n ? 'many' : 'notFound', at };
+    const start = text.indexOf(edit.find);
+    spans.push({ at, span: { start, end: start + edit.find.length } });
+  }
+  const clash = overlapping(spans, (a, b) => a.start - b.start, (a, b) => b.start < a.end);
+  if (clash >= 0) return { fail: 'overlap', at: clash };
+  const order = [...spans].sort((a, b) => a.span.start - b.span.start);
+  const pieces = (fill: (at: number) => string): string => {
+    let out = '';
+    let pos = 0;
+    for (const { at, span } of order) {
+      out += text.slice(pos, span.start) + fill(at);
+      pos = span.end;
+    }
+    return out + text.slice(pos);
+  };
+  const outside = pieces(() => '').split(/\r?\n/);
+  const repeats = edits.findIndex((edit) => repeatsOutside(outside, edit.find, edit.replace, (line) => line.trim()));
+  if (repeats >= 0) return { fail: 'repeats', at: repeats };
+  return { text: pieces((at) => edits[at]!.replace) };
+}
+
+/**
+ * Where each of several passages is among a formatted document's paragraphs, found once and none overlapping another; or why not.
+ * The paragraphs a passage touches don't count as "outside" for any edit's check for repeated text.
+ */
+export function locatePassages(paragraphs: readonly { paragraph: number; text: string }[], edits: readonly PassageEdit[]): Passage[] | EditsRefused {
+  const found: Passage[] = [];
+  for (const [at, edit] of edits.entries()) {
+    const where = locatePassage(paragraphs, edit.find);
+    if (typeof where === 'string') return { fail: where, at };
+    found.push(where);
+  }
+  const clash = overlapping(
+    found.map((span, at) => ({ at, span })),
+    (a, b) => a.paragraph - b.paragraph || a.from - b.from,
+    (a, b) => b.paragraph < a.toParagraph || (b.paragraph === a.toParagraph && b.from < a.to),
+  );
+  if (clash >= 0) return { fail: 'overlap', at: clash };
+  const outside = paragraphs.filter((p) => !found.some((f) => p.paragraph >= f.paragraph && p.paragraph <= f.toParagraph)).map((p) => p.text);
+  const repeats = edits.findIndex((edit) => repeatsOutside(outside, edit.find, edit.replace));
+  if (repeats >= 0) return { fail: 'repeats', at: repeats };
+  return found;
+}
+
 const escape = (text: string): string => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 function inlineHtml(nodes: readonly Inline[]): string {

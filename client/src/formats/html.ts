@@ -2211,6 +2211,90 @@ export async function htmlToDocument(source: string, images?: ImageSource): Prom
   }
 }
 
+// --- Reading a web page ---------------------------------------------------------------------------
+
+/** Elements that are never a page's reading matter. */
+const CLUTTER = set('nav aside form script style noscript template iframe svg canvas button select input textarea dialog menu object embed video audio');
+/** Parts of a page that are its frame (the site's header and footer), left out unless they are inside the article itself. */
+const FRAME = set('header footer');
+const CLUTTER_ROLES = set('navigation banner contentinfo complementary search dialog alertdialog menu menubar toolbar');
+/** Class and id words that mark a page's clutter: menus, cookie notices, share buttons, ads. */
+const CLUTTER_NAME = /(^|[-_])(nav|navbar|navigation|menu|cookies?|consent|gdpr|banner|sidebar|share|sharing|social|newsletter|subscribe|advert|advertisement|ads|ad|sponsored|breadcrumbs?|popup|modal|skip|related|promo)([-_]|$)/i;
+
+function isClutter(el: HElement, inArticle: boolean): boolean {
+  if (CLUTTER.has(el.name) || (!inArticle && FRAME.has(el.name))) return true;
+  if ('hidden' in el.attrs || el.attrs['aria-hidden'] === 'true' || /display\s*:\s*none/i.test(el.attrs.style ?? '')) return true;
+  if (CLUTTER_ROLES.has((el.attrs.role ?? '').toLowerCase())) return true;
+  const names = `${el.attrs.class ?? ''} ${el.attrs.id ?? ''}`.split(/\s+/).filter(Boolean);
+  return names.some((name) => CLUTTER_NAME.test(name));
+}
+
+function findAll(el: HElement, name: string, out: HElement[] = []): HElement[] {
+  for (const child of el.children) {
+    if (child.type !== 'element') continue;
+    if (child.name === name) out.push(child);
+    else findAll(child, name, out);
+  }
+  return out;
+}
+
+/** The part of a page that is its reading matter: its one `<main>`, else its one `<article>` (or the longest), else the body. */
+function articleOf(body: HElement): { root: HElement; inArticle: boolean } {
+  const main = findAll(body, 'main');
+  if (main.length === 1) return { root: main[0]!, inArticle: true };
+  const articles = findAll(body, 'article');
+  if (articles.length) return { root: articles.reduce((a, b) => (textContent(b).length > textContent(a).length ? b : a)), inArticle: true };
+  return { root: body, inArticle: false };
+}
+
+/** A copy of `el` without its clutter, its links and pictures' addresses made whole against `base`. */
+function pruned(el: HElement, inArticle: boolean, base: URL | null): HElement {
+  const children: HNode[] = [];
+  for (const child of el.children) {
+    if (child.type === 'comment') continue;
+    if (child.type === 'text') children.push(child);
+    else if (!isClutter(child, inArticle)) children.push(pruned(child, inArticle, base));
+  }
+  const attrs: HtmlAttributes = {};
+  for (const [key, value] of Object.entries(el.attrs)) {
+    // Only what the reader uses: where a link or picture goes, its alt text, a table cell's span. No styles or classes.
+    if (key === 'href' || key === 'src') {
+      try {
+        attrs[key] = base ? new URL(value, base).href : value;
+      } catch {
+        attrs[key] = value;
+      }
+    } else if (key === 'alt' || key === 'colspan' || key === 'rowspan' || key === 'start' || key === 'type') attrs[key] = value;
+  }
+  return { ...el, attrs, children };
+}
+
+/**
+ * A web page's reading matter as a document (the chat's `web_fetch`): its title, and the article without the site around it
+ * (menus, headers and footers, sidebars, forms, scripts, cookie notices, share buttons), its links made whole against `address`
+ * (or the page's `<base>`), and nothing of its styles. Never throws.
+ */
+export async function readablePage(source: string, address: string): Promise<{ title: string; document: WordDocument }> {
+  const document = await WordDocument.create();
+  try {
+    const tree = parseHtml(source);
+    const title = tree.head.flatMap((n) => (n.type === 'element' && n.name === 'title' ? [decode(textContentRaw(n), false).replace(/\s+/g, ' ').trim()] : []))[0] ?? '';
+    const baseHref = tree.head.flatMap((n) => (n.type === 'element' && n.name === 'base' && n.attrs.href ? [n.attrs.href] : []))[0];
+    let base: URL | null = null;
+    try {
+      base = new URL(baseHref ?? address, address);
+    } catch {
+      base = null;
+    }
+    const { root, inArticle } = articleOf(tree.body);
+    const body: HElement = { ...pruned(root, inArticle, base), name: 'body', attrs: {} };
+    new Importer(document, { ...tree, head: [], htmlAttrs: {}, bodyAttrs: {}, body }, undefined).run();
+    return { title, document };
+  } catch {
+    return { title: '', document };
+  }
+}
+
 // --- Export -----------------------------------------------------------------------------------------
 
 type Kind = { kind: 'heading'; level: number } | { kind: 'quote' } | { kind: 'code' } | { kind: 'normal' };

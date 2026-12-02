@@ -38,6 +38,7 @@
     "allow-ollama-request",
     "allow-ollama-pull",
     "allow-ollama-open-download",
+    "allow-web-fetch",
     "allow-set-native-menu",
     "allow-print-open-pdf",
     "allow-update-check",

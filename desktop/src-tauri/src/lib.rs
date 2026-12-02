@@ -10,6 +10,8 @@ mod menu;
 mod print;
 #[cfg(desktop)]
 mod update;
+#[cfg(desktop)]
+mod web;
 mod icloud;
 mod incoming;
 #[cfg(any(desktop, target_os = "ios"))]
@@ -122,6 +124,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             llm::ollama_request,
             llm::ollama_pull,
             llm::ollama_open_download,
+            web::web_fetch,
         ])
 }
 

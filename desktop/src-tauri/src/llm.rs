@@ -89,6 +89,19 @@ impl Requests {
     }
 }
 
+impl Requests {
+    /// Runs `task` as a request Stop can end (`llm_cancel` with `id`), as `llm_stream` runs a model call.
+    pub(crate) async fn cancellable<T: Send + 'static>(&self, id: &str, task: impl std::future::Future<Output = Result<T, String>> + Send + 'static) -> Result<T, String> {
+        let task = tauri::async_runtime::spawn(task);
+        let abort = task.inner().abort_handle();
+        self.running.lock().unwrap().insert(id.to_string(), Box::new(move || abort.abort()));
+        // An aborted task ends with an error: that is Stop.
+        let result = task.await.unwrap_or_else(|_| Err(failure(0, "cancelled")));
+        self.running.lock().unwrap().remove(id);
+        result
+    }
+}
+
 // --- Addresses ----------------------------------------------------------------------------------------------------------------
 
 /// The address a provider of this kind may use, cleaned up: no trailing slash, no user name or password, no query.
@@ -250,7 +263,7 @@ fn request(client: &reqwest::Client, provider: &Stored, what: &str, body: Option
 }
 
 /// A failed response as the page reads it: `{"status": 401, "body": "..."}` (status 0: it never got an answer).
-fn failure(status: u16, body: &str) -> String {
+pub(crate) fn failure(status: u16, body: &str) -> String {
     let body: String = body.chars().take(MAX_ERROR).collect();
     serde_json::json!({ "status": status, "body": body }).to_string()
 }

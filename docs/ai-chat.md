@@ -73,6 +73,8 @@ The file is the record; the prompt is rebuilt from it each turn.
 | Shell commands | `desktop/src-tauri/src/llm.rs` | Providers (kept in the app's config folder), keys (Keychain), streaming requests (`reqwest`, a Tauri `Channel` per request), cancelling, listing models |
 | Bridge | `client/src/desktop/bridge.ts` (`llmBridge`, its `ollama`) | Typed calls; a shell without these commands is "too old" |
 | Ollama commands | `desktop/src-tauri/src/llm.rs` (`ollama_status`, `ollama_request`, `ollama_pull`, `ollama_open_download`) | Whether Ollama is installed and running and the computer's memory; Ollama's own API on `localhost:11434` only, and only `version`, `tags`, `ps`, `show`, `create`; a download streamed through a `Channel` and stopped by `llm_cancel`; Ollama's download page in the browser |
+| Fetching pages | `desktop/src-tauri/src/web.rs` (`web_fetch`) | The chat's `web_fetch`: `http`/`https` to public addresses only (each address checked, the connection pinned to the checked ones, every redirect checked again; never this computer or the local network), no cookies or sign-ins, 20 MB, 5 redirects, 30 seconds, stopped by `llm_cancel`; the bytes back as base64 |
+| Reading pages | `client/src/chat/webPage.ts`, `readablePage` in `client/src/formats/html.ts` | A fetched page's reading matter as Markdown: its `<main>`, else its longest `<article>`, else its body, without menus, the site's header and footer, sidebars, forms, scripts, cookie notices and share buttons, links made whole; other text decoded by its charset; anything else (a PDF, a picture) is a file to save |
 | Local models | `client/src/chat/localModels.ts` | The models offered, the one recommended for the memory, the context window, Golem's copy's name, reading Ollama's answers and download progress; pure, tested |
 | Local setup | `client/src/ui/localModelSetup.ts` | The guided setup, shown in Add a Model under "On This Computer" |
 | Providers | `client/src/chat/providers.ts` | Builds each API's request body (tools, tool calls and results included) and reads its stream (text deltas, tool calls, token counts, stop reason); pure, tested |
@@ -204,23 +206,37 @@ It works like a `CLAUDE.md`, so Claude Code and Golem Docs can share one.
 
 The model can look in the vault and, when the person allows it, change it (`tools.ts`). Tools are offered in each request (Anthropic's
 `tools`, OpenAI-compatible `tools` of type `function`); the calls come back in the stream and run in the page, through what the app
-already does. About eight tools at most: small models choose worse from a long list.
+already does. Small models choose worse from a long list, so a model with a window under `ALL_TOOLS_WINDOW` (32k tokens) is offered
+the eight of `CORE_TOOLS` (all but `find_files` and `links`), and a larger one all of them (`chatTools`).
 
 | Tool | What it does | Through |
 | --- | --- | --- |
-| `list_folder` | A folder's folders and documents, with the dates they changed | the library |
-| `read_document` | A document as Markdown or text: the open one as it stands, any other as saved | the worker's `convert`, the text editor, or the stored bytes (`vaultText`) |
-| `search_vault` | The best matches for words or #tags, with the text around each | the search index (`SearchLibrary`) |
+| `list_folder` | A folder's folders and documents, with the dates they changed; with `depth` (up to 6), the folders inside as an indented tree | the library |
+| `find_files` | Documents and folders by a part of the name or a `*`/`?` pattern (`namePattern`), anywhere or under a folder | the library |
+| `read_document` | A document as Markdown or text: the open one as it stands, any other as saved. `from` and `to` read a stretch of lines; one cut short says the line to go on from (`readLines`) | the worker's `convert`, the text editor, or the stored bytes (`vaultText`) |
+| `search_vault` | By words (the default): the best matches for words or #tags, with the text around each. By `phrase` or `regex`: every matching line, as `path:line: text`, case ignored, at most 100 lines and 3,000 documents read (`grep`). A regex reads only notes and text files (`VaultDocument.plain`); a phrase also reads the formatted documents the index finds its words in. `folder` and `files` narrow all three | the search index (`SearchLibrary`); for a phrase or regex, each document's text, as `read_document` has it, so its line numbers agree |
+| `links` | The documents a document links to (`[[…]]` and Markdown links to `.md`, `linkTargets`, read from its text) and those that link to it | its text; the search index's links (`SearchLibrary.links`) for the others, so a document not indexed yet is missing |
 | `read_chat` | A chat's messages word for word, numbered from 1 (notes on earlier messages are not numbered), without their tool lines, as many as fit the result's budget, then where to go on ("Call read_chat again with from 9"). Without a chat, this chat, and by default its messages before the latest notes, the ones the model has only as notes; another chat by its name (exactly, or a part only one chat has; else the newest are offered) and all of it. Not offered to helpers | `readChat`, `findChat` in `tools.ts` (pure, tested); the chat as a panel or a reply still coming holds it, else its file (`readChatByModel`) |
 | `create_note` | A new Markdown note (its folders too), never over a document | `storeVaultDocument` |
-| `edit_document` | Replaces one passage, found exactly once | In the open formatted document: the passage (quoted as Markdown) found among its paragraphs, even across several (`locatePassage` in `chat/docEdit.ts`), selected, and the replacement's Markdown pasted over it as HTML (`markdownHtml`), so lists and bold come through and Undo takes it back in one step. In the text editor: its Replace. Otherwise a new version of a text file kept as text |
+| `edit_document` | Replaces a passage (`find`, `replace`), or several of one document at once (`edits`, up to `MAX_EDITS`, 20), each found exactly once and none overlapping another: all are made, or none | Every passage is found before any is changed (`editsOf` in `tools.ts`; `editText` and `locatePassages` in `chat/docEdit.ts`). In the open formatted document: each passage (quoted as Markdown) found among its paragraphs, even across several (`locatePassage`), selected, and the replacement's Markdown pasted over it as HTML (`markdownHtml`), so lists and bold come through; the last passage first, so the places found for the others still hold, and Undo takes back one passage a step. In the text editor: its Replace (several as one replacement of the whole text, one Undo). Otherwise a new version of a text file kept as text |
+| `move_note` | Moves and/or renames a document or folder to `to` (a whole path; into a folder keeping its name when `to` ends in `/` or is one; a document's extension kept when `to` has none, `moveTarget`). Never over another, never a folder into itself; the folders on the way are made | `ChatApp.places.move` in `main.ts`: `moveEntries`, then `renameListed`, or `updateFolder`, as the Files sidebar does, so folderOps' link keeper writes the links to it again in the background. Into or out of an encrypted folder is refused (the person is asked about keys there), and a vault-only file is the file manager's |
+| `delete_note` | Sends a document, or a folder with everything in it, to Trash (the account's, kept 30 days, or this browser's) | `ChatApp.places.trash`: `deleteListed`, and `removeFolderTree` for a folder, as Files' Delete |
+| `web_fetch` | A web page as Markdown, without the site around it, a stretch at a time (`from`, as `read_document`); or, with `save_to`, saved in the vault: a page as a Markdown note headed with where it came from, a file (a PDF, a picture) as it is, never over a document (" 2" is added). Larger windows only | `LlmBridge.fetch` (the shell's `web_fetch`), `pageText`, `webAnswer` and `savePath` in `tools.ts`, `ToolHost.save` |
 | `delegate` | A helper: the same model, a fresh context and the reading tools, giving back only its answer | the same loop (`runHelper`) |
 | `rename_chat` | Renames the chat at once (not asked about: the chat is the model's own, and its name is easily changed back) | `ChatHost.rename`, as the header's Rename (`renameByModel`) |
 
 - **Asking first.** `create_note` and `edit_document` don't run unasked: the reply shows a card ("Make the note …?", "Change …?") with
-  what it would make, or what goes and what comes, and Don't Allow, Allow for This Chat and Allow, the keyboard on Allow. Escape, and
+  what it would make, or what goes and what comes (each passage of an edit of several under "Passage 1 of 3"), and Don't Allow, Allow for This Chat and Allow, the keyboard on Allow. Escape, and
   Stop, are no. A no goes back to the model as declined. A formatted document that isn't open isn't changed (its Markdown is not the
-  document): the model is told to ask the person to open it.
+  document): the model is told to ask the person to open it. A move's card ("Move … to …?", "Rename … to …?") names the documents
+  whose links will follow it, and a delete's ("Move … to Trash?") how many documents a folder holds, that Trash can restore it, and
+  the documents whose links will then lead nowhere (`previewChange`, from the search index, brought up to date first).
+- **One card per step, all or nothing.** The changes the model asks for in one step (several calls in one answer) are previewed
+  together before any is made (`previewStep`), and those that need asking share one card: "Make these 3 changes?", each change under
+  its own question in the order asked. Allow makes them all, Don't Allow (or Escape, or Stop) declines them all; a card with a move or
+  a delete has no Allow for This Chat. A change that can't be made (its preview fails) is not on the card; it goes back to the model
+  as it is. Since every preview is made first, a change that relies on an earlier one in the same step (a note made, then moved) is
+  previewed as if the earlier hadn't happened, and the model is told it wasn't found; it can try again in its next step.
 - **Said truly.** A change is "changed" only once it is: an edit whose `find` and `replace` are the same is refused ("nothing to
   change"), and one to the open document is reported done only when its paragraphs show the new text, within about two seconds
   ("did not take" otherwise). The answer tells the model how the passage now reads, so a small model need not read the document
@@ -238,7 +254,15 @@ already does. About eight tools at most: small models choose worse from a long l
   (`Session.allowChanges`, kept nowhere). Tools › Options › AI › *Make changes without asking first* does it in every chat
   (`golem.chat.changes`, `chat/changeSetting.ts`; a preference, so it follows the account). Either way each change still shows as a
   step in the reply, and the bar under the message box shows "Auto" (named "Changes: automatic"); a click on it goes back to asking (for the chat, or turns
-  the option off). Tools that could not be taken back (deleting, moving, running commands) should always ask, whatever this says.
+  the option off). `move_note` and `delete_note` ask every time, whatever this says, and their cards have no Allow for This Chat
+  (`alwaysAsks`): a move rewrites links in other documents and a delete takes one away, neither as a step Undo takes back. Tools that
+  could not be taken back (running commands) will too.
+- **Fetching.** An address the person wrote in one of their messages in the chat is fetched without asking (`personGave`; a passage
+  quoted from the document doesn't count). Any other (one the model found in a page or a note, or made up) is asked about every
+  time: its card shows the whole address and says the AI chose it, and has no Allow for This Chat. The model reads untrusted pages and
+  the vault's private notes, and an address can carry a note's text to a site (`?q=…`). Saving what is fetched (`save_to`) is asked
+  about like any other change. What a site answers is said truly: an error status is reported, and a page drawn by scripts (which
+  aren't run) says it has no text, so the model doesn't make up what it said.
 - **Limits.** At most `MAX_STEPS` (8) rounds of calls in a reply; after that the model is asked without tools, so it answers. Each
   result is cut to a quarter of the room. A model with a window under about 4k tokens is offered no tools (they take about 1k). A
   server that refuses a request because of its tools (a model without tool support) is asked again without them, and that model is
@@ -248,6 +272,52 @@ already does. About eight tools at most: small models choose worse from a long l
   `> [!tool] read_document: [[Work/Plans/Q3]] → 1,200 words` (`toolLine`). The result itself is not kept. The panel draws each line as
   a quiet step ("Read Work/Plans/Q3 — 1,200 words", `replyPieces`); later requests send the lines as text, so the model knows what it
   looked at and what it changed.
+
+### Planned tools
+
+Agreed 2026-12-02, not built. An outside agent working in the vault (Claude Code and the like) has a shell: `grep -rn`, `find`,
+`sed -n`, `mv`, scripts. The chat's model has only the tools above, and they are coarse: it can't find an exact phrase, list a whole
+tree, read past the cut in a long note, or rename, move or delete. The aim is to close that gap without a shell.
+
+**No shell.** The model reads untrusted text (pages, PDFs, shared documents), so a shell would let one hidden instruction run anything
+on the computer; a shell exists only in the desktop app, not on the website or iOS; and writes behind the app's back miss sync, open
+editors and rooms, and can't change a formatted document. Separate tools instead, each with its own parameters (small local models
+choose and fill these better than a command line), with names and options borrowed from grep and find so they feel familiar. Not one
+"vault shell" tool that parses commands.
+
+| Tool | What it does | Asks first |
+| --- | --- | --- |
+| `search_vault` (widened) | Words as now, or an exact phrase or a regex; every match with its line number, not only the best; limited to a folder or a file pattern | No |
+| `find_files` | Documents and folders by name or pattern, anywhere under a folder | No |
+| `list_folder` (widened) | Optionally the whole tree under the folder, to a depth | No |
+| `read_document` (widened) | A stretch of lines (`from`, `to`), as `read_chat` reads messages, so a long note can be read to the end | No |
+| `links` | The notes a note links to, and the notes that link to it | No |
+| `edit_document` (widened) | Several passages in one call, applied together or not at all | Yes, one card for all |
+| `move_note` | Renames or moves a document or folder (a rename is a move within its folder), never over another, and fixes every `[[link]]` to it; the card lists the notes whose links change | Yes |
+| `delete_note` | Sends a document or folder to Trash, never deletes for good; the card says so | Yes |
+| `web_fetch` | A page as Markdown, without its menus and other clutter; or, with `save_to`, the file itself (a PDF, a picture) saved in the vault by the app, since a binary file can't pass through the model | Saving asks; fetching asks unless the person gave the address (below) |
+| `run_script` | JavaScript in a worker with no network and no vault: the model passes in what it has read, for counting, sorting or building a table. Stopped after a few seconds, its output capped | No |
+
+- **A batch is approved as one.** Tidying a folder can mean ten moves: the changes a step asks for together show as one card, each
+  listed, with Allow and Don't Allow for the lot (built: *One card per step* above).
+- **`web_fetch` runs in the shell**, as the model calls do (a page can't fetch other sites), so it needs a new shell command, added the
+  way the page survives an older shell (`isMissingCommand`, *The page runs in an older shell* in `AGENTS.md`).
+- **No sending the vault out.** Private notes, untrusted pages and a way to reach the web together let a model put a note's text into
+  an address it fetches. So an address the person typed or pasted into the chat is fetched at once; one the model found in a page or a
+  note, or made up, asks first.
+- **No `web_search`.** It needs a search service: Anthropic's own (Anthropic models only, billed per search), or another with its own
+  key and account for every person. "Research this" is left to an outside agent for now; Anthropic's search may be offered to Anthropic
+  models later. A fetch that fails says so, so the model doesn't make up what the page said.
+- **How many tools.** These make about fourteen, above the eight a small model chooses well from. A model with a small window gets
+  the core (`CORE_TOOLS`: the eight it had before, their parameters widened); new tools go to larger models only. Whether to judge
+  "small" by the window alone is to be tried with a 4B model given both lists.
+- **Order:** the read tools first (they help every chat and never ask), then `move_note`, `delete_note` and batch approval, then
+  `web_fetch`, then `run_script`.
+- **Built (2026-12-02):** the read tools (`search_vault` by phrase and regex, `find_files`, `list_folder` with `depth`,
+  `read_document` by lines, `links`), and the core set for small windows (cut by window size for now; whether a small model on a large
+  window should get the core too is still to try). Then `move_note` and `delete_note`, and one card, all or nothing, for the changes
+  a step asks for together. Then `edit_document` with several passages. Then `web_fetch` (needs the shell with `web_fetch`: an older
+  one says to update the app).
 
 ## A model on this computer
 
@@ -360,7 +430,11 @@ that: `continueChat` in `chat/view.ts`.
 - The local setup has not been tried in the Windows app, nor on an 8 or 16 GB computer (only the picks for them are tested). Ollama
   installed but not running is told to the person; the app doesn't start it.
 - The plain website: no chat (needs the relay, M4).
-- Tools can't rename, move or delete, and change a formatted document only while it is open.
+- Tools can't run a script (`run_script`, see *Planned tools*), and change a formatted document only while it is open. `web_fetch`
+  doesn't run a page's scripts (a page drawn by them has no text), can't sign in, and checks a site's addresses before it connects
+  but follows no address it wasn't given (each redirect is checked). An edit of several passages to
+  an open formatted document is made a passage at a time: if one doesn't take (rare: the document didn't show it within two seconds),
+  those already made stay, and the model is told how many.
 - Projects have no layout of panes of their own. Changes the AI makes to the project's own notes still ask first, like any other.
 - A conversation is never edited in a room: one computer writes it (M4 brings the relay for other devices).
 - Attachments, artifacts, search across chats, a "what was sent" view beyond the chips and the tool steps.
@@ -376,6 +450,7 @@ To release: remove the switch (`ai` in `debug.ts`, and `chat/enabled.ts` down to
 - Several AI chats side by side: Window › New Chat Pane opens another chat in a pane of its own, and Window › Chats shows the list of your chats in a pane. Pick a chat there to open it in the chat you used last, or hold ⌥ (or right-click › Open in New Pane) to open it beside. Each pane remembers its chat when you restart.
 - Continue in New Chat: when an AI chat has grown long or lost its way, pick Continue in New Chat from the chat's menu (or under "Earlier messages summarised"). The model writes the new chat's first message for you, with what you want and have decided so far, and leaves it in the message box to change before you send it. The two chats link to each other.
 - AI chats see what you're working on: the document open beside the chat goes with each message, and text you select in it is quoted in your next one. Both show in the bar under the message box, and a click leaves either out.
-- AI chats can look in your vault: the model lists folders, searches and reads your documents when your question needs them, and each step shows in its reply. It can also make a note or change a document, but only after you click Allow on the change it shows you (or Allow for This Chat, to stop asking in that chat; Tools › Options › AI can stop it asking at all); a change to the open document can be undone with Edit › Undo. For a task that reads a lot, it can hand the reading to a helper and get back just the answer. Ask it to rename the chat and it will.
+- AI chats can read the web: give the AI an address and it reads the page, without the site's menus and ads, or saves it in your vault (a page as a note that says where it came from, a PDF or picture as it is). Addresses the AI finds itself are shown to you first.
+- AI chats can look in your vault: the model lists folders, finds files by name, searches your documents (for words, an exact phrase or a pattern, line by line), reads them a stretch at a time and follows their links when your question needs them, and each step shows in its reply. It can also make a note, change a document, move or rename one (the links to it follow) or send one to Trash, but only after you click Allow on the change it shows you (several changes asked for at once share one card, allowed or not together; or Allow for This Chat, to stop asking in that chat; Tools › Options › AI can stop it asking at all, though moving and deleting always ask); a change to the open document can be undone with Edit › Undo. For a task that reads a lot, it can hand the reading to a helper and get back just the answer. Ask it to rename the chat and it will.
 - Set up an AI model that runs on your own computer in a few clicks: Tools › Options › AI › Add a Model › On This Computer finds Ollama, a free app, links to its download if you don't have it, and downloads the model that suits your computer's memory, with its progress and a Cancel button. The model's context size is set for you, so long chats are summarised before the model would lose their start. Jan, LM Studio and other servers still work under Other Server.
 - Projects for AI chats: put a Project.md in a folder, and every chat in that folder follows its instructions, along with the notes it links to. A chat you start while a document in that folder is open, or with New Chat beside the project's name in Window › Chats, is kept in the project's Conversations folder. The Chats list is grouped by project, the AI searches the project's documents first, and `model:` at the top of the Project.md picks the model its new chats start with (a new chat says so when no model of that name is set up). A project inside another follows both Project.md files, the outer one's first. File › New Project makes one in the folder you're in, from your AI/Project Template.md when you have one.

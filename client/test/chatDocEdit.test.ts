@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { locatePassage, markdownHtml, markdownPlain, plainLine, repeatsOutside } from '../src/chat/docEdit.ts';
+import { editText, locatePassage, locatePassages, markdownHtml, markdownPlain, plainLine, repeatsOutside } from '../src/chat/docEdit.ts';
 
 const DOC = ['Steps', '', 'Wash the bike', 'Dry it off', 'Oil the chain', '', 'Done when it shines.'].map((text, paragraph) => ({ paragraph, text }));
 
@@ -29,6 +29,26 @@ test('a single line may be part of a paragraph; a passage not there, or there tw
   assert.equal(locatePassage(DOC, 'it'), 'many');
   assert.equal(locatePassage(DOC, '1. Wash the bike\n2. Oil the chain'), 'notFound', 'the lines must follow one another');
   assert.equal(locatePassage(DOC, '\n\n'), 'notFound');
+});
+
+test('several passages of a text file are replaced together, each where it was, or none when one can\'t be', () => {
+  const text = 'one two three\nfour five';
+  assert.deepEqual(editText(text, [{ find: 'four', replace: 'FOUR' }, { find: 'one', replace: 'two one' }]), { text: 'two one two three\nFOUR five' });
+  // A replacement holding another passage's text doesn't change what that passage is: each goes where its passage was.
+  assert.deepEqual(editText(text, [{ find: 'one', replace: 'five' }, { find: 'five', replace: '5' }]), { text: 'five two three\nfour 5' });
+  assert.deepEqual(editText(text, [{ find: 'one', replace: 'x' }, { find: 'six', replace: 'y' }]), { fail: 'notFound', at: 1 });
+  assert.deepEqual(editText('a a', [{ find: 'a', replace: 'b' }]), { fail: 'many', at: 0 });
+  assert.deepEqual(editText(text, [{ find: 'two three', replace: 'x' }, { find: 'one two', replace: 'y' }]), { fail: 'overlap', at: 0 });
+});
+
+test('several passages of a formatted document are found before any changes; overlapping ones are refused', () => {
+  const found = locatePassages(DOC, [{ find: 'Oil the chain', replace: 'Oil the chain well' }, { find: 'Steps', replace: '## Steps' }]);
+  assert.deepEqual(found, [
+    { paragraph: 4, from: 0, toParagraph: 4, to: 13 },
+    { paragraph: 0, from: 0, toParagraph: 0, to: 5 },
+  ]);
+  assert.deepEqual(locatePassages(DOC, [{ find: '1. Wash the bike\n2. Dry it off', replace: 'x' }, { find: 'Dry it', replace: 'y' }]), { fail: 'overlap', at: 1 });
+  assert.deepEqual(locatePassages(DOC, [{ find: 'Steps', replace: 'x' }, { find: 'Polish', replace: 'y' }]), { fail: 'notFound', at: 1 });
 });
 
 test('the replacement is pasted as HTML: one paragraph as its text, anything more as blocks, nothing as markup', () => {

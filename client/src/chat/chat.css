@@ -665,6 +665,21 @@ button.wm-chat-chip:hover {
   border: 1px solid var(--wm-toolbar-border);
 }
 
+.wm-chat-approval-passage {
+  margin: 8px 0 0;
+}
+
+.wm-chat-approval-item {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--wm-toolbar-border);
+}
+
+.wm-chat-approval-item-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .wm-chat-approval-buttons {
   display: flex;
   justify-content: flex-end;

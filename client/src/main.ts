@@ -20,10 +20,10 @@ import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
 import { blankSource, lastNewKind, rememberNewKind } from './ui/newKinds.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
-import { adoptGuestFolders, createFolder, folderAtPath, renameEntry, setLinkKeeper } from './folderOps.ts';
+import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
 import { isSealedName } from '@golemdocs/ops';
-import { setEncryptionHost, showUnlock } from './encryption/ui.ts';
+import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
 import { conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
 import {
@@ -180,7 +180,8 @@ import type { MapPiece } from './ui/flowMapLayout.ts';
 import type { PageController, PageHost, PageResults } from './pages/controller.ts';
 import { isConversation, isConversationFile } from './chat/conversation.ts';
 import { CHAT_PANE, CHATS_PANE, chatPane } from './chat/mount.ts';
-import { chatHost, isChatEntry, type ChatDocument } from './chat/host.ts';
+import { chatHost, isChatEntry, type ChatDocument, type PlaceItem } from './chat/host.ts';
+import type { PlaceOutcome } from './chat/tools.ts';
 import { aiBridge, aiOn } from './chat/enabled.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
@@ -7853,10 +7854,7 @@ const libraryHost = {
   dropFile,
   // What was deleted is in the trash now: a trash that has been looked at is listed again.
   // A vault-only file (audio or video too big for the account) is never deleted from here: it is in Finder's hands.
-  delete: (entries: LibraryEntry[], folderIds?: string[]) =>
-    deleteEverywhere(entries.filter((e) => !e.vault), folderIds).finally(() => {
-      if (trashStore.loaded) void trashStore.refresh();
-    }),
+  delete: (entries: LibraryEntry[], folderIds?: string[]) => deleteListed(entries, folderIds),
   trash: trashActions,
   share: (id: string, name: string) => {
     const entry = library.entries.find((e) => e.cloud?.id === id);
@@ -7866,6 +7864,49 @@ const libraryHost = {
   // Whose documents to list: before the plan is known, the account last signed in here (a head start).
   account: accountForFiles,
   signedIn: () => signedIn,
+};
+
+/** Deletes listed documents and folders (to the account's trash or this browser's), as Files and the Documents screen do. */
+function deleteListed(entries: LibraryEntry[], folderIds?: string[]): Promise<void> {
+  return deleteEverywhere(entries.filter((e) => !e.vault), folderIds).finally(() => {
+    if (trashStore.loaded) void trashStore.refresh();
+  });
+}
+
+/**
+ * The chat's move_note and delete_note (chat/host.ts): a document or folder moved, renamed or sent to Trash as the Files sidebar does
+ * it, so the links to it follow (folderOps' link keeper). What crosses into or out of an encrypted folder is left to the person, who is
+ * asked about keys there; audio or video kept only in the vault folder is moved in the file manager.
+ */
+const chatPlaces = {
+  async move(item: PlaceItem, names: readonly string[], name: string): Promise<PlaceOutcome> {
+    if (item.kind === 'doc' && item.entry.vault) return 'vault';
+    const to = names.length ? await vaultFolder(names) : null;
+    if (crossesEncryption([item], to)) return 'encrypted';
+    if (item.kind === 'folder') {
+      const { folder } = item;
+      const change = { ...(name !== folder.name && { name }), ...(to !== folder.parentId && { parentId: to }) };
+      if (Object.keys(change).length) await updateFolder(accountForFiles() !== null, folder, change);
+    } else {
+      // Moved first and listed again, then renamed: each change's links are written from the library as it then is.
+      if (folderOf(item.entry, library.folders) !== to) {
+        await moveEntries([item.entry], to);
+        await refreshLibrary();
+      }
+      const entry = library.entries.find((e) => e.key === item.entry.key) ?? item.entry;
+      if (name !== entry.name) await renameListed(entry, name);
+    }
+    await refreshLibrary();
+    return 'done';
+  },
+  async trash(item: PlaceItem): Promise<PlaceOutcome> {
+    if (item.kind === 'doc') {
+      if (item.entry.vault) return 'vault';
+      await deleteListed([item.entry]);
+    } else await removeFolderTree(library.folders, library.entries, [item.folder], (entries, folderIds) => deleteListed(entries, folderIds));
+    await refreshLibrary();
+    return 'done';
+  },
 };
 
 /** Renames a listed document to `name` (a whole file name): the open one through the editor, so it is saved under it; any other as it is kept. */
@@ -9248,6 +9289,13 @@ const { host: chatHostApp, readChat } = chatHost({
   refresh: refreshLibrary,
   rename: renameListed,
   search: async (query) => (await searchLibrary.search(query, searchableNow())).hits,
+  // Brought up to date first (as updateLinks does), so a document saved a moment ago is counted; what needs the network waits.
+  links: async () => {
+    const docs = await searchableNow();
+    await searchLibrary.sync(docs, { remote: false });
+    return searchLibrary.links(docs);
+  },
+  places: chatPlaces,
   log: (line) => void desktopBridge()?.log?.(line),
   llm: aiBridge,
   user: () => account?.name ?? account?.email?.split('@')[0] ?? guestName(),

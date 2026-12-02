@@ -12,8 +12,9 @@ import { LlmError, ShellTooOldError, type LlmBridge, type LlmProvider } from '..
 import { addUsage, frontMatterOf, nestHeadings, newConversation, NOTES_SPEAKER, parseConversation, SUMMARY_SPEAKER, TITLE_REQUEST, titleFrom, titleFromReply, writeConversation, type Conversation, type Role } from './conversation.ts';
 import { briefRequest, chatRequest, DEFAULT_CONTEXT, documentBudget, documentSystem, estimateTokens, foldRequest, needsFold, planCompaction, replyReserve, requestTokens, splitSelection, summaryChunks, summaryFromReply, summaryNotes, summaryRequest, withSelection } from './context.ts';
 import { contextSize } from './contextSetting.ts';
-import { failureDetail, failureKind, modelIds, requestBody, StreamReader, type ChatMessage, type ChatRequest, type StepMessage, type StreamEvent, type ToolCall, type ToolResult, type WireMessage } from './providers.ts';
-import { CHAT_TOOLS, changes, chatNotFound, chatTitle, declined, delegated, findChat, HELPER_TOOLS, projectModel, projectPrompt, projectTools, readChat, MAX_STEPS, previewChange, modelProse, replyMessages, replyPieces, runTool, toolLine, toolsSystem, withoutToolLines, type ChangePreview, type ReplyPiece, type ToolHost, type ToolOutcome } from './tools.ts';
+import { failureDetail, failureKind, modelIds, requestBody, StreamReader, type ChatMessage, type ChatRequest, type StepMessage, type StreamEvent, type ToolCall, type ToolResult, type ToolSpec, type WireMessage } from './providers.ts';
+import { pageText } from './webPage.ts';
+import { chatTools, CORE_TOOLS, mayAsk, personGave, placeChange, previewStep, webAnswer, chatNotFound, chatTitle, declined, delegated, findChat, HELPER_TOOLS, projectModel, projectPrompt, projectTools, readChat, MAX_STEPS, previewChange, modelProse, replyMessages, replyPieces, runTool, toolLine, toolsSystem, withoutToolLines, type ChangePreview, type ReplyPiece, type ToolHost, type ToolOutcome } from './tools.ts';
 import { renderMarkdown, settledLength } from './markdown.ts';
 import { AUTO_CHANGES_CHANGED, autoChanges, setAutoChanges } from './changeSetting.ts';
 import { PROVIDERS_CHANGED } from '../ui/aiOptions.ts';
@@ -93,8 +94,8 @@ interface ModelChoice {
 const MODEL_KEY = CHOSEN_MODEL_KEY;
 /** Models whose server refused a request with tools: they are asked without them from then on (on this computer). */
 const NO_TOOLS_KEY = 'golem.chat.noTools';
-/** About what the tools' descriptions take of a request. */
-const TOOLS_TOKENS = estimateTokens(JSON.stringify(CHAT_TOOLS)) + 200;
+/** About what a set of tools' descriptions take of a request. */
+const toolsTokens = (tools: readonly ToolSpec[]): number => estimateTokens(JSON.stringify(tools)) + 200;
 const SEP = '\n';
 
 const SEND_ICON = 'M6 10V2M2.5 5.5L6 2l3.5 3.5';
@@ -158,7 +159,39 @@ const TOOL_LABELS: Record<string, MessageKey> = {
   delegate: 'chat.tool.delegate',
   rename_chat: 'chat.tool.renameChat',
   read_chat: 'chat.tool.readChat',
+  find_files: 'chat.tool.findFiles',
+  links: 'chat.tool.links',
+  move_note: 'chat.tool.moveNote',
+  delete_note: 'chat.tool.deleteNote',
+  web_fetch: 'chat.tool.webFetch',
 };
+
+/** A change that can be made, as its approval card shows it. */
+type Proposed = Exclude<ChangePreview, { error: ToolOutcome }>;
+
+/** How many of the documents whose links a move or delete touches its card names. */
+const APPROVAL_LINKS = 8;
+
+/** The question an approval card asks. */
+function approvalHeading(preview: Proposed): string {
+  switch (preview.kind) {
+    case 'create':
+      return t('chat.approve.create', { path: preview.path });
+    case 'edit':
+      return t('chat.approve.edit', { path: preview.path });
+    case 'delete':
+      return t('chat.approve.delete', { path: preview.path });
+    case 'move': {
+      const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
+      return folderOf(preview.path) === folderOf(preview.to) ? t('chat.approve.rename', { path: preview.path, name: preview.to.slice(preview.to.lastIndexOf('/') + 1) }) : t('chat.approve.move', { path: preview.path, to: preview.to });
+    }
+    case 'fetch':
+      return preview.saveTo === null ? t('chat.approve.fetch', { url: preview.url }) : t('chat.approve.fetchSave', { url: preview.url, path: preview.saveTo });
+  }
+}
+
+/** What the person wrote in a chat (without the passages quoted from the document): where an address they gave is found. */
+const personsWords = (s: Session): string[] => s.conversation.turns.filter((turn) => turn.role === 'user').map((turn) => splitSelection(turn.text).message);
 
 /** Two pieces of a reply, a blank line apart. */
 const joined = (a: string, b: string): string => [a.trim(), b.trim()].filter(Boolean).join('\n\n');
@@ -1008,12 +1041,14 @@ export class ChatController {
     // In a project, search_vault shows its own documents first (for helpers too).
     const tools = project ? projectTools(this.host.tools(), project.folder) : this.host.tools();
     const modelKey = provider.id + SEP + choice.model;
-    // Tools take about a thousand tokens of every request: a model with a small window (under about 4k) goes without them.
-    const useTools = !shared.noTools.has(modelKey) && TOOLS_TOKENS * 4 <= context;
+    // Tools take about a thousand tokens of every request: a model with a small window (under about 4k) goes without them, and one
+    // under ALL_TOOLS_WINDOW gets the core of them (chatTools).
+    const offered = chatTools(context);
+    const useTools = !shared.noTools.has(modelKey) && toolsTokens(CORE_TOOLS) * 4 <= context;
     const fixed = [useTools ? toolsSystem() : '', project ? await projectPrompt(tools, project, documentBudget(context)) : ''].filter(Boolean).join('\n\n');
     const open = this.attached().document;
     const documentText = open ? documentSystem({ name: open, text: await this.host.documentText() }, documentBudget(context)) : '';
-    const extra = requestTokens({ system: joined(fixed, documentText), messages: [] }) + (useTools ? TOOLS_TOKENS : 0);
+    const extra = requestTokens({ system: joined(fixed, documentText), messages: [] }) + (useTools ? toolsTokens(offered) : 0);
     const compacted = await this.compact(s, llm, provider, choice.model, context, streaming, extra);
     if (compacted !== 'ok') {
       end();
@@ -1042,7 +1077,7 @@ export class ChatController {
     let answer: Answer | null = null;
     for (let step = 0; ; step++) {
       const offer = useTools && step < MAX_STEPS;
-      answer = await this.stream(llm, provider, { model: choice.model, messages: [...history, ...steps], ...(system && { system }), ...(maxTokens && { maxTokens }), ...(offer && { tools: CHAT_TOOLS }) }, streaming, (text) => {
+      answer = await this.stream(llm, provider, { model: choice.model, messages: [...history, ...steps], ...(system && { system }), ...(maxTokens && { maxTokens }), ...(offer && { tools: offered }) }, streaming, (text) => {
         streaming.text = joined(done, modelProse(text));
         frame ||= requestAnimationFrame(draw);
       });
@@ -1057,8 +1092,18 @@ export class ChatController {
       streaming.text = done;
       if (answer.error || streaming.stopped || !answer.calls.length) break;
       const results: ToolResult[] = [];
+      // The step's changes are asked about together, before any is made: one card, all or nothing. A move or a delete is asked about
+      // every time, whatever the chat was allowed (alwaysAsks), and so is fetching an address the person didn't give; saving what is
+      // fetched is asked about as any change is.
+      const words = personsWords(s);
+      const asking = !autoChanges() && !s.allowChanges;
+      const { previews, ask } = await previewStep(answer.calls, tools, (p) => (p.kind === 'fetch' ? !personGave(p.url, words) || (p.saveTo !== null && asking) : p.kind === 'move' || p.kind === 'delete' || asking));
+      const asked = !ask.length || (!streaming.stopped && (await this.approve(s, streaming, ask.map((id) => previews.get(id) as Proposed))));
       for (const call of answer.calls) {
-        const outcome: ToolOutcome = streaming.stopped ? { content: 'Stopped by the person.', error: true, line: '' } : await this.runCall(s, call, tools, llm, provider, choice.model, context, streaming, budget);
+        const preview = previews.get(call.id);
+        const change = preview && { preview, allowed: !ask.includes(call.id) || asked };
+        // A change said no to (Stop on its card included) is kept as declined; anything else left when Stop was pressed is not run.
+        const outcome: ToolOutcome = streaming.stopped && change?.allowed !== false ? { content: 'Stopped by the person.', error: true, line: '' } : await this.runCall(s, call, tools, llm, provider, choice.model, context, streaming, budget, change);
         results.push({ id: call.id, content: outcome.content, ...(outcome.error && { error: true }) });
         if (outcome.line) done = joined(done, outcome.line);
         streaming.text = done;
@@ -1120,14 +1165,18 @@ export class ChatController {
     return answer;
   }
 
-  /** Runs one tool the model called: a change once the person allows it, a helper's task, or a read. */
-  private async runCall(s: Session, call: ToolCall, tools: ToolHost, llm: LlmBridge, provider: LlmProvider, model: string, context: number, streaming: Streaming, budget: number): Promise<ToolOutcome> {
+  /**
+   * Runs one tool the model called: a change as previewed for its step and allowed or not (`change`, see `previewStep`), a helper's
+   * task, or a read.
+   */
+  private async runCall(s: Session, call: ToolCall, tools: ToolHost, llm: LlmBridge, provider: LlmProvider, model: string, context: number, streaming: Streaming, budget: number, change?: { preview: ChangePreview; allowed: boolean }): Promise<ToolOutcome> {
     const failed = (e: unknown): ToolOutcome => ({ content: `It failed: ${String((e as Error)?.message ?? e)}`, error: true, line: toolLine(call.name, String(call.input.path ?? call.input.task ?? ''), 'failed') });
-    if (changes(call.name)) {
-      const preview = previewChange(call, tools);
+    if (mayAsk(call.name)) {
+      const preview = change?.preview ?? (await previewChange(call, tools));
       if ('error' in preview) return preview.error;
-      if (!autoChanges() && !s.allowChanges && !(await this.approve(s, streaming, preview))) return declined(call);
-      return runTool(call, tools, budget).catch(failed);
+      if (!change?.allowed) return declined(call);
+      if (preview.kind === 'fetch') return this.fetchWeb(call, tools, llm, streaming, preview, budget).catch(failed);
+      return (preview.kind === 'move' || preview.kind === 'delete' ? placeChange(call, tools, preview) : runTool(call, tools, budget)).catch(failed);
     }
     if (call.name === 'delegate') {
       const task = String(call.input.task ?? '').trim();
@@ -1197,23 +1246,65 @@ export class ChatController {
   }
 
   /**
-   * Asks the person whether to make a change the model asked for: a card in the reply, with what it would make or change, and
-   * Allow and Don't Allow. Escape or Stop is no.
+   * Fetches a web page or file (the shell does: the page can't reach other sites) and tells the model what it says, or saves it in
+   * the vault. Run under the reply's id, so Stop ends it.
    */
-  private approve(s: Session, streaming: Streaming, preview: Exclude<ChangePreview, { error: ToolOutcome }>): Promise<boolean> {
+  private async fetchWeb(call: ToolCall, tools: ToolHost, llm: LlmBridge, streaming: Streaming, preview: { url: string; saveTo: string | null }, budget: number): Promise<ToolOutcome> {
+    const page = await llm.fetch(preview.url, streaming.id);
+    const read = page.status < 400 ? await pageText(page) : null;
+    return webAnswer(call, preview, page, read, tools, budget);
+  }
+
+  /**
+   * Asks the person whether to make the changes the model asked for in one step: a card in the reply, with what each would make or
+   * change, and Allow and Don't Allow for all of them together. Escape or Stop is no.
+   */
+  private approve(s: Session, streaming: Streaming, previews: readonly Proposed[]): Promise<boolean> {
     return new Promise((resolve) => {
       const id = `wm-chat-approve-${++this.approvals}`;
-      const heading = preview.kind === 'create' ? t('chat.approve.create', { path: preview.path }) : t('chat.approve.edit', { path: preview.path });
+      const heading = previews.length === 1 ? approvalHeading(previews[0]!) : t('chat.approve.batch', { count: previews.length });
       const title = h('p', { class: 'wm-chat-approval-title', text: heading, attrs: { id } });
       const text = (cls: string, value: string) => h('pre', { class: `wm-chat-approval-text ${cls}`, text: value, attrs: { tabindex: '0' } });
-      const body =
-        preview.kind === 'create'
+      const label = (value: string) => h('p', { class: 'wm-chat-approval-label', text: value });
+      // The documents whose links the change touches, the first few named.
+      const linked = (paths: readonly string[] | null, key: 'chat.approve.linksFollow' | 'chat.approve.linksBreak') => {
+        if (!paths?.length) return [];
+        const shown = paths.slice(0, APPROVAL_LINKS);
+        const more = paths.length - shown.length;
+        return [label(t(key)), h('ul', { class: 'wm-chat-approval-list' }, ...shown.map((p) => h('li', { text: p })), ...(more > 0 ? [h('li', { text: t('chat.approve.more', { count: more }) })] : []))];
+      };
+      const words = personsWords(s);
+      // An address the model chose: said so, and shown whole, since the address itself can carry text out of the vault.
+      const chosen = (preview: Proposed) => preview.kind === 'fetch' && !personGave(preview.url, words);
+      const bodyOf = (preview: Proposed): HTMLElement[] =>
+        preview.kind === 'fetch'
+          ? chosen(preview)
+            ? [label(t('chat.approve.fetchChosen')), text('', preview.url)]
+            : []
+          : preview.kind === 'create'
           ? [text('wm-chat-added', preview.text || t('chat.approve.nothing'))]
-          : [h('p', { class: 'wm-chat-approval-label', text: t('chat.approve.before') }), text('wm-chat-removed', preview.find), h('p', { class: 'wm-chat-approval-label', text: t('chat.approve.after') }), text('wm-chat-added', preview.replace || t('chat.approve.nothing'))];
+          : preview.kind === 'edit'
+            ? preview.edits.flatMap((edit, n) => [
+                ...(preview.edits.length > 1 ? [h('p', { class: 'wm-chat-approval-passage', text: t('chat.approve.passage', { n: n + 1, count: preview.edits.length }) })] : []),
+                label(t('chat.approve.before')),
+                text('wm-chat-removed', edit.find),
+                label(t('chat.approve.after')),
+                text('wm-chat-added', edit.replace || t('chat.approve.nothing')),
+              ])
+            : preview.kind === 'move'
+              ? linked(preview.linkedFrom, 'chat.approve.linksFollow')
+              : [...(preview.folder ? [label(t('chat.approve.deleteFolder', { count: preview.count }))] : []), label(t('chat.approve.restore')), ...linked(preview.linkedFrom, 'chat.approve.linksBreak')];
+      // Several: each change under its own question, in the order the model asked for them.
+      const body =
+        previews.length === 1
+          ? bodyOf(previews[0]!)
+          : previews.map((preview) => h('div', { class: 'wm-chat-approval-item' }, h('p', { class: 'wm-chat-approval-item-title', text: approvalHeading(preview) }), ...bodyOf(preview)));
       const allow = h('button', { class: 'wm-button wm-primary', text: t('chat.approve.allow'), attrs: { type: 'button' } });
       const always = h('button', { class: 'wm-button', text: t('chat.approve.allowChat'), attrs: { type: 'button' } });
       const deny = h('button', { class: 'wm-button', text: t('chat.approve.deny'), attrs: { type: 'button' } });
-      const card = h('div', { class: 'wm-chat-approval', attrs: { role: 'group', 'aria-labelledby': id } }, title, ...body, h('div', { class: 'wm-chat-approval-buttons' }, deny, always, allow));
+      // A move or a delete is asked about each time, so a card with one has no Allow for This Chat.
+      const asksEachTime = previews.some((preview) => preview.kind === 'move' || preview.kind === 'delete' || chosen(preview));
+      const card = h('div', { class: 'wm-chat-approval', attrs: { role: 'group', 'aria-labelledby': id } }, title, ...body, h('div', { class: 'wm-chat-approval-buttons' }, deny, ...(asksEachTime ? [] : [always]), allow));
       const finish = (ok: boolean) => {
         if (streaming.answer !== finish) return;
         streaming.answer = undefined;

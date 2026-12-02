@@ -332,8 +332,22 @@ export interface LlmBridge {
   /** Sends `body` (the API's own JSON) and calls `line` with each line of the streamed answer. Resolves with the HTTP status. */
   stream(provider: string, body: string, id: string, line: (text: string) => void): Promise<number>;
   cancel(id: string): Promise<void>;
+  /**
+   * Fetches a web page or file for the chat's `web_fetch` (desktop/src-tauri/src/web.rs): public addresses only, signed out, cut
+   * off past 20 MB. `id` names it for `cancel`. An answer with an error status resolves; no answer rejects with `LlmError`.
+   */
+  fetch(url: string, id: string): Promise<WebPage>;
   /** Ollama on this computer, for the guided setup (docs/ai-chat.md). */
   ollama: OllamaBridge;
+}
+
+/** A web page or file as the shell fetched it. `url`: where it ended up, after redirects. */
+export interface WebPage {
+  status: number;
+  url: string;
+  contentType: string;
+  bytes: Uint8Array;
+  truncated: boolean;
 }
 
 /** What the shell knows of Ollama on this computer. `version`: its server answered (`null`: not running). */
@@ -398,6 +412,10 @@ export function llmBridge(): LlmBridge | null {
       return call<number>('llm_stream', { provider, body, id, onEvent });
     },
     cancel: (id) => call<void>('llm_cancel', { id }),
+    async fetch(url, id) {
+      const page = await call<Omit<WebPage, 'bytes'> & { body: string }>('web_fetch', { url, id });
+      return { status: page.status, url: page.url, contentType: page.contentType, bytes: fromBase64(page.body), truncated: page.truncated };
+    },
     ollama: {
       status: () => call<OllamaStatus>('ollama_status'),
       call: async (path, body) => JSON.parse(await call<string>('ollama_request', { path, ...(body !== undefined && { body: JSON.stringify(body) }) })) as unknown,

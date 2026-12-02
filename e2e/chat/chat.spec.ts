@@ -116,6 +116,29 @@ test('the AI stays hidden until the AI chat switch in Admin › Debug is on, and
   await expect(page.getByRole('complementary', { name: /^Chat: / }).getByText('How can I help you today?')).toBeVisible();
 });
 
+test('with the AI switched off its commands don’t exist: their keys do nothing and Keyboard Shortcuts doesn’t list them', async ({ app, page }) => {
+  await shell(page, { providers: [LOCAL], replies: [], aiOff: true });
+  await app.goto('?doc=welcome');
+  await app.focus();
+  await page.keyboard.press('ControlOrMeta+Shift+K');
+  await app.idle();
+  await expect(page.getByRole('complementary', { name: /^Chat: / })).toHaveCount(0);
+  await app.press('F1');
+  const dialog = page.getByRole('dialog', { name: 'Keyboard Shortcuts' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Change shortcut for Bold:/ })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Change shortcut for (New )?Chat/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // Switched on, the same key opens the chat.
+  await page.evaluate(() => {
+    localStorage.setItem('golem.debug', JSON.stringify({ ai: true }));
+  });
+  await app.goto('?doc=welcome');
+  await app.focus();
+  await page.keyboard.press('ControlOrMeta+Shift+K');
+  await expect(page.getByRole('complementary', { name: /^Chat: / })).toBeVisible();
+});
+
 test('File › New Chat opens the chat beside the document: the reply streams in, and the conversation is kept as Markdown', async ({ app, page }) => {
   await shell(page, { providers: [LOCAL], replies: [[delta('Hello '), delta('**there**.'), 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}', usage, 'data: [DONE]']] });
   await app.goto('?doc=welcome');

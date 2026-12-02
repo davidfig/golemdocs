@@ -200,6 +200,56 @@ test.describe('Several document panes', () => {
     await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Side G.md']);
     await app.idle();
     await expect.poll(() => app.text(), { timeout: 10_000 }).toContain('Typed then closed');
+    // The save that ended after the pane closed didn't bring the pane back.
+    await page.reload();
+    await app.ready();
+    await app.idle();
+    expect(await titles(page)).toEqual(['Side G.md']);
+  });
+
+  test('a workbook edited in a side pane is saved', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    await page.evaluate(async () => {
+      const library = (window as unknown as { library: { entries: { name: string }[] } }).library;
+      if (!library.entries.some((e) => e.name === 'Side S.csv')) await window.golem.vault.store('Side S.csv', 'a,b\n1,2\n');
+    });
+    await page.evaluate(() => window.golem.panes.show('files'));
+    await expect(row(page, 'Side S')).toBeVisible();
+    await row(page, 'Side S').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side S.csv']);
+    await app.idle();
+    const loaded = () => page.evaluate(() => (window as unknown as { sheetEditor: { state(): { loaded: boolean } } }).sheetEditor.state().loaded);
+    await expect.poll(loaded, { timeout: 20_000 }).toBe(true);
+    // A click in the pane picks a cell there; what is typed goes in it.
+    await clickPane(page, 1);
+    await expect.poll(async () => (await documentPanes(page))[1]!.active).toBe(true);
+    await page.keyboard.type('sidecell');
+    await page.keyboard.press('Enter');
+    const savedText = () => page.evaluate(async () => (await window.golem.vault.read('Side S.csv')) ?? '');
+    await expect.poll(savedText, { timeout: 15_000 }).toContain('sidecell');
+  });
+
+  test('Pages follows the pane with the keyboard: another pane laid out again leaves it showing the active pane’s pages', async ({ app, page }) => {
+    await withSavedDocument(app, 'Side H');
+    await row(page, 'Side H').click({ modifiers: ['Alt'] });
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side H.md']);
+    await app.idle();
+    await page.evaluate(() => window.golem.panes.show('pages'));
+    const pagesShown = () => page.evaluate(() => Number(document.querySelector('.wm-pages-item')?.getAttribute('aria-setsize') ?? 0));
+    // The welcome document, in Print Layout, has several pages; the side pane's note, in Flow, is laid out to its pane's width.
+    await clickPane(page, 0);
+    await expect.poll(async () => (await documentPanes(page))[0]!.active).toBe(true);
+    await app.idle();
+    await expect.poll(pagesShown).toBeGreaterThan(1);
+    const welcome = await pagesShown();
+    // A narrower window lays the side pane's note out again (Flow follows the width); Pages stays the welcome document's.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: size.width - 120, height: size.height });
+    await app.idle();
+    await page.waitForTimeout(500);
+    await app.idle();
+    expect(await pagesShown()).toBe(welcome);
+    expect((await documentPanes(page))[0]!.active).toBe(true);
   });
 
   test('each pane keeps the view of its own kind of file: a Markdown note in Flow beside a Word document in Print Layout', async ({ app, page }) => {

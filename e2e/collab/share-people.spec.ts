@@ -190,6 +190,31 @@ test.describe('what the other person sees', () => {
   });
 });
 
+test.describe('saving a shared document', () => {
+  test('an edit made just before another document is opened is saved to the shared document, and nothing else is saved over it', async ({ browser }) => {
+    const { owner, guest, doc } = await ownerAndGuest(browser);
+    await shareWith(owner.page, doc.id, guest.email, 'editor');
+    // The owner looks elsewhere, so the editor is alone with it and saves it to the account a moment after each edit.
+    await owner.page.goto('/?doc=welcome');
+    await owner.app.ready();
+    await guest.page.goto(`/?doc=shared:${doc.id}`);
+    await guest.app.ready();
+    await expect.poll(() => guest.app.text()).toBe('the plan');
+    await guest.app.focus();
+    await guest.app.press('ControlOrMeta+End');
+    await guest.app.type(' and more');
+    await guest.app.idle();
+    // Well within the moment before it would be sent, another document is opened in its place.
+    await guest.app.menu('File', 'New');
+    await guest.app.type('a new document');
+    await guest.app.idle();
+    // The account's copy has the edit, and is still the plan.
+    await expect.poll(async () => (await openCloud(owner.page, doc.id).then((app) => app.text())), { timeout: 20_000 }).toBe('the plan and more');
+    await owner.context.close();
+    await guest.context.close();
+  });
+});
+
 test.describe('live editing between two accounts', () => {
   test('an editor and the owner edit the same shared document together', async ({ browser }) => {
     const { owner, guest, doc } = await ownerAndGuest(browser);

@@ -4129,7 +4129,9 @@ async function share(): Promise<void> {
     info = library.local.find((d) => d.id === session.doc.localId);
   }
   const people = !account
-    ? { unavailable: !signedIn ? t('app.signInToShare') : sellsSubscriptions() ? t('app.subscribeToShare') : t('app.shareNotIncluded') }
+    ? !signedIn
+      ? { unavailable: t('app.signInToShare'), action: { label: t('dialogs.sync.signIn'), run: () => void signIn() } }
+      : { unavailable: sellsSubscriptions() ? t('app.subscribeToShare') : t('app.shareNotIncluded') }
     : session.doc.shared
       ? { unavailable: t('app.ownerOnlyShare') }
       : !info

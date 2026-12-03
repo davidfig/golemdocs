@@ -7,6 +7,7 @@
 - A plain text file, CSV file, workbook or deck someone shares with you as an editor now opens in its own editor, with its content, where it opened as an empty Word page. You can now type in a shared text file together, and a shared workbook or deck is edited by one of you at a time while the other watches.
 - Inside a folder someone shared with you, the Documents screen shows only what is in that folder. It also listed your Shared with me documents under it, and did the same in Trash.
 - When your computer goes offline in a document in your account, the save indicator says Offline and the status bar says the connection is lost, rather than still counting who is here. Your edits are kept and sent once you are back online.
+- File › Share, when you're not signed in, now has a Sign In button next to the message saying to sign in.
 
 ## 0.56.0 - 2026-12-03
 

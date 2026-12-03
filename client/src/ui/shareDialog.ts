@@ -31,7 +31,7 @@ function roleChoice(value: ShareRole, pick: (role: ShareRole) => void, label = t
 export interface ShareTarget {
   name: string;
   /** The cloud document to share with people by email, or why that can't be done. */
-  people: { id: string } | { unavailable: string };
+  people: { id: string } | { unavailable: string; action?: { label: string; run(): void } };
   /** The files the document's live blocks show (docs/live-blocks.md §6): visitors to its public link see their last results. */
   liveSources?: Promise<string[]>;
   /** An HTML page: the documents it showed parts of when its results were last kept, which everyone it is shared with sees (docs/html-pages.md §5). */
@@ -246,7 +246,7 @@ export function showShareDialog(target: ShareTarget): void {
   const peopleSection =
     'id' in target.people
       ? section(t('dialogs.share.peopleHeading'), form, message, h('p', { class: 'wm-hint', text: api.note() }), people)
-      : section(t('dialogs.share.peopleHeading'), h('p', { text: target.people.unavailable }));
+      : section(t('dialogs.share.peopleHeading'), h('p', { text: target.people.unavailable }), unavailableAction(target.people.action, () => dialog.close()));
   // A page shows parts of other documents, as it last showed them: whoever it is shared with sees those parts.
   const pageNote = h('p', { class: 'wm-hint' });
   pageNote.hidden = true;
@@ -267,8 +267,19 @@ export function showShareDialog(target: ShareTarget): void {
     // Start in the address, except where that would bring up an on-screen keyboard over the dialog.
     if (!matchMedia('(pointer: coarse)').matches) email.focus();
   } else {
-    done.focus();
+    (dialog.querySelector<HTMLButtonElement>('.wm-share-unavailable') ?? done).focus();
   }
+}
+
+/** What to do about sharing being unavailable (Sign in, when signed out): a button that closes the dialog and does it. */
+function unavailableAction(action: { label: string; run(): void } | undefined, close: () => void): HTMLElement | null {
+  if (!action) return null;
+  const button = h('button', { class: 'wm-button wm-share-unavailable', text: action.label, attrs: { type: 'button' } });
+  button.addEventListener('click', () => {
+    close();
+    action.run();
+  });
+  return h('div', {}, button);
 }
 
 /** The sharing dialog for one of the user's own folders: people (to view or edit everything in it) and its public link (to read it). */

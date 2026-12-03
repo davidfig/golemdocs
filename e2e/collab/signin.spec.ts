@@ -101,7 +101,7 @@ test.describe('a guest (not signed in)', () => {
     await context.close();
   });
 
-  test('File > Share for a guest says to sign in to share', async ({ browser }) => {
+  test('File > Share for a guest says to sign in to share, with a button that does', async ({ browser }) => {
     const { context, page, app } = await guest(browser);
     await app.blank();
     await app.type('text');
@@ -109,6 +109,11 @@ test.describe('a guest (not signed in)', () => {
     const dialog = page.locator('dialog.wm-share');
     await expect(dialog.getByText('Sign in to share this document')).toBeVisible();
     await expect(dialog.getByLabel('Email address')).toHaveCount(0);
+    const signIn = dialog.getByRole('button', { name: 'Sign in…' });
+    await expect(signIn).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Sign in' })).toBeVisible();
     await context.close();
   });
 

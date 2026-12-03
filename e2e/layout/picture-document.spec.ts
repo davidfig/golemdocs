@@ -278,7 +278,16 @@ test.describe('Crop', () => {
     await openPicture(app, BIG);
     await app.menu('Picture', 'Crop…');
     const layer = app.page.locator('.wm-crop');
-    await layer.getByRole('combobox', { name: 'Shape' }).selectOption({ label: '1:1' });
+    // The shared drop-down, not a native one; picking from it with Enter picks, rather than applying the crop.
+    const shape = layer.getByRole('button', { name: 'Shape' });
+    await expect(shape).toHaveAccessibleDescription('Free');
+    await shape.focus();
+    await app.page.keyboard.press('ArrowDown');
+    await app.page.keyboard.press('ArrowDown');
+    await app.page.keyboard.press('ArrowDown');
+    await app.page.keyboard.press('Enter');
+    await expect(shape).toHaveAccessibleDescription('1:1');
+    await expect(layer).toBeVisible();
     const text = await layer.locator('.wm-crop-size').textContent();
     const [w, h] = text!.split(' × ').map(Number);
     expect(Math.abs(w - h)).toBeLessThanOrEqual(1);

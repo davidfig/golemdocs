@@ -278,7 +278,8 @@ select.wm-field {
   gap: 6px;
 }
 
-.wm-forms-row input {
+.wm-forms-row input,
+.wm-forms-row .wm-dropdown {
   flex: 1;
   min-width: 0;
   font: inherit;

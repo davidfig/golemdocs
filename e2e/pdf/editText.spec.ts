@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures';
+import { expect, pickChoice, test } from '../fixtures';
 import { clickOnPage, decodePdf, editMode, finalObjects, makePdf, modeButton, openPdf, readBack, showPage, tool } from './helpers';
 
 // Two 18 pt lines: baselines 60 and 100 from the top of a 300 pt page.
@@ -37,7 +37,7 @@ test.describe('Edit PDF: text', () => {
     await pick(app);
     await expect(editor(app)).toHaveText('Hello PDF world');
     await expect(app.page.getByRole('spinbutton', { name: 'Size' })).toHaveValue('18');
-    await expect(app.page.getByRole('combobox', { name: 'Font' })).toHaveValue('Helvetica');
+    await expect(app.page.getByRole('button', { name: 'Font' })).toHaveAccessibleDescription('Helvetica');
   });
 
   test('typing replaces the text, and the saved PDF shows the new text and keeps the rest', async ({ app }) => {
@@ -110,7 +110,7 @@ test.describe('Edit PDF: text', () => {
 
   test('font, size and color apply to the whole block in the saved PDF', async ({ app }) => {
     await pick(app);
-    await app.page.getByRole('combobox', { name: 'Font' }).selectOption('Times');
+    await pickChoice(app.page.getByRole('button', { name: 'Font' }), 'Times');
     const size = app.page.getByRole('spinbutton', { name: 'Size' });
     await size.fill('30');
     await size.press('Enter');

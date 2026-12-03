@@ -247,14 +247,15 @@
   display: none;
 }
 
-.wm-layer-props label {
+.wm-layer-props label,
+.wm-layer-blend {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
 .wm-layer-props input[type='range'],
-.wm-layer-props select {
+.wm-layer-props .wm-dropdown {
   flex: 1;
   min-width: 0;
 }

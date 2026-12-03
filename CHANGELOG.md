@@ -19,6 +19,7 @@
 - A picture's zoom now counts its own pixels, so 100% shows one screen pixel for each pixel of the picture. Very small pictures showed a zoom far below how much they were magnified, and very large ones a zoom above it.
 - A small picture magnified a lot now shows its pixels as sharp squares, as picture editors do, rather than smoothed into a blur.
 - Insert › Comment on a PDF now asks for the note in a small form over the page, like the link and Alt Text forms, instead of the browser's own prompt. With a note selected, it opens with that note's text to change.
+- The Font list when editing a PDF's text, the Blend list in a picture's Layers pane and the Shape list on the Crop bar are now the same drop-downs as the rest of the app, instead of the browser's own.
 
 ## 0.56.0 - 2026-12-03
 

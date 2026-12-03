@@ -14,6 +14,8 @@ test('a dropped WAV opens in the player, with its waveform, and is kept like any
   expect(state.video).toBe(false);
   expect(Math.round(state.duration)).toBe(12);
   expect(await formatLabel(page)).toBe('Audio');
+  // The title's format box reads the file's own extension, not the first of the audio kinds (.mp3).
+  await expect(page.getByRole('button', { name: 'Document format', exact: true })).toHaveText(/^\.wav/);
   await expect(page.locator('.wm-media-wave')).toBeVisible();
   await expect(page.getByRole('slider', { name: 'Position' })).toHaveAttribute('aria-valuetext', '0 seconds of 12 seconds');
   // Saved in this browser: it opens again from there after a reload.

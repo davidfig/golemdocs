@@ -10,6 +10,7 @@
 - Edit › Find works in PDFs: Find Next, Find Previous and Enter select each match in turn and scroll to it, page after page, and a phrase can run from one line to the next. A PDF's Find dialog no longer offers Replace, and Edit › Replace is gone from its menu, since a PDF's text is not replaced that way.
 - Text and Speech Bubble on a picture, and Text in a drawing, no longer lose the first letters typed straight after the click, which left an empty layer and no bubble. Escape now keeps what you typed, as Enter does, instead of throwing it away, and so does picking another tool.
 - The floating PDF Tools panel now starts at the top right of the view instead of over the first words of the page, and it is put away while you are only watching a PDF that someone (or another of your devices) is editing.
+- A WAV file, or a new recording, no longer reads ".mp3" beside its name in the title bar: the format box shows the file's own extension.
 
 ## 0.56.0 - 2026-12-03
 

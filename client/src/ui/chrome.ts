@@ -61,7 +61,7 @@ import { CommandPalette, filterEntries } from './commandPalette.ts';
 import { AccountButton } from './accountButton.ts';
 import { SyncButton } from './syncButton.ts';
 import { DocumentTitle } from './documentTitle.ts';
-import { displayDocumentName } from '../documentName.ts';
+import { displayDocumentName, shownExtension } from '../documentName.ts';
 import { DEFAULT_LAYOUT, MOBILE_KEYS, MOBILE_PRIMARY, SEPARATOR, loadLayout, saveLayout, type ToolbarLayout } from './toolbarLayout.ts';
 import { ROW_TOOLBARS, rowCut, setToolbarsOneRow, toolbarsOneRow, type RowPart } from './toolbarRow.ts';
 import { desktopBridge, desktopMenu, isDesktopApp, showInFileManagerLabel } from '../desktop/bridge.ts';
@@ -2037,7 +2037,8 @@ export class Chrome {
           return groups;
         },
         name: (kind) => FORMATS[kind as DocumentKind].label,
-        short: (kind) => (FORMATS[kind as DocumentKind].extensions[0] ?? `.${kind}`).toLowerCase(),
+        // The open document's own extension when it is one of its kind's (a .wav is audio, whose first extension is .mp3).
+        short: (kind) => (kind === documentKind(this.state) ? shownExtension(this.state.documentName ?? '', FORMATS[kind as DocumentKind].extensions) : (FORMATS[kind as DocumentKind].extensions[0] ?? '').toLowerCase()) || `.${kind}`,
       },
       (value) => {
         const to = value as DocumentKind;

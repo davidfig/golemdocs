@@ -25,6 +25,17 @@ export function displayDocumentName(name: string, kind: string): string {
 }
 
 /**
+ * The extension the format box shows beside the name, lower case: the document's own when it is one of its kind's (a WAV among the
+ * audio kinds reads ".wav", not the kind's first, ".mp3"), else the kind's first.
+ */
+export function shownExtension(name: string, extensions: readonly string[]): string {
+  const [, own] = splitExtension(name);
+  const lower = own.toLowerCase();
+  if (lower && extensions.some((e) => e.toLowerCase() === lower)) return lower;
+  return (extensions[0] ?? '').toLowerCase();
+}
+
+/**
  * A listed document's file name once it is renamed to `typed`: the name it shows (without its extension) is what is typed, and
  * the extension stays, since it decides how the document opens. Null when nothing is left of it, or nothing changes.
  */

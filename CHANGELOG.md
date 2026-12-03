@@ -1,6 +1,6 @@
 # What’s New in Golem Docs
 
-## 0.55.1 - Unreleased
+## 0.56.0 - Unreleased
 
 ### Changed
 

@@ -423,6 +423,12 @@ const LIVE_HOSTS = new Set<DocumentKind>(['docx', 'odt', 'md', 'html']);
 /** The documents a live block can show part of: text (live/textSource.ts) and a PDF's form fields (live/pdfLive.ts). */
 const LIVE_TEXT_SOURCES = new Set<DocumentKind>(['docx', 'odt', 'md', 'html', 'rtf', 'pdf']);
 
+/**
+ * The dialogs about the app and the account rather than the document (Options, Trash, the vault,
+ * updates, searching every document): every kind of file has them, whatever its editor.
+ */
+const APP_DIALOGS = new Set<string>(['options', 'trash', 'vault', 'updates', 'searchAll']);
+
 /** Whether a document of this format can express the action at all. */
 export function formatAllows(profile: FormatProfile, action: Action): boolean {
   // A selection of cells, or a part of a text document (docs/live-blocks.md §9).
@@ -459,7 +465,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'setAlignment':
         return true;
       case 'dialog':
-        return action.name === 'find' || action.name === 'replace' || action.name === 'goTo' || action.name === 'searchAll' || action.name === 'pageSetup';
+        return action.name === 'find' || action.name === 'replace' || action.name === 'goTo' || action.name === 'pageSetup' || action.name === 'versionHistory' || APP_DIALOGS.has(action.name);
     }
   }
   // An HTML file: page, document or source, wherever it is shown (the command shows only for one).
@@ -478,7 +484,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'toggleToolbars':
         return true;
       case 'dialog':
-        return action.name === 'searchAll' || action.name === 'options' || action.name === 'properties' || action.name === 'trash' || action.name === 'vault' || action.name === 'updates';
+        return action.name === 'properties' || APP_DIALOGS.has(action.name);
     }
     return worksWithoutDocument(action);
   }
@@ -507,7 +513,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'toggleToolbars':
         return true;
       case 'dialog':
-        return action.name === 'searchAll' || action.name === 'options' || action.name === 'properties' || action.name === 'trash' || action.name === 'vault' || action.name === 'updates';
+        return action.name === 'properties' || APP_DIALOGS.has(action.name);
     }
     return worksWithoutDocument(action);
   }
@@ -565,7 +571,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'changeCase':
         return false;
       case 'dialog':
-        return action.name === 'find' || action.name === 'replace' || action.name === 'goTo' || action.name === 'searchAll' || action.name === 'spelling' || action.name === 'thesaurus';
+        return action.name === 'find' || action.name === 'replace' || action.name === 'goTo' || action.name === 'spelling' || action.name === 'thesaurus' || action.name === 'versionHistory' || APP_DIALOGS.has(action.name);
     }
   }
   switch (action.kind) {

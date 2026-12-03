@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.57.0 - Unreleased
+
+### Fixed
+
+- Spreadsheets and text files have File › Version History and Trash, and Tools › Options, like every other kind of file, and their File menu is grouped the same way.
+
 ## 0.56.0 - 2026-12-03
 
 ### Changed

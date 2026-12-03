@@ -16,6 +16,7 @@
 - A pivot table's columns widen to fit its labels and values when it is refreshed or its fields change, as in Excel, so headings such as "Sum of Amount" are no longer cut off.
 - A circular reference (a formula that refers to its own cell, directly or through others) now shows 0 and says so when you enter it, as Excel does. It used to count up by one each time the sheet recalculated.
 - A formula that cannot be read, such as `=SUM(` or `=1+`, is no longer entered as text showing `#NAME?`: a message says what is wrong and the cell stays open to put it right. To type text that starts with =, put an apostrophe before it.
+- Opening or editing a PowerPoint presentation no longer logs a search-index error.
 
 ## 0.56.0 - 2026-12-03
 

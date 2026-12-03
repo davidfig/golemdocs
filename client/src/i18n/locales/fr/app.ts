@@ -152,7 +152,9 @@ export const app: Partial<Messages> = {
   'app.cannotOpenFormat': 'Impossible d’ouvrir {label}',
   'app.unsupportedOpen': 'L’ouverture des fichiers {kind} n’est pas encore prise en charge ({name})',
   'app.notAvailable': '{name} n’est pas encore disponible',
-  'app.notePrompt': 'Note',
+  'app.note.title': 'Note',
+  'app.note.field': 'Texte',
+  'app.note.label': 'Texte de la note',
 
   // File errors
   'app.notEpub': 'Ce n’est pas un fichier EPUB : META-INF/container.xml est manquant.',

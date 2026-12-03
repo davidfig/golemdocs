@@ -2707,7 +2707,7 @@ html.wm-titlebar .wm-corner {
   width: 420px;
 }
 
-/* A card drawn over the document, not modal (the link and alt text forms, linkPopover.ts and altTextPopover.ts; a sheet's filter, sheet/filterCard.ts). */
+/* A card drawn over the document, not modal (the link form, linkPopover.ts, and the one-field form for alt text and a PDF's notes, textPopover.ts; a sheet's filter, sheet/filterCard.ts). */
 .wm-dialog.wm-over {
   position: fixed;
   z-index: 50;

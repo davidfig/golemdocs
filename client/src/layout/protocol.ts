@@ -508,6 +508,8 @@ export interface SelectionUpdate {
   pdfText?: WirePickedText | null;
   /** A PDF shown as its own pages: the picture or shape selected (null: none). */
   pdfObject?: WirePickedObject | null;
+  /** A PDF shown as its own pages: the selected note's text, when a note is selected. */
+  pdfNote?: string;
   /** Set once when a redaction couldn't take out all it covers (a picture only partly under it stays whole). */
   pdfNotice?: 'partialRedaction';
   /** Set once for fonts in PDF edits that the app has no equivalent of, so different ones were used. */

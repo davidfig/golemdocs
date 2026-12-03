@@ -154,6 +154,8 @@ export interface AppHooks {
   drawStyle(change: Partial<DrawStyle>): void;
   /** Insert ▸ Picture: choose a picture file and put it in the document. */
   pickPicture(): void;
+  /** Insert › Comment on a PDF: the form for a note's text over the page, for a new note at the selection or the selected one. */
+  editPdfNote(): void;
   /** Puts a new blank vector drawing in the text and starts editing it. */
   insertDrawing(): void;
   /** The editor of the open file when it is not a document (the text editor), else null. */
@@ -665,11 +667,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
         case 'runScript':
           return app.runScript();
         case 'insertComment': {
-          if (!app.annotating()) return app.startComment();
-          const text = window.prompt(t('app.notePrompt'));
-          if (text !== null) app.send({ kind: 'annotate', annotation: 'note', text });
-          app.focusEditor(); // no box of its own to keep the keyboard (see CommandRegistry.execute)
-          return;
+          return app.annotating() ? app.editPdfNote() : app.startComment();
         }
         default:
           app.notify(t('app.notAvailable', { name: action.kind }));

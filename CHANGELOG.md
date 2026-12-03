@@ -18,6 +18,7 @@
 - In the Files sidebar, the row under the pointer no longer looks just like the open document's row, which made it seem that two documents were open. The open document's row now also has a bar at its side and bold text.
 - A picture's zoom now counts its own pixels, so 100% shows one screen pixel for each pixel of the picture. Very small pictures showed a zoom far below how much they were magnified, and very large ones a zoom above it.
 - A small picture magnified a lot now shows its pixels as sharp squares, as picture editors do, rather than smoothed into a blur.
+- Insert › Comment on a PDF now asks for the note in a small form over the page, like the link and Alt Text forms, instead of the browser's own prompt. With a note selected, it opens with that note's text to change.
 
 ## 0.56.0 - 2026-12-03
 

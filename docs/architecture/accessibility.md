@@ -165,7 +165,7 @@ Tools › Options › Accessibility, and the theme menu:
 
 ## Alt text
 
-Format › Alt Text…, or the picture's right-click menu, opens a small form over the document next to the picture (`ui/altTextPopover.ts`, modelled on `LinkPopover`). It sends the editor command `describePicture`, which sets or clears the drawing's `description` in one undoable step (`editor/src/links.ts`). The description is what the reading layer reads. Word files keep it as `descr`, and Markdown as the image's alt text.
+Format › Alt Text…, or the picture's right-click menu, opens a small form over the document next to the picture (`ui/textPopover.ts`, modelled on `LinkPopover`; a PDF's notes use the same form). It sends the editor command `describePicture`, which sets or clears the drawing's `description` in one undoable step (`editor/src/links.ts`). The description is what the reading layer reads. Word files keep it as `descr`, and Markdown as the image's alt text.
 
 ## Tagged PDF export
 

@@ -106,7 +106,7 @@ import { embedTitle, liveTitle, parseTagAddress } from '@golemdocs/docx';
 import { LoadingScreen } from './ui/loadingScreen.ts';
 import { savedViewMode, saveViewMode } from './ui/viewMode.ts';
 import { NothingOpenScreen } from './ui/nothingOpen.ts';
-import { AltTextPopover } from './ui/altTextPopover.ts';
+import { TextPopover } from './ui/textPopover.ts';
 import { showToast } from './ui/toast.ts';
 import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop } from './document/arrange.ts';
 import { LayoutClient, type PictureState } from './layout/layoutClient.ts';
@@ -6605,7 +6605,7 @@ function editLink(draft: LinkDraft, at: { clientX: number; clientY: number }): v
   });
 }
 /** The form for the selected picture's alt text, opened at a window point (from the keyboard: under the picture). */
-const altTextPopover = new AltTextPopover();
+const textPopover = new TextPopover();
 function editAltText(at?: { clientX: number; clientY: number }): void {
   const picture = session.selectedPicture;
   if (!picture) return reportError(t('a11y.alt.none'));
@@ -6613,7 +6613,7 @@ function editAltText(at?: { clientX: number; clientY: number }): void {
   const rect = session.surface.getBoundingClientRect();
   const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
   const place = at ?? (page ? { clientX: rect.left + (page.x + picture.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + picture.y + picture.height - session.view.camera.y) * scale - 14 } : { clientX: rect.left + 40, clientY: rect.top + 40 });
-  void altTextPopover.edit(picture.description ?? '', place).then((text) => {
+  void textPopover.edit({ title: t('a11y.alt.title'), field: t('a11y.alt.field'), label: t('a11y.alt.label'), hint: t('a11y.alt.hint') }, picture.description ?? '', place).then((text) => {
     if (text !== undefined && text !== (picture.description ?? '')) send({ kind: 'describePicture', text });
     focusInput();
   });
@@ -7317,6 +7317,19 @@ const chromeHost = createChromeHost({
   annotating: () => session.annotating,
   setFormMode,
   author: commentAuthor,
+  editPdfNote: () => {
+    // At the selection (or the selected note), over the page; the note goes where the text it is on starts.
+    const note = session.lastSelection?.pdfNote;
+    const focus = session.selection.focus;
+    const page = focus && session.pagesById.get(focus.page);
+    const rect = session.surface.getBoundingClientRect();
+    const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+    const at = page ? { clientX: rect.left + (page.x + focus.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + focus.y + focus.height - session.view.camera.y) * scale } : { clientX: rect.left + 40, clientY: rect.top + 40 };
+    void textPopover.edit({ title: t('app.note.title'), field: t('app.note.field'), label: t('app.note.label') }, note ?? '', at).then((text) => {
+      if (text !== undefined && text !== note) send({ kind: 'annotate', annotation: 'note', text });
+      focusInput();
+    });
+  },
   startComment: () => {
     commentsPanel.startDraft();
     // The pane may only now have something to show: once it is drawn, the new box gets the keyboard.

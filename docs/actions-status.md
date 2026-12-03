@@ -20,7 +20,7 @@ dev builds, where they say "isn't available yet"). Update this list as actions a
 
 **Edit**
 - Undo, Redo, Cut, Copy, Paste (formatted HTML, or plain text for formats without marks), Paste Special (HTML or text, with preview), Select All. A PDF's own pages have Copy and Select All; on a phone Copy is in the menu
-- Insert Comment (also a note on a PDF): written and edited in the comments panel (`ui/commentsPanel.ts`), with replies and Resolve. Comments are in the document model (`WordDocument.comments` plus range markers) and carried by DOCX (incl. `commentsExtended`), ODT, RTF, PDF export/import, legacy DOC (read only), Markdown (CriticMarkup) and HTML/EPUB/MHTML; not LaTeX, Org, MediaWiki, AsciiDoc, RST or Textile
+- Insert Comment: written and edited in the comments panel (`ui/commentsPanel.ts`); on a PDF it is a note, whose text is written in a form over the page (`ui/textPopover.ts`), the selected note's to change it, with replies and Resolve. Comments are in the document model (`WordDocument.comments` plus range markers) and carried by DOCX (incl. `commentsExtended`), ODT, RTF, PDF export/import, legacy DOC (read only), Markdown (CriticMarkup) and HTML/EPUB/MHTML; not LaTeX, Org, MediaWiki, AsciiDoc, RST or Textile
 - Insert › Live Block: a dialog for a folder list, a count or a timeline (`showLiveBlockDialog` in `ui/formatDialogs/liveBlockDialog.ts`); the block goes in as a pasted one and is filled by the keeper (`showLiveBlockDialog` host in `main.ts`, `live/builtins.ts`)
 - File › Live PDF Copy: a PDF of the open document saved beside it, marked as a live export (`extensions.pdf.export`) and written again by the keeper when the document changes; asked again, it updates the copy already there (`makeLivePdf` in `main.ts`, `live/pdfLive.ts`, the worker's `exportCopy`)
 - Tools › Run Script and Tools › Scripts: run a vault script by hand; list scripts with their permissions, state and last runs, turn them off, forget a permission, insert one in the document (a producer's block or an action's button), Undo This Run (`runScriptByHand` and `showScripts` in `main.ts`, `scripts/app.ts`, `ui/scriptDialogs.ts`)
@@ -79,7 +79,7 @@ dev builds, where they say "isn't available yet"). Update this list as actions a
 - Thesaurus (Shift+F7, Tools menu): a dialog like Word 2003's showing the meanings of the selected word (or the word at the caret, which it selects) and the words for each; Replace, Look Up, Previous, and a double click to look up a synonym. A right click on a correctly spelled word offers up to ten synonyms and Thesaurus…. English only: WordNet, from the LibreOffice dictionaries, packed by `scripts/thesaurus.ts` into `client/public/dictionaries/th_en_US.txt` and read by `client/src/spelling/thesaurus.ts` in the layout worker the first time a word is looked up (the right-click menu opens at once and fills its Synonyms submenu in when they arrive). Inflected words are looked up by a guessed base form ("ran" is not, "cats" is)
 
 **Format**
-- Alt Text (`altText`): the selected picture's description for screen readers, in a form over the document (`ui/altTextPopover.ts`); also on the picture's right-click menu
+- Alt Text (`altText`): the selected picture's description for screen readers, in a form over the document (`ui/textPopover.ts`); also on the picture's right-click menu
 
 **Edit**
 - Next / Previous Heading and Next / Previous Table (`jump`): the caret goes to the start of the next one, in the layout worker

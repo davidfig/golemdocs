@@ -372,6 +372,12 @@ export class PdfAnnotator {
     return this.selected()?.page ?? this.text?.page ?? null;
   }
 
+  /** The selected note's text, or null when no note is selected (Insert › Comment then changes it rather than adding one). */
+  get selectedNote(): string | null {
+    const selected = this.selected();
+    return selected?.kind === 'note' ? (selected.contents ?? '') : null;
+  }
+
   private selected(): Annotation | undefined {
     return this.selectedId ? this.annotations.find((a) => a.id === this.selectedId) : undefined;
   }

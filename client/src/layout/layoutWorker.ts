@@ -1040,6 +1040,7 @@ class OpenDocument {
       fields: annotator.fields.map((f) => this.wireField(f)).filter((f) => f !== null),
       pdfText: this.wirePicked(annotator),
       pdfObject: this.wireObject(annotator),
+      ...(annotator.selectedNote !== null && { pdfNote: annotator.selectedNote }),
       ...(fontNotice.length > 0 && { pdfFontNotice: fontNotice }),
       ...(annotator.partialNotice() && { pdfNotice: 'partialRedaction' as const }),
       ...(this.heading !== undefined && { heading: this.heading }),

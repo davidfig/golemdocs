@@ -22,6 +22,8 @@ export const history: Partial<Messages> = {
   'history.renameOk': '확인',
   'history.renameCancel': '취소',
   'history.rowLabel': '{when}의 버전',
+  'history.rowName': '{when}의 버전({where})',
+  'history.actionLabel': '{action}: {version}',
   'history.accountUnreachable': '계정에 보관된 버전을 불러오지 못했습니다.',
   'history.deviceUnreachable': '이 기기에 보관된 버전을 불러오지 못했습니다.',
   'history.viewerNote': '이전 버전을 볼 수는 있지만, 열거나 바꾸려면 이 문서를 편집할 권한이 필요합니다.',

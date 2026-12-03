@@ -22,6 +22,8 @@ export const history: Partial<Messages> = {
   'history.renameOk': 'OK',
   'history.renameCancel': 'キャンセル',
   'history.rowLabel': '{when} のバージョン',
+  'history.rowName': '{when} のバージョン（{where}）',
+  'history.actionLabel': '{action}：{version}',
   'history.accountUnreachable': 'アカウントに保存されているバージョンを読み込めませんでした。',
   'history.deviceUnreachable': 'このデバイスに保存されているバージョンを読み込めませんでした。',
   'history.viewerNote': '以前のバージョンは見られますが、開いたり変更したりするには、この文書の編集権限が必要です。',

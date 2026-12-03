@@ -22,6 +22,8 @@ export const history: Partial<Messages> = {
   'history.renameOk': 'Aceptar',
   'history.renameCancel': 'Cancelar',
   'history.rowLabel': 'Versión del {when}',
+  'history.rowName': 'Versión del {when} ({where})',
+  'history.actionLabel': '{action}: {version}',
   'history.accountUnreachable': 'No se pudieron cargar las versiones guardadas en tu cuenta.',
   'history.deviceUnreachable': 'No se pudieron cargar las versiones guardadas en este dispositivo.',
   'history.viewerNote': 'Puedes ver las versiones anteriores, pero abrirlas o cambiarlas requiere permiso para editar este documento.',

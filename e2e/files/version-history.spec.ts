@@ -44,6 +44,17 @@ test('Version History lists what was kept, and opening a version makes a new doc
   await expect(dashboard(page).locator('article.wm-card')).toHaveCount(2);
 });
 
+test("each row's buttons are named after its version, so a screen reader can tell the rows apart", async ({ app, page }) => {
+  await twoSaves(app, 'first draft', ' and more');
+  await openHistoryWithVersions(app);
+  const row = rows(page).first();
+  const version = (await row.getAttribute('aria-label'))!;
+  expect(version).toMatch(/^Version from .+ \((On this device|In your account)\)$/);
+  await expect(row.getByRole('button', { name: `Open as New Document: ${version}`, exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: `Rename: ${version}`, exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: `Delete: ${version}`, exact: true })).toBeVisible();
+});
+
 test('a version can be saved under a name, renamed and deleted', async ({ app, page }) => {
   await twoSaves(app, 'alpha', ' beta');
   await app.menu('File', 'Version History');

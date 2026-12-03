@@ -22,6 +22,8 @@ export const history: Partial<Messages> = {
   'history.renameOk': '确定',
   'history.renameCancel': '取消',
   'history.rowLabel': '{when} 的版本',
+  'history.rowName': '{when} 的版本（{where}）',
+  'history.actionLabel': '{action}：{version}',
   'history.accountUnreachable': '无法加载保存在你账户中的版本。',
   'history.deviceUnreachable': '无法加载保存在此设备上的版本。',
   'history.viewerNote': '你可以查看早期版本，但打开或更改它们需要有编辑此文档的权限。',

@@ -601,18 +601,21 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
     case 'downloadAll':
     case 'print':
     case 'printPreview':
-    case 'viewMode':
     case 'zoom':
     case 'zoomBy':
-    case 'toggleGrid':
     case 'togglePagesPanel':
     case 'toggleFilesPanel':
-    case 'toggleRuler':
-    case 'toggleCollapsePages':
     case 'toggleFooter':
     case 'toggleToolbars':
-    case 'toggleFormattingMarks':
       return true;
+    // Pages and the text on them: a picture, a drawing and a text file in the text editor have no pages to lay out
+    // another way, measure or space, and no paragraph marks to show.
+    case 'viewMode':
+    case 'toggleGrid':
+    case 'toggleRuler':
+    case 'toggleCollapsePages':
+    case 'toggleFormattingMarks':
+      return !profile.imageTools && !profile.vectorTools && !profile.textEditor;
     case 'setFormMode':
       return profile.kind === 'pdf';
     case 'toggleMarkdownSource':
@@ -635,9 +638,10 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       return profile.mediaViewer;
     case 'slides':
       return !!profile.slidesEditor;
-    // Headings and tables are a flowing document's.
+    // Headings and tables are a flowing document's, and only one whose format has them.
     case 'jump':
-      return profile.kind !== 'pdf' && !profile.imageTools && !profile.vectorTools && !profile.sheetEditor && !profile.slidesEditor;
+      if (profile.kind === 'pdf' || profile.imageTools || profile.vectorTools || profile.sheetEditor || profile.slidesEditor || profile.textEditor) return false;
+      return action.to === 'table' ? profile.tables : profile.styles.length > 0;
     // Every document can be selected and copied from, a PDF's own pages too (which can't be cut from or pasted into: answered below).
     case 'copy':
     case 'selectAll':

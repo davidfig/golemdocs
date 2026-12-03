@@ -943,6 +943,7 @@ export class Chrome {
     const isAdmin = () => this.options.isAdmin?.() ?? false;
     const host = this.options.host;
     const r = this.registry;
+    const canType = () => r.availableFor({ kind: 'insertText', text: '' });
     const insertText = (text: string, label: string, hint?: string): MenuItem => ({
       type: 'item',
       label,
@@ -1039,15 +1040,15 @@ export class Chrome {
           sub(t('chrome.view.toolbars'), [cmd('view.toolbars'), sep, cmd('view.toolbar.standard'), cmd('view.toolbar.formatting'), sep, cmd('view.toolbarsOneRow'), cmd('view.customizeToolbars')]),
           sub(t('chrome.view.colorScheme'), [...SCHEMES.map(({ id }) => cmd(`view.theme.${id}`)), sep, cmd('view.darkMode'), cmd('view.darkPages'), cmd('view.matchSystem')]),
           sep,
+          // What shows around and on the pages: Status Bar stays here whatever else a kind hides.
           cmd('view.ruler'),
           cmd('view.collapsePages'),
           cmd('view.formattingMarks'),
+          cmd('slides.notes'),
+          cmd('view.footer'),
           sep,
           cmd('view.fillForm'),
           cmd('view.editForm'),
-          sep,
-          cmd('slides.notes'),
-          cmd('view.footer'),
           sep,
           sub(
             t('chrome.view.zoom'),
@@ -1086,8 +1087,9 @@ export class Chrome {
           sep,
           sub(t('chrome.insert.break'), [cmd('insert.pageBreak'), cmd('insert.columnBreak'), cmd('insert.lineBreak'), sep, cmd('insert.sectionNext'), cmd('insert.sectionContinuous')], 'pageBreak'),
           cmd('insert.pageNumbers'),
-          sub(t('chrome.insert.dateTime'), () => dateTimeChoices(new Date(), getLocale()).map((text) => insertText(text, text))),
-          sub(t('chrome.insert.symbol'), () => symbols().map(([c, name]) => insertText(c, `${c}   ${name}`)), 'symbol'),
+          // Built when opened: left out where text can't be typed (a picture, a drawing, a PDF's own pages).
+          sub(t('chrome.insert.dateTime'), () => dateTimeChoices(new Date(), getLocale()).map((text) => insertText(text, text)), undefined, canType),
+          sub(t('chrome.insert.symbol'), () => symbols().map(([c, name]) => insertText(c, `${c}   ${name}`)), 'symbol', canType),
           sep,
           cmd('insert.comment'),
           cmd('insert.footnote'),

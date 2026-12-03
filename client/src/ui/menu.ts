@@ -18,7 +18,7 @@ export type MenuItem =
   | { type: 'separator' }
   /** A small label over the rows that follow it (not selectable). */
   | { type: 'heading'; label: string }
-  | { type: 'submenu'; label: string; icon?: string; items: MenuItem[] | (() => MenuItem[]); enabled?: () => boolean }
+  | { type: 'submenu'; label: string; icon?: string; items: MenuItem[] | (() => MenuItem[]); enabled?: () => boolean; /** False when the open format can use none of it (for one built on demand, which can't be looked into): it is left out. */ available?: () => boolean }
   /** A one-off item (a sample document, a date format) that doesn't need a command. */
   | { type: 'item'; label: string; run: () => void; enabled?: boolean; checked?: boolean; hint?: string; /** False when the open format can't use it: it is left out. */ available?: () => boolean };
 
@@ -36,7 +36,7 @@ export function hasAvailable(registry: CommandRegistry, items: MenuItem[] | (() 
       case 'command':
         return registry.isAvailable(registry.get(item.id));
       case 'submenu':
-        return hasAvailable(registry, item.items);
+        return (item.available?.() ?? true) && hasAvailable(registry, item.items);
       case 'item':
         return item.available?.() ?? true;
       case 'separator':
@@ -52,7 +52,7 @@ type HeadingItem = Extract<MenuItem, { type: 'heading' }>;
 
 export const sep: MenuItem = { type: 'separator' };
 export const cmd = (id: string): MenuItem => ({ type: 'command', id });
-export const sub = (label: string, items: MenuItem[] | (() => MenuItem[]), icon?: string): MenuItem => ({ type: 'submenu', label, items, icon });
+export const sub = (label: string, items: MenuItem[] | (() => MenuItem[]), icon?: string, available?: () => boolean): MenuItem => ({ type: 'submenu', label, items, icon, ...(available && { available }) });
 
 /** The items of a menu that the open format can express, with its dividers tidied (see tidyGroups). */
 export function visibleItems(registry: CommandRegistry, items: MenuItem[]): (RowItem | HeadingItem | 'separator')[] {
@@ -68,7 +68,7 @@ export function visibleItems(registry: CommandRegistry, items: MenuItem[]): (Row
     }
     // What the format can't express isn't offered at all (see CommandRegistry.isAvailable).
     if (item.type === 'command' && !registry.isAvailable(registry.get(item.id))) continue;
-    if (item.type === 'submenu' && !hasAvailable(registry, item.items)) continue;
+    if (item.type === 'submenu' && ((item.available && !item.available()) || !hasAvailable(registry, item.items))) continue;
     if (item.type === 'item' && item.available && !item.available()) continue;
     out.push(item);
   }

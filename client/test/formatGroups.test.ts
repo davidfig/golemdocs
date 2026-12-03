@@ -33,3 +33,23 @@ test('every kind of file has Version History, Trash and Options, whatever its ed
     }
   }
 });
+
+test('pictures, drawings and the text editor offer no page views, ruler, page gaps or formatting marks (QA 6.15)', () => {
+  const pageCommands = [{ kind: 'viewMode', mode: 'print' }, { kind: 'toggleGrid' }, { kind: 'toggleRuler' }, { kind: 'toggleCollapsePages' }, { kind: 'toggleFormattingMarks' }] as const;
+  for (const kind of ['png', 'svg', 'largetext'] as const) for (const action of pageCommands) assert.ok(!formatAllows(FORMATS[kind], action), `${kind}: ${action.kind}`);
+  for (const kind of ['docx', 'md', 'pdf'] as const) for (const action of pageCommands) assert.ok(formatAllows(FORMATS[kind], action), `${kind}: ${action.kind}`);
+  // Nothing can be typed into them, so Insert › Date and Time and Symbol have nothing to do.
+  for (const kind of ['png', 'svg', 'pdf'] as const) assert.ok(!formatAllows(FORMATS[kind], { kind: 'insertText', text: '' }), kind);
+});
+
+test('Next and Previous Heading and Table only where the format has them (QA 6.15)', () => {
+  const jump = (to: 'heading' | 'table') => ({ kind: 'jump', to, backward: false }) as const;
+  for (const kind of ['largetext', 'txt'] as const) {
+    assert.ok(!formatAllows(FORMATS[kind], jump('table')), kind);
+    assert.ok(!formatAllows(FORMATS[kind], jump('heading')), kind);
+  }
+  assert.ok(formatAllows(FORMATS.md, jump('heading')));
+  assert.ok(formatAllows(FORMATS.md, jump('table')));
+  assert.ok(formatAllows(FORMATS.docx, jump('table')));
+  assert.ok(!formatAllows(FORMATS.opml, jump('table')));
+});

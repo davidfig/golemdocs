@@ -86,7 +86,7 @@ import { loadSite, site, siteUnknown } from './site.ts';
 import { checkoutUrl, fetchSubscription, portalUrl, sellsSubscriptions, SubscriptionError, waitForSubscription, type Subscription } from './subscription.ts';
 import { Dashboard, type DashboardState } from './ui/dashboard.ts';
 import { opensFromCloud } from './ui/dashboardFormat.ts';
-import { narrow, showChoice, showConfirm } from './ui/popup.ts';
+import { narrow, showChoice, showConfirm, showDialog } from './ui/popup.ts';
 import { uniqueName } from './storage/uniqueName.ts';
 import { askToRun, pickScript, showScriptsDialog } from './ui/scriptDialogs.ts';
 import { ScriptsApp } from './scripts/app.ts';
@@ -1209,9 +1209,20 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       documentEdited();
     },
     error(message) {
+      const fresh = !s.loaded && opening === s.doc;
       s.loaded = true;
       documentReady();
-      void reportOpenFailure(message, (message) => t('app.documentError', { name, message }));
+      void (async () => {
+        // A file that could not be read at all (damaged, or not what its name says): nothing is left open, and a dialog says so in
+        // plain words, rather than an empty page under a toast that goes away. (Code of an older build is reported as before.)
+        if (fresh && !(await isChunkOfOldBuild(message, __BUILD_ID__)) && opening === s.doc) {
+          openingKey = null;
+          openSource('none', 'replace', { pane: s.id });
+          showDialog(t('app.cantOpenTitle', { name }), h('div', {}, h('p', { text: t('app.cantOpenBody') }), h('p', { class: 'wm-find-message', text: t('app.cantOpenDetail', { message }) })));
+          return;
+        }
+        await reportOpenFailure(message, (message) => t('app.documentError', { name, message }));
+      })();
     },
     notice: (message) => reportError(message),
     vectorScene(state) {

@@ -4,6 +4,7 @@ import type { DocumentSource } from '../layout/protocol.ts';
 import { isTextName } from './textFiles.ts';
 import { ZipArchive } from '@golemdocs/docx';
 import { isWdoc } from './wdoc.ts';
+import { sniffImage } from './images.ts';
 import { mediaKindOf } from '../media/mediaFiles.ts';
 
 const DOCX_FILE = /\.(docx|docm|dotx)$/i;
@@ -56,6 +57,10 @@ function isPlainDocx(input: ArrayBuffer): boolean {
  */
 export function sourceFromFile(name: string, bytes: ArrayBuffer): DocumentSource | null {
   if (WDOC_FILE.test(name) || isWdoc(bytes)) return { kind: 'wdoc', name, bytes };
+  // A PDF or a picture with another format's extension (renamed, or saved under the wrong one) opens as what it is.
+  const content = contentKind(bytes);
+  if (content === 'pdf' && !PDF_FILE.test(name)) return { kind: 'pdf', name, bytes };
+  if (content === 'image' && !IMAGE_FILE.test(name)) return { kind: 'image', name, bytes };
   if (DOCX_FILE.test(name)) return { kind: 'docx', name, bytes };
   // A room that ended wrote its document as plain Word into a file named for another format ("Report.md"): reading it as that format would make nonsense of the ZIP.
   if (isPlainDocx(bytes)) return { kind: 'docx', name, bytes };
@@ -96,6 +101,17 @@ export function sourceFromFile(name: string, bytes: ArrayBuffer): DocumentSource
   if (MARKDOWN_FILE.test(name)) return { kind: 'md', name, bytes };
   if (TEXT_FILE.test(name) || isTextName(name)) return { kind: 'txt', name, bytes };
   return null;
+}
+
+/** A PDF or a picture, told by its first bytes whatever it is called; null for anything else. */
+function contentKind(bytes: ArrayBuffer): 'pdf' | 'image' | null {
+  const head = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 1024));
+  if (head.length < 12) return null;
+  // At the very start (after a byte order mark at most): a text file that mentions "%PDF-" further on is still text.
+  const at = new TextDecoder('latin1').decode(head.subarray(0, 16)).indexOf('%PDF-');
+  if (at >= 0 && at < 4) return 'pdf';
+  const type = sniffImage(head)?.type;
+  return type === 'png' || type === 'jpeg' || type === 'gif' || type === 'webp' || type === 'bmp' ? 'image' : null;
 }
 
 /** Whether a file is a ZIP of documents, which is imported (into folders) rather than opened. */

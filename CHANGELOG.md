@@ -21,6 +21,8 @@
 - A Word 97-2003 (.doc) file dropped on the window with other files, or imported in a folder or ZIP, becomes a Word document, as File › Import makes it, and is searched like one. Before, it stayed a .doc that Search All Documents tried to read again and again.
 - Reloading the page while an encrypted document is open asks for the key and opens it again. It used to say the document was no longer saved in this browser.
 - In File › Version History, each row’s Open as New Document, Rename and Delete buttons say which version (and whether it is kept on this device or in your account) they are for, so a screen reader can tell the rows apart.
+- A file that can’t be read (damaged, empty, or not what its name says) now says so in a dialog, in plain words, and leaves no empty page behind. Before, an empty grey page stayed open under a short technical message.
+- A PDF or a picture saved with the wrong extension (a PDF named .docx, a PNG named .pdf) opens as what it is.
 - File › Convert To › PowerPoint Presentation now makes a deck from the document (a slide for each top-level heading); it only said it wasn’t available yet. A deck made this way, or with New, no longer says it is an Excel workbook.
 - The list beside the New button shows the types you made last, then every type in the same groups and order as File › Convert To, so Markdown and the other popular formats are near the top.
 - A Markdown reference link (`[text][1]` with `[1]: address "Title"`) keeps its title.

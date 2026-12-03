@@ -2794,7 +2794,11 @@ export class SheetEditorView {
     tab.replaceWith(field);
     field.focus();
     field.select();
+    let finished = false;
     const done = (keep: boolean) => {
+      // Taking the field away blurs it, which would end it a second time.
+      if (finished) return;
+      finished = true;
       field.remove();
       if (keep && field.value !== this.book?.sheets[index]?.name) void this.edit({ kind: 'renameSheet', sheet: index, name: field.value });
       this.showTabs();

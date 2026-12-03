@@ -115,3 +115,28 @@ test('the same text typed into the next cell before its contents have come is st
   await slowCellContents(page, 0);
   await expect.poll(async () => (await cell(page, 11, 6))?.input, { timeout: 10_000 }).toBe('same again');
 });
+
+test('Sheet › Rename Sheet turns the tab into a name field, and the name typed renames the sheet, without a page error (QA 4.01, 4.02)', async ({ app, page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await open(app, page);
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await expect.poll(async () => (await state(page)).info?.name).toBe('Data');
+  await app.menu('Sheet', 'Rename Sheet');
+  const field = page.getByRole('textbox', { name: 'Rename Sheet' });
+  await expect(field).toBeFocused();
+  await page.keyboard.type('Figures');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await state(page)).sheets).toEqual(['Cases', 'Figures']);
+  await expect(field).toHaveCount(0);
+  // Nothing went into a cell.
+  expect((await cell(page, 0, 0))?.input).not.toContain('Figures');
+  // And from the tab: a double-click, then Enter.
+  await page.getByRole('tab', { name: 'Figures' }).dblclick();
+  await expect(field).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Numbers');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await state(page)).sheets).toEqual(['Cases', 'Numbers']);
+  expect(errors).toEqual([]);
+});

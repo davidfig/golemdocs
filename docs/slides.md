@@ -214,7 +214,11 @@ below without a folder are in whichever of the two holds them.
   select (click, Shift, marquee, Tab), move (with snapping to the slide's edges and middle), size, turn, nudge, order, delete,
   copy and paste shapes; edit text in place with a caret, selection, typing, Enter, line breaks, levels with Tab, and the
   toolbar's formatting; slides added, copied, moved, hidden, deleted and put on another layout; notes in a pane; undo and redo
-  of everything through part snapshots. The slide strip is the pages panel.
+  of everything through part snapshots (a new text box left empty is taken back as if never made, `History.discard`). The
+  slide strip is the pages panel: a slide moved takes its thumbnail with it at once, and a hidden one is marked (`PanelPage.hidden`).
+  An empty placeholder on a slide prompts "Click to add title" or "Click to add text" (`promptText`), the master view keeps
+  the master's own text. A workbook's and a deck's search index is made by the page, so the server answers 204 for both.
+  A deck offers none of a document's views (`formatAllows`); the status bar's Page Grid button is the Slide Sorter.
 - **Presenting** (`present.ts`): full screen, keys, clicks and swipes, click-by-click entrance and exit builds (fading in),
   fades between slides that have a transition, cuts under reduced motion, black and white screens, slide numbers typed and
   Enter, and a Presenter View (next slide, notes, clock).

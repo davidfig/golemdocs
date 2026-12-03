@@ -39,6 +39,7 @@ import { parseColor, parseLength, colorText, urlReference } from '../vector/styl
 import { t } from '../i18n/index.ts';
 import { PENCIL_CURSOR, RESIZE_CURSORS, ROTATE_CURSOR, badgedCursor } from './cursors.ts';
 import { isFormField, modalOpen } from './dom.ts';
+import { textEntry, type TextEntry } from './textEntry.ts';
 import { announceBox, arrowEdit, resizedBox } from './shapeKeys.ts';
 import { accentColor, uiFont } from './theme.ts';
 import { drawHandle, drawKnob } from './handles.ts';
@@ -148,7 +149,7 @@ export class VectorEditor {
   private nudgeAt: [number, number] | null = null;
   private nodes: NodeMode | null = null;
   private lastClick: { time: number; x: number; y: number } | null = null;
-  private typing: HTMLInputElement | null = null;
+  private typing: TextEntry | null = null;
   private cursor = '';
 
   private setCursor(cursor: string): void {
@@ -567,7 +568,8 @@ export class VectorEditor {
   setTool(tool: VectorTool): void {
     if (!this.scene) return;
     this.finishPen(false);
-    this.closeText();
+    // Text being typed is put in, as Enter would.
+    this.closeText(true);
     this.nodes = null;
     this.guides = { xs: [], ys: [] };
     this._tool = tool;
@@ -1753,6 +1755,11 @@ export class VectorEditor {
 
   private up(e: PointerEvent): void {
     const gesture = this.gesture;
+    // The press opened a box to type in (the Text tool): it keeps the keys.
+    if (!gesture && this.typing) {
+      e.stopImmediatePropagation();
+      return this.typing.focus();
+    }
     if (!gesture) return;
     e.stopImmediatePropagation();
     if (this.host.canvas.hasPointerCapture(e.pointerId)) this.host.canvas.releasePointerCapture(e.pointerId);
@@ -1933,61 +1940,51 @@ export class VectorEditor {
     this.openText(frame, [x, y], node.runs.map((r) => r.text).join(''), path);
   }
 
-  /** A box to type a text in, at a point of the drawing; `path` is the text being changed, if it is not a new one. */
+  /** A box to type a text in, at a point of the drawing; `path` is the text being changed, if it is not a new one. Enter, Escape or a press elsewhere put it in. */
   private openText(frame: VectorFrame, at: [number, number], value: string, path: NodePath | null): void {
-    this.closeText();
+    this.closeText(true);
     const size = (path ? parseLength(styleOf(this.scene!, path, 'font-size')) : null) ?? DEFAULT_FONT_SIZE;
     const [sx, sy] = frame.toScreen(at[0], at[1]);
-    const box = document.createElement('input');
-    box.className = 'wm-vector-text';
-    box.value = value;
-    box.setAttribute('aria-label', t('vector.text'));
+    const entry = textEntry(this.host.layer.el, {
+      className: 'wm-vector-text',
+      label: t('vector.text'),
+      value,
+      done: (text) => {
+        if (this.typing === entry) this.typing = null;
+        if (!this.scene) return this.refresh();
+        if (path) {
+          const current = nodeAt(this.scene, path) as TextNode | undefined;
+          if (!current || current.runs.map((r) => r.text).join('') === text) return this.refresh();
+          const next = cloneScene(this.scene);
+          const node = nodeAt(next, path) as TextNode;
+          // The words are changed; the first run's look is kept for all of them.
+          node.runs = text ? [{ text, style: node.runs[0]?.style ?? {} }] : [];
+          if (!text) {
+            removeNodes(next, [path]);
+            return this.commit(next, []);
+          }
+          this.commit(next, [path]);
+        } else if (text.trim()) {
+          const { fill } = this.shape;
+          this.place({ kind: 'text', x: at[0], y: at[1], runs: [{ text, style: {} }], style: { fill: fill ?? '#000000', 'font-size': fmt(DEFAULT_FONT_SIZE), 'font-family': 'sans-serif' }, attrs: {} }, false);
+        } else this.refresh();
+      },
+    });
+    const box = entry.input;
     box.style.left = `${sx}px`;
     box.style.top = `${sy - size * frame.unit}px`;
     box.style.fontSize = `${size * frame.unit}px`;
     box.style.height = `${size * frame.unit * 1.3}px`;
-    const settle = (keep: boolean): void => {
-      if (this.typing !== box) return;
-      this.typing = null;
-      const text = box.value;
-      box.remove();
-      if (!keep || !this.scene) return this.refresh();
-      if (path) {
-        const current = nodeAt(this.scene, path) as TextNode | undefined;
-        if (!current || current.runs.map((r) => r.text).join('') === text) return this.refresh();
-        const next = cloneScene(this.scene);
-        const node = nodeAt(next, path) as TextNode;
-        // The words are changed; the first run's look is kept for all of them.
-        node.runs = text ? [{ text, style: node.runs[0]?.style ?? {} }] : [];
-        if (!text) {
-          removeNodes(next, [path]);
-          return this.commit(next, []);
-        }
-        this.commit(next, [path]);
-      } else if (text.trim()) {
-        const { fill } = this.shape;
-        this.place({ kind: 'text', x: at[0], y: at[1], runs: [{ text, style: {} }], style: { fill: fill ?? '#000000', 'font-size': fmt(DEFAULT_FONT_SIZE), 'font-family': 'sans-serif' }, attrs: {} }, false);
-      } else this.refresh();
-    };
-    box.addEventListener('keydown', (ev) => {
-      ev.stopPropagation();
-      if (ev.key === 'Enter') settle(true);
-      else if (ev.key === 'Escape') settle(false);
-    });
-    box.addEventListener('blur', () => settle(true));
-    this.typing = box;
-    this.host.layer.el.append(box);
-    setTimeout(() => box.focus(), 0);
+    this.typing = entry;
   }
 
+  /** Done with the box being typed in: its text is put in (`keep`), or it is dropped. */
   private closeText(keep = false): void {
-    const box = this.typing;
-    if (!box) return;
-    // Blurring settles it (kept); dropping it is done by emptying it first.
-    if (!keep) box.value = '';
-    box.blur();
-    box.remove();
+    const entry = this.typing;
+    if (!entry) return;
     this.typing = null;
+    if (keep) entry.finish();
+    else entry.cancel();
   }
 
   // --- Editing a path's points -------------------------------------------------------------

@@ -117,6 +117,17 @@ test.describe('editing a drawing', () => {
     await expect.poll(async () => (await currentSvg(app)).includes('id="green"'), { timeout: 15_000 }).toBe(true);
   });
 
+  test('the Text tool takes what is typed straight after the click, and Escape keeps the text rather than dropping it', async ({ app }) => {
+    await openDrawing(app);
+    await app.toolbarButton('Text').click();
+    const at = await onPage(app, 0.3, 0.85);
+    await app.page.mouse.click(at.x, at.y);
+    await app.page.keyboard.type('Kept');
+    await app.page.keyboard.press('Escape');
+    await expect(app.page.getByRole('tree', { name: 'Layers' }).getByRole('treeitem')).toHaveCount(3);
+    await expect.poll(async () => /<text[^>]*>[^<]*Kept/.test(await currentSvg(app)), { timeout: 15_000 }).toBe(true);
+  });
+
   test('a shape is hidden and locked from the layers panel', async ({ app }) => {
     await openDrawing(app);
     const layers = app.page.getByRole('tree', { name: 'Layers' }).getByRole('treeitem');

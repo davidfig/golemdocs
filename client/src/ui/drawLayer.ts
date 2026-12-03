@@ -39,6 +39,7 @@ import { t } from '../i18n/index.ts';
 import type { MessageKey } from '../i18n/index.ts';
 import { CSS_PX_PER_POINT, type Camera } from '../view/camera.ts';
 import { h, isFormField, modalOpen } from './dom.ts';
+import { textEntry, type TextEntry } from './textEntry.ts';
 import { accentColor } from './theme.ts';
 import { drawHandle, drawKnob } from './handles.ts';
 import { RESIZE_CURSORS, ROTATE_CURSOR, toolCursor } from './cursors.ts';
@@ -97,7 +98,7 @@ export class DrawLayer {
   /** A tablet's pen is pressed with its eraser end: shapes it passes over are taken away, whatever the tool. */
   private penErasing = false;
   /** The box for typing a text shape, while there is one. */
-  private typing: HTMLInputElement | null = null;
+  private typing: TextEntry | null = null;
   private _tool: DrawTool | null = null;
   private gesture: Gesture | null = null;
   /** Shapes from others that came while a shape was being drawn or dragged: shown once it is done. */
@@ -114,7 +115,7 @@ export class DrawLayer {
   private readonly listeners = new Set<() => void>();
 
   private readonly keys = (e: KeyboardEvent) => {
-    if (!this.session || e.target === this.typing) return;
+    if (!this.session || e.target === this.typing?.input) return;
     // Keys typed in a box elsewhere (a comment), or pressed in a dialog, are theirs.
     if ((isFormField(e.target) && !this.el.contains(e.target as Node)) || modalOpen()) return;
     const key = e.key;
@@ -306,7 +307,7 @@ export class DrawLayer {
   /** Picks another tool while drawing. */
   setTool(tool: DrawTool): void {
     this.abandonShape();
-    this.typing?.blur();
+    this.typing?.finish();
     // What was just drawn is picked (for the layers panel), but the Move tool starts with nothing picked, so its handles are not in the way.
     if (tool === 'move' && this._tool !== 'move') this.selected = [];
     if (tool !== this._tool) this.toolPicked(tool);
@@ -330,7 +331,8 @@ export class DrawLayer {
     if (!this.session || this._tool === null) return;
     this.abandonShape();
     this.gesture = null;
-    this.typing?.remove();
+    // Text being typed is put in, as Enter would.
+    this.typing?.finish();
     this.typing = null;
     this._tool = null;
     this.setCursor('');
@@ -600,7 +602,7 @@ export class DrawLayer {
     if (!at) return;
     e.stopImmediatePropagation();
     e.preventDefault();
-    if (this.typing) this.typing.blur();
+    this.typing?.finish();
     if (isPenEraser(e)) {
       this.host.canvas.setPointerCapture(e.pointerId);
       this.penErasing = true;
@@ -672,6 +674,12 @@ export class DrawLayer {
   }
 
   private up(e: PointerEvent): void {
+    // The press opened a box to type in (Text, Speech Bubble), even if it was dragged: the box keeps the keys.
+    if (this.typing && (this._tool === 'text' || this._tool === 'bubble')) {
+      e.stopImmediatePropagation();
+      this.typing.focus();
+      return;
+    }
     if (this.penErasing) {
       e.stopImmediatePropagation();
       this.penErasing = false;
@@ -842,7 +850,7 @@ export class DrawLayer {
     }
   }
 
-  /** Opens a box at `at` to type a line of text in (for a bubble, above the point it speaks about): Enter puts it in the drawing, Esc drops it. */
+  /** Opens a box at `at` to type a line of text in (for a bubble, above the point it speaks about): Enter, Escape or a press elsewhere put it in the drawing. */
   private typeAt(at: Point, tool: 'text' | 'bubble'): void {
     const session = this.session;
     const frame = this.frame();
@@ -850,39 +858,28 @@ export class DrawLayer {
     const style = this.host.style();
     const { color } = style;
     const width = lineWidth(style.size, session.width, session.height);
-    const input = h('input', { class: 'wm-draw-text', attrs: { type: 'text', 'aria-label': t('picture.draw.text') } });
     let where = at;
     if (tool === 'bubble') {
       const g = bubbleGeometry({ tool, color, width, points: [at] }, fontSize(width) * 4);
       where = { x: g.x + fontSize(width) * 0.55, y: g.y + fontSize(width) * 0.55 };
     }
+    const entry = textEntry(this.el, {
+      className: 'wm-draw-text',
+      label: t('picture.draw.text'),
+      done: (typed) => {
+        if (this.typing === entry) this.typing = null;
+        const text = typed.trim();
+        if (text && this.session) this.addShape({ id: newId(), tool, color, width, points: [at], text, ...styleFields(style, tool) });
+        this.refresh();
+        this.host.canvas.focus?.();
+      },
+    });
+    const input = entry.input;
     input.style.left = `${frame.left + where.x * frame.scale}px`;
     input.style.top = `${frame.top + where.y * frame.scale}px`;
     input.style.font = `${fontSize(width) * frame.scale}px system-ui, sans-serif`;
     input.style.color = color;
-    let settled = false;
-    const settle = (keep: boolean) => {
-      if (settled) return;
-      settled = true;
-      const text = input.value.trim();
-      this.typing = null;
-      input.remove();
-      if (keep && text && this.session) {
-        this.addShape({ id: newId(), tool, color, width, points: [at], text, ...styleFields(style, tool) });
-      }
-      this.refresh();
-      this.host.canvas.focus?.();
-    };
-    input.addEventListener('keydown', (ev) => {
-      ev.stopPropagation();
-      if (ev.key === 'Enter') settle(true);
-      else if (ev.key === 'Escape') settle(false);
-    });
-    input.addEventListener('blur', () => settle(true));
-    this.typing = input;
-    this.el.append(input);
-    // After the pointer's own focus handling is over.
-    setTimeout(() => input.focus(), 0);
+    this.typing = entry;
   }
 
   /** Paints the shapes over the view (the view moved, or they did). */

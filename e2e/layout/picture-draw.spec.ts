@@ -140,16 +140,24 @@ test.describe('drawing shapes', () => {
     await expectPicture(app, (i) => inked(i, 60, 60, 100, 100) > 80 && inked(i, 230, 180, 270, 220) > 80 && inked(i, 300, 20, 380, 60) === 0);
   });
 
-  test('Text puts what is typed where it was clicked (Enter), and Esc drops the box', async ({ app }) => {
+  test('Text puts what is typed where it was clicked; Enter and Escape both keep it', async ({ app }) => {
     await start(app, 'Text');
     await click(app, [60, 100]);
     await app.page.getByRole('textbox', { name: 'Text' }).fill('Hello');
     await app.page.keyboard.press('Enter');
     await click(app, [60, 200]);
-    await app.page.getByRole('textbox', { name: 'Text' }).fill('Dropped');
+    await app.page.getByRole('textbox', { name: 'Text' }).fill('Kept');
     await app.page.keyboard.press('Escape');
     await done(app);
-    await expectPicture(app, (i) => inked(i, 55, 95, 200, 140) > 40 && inked(i, 55, 195, 250, 240) === 0);
+    await expectPicture(app, (i) => inked(i, 55, 95, 200, 140) > 40 && inked(i, 55, 195, 200, 240) > 40);
+  });
+
+  test('typing straight after the click, with no pause, goes into the text', async ({ app }) => {
+    await start(app, 'Text');
+    await click(app, [60, 100]);
+    await app.page.keyboard.type('Quick');
+    await app.page.keyboard.press('Enter');
+    await expect.poll(() => app.page.evaluate(() => (window as unknown as { pictureShapes: { text?: string }[] }).pictureShapes.map((s) => s.text).filter(Boolean))).toEqual(['Quick']);
   });
 
   test('Speech Bubble draws a bubble around the typed text', async ({ app }) => {
@@ -157,6 +165,21 @@ test.describe('drawing shapes', () => {
     await click(app, [200, 200]);
     await app.page.getByRole('textbox', { name: 'Text' }).fill('Hi');
     await app.page.keyboard.press('Enter');
+    await done(app);
+    await expectPicture(app, (i) => inked(i, 100, 80, 320, 220) > 150);
+  });
+
+  test('a Speech Bubble dragged out rather than clicked still takes the typing, and its layer holds the bubble', async ({ app }) => {
+    type Shapes = { tool: string; text?: string; parent?: string; id?: string; name?: string }[];
+    const shapes = () => app.page.evaluate(() => (window as unknown as { pictureShapes: Shapes }).pictureShapes);
+    await start(app, 'Speech Bubble');
+    await drag(app, [150, 200], [260, 260]);
+    await app.page.keyboard.type('Hi');
+    await app.page.keyboard.press('Enter');
+    await expect.poll(async () => (await shapes()).filter((s) => s.tool === 'bubble').map((s) => s.text)).toEqual(['Hi']);
+    const all = await shapes();
+    const bubble = all.find((s) => s.tool === 'bubble')!;
+    expect(all.find((s) => s.id === bubble.parent)?.name).toBe('Speech Bubble 1');
     await done(app);
     await expectPicture(app, (i) => inked(i, 100, 80, 320, 220) > 150);
   });

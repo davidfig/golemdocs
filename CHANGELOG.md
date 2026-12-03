@@ -8,6 +8,7 @@
 - A PDF locked with a password now asks for it and opens, where it showed only an error and a blank pane. A wrong password asks again. The copy Golem Docs keeps is saved without the password.
 - In a new drawing, or a document converted to one, clicking or dragging on the blank page no longer picks and moves the white page itself. The page is a locked layer now (Page 1 in Layers), so a drag on it draws a selection band around the shapes.
 - Edit › Find works in PDFs: Find Next, Find Previous and Enter select each match in turn and scroll to it, page after page, and a phrase can run from one line to the next. A PDF's Find dialog no longer offers Replace, and Edit › Replace is gone from its menu, since a PDF's text is not replaced that way.
+- Text and Speech Bubble on a picture, and Text in a drawing, no longer lose the first letters typed straight after the click, which left an empty layer and no bubble. Escape now keeps what you typed, as Enter does, instead of throwing it away, and so does picking another tool.
 
 ## 0.56.0 - 2026-12-03
 

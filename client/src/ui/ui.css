@@ -1779,6 +1779,12 @@ html.wm-titlebar .wm-corner {
 .wm-doctitle-input:not([hidden]) + .wm-doctitle-meta {
   margin-left: -4px;
 }
+/* A contrast theme boxes the field and the chip: tucked, the boxes would overlap and cut off the chip's text. A gap instead. */
+@media (forced-colors: active) {
+  .wm-doctitle-input:not([hidden]) + .wm-doctitle-meta {
+    margin-left: 3px;
+  }
+}
 
 /* ".docx ▾": the format, as the name's extension (greyed like the extensions in the file lists), boxed only on hover. It
    lists the formats to switch to (a choiceButton). */

@@ -18,7 +18,7 @@ import { importFiles, readZipFiles, sameBytes, type ZipContents } from './storag
 import { showProgress } from './ui/progressToast.ts';
 import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
-import { blankSource, lastNewKind, rememberNewKind } from './ui/newKinds.ts';
+import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
@@ -929,7 +929,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   if (ask.newDrawing) session.newDrawingSince = ask.newDrawing;
   if (options.none) nothingOpenScreen.show();
   else nothingOpenScreen.hide();
-  if (!session.doc.builtIn) rememberNewKind(session.doc.kind);
+  if (!session.doc.builtIn) rememberOpenedKind(session.doc.kind);
   // Meant for this document only: a later one isn't filed there by mistake.
   newDocumentFolder = null;
   const opening = session.doc;
@@ -7035,10 +7035,11 @@ const chromeHost = createChromeHost({
   view: () => session.view,
   pages: () => session.pages,
   bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
-  open: (source) => {
+  open: (source, options) => {
     address(new URLSearchParams(), true);
-    open(source, { store: true });
+    open(source, { store: options?.store ?? true });
   },
+  documentNames: () => library.entries.map((e) => e.name),
   openSample: openSource,
   syncNow,
   share,

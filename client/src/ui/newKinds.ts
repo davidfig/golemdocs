@@ -36,7 +36,18 @@ export function newKindOrder(): DocumentKind[] {
 /** The type New makes: the one used last. */
 export const lastNewKind = (): DocumentKind => newKindOrder()[0];
 
-/** Notes that a document of this type was made or opened (other types, such as pictures, aren't offered). */
+/**
+ * Types that are opened far more than made: opening one doesn't make New make it (a blank PDF or picture is rarely wanted, and
+ * New's list would start with them while one is open). Made with New, they are remembered as any type is.
+ */
+const OPENED_NOT_MADE = new Set<DocumentKind>(['pdf', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'epub']);
+
+/** Notes that a document of this type was opened: New makes it next, unless it is one that is opened far more than made. */
+export function rememberOpenedKind(kind: DocumentKind): void {
+  if (!OPENED_NOT_MADE.has(kind)) rememberNewKind(kind);
+}
+
+/** Notes that a document of this type was made (other types, such as a large text file, aren't offered). */
 export function rememberNewKind(kind: DocumentKind): void {
   if (!NEW_KINDS.includes(kind) || stored()[0] === kind) return;
   try {
@@ -50,6 +61,21 @@ export function rememberNewKind(kind: DocumentKind): void {
 export function blankSource(kind: DocumentKind, name: string): { source: DocumentSource; converted: boolean } {
   const text = EMPTY_TEXT.has(kind) ? sourceFromFile(`${name}${FORMATS[kind].extensions[0]}`, new ArrayBuffer(0)) : null;
   return text ? { source: text, converted: false } : { source: { kind: 'blank', name }, converted: kind !== 'docx' };
+}
+
+/**
+ * The name of a new document: `base` (Document) and the next number after the highest already in use, by `taken` (the names
+ * in the library, with or without their extensions) and by `last` (the last number this page gave, for one not listed yet).
+ * Never one that is taken, after a reload too.
+ */
+export function untitledNumber(base: string, taken: readonly string[], last = 0): number {
+  const pattern = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)(?:\\.[^.]*)?$`, 'i');
+  let highest = last;
+  for (const name of taken) {
+    const m = pattern.exec(name.trim());
+    if (m) highest = Math.max(highest, Number(m[1]));
+  }
+  return highest + 1;
 }
 
 /** The label of a type in the lists of types: its name and extension. */

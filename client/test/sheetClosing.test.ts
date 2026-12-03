@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { finishSaves, type ClosingWorker } from '../src/sheet/closing.ts';
 
 function fakeWorker(): ClosingWorker & { terminated: boolean } {
@@ -6,33 +7,29 @@ function fakeWorker(): ClosingWorker & { terminated: boolean } {
   return w;
 }
 
-describe('finishSaves (a workbook closed while it is being saved)', () => {
-  it('stops a worker with no saves at once', () => {
-    const w = fakeWorker();
-    finishSaves(w, new Map());
-    expect(w.terminated).toBe(true);
-  });
+test('a closed workbook with no saves under way stops its worker at once', () => {
+  const w = fakeWorker();
+  finishSaves(w, new Map());
+  assert.equal(w.terminated, true);
+});
 
-  it('lets a save asked for before closing finish, then stops the worker', () => {
-    const w = fakeWorker();
-    const got: unknown[] = [];
-    finishSaves(w, new Map([[7, (m: unknown) => got.push(m)]]));
-    expect(w.terminated).toBe(false);
-    w.onmessage!({ data: { t: 'tiles', id: 3 } } as MessageEvent); // not a save: ignored
-    expect(got).toEqual([]);
-    w.onmessage!({ data: { t: 'saved', id: 7, file: new ArrayBuffer(1) } } as MessageEvent);
-    expect(got).toEqual([{ t: 'saved', id: 7, file: new ArrayBuffer(1) }]);
-    expect(w.terminated).toBe(true);
-  });
+test('a save asked for before the workbook closed is let finish, then the worker stops', () => {
+  const w = fakeWorker();
+  const got: unknown[] = [];
+  finishSaves(w, new Map([[7, (m: unknown) => void got.push(m)]]));
+  assert.equal(w.terminated, false);
+  w.onmessage!({ data: { t: 'tiles', id: 3 } } as MessageEvent); // not a save: ignored
+  assert.deepEqual(got, []);
+  w.onmessage!({ data: { t: 'saved', id: 7 } } as MessageEvent);
+  assert.deepEqual(got, [{ t: 'saved', id: 7 }]);
+  assert.equal(w.terminated, true);
+});
 
-  it('gives up on a save that takes too long', () => {
-    vi.useFakeTimers();
-    const w = fakeWorker();
-    const got: { t: string }[] = [];
-    finishSaves(w, new Map([[1, (m: { t: string }) => got.push(m)]]), 100);
-    vi.advanceTimersByTime(101);
-    expect(got[0]?.t).toBe('error');
-    expect(w.terminated).toBe(true);
-    vi.useRealTimers();
-  });
+test('a save that takes too long is given up on', async () => {
+  const w = fakeWorker();
+  const got: { t: string }[] = [];
+  finishSaves(w, new Map([[1, (m: { t: string }) => void got.push(m)]]), 20);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(got[0]?.t, 'error');
+  assert.equal(w.terminated, true);
 });

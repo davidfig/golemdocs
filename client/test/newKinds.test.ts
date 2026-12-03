@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { NEW_KINDS, RECENT_NEW_KINDS, blankSource, lastNewKind, newKindIcon, newKindOrder, newMenuItems, recentNewKinds, rememberNewKind } from '../src/ui/newKinds.ts';
+import { NEW_KINDS, RECENT_NEW_KINDS, blankSource, lastNewKind, newKindIcon, newKindOrder, newMenuItems, recentNewKinds, rememberNewKind, rememberOpenedKind, untitledNumber } from '../src/ui/newKinds.ts';
 import { fileIconSvg } from '../src/ui/fileIcons.ts';
 
 const store = new Map<string, string>();
@@ -76,4 +76,25 @@ test('only types actually used are offered as recent, or Word before any has bee
   assert.deepEqual(recentNewKinds(), ['docx']);
   rememberNewKind('md');
   assert.deepEqual(recentNewKinds(), ['md']);
+});
+
+test('a new document is numbered past every Document N already in the library, so no name is used twice', () => {
+  assert.equal(untitledNumber('Document', []), 1);
+  assert.equal(untitledNumber('Document', ['Document1.docx', 'Document2.md', 'Notes.docx']), 3);
+  // After a reload the page's own count starts again, but the library still has them.
+  assert.equal(untitledNumber('Document', ['Document1.docx', 'document10.svg', 'Document3'], 0), 11);
+  // One made a moment ago and not listed yet still counts.
+  assert.equal(untitledNumber('Document', ['Document1.docx'], 4), 5);
+  // Only the name itself: a longer name that starts the same doesn't count.
+  assert.equal(untitledNumber('Document', ['Document 7 notes.docx', 'My Document9.docx']), 1);
+});
+
+test('opening a picture, drawing, PDF or book does not make New make one; opening other types does', () => {
+  for (const kind of ['pdf', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'epub'] as const) rememberOpenedKind(kind);
+  assert.equal(lastNewKind(), 'docx');
+  rememberOpenedKind('csv');
+  assert.equal(lastNewKind(), 'csv');
+  // Made with New, a picture is remembered as any type is.
+  rememberNewKind('png');
+  assert.equal(lastNewKind(), 'png');
 });

@@ -206,6 +206,8 @@ test.describe('comments panel', () => {
     await card(page, 'note on gamma').click();
     await expect(card(page, 'note on alpha')).toHaveCount(0);
     await expect(commentsTitle(page)).toHaveText('Comments (2)'); // still a comment of the document
+    // Its text is no longer marked on the page: only "gamma" is.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { selectionState: { commentMarks: number } }).selectionState.commentMarks)).toBe(1);
 
     await page.getByLabel('Show resolved').check();
     await expect(card(page, 'note on alpha')).toHaveCount(1);

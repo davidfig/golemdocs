@@ -556,6 +556,11 @@ let status = '';
 const editTimes = new EditTimes();
 /** When the oldest edit not answered yet was sent, for the latency readout (0: none waiting). */
 let editSent = 0;
+/** Edits sent so far (the status bar's count waits for the typing to stop, but not for the spelling and other updates that follow). */
+let editsSent = 0;
+/** When the count asked for by `refreshFooterSoon` runs, and the edits it was asked for after. */
+let footerDue = 0;
+let footerEdits = 0;
 /** How long the current document took to open, ms. */
 let loadTimes: { pages: number; glyphs: number; firstPage: number; total: number; read: number; fonts: number; body: number; headers: number } | null = null;
 /**
@@ -953,6 +958,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   session.canUndo = session.canRedo = false;
   session.footerWords = session.footerSelection = null;
   window.clearTimeout(session.footerTimer);
+  footerDue = 0;
   startWordHistory(options);
   // The session's picture textures, which the one renderer draws with: clear() drops the old document's and any loads still under way.
   session.images?.clear();
@@ -5558,6 +5564,7 @@ function send(command: WireCommand, s: DocumentSession = session): void {
   if (!BACKGROUND_COMMANDS.has(command.kind)) commandsSent++;
   if (command.kind !== 'move' && command.kind !== 'pointer' && command.kind !== 'select' && command.kind !== 'selectAll' && command.kind !== 'find' && command.kind !== 'spellNext' && command.kind !== 'spellWords' && command.kind !== 'spellIgnored' && command.kind !== 'spellCheck' && command.kind !== 'autoFormat' && command.kind !== 'autoCorrect' && command.kind !== 'spellAt' && command.kind !== 'countWords' && command.kind !== 'getProperties' && command.kind !== 'selectWord') {
     editSent ||= performance.now();
+    editsSent++;
     if (FORMATS[s.doc.kind].editable || (s.annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited();
   }
   s.channel.command(command);
@@ -10035,8 +10042,15 @@ function renderAtMidnight(): void {
 }
 renderAtMidnight();
 
-/** Asks the worker for the counts, once the document has been still for a moment. */
+/**
+ * Asks the worker for the counts, once the typing has stopped for a moment. Only an edit puts the count off: the updates that follow
+ * one (spelling marks, the caret) don't, or the count lagged a second or more behind the typing.
+ */
 function refreshFooterSoon(): void {
+  const now = performance.now();
+  if (editsSent === footerEdits && footerDue > now) return;
+  footerEdits = editsSent;
+  footerDue = now + 300;
   window.clearTimeout(session.footerTimer);
   session.footerTimer = window.setTimeout(refreshFooter, 300);
 }
@@ -10793,7 +10807,7 @@ Object.defineProperties(window, {
   status: { get: () => status },
   room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
-  selectionState: { get: () => ({ caret: session.selection.caret, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, at: session.selection.at, fading: session.selection.fading }) },
+  selectionState: { get: () => ({ caret: session.selection.caret, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, at: session.selection.at, fading: session.selection.fading }) },
 });
 
 // Back and Forward: the document and the Documents screen the address names.

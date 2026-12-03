@@ -79,6 +79,7 @@ export class SelectionLayer {
       }
     };
     add(selection.commentRects, COMMENTED);
+    this.commentMarkCount = selection.commentRects.length / 5;
     // Other people's selections, behind the text in their colors, and behind this user's own.
     for (const person of selection.remoteRects) add(Float64Array.from(person.rects), packColor(person.color, REMOTE_ALPHA));
     add(selection.rects, SELECTION);
@@ -110,6 +111,8 @@ export class SelectionLayer {
 
   /** How many squiggles are drawn (for the end-to-end tests: the canvas can't be read). */
   squiggleCount = 0;
+  /** How many rectangles mark commented text (for the end-to-end tests, likewise). */
+  commentMarkCount = 0;
 
   /** The marks the squiggles were last built from: an update that brings the same ones leaves them as they are. */
   private builtFrom: Float64Array | undefined;

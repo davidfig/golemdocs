@@ -10,6 +10,8 @@
 - Format › Line Spacing lists 1.0, 2.0 and 3.0 rather than "1.", "2." and "3.".
 - The link card says Edit Hyperlink when it opens on a link that is already there.
 - Pressing Enter now autocorrects the word before it, as a space does, so a paragraph of one word starts with a capital too.
+- A resolved comment's text is no longer marked in the document, unless the caret is in it.
+- The status bar's word count catches up as soon as you stop typing, rather than waiting for the spelling check to finish too.
 
 ## 0.56.0 - 2026-12-03
 

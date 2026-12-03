@@ -19,6 +19,15 @@ test.describe('Status Bar, by default', () => {
 });
 
 test.describe('Status Bar', () => {
+  test('the word count catches up with the typing as soon as it stops', async ({ app, page }) => {
+    await app.blank();
+    await app.menu('View', 'Status Bar');
+    const words = Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ');
+    await app.type(`${words} teh misspeled wrods`, 15);
+    await app.idle();
+    await expect(page.locator('#footer')).toContainText('33 words', { timeout: 1000 });
+  });
+
   test('is emptied when File › Close leaves nothing open', async ({ app, page }) => {
     await app.blank();
     await app.type('one two three');

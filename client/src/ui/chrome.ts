@@ -28,6 +28,7 @@ import { h, isFormField, modalOpen, segmented } from './dom.ts';
 import { zoomPercent } from '../view/camera.ts';
 import { sameValue } from './sameValue.ts';
 import { format, getLocale, setLocale, t, type MessageKey } from '../i18n/index.ts';
+import { dateTimeChoices } from './dateTimeChoices.ts';
 import { LOCALES } from '../i18n/locales.ts';
 import { sellsSubscriptions } from '../subscription.ts';
 import { site, siteLink } from '../site.ts';
@@ -1084,16 +1085,7 @@ export class Chrome {
           sep,
           sub(t('chrome.insert.break'), [cmd('insert.pageBreak'), cmd('insert.columnBreak'), cmd('insert.lineBreak'), sep, cmd('insert.sectionNext'), cmd('insert.sectionContinuous')], 'pageBreak'),
           cmd('insert.pageNumbers'),
-          sub(t('chrome.insert.dateTime'), () => {
-            const now = new Date();
-            return [
-              insertText(now.toLocaleDateString(undefined, { dateStyle: 'long' }), now.toLocaleDateString(undefined, { dateStyle: 'long' })),
-              insertText(now.toLocaleDateString(undefined, { dateStyle: 'full' }), now.toLocaleDateString(undefined, { dateStyle: 'full' })),
-              insertText(now.toLocaleDateString(), now.toLocaleDateString()),
-              insertText(now.toISOString().slice(0, 10), now.toISOString().slice(0, 10)),
-              insertText(now.toLocaleTimeString(undefined, { timeStyle: 'short' }), now.toLocaleTimeString(undefined, { timeStyle: 'short' })),
-            ];
-          }),
+          sub(t('chrome.insert.dateTime'), () => dateTimeChoices(new Date(), getLocale()).map((text) => insertText(text, text))),
           sub(t('chrome.insert.symbol'), () => symbols().map(([c, name]) => insertText(c, `${c}   ${name}`)), 'symbol'),
           sep,
           cmd('insert.comment'),

@@ -189,3 +189,25 @@ test('a paragraph is in the language it declares, else the one its words say, el
     assert.equal(paragraphLanguage(undefined, start, 'en'), 'en', start);
   }
 });
+
+test('a paragraph stays in its document’s language unless its words clearly point elsewhere (QA 6.06)', () => {
+  // Spanish that shares many short words with Portuguese ("que", "no", "se", "como", "o", "a").
+  const spanish = 'Si algo no se abre como debería, o te gustaría que hiciera algo que no hace, escríbeme a david@example.com.';
+  assert.equal(paragraphLanguage(undefined, spanish, 'es'), 'es');
+  // Portuguese in a Spanish document is still Portuguese.
+  assert.equal(paragraphLanguage(undefined, 'Este é um documento que você pode editar com o aplicativo, não com outro.', 'es'), 'pt');
+  // German in an English document, and English in a German one.
+  assert.equal(paragraphLanguage(undefined, 'Das ist ein Dokument, das Sie mit der App bearbeiten können.', 'en'), 'de');
+  assert.equal(paragraphLanguage(undefined, 'This is a document that you can edit with the app.', 'de'), 'en');
+  // A short heading with nothing to go on is the document's.
+  assert.equal(paragraphLanguage(undefined, 'Ausprobieren', 'de'), 'de');
+});
+
+test('every paragraph of each welcome document is in that document’s language', () => {
+  for (const [file, language] of [['de', 'de'], ['es', 'es'], ['fr', 'fr'], ['it', 'it'], ['pt-BR', 'pt'], ['ru', 'ru'], ['en', 'en']] as const) {
+    const markdown = readFileSync(new URL(`../src/layout/welcome/${file}.md`, import.meta.url), 'utf8');
+    for (const paragraph of markdown.split(/\n+/).filter((p) => p.trim())) {
+      assert.equal(paragraphLanguage(undefined, paragraph, language), language, `${file}: ${paragraph.slice(0, 60)}`);
+    }
+  }
+});

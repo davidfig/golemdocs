@@ -10,6 +10,7 @@
 - Insert › Date and Time writes the date and time the way the app's language does, rather than the browser's, and its year-month-day date is today's local date.
 - In a Windows contrast theme, the document's name and its format (".docx") no longer overlap in the title bar.
 - On a phone, the menu's File section has Import….
+- The welcome document no longer underlines its headings as misspelled in German and other languages, and a paragraph of Spanish is no longer checked as Portuguese because the two share many short words.
 
 ## 0.56.0 - 2026-12-03
 

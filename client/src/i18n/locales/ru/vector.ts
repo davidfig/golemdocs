@@ -167,6 +167,7 @@ export const vector = {
   'vector.newLayer': 'Новый слой',
   'vector.newGroup': 'Новая группа',
   'vector.layerDefault': 'Слой {number}',
+  'vector.pageBackground': "Страница {number}",
   'vector.selectAfterPencil': 'Выделять после карандаша',
   'vector.showGuides': 'Показать направляющие',
   'vector.lockGuides': 'Заблокировать направляющие',

@@ -167,6 +167,7 @@ export const vector = {
   'vector.newLayer': 'New Layer',
   'vector.newGroup': 'New Group',
   'vector.layerDefault': 'Layer {number}',
+  'vector.pageBackground': "Page {number}",
   'vector.selectAfterPencil': 'Select After Pencil',
   'vector.showGuides': 'Show Guides',
   'vector.lockGuides': 'Lock Guides',

@@ -9,6 +9,8 @@ import { TrueTypeFont } from '@golemdocs/pdf';
 import { layoutDocument, type FontSet, type GlyphList, type PageLayout } from '@golemdocs/layout';
 import type { GroupNode, PathNode, Scene, SceneNode, Style, TextNode } from '../vector/model.ts';
 import { emptyScene } from '../vector/model.ts';
+import { LOCK_ATTR, NAME_ATTR } from '../vector/edit.ts';
+import { t } from '../i18n/index.ts';
 import { parsePath } from '../vector/pathData.ts';
 import { fmt } from '../vector/matrix.ts';
 import { writeSvg } from '../vector/svgWrite.ts';
@@ -114,7 +116,10 @@ export async function documentToScene(doc: WordDocument, fonts: FontSet): Promis
   let number = 0;
   for (const page of pages) {
     number++;
-    const children: SceneNode[] = [{ kind: 'rect', x: 0, y: 0, width: page.width, height: page.height, rx: 0, ry: 0, style: { fill: '#ffffff' }, attrs: {} }];
+    // The white of the page is a shape of its own under the page's content, locked so a click or a band on the blank page picks
+    // nothing and moves nothing (it can be unlocked in the Layers panel); the page's content is a group over it.
+    scene.children.push({ kind: 'rect', x: 0, y: top, width: page.width, height: page.height, rx: 0, ry: 0, style: { fill: '#ffffff' }, attrs: { [LOCK_ATTR]: 'true', [NAME_ATTR]: t('vector.pageBackground', { number }) } });
+    const children: SceneNode[] = [];
     const rects = (list: PageLayout['background']): void => {
       for (let i = 0; i < list.count; i++) {
         const [x, y, width, height] = list.rect(i);
@@ -146,7 +151,7 @@ export async function documentToScene(doc: WordDocument, fonts: FontSet): Promis
     await images(false);
     rects(page.foreground);
     const group: GroupNode = { kind: 'group', tag: 'g', id: `page${number}`, children, style: {}, attrs: {}, ...(top && { transform: [1, 0, 0, 1, 0, top] as const }) };
-    scene.children.push(group);
+    if (children.length) scene.children.push(group);
     top += page.height;
   }
   return scene;

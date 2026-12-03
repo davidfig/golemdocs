@@ -167,6 +167,7 @@ export const vector = {
   'vector.newLayer': '새 레이어',
   'vector.newGroup': '새 그룹',
   'vector.layerDefault': '레이어 {number}',
+  'vector.pageBackground': "{number}페이지",
   'vector.selectAfterPencil': '연필 후 선택',
   'vector.showGuides': '안내선 표시',
   'vector.lockGuides': '안내선 잠그기',

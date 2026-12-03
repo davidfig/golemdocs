@@ -167,6 +167,7 @@ export const vector = {
   'vector.newLayer': 'Neue Ebene',
   'vector.newGroup': 'Neue Gruppe',
   'vector.layerDefault': 'Ebene {number}',
+  'vector.pageBackground': "Seite {number}",
   'vector.selectAfterPencil': 'Nach Stift auswählen',
   'vector.showGuides': 'Hilfslinien anzeigen',
   'vector.lockGuides': 'Hilfslinien sperren',

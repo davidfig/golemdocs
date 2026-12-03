@@ -167,6 +167,7 @@ export const vector = {
   'vector.newLayer': '新建图层',
   'vector.newGroup': '新建组',
   'vector.layerDefault': '图层 {number}',
+  'vector.pageBackground': "第 {number} 页",
   'vector.selectAfterPencil': '铅笔后选中',
   'vector.showGuides': '显示参考线',
   'vector.lockGuides': '锁定参考线',

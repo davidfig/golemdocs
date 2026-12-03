@@ -167,6 +167,7 @@ export const vector = {
   'vector.newLayer': 'Nueva capa',
   'vector.newGroup': 'Nuevo grupo',
   'vector.layerDefault': 'Capa {number}',
+  'vector.pageBackground': "Página {number}",
   'vector.selectAfterPencil': 'Seleccionar tras lápiz',
   'vector.showGuides': 'Mostrar guías',
   'vector.lockGuides': 'Bloquear guías',

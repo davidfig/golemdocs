@@ -167,6 +167,7 @@ export const vector = {
   'vector.newLayer': '新規レイヤー',
   'vector.newGroup': '新規グループ',
   'vector.layerDefault': 'レイヤー {number}',
+  'vector.pageBackground': "{number} ページ",
   'vector.selectAfterPencil': '鉛筆の後に選択',
   'vector.showGuides': 'ガイドを表示',
   'vector.lockGuides': 'ガイドをロック',

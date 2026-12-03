@@ -141,6 +141,24 @@ test.describe('bullets and numbering', () => {
     await expect(tool(app, 'Bullets')).toHaveAttribute('aria-pressed', 'false');
   });
 
+  test('Tab at the start of a list item moves it a level in, Shift+Tab a level out', async ({ app }) => {
+    await app.blank();
+    await tool(app, 'Numbering').click();
+    await app.type('a');
+    await app.press('Enter');
+    await app.press('Tab');
+    await app.type('deep');
+    await expect.poll(() => app.text()).toBe('a\ndeep');
+    await expect.poll(async () => pPr(app, 1)).toContain('w:ilvl w:val="1"');
+    await app.press('Shift+Tab');
+    await expect.poll(async () => pPr(app, 1)).not.toContain('w:ilvl w:val="1"');
+    // At the start of a non-empty item too.
+    await app.press('Home');
+    await app.press('Tab');
+    await expect.poll(async () => pPr(app, 1)).toContain('w:ilvl w:val="1"');
+    await expect.poll(() => app.text()).toBe('a\ndeep');
+  });
+
   test('a list applies to every selected paragraph', async ({ app }) => {
     await app.blank();
     await app.type('a');

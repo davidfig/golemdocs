@@ -51,6 +51,7 @@ export const panels: Catalog = {
   'panels.comments.delete': 'Удалить',
   'panels.comments.unknown': 'Неизвестно',
   'panels.comments.reply': 'Ответить',
+  'panels.comments.post': 'Добавить',
   'panels.comments.replyPlaceholder': 'Ответить…',
   'panels.comments.addPlaceholder': 'Добавить комментарий…',
   'panels.comments.save': 'Сохранить',

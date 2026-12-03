@@ -203,7 +203,7 @@ export async function addComment(app: App, text: string): Promise<void> {
   const before = await app.page.locator('.wm-comments .wm-comment:not(.wm-comment-draft)').count();
   const box = await openDraft(app);
   await box.fill(text);
-  await app.page.locator('.wm-comment-draft').getByRole('button', { name: 'Reply' }).click();
+  await app.page.locator('.wm-comment-draft').getByRole('button', { name: 'Comment', exact: true }).click();
   await expect(app.page.locator('.wm-comments .wm-comment:not(.wm-comment-draft)')).toHaveCount(before + 1);
 }
 

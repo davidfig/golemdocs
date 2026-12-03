@@ -61,6 +61,7 @@ export const panels = {
   'panels.comments.delete': 'Delete',
   'panels.comments.unknown': 'Unknown',
   'panels.comments.reply': 'Reply',
+  'panels.comments.post': 'Comment',
   'panels.comments.replyPlaceholder': 'Reply…',
   'panels.comments.addPlaceholder': 'Add a comment…',
   'panels.comments.save': 'Save',

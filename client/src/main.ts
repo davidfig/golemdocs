@@ -7,7 +7,7 @@ import { deskColor, onThemeChange, pagesDark, rereadTheme } from './ui/theme.ts'
 import { FrameMonitor, debugFlags, onDebugFlagsChange } from './debug.ts';
 import { currentUser, forgetLapsedAccount, lapsedAccount, remembered, signOut as signOutOfCloud, type User } from './auth.ts';
 import { createChromeHost } from './chromeHost.ts';
-import { CloudError, createInSharedFolder, deleteDocuments, documentUrl, downloadDocument, downloadIndex, folderViewUrl, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, renameCloudDocument, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
+import { CloudError, createInSharedFolder, deleteDocuments, downloadDocument, downloadIndex, folderViewUrl, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, renameCloudDocument, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
 import { CHUNK_MIN_FILE, chunkBytes } from './storage/chunker.ts';
 import { archiveFiles, zipDocuments } from './storage/archive.ts';
 import { ConvertWorker, startConvertWorker } from './desktop/convertClient.ts';
@@ -203,7 +203,7 @@ import { LinkPopover, type LinkDraft } from './ui/linkPopover.ts';
 import { LiveCard } from './ui/liveCard.ts';
 import { droppedDocumentKey, isDocumentDrag } from './ui/documentDrag.ts';
 import { isFormat, type Format } from './formats/convert.ts';
-import { isZipName, sourceFromFile, stem } from './formats/source.ts';
+import { isZipName, sourceFromFile, stem, storedSource } from './formats/source.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
 import { sniffImage } from './formats/images.ts';
 import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
@@ -1280,8 +1280,11 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     if (session.doc !== doc) return;
     if (!doc.shared && !cloudId) throw new Error('not in the account yet'); // tried again in a moment
     const ask: OpenAsk = { key: session.viewKey }; // back where it was
-    if (shared) open({ kind: 'docx-url', name: shared.name, url: documentUrl(shared.id) }, { shared, keepRoom: true, version: updatedAt, ask });
-    else if (cloudId) {
+    if (shared) {
+      const bytes = await downloadDocument(shared.id);
+      if (session.doc !== doc) return;
+      open(storedSource(shared.name, bytes), { shared, keepRoom: true, version: updatedAt, ask });
+    } else if (cloudId) {
       const { info, bytes } = await openFromCloud({ id: cloudId, name: doc.name, updatedAt }, account?.id);
       if (session.doc !== doc) return;
       const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
@@ -4000,8 +4003,11 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
     // rather than the document's id. It takes this page's place in the history, so Back goes to where they chose it from.
     if (doc.role === 'viewer' && doc.viewToken) return location.replace(`/view?s=${encodeURIComponent(doc.viewToken)}`);
     setStatus(t('app.openingShared'));
-    worker.warm();
-    open({ kind: 'docx-url', name: doc.name, url: documentUrl(doc.id) }, { shared: doc, ask });
+    worker.warm(); // the fonts load while the document downloads
+    // Opened by what it is, as the owner's own copy is: a workbook in the grid, a deck in the slides editor, a text file in the text editor.
+    const bytes = await downloadDocument(doc.id);
+    if (!latest()) return;
+    open(storedSource(doc.name, bytes), { shared: doc, ask });
   } catch (e) {
     if (e instanceof CloudError && e.status === 401) showSignInDialog(returnTo({ doc: `shared:${id}` }));
     else void reportOpenFailure((e as Error).message, (message) => t('app.openSharedFailed', { message }));

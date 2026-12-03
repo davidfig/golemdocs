@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.57.0 - Unreleased
+
+### Fixed
+
+- A plain text file, CSV file, workbook or deck someone shares with you as an editor now opens in its own editor, with its content, where it opened as an empty Word page. You can now type in a shared text file together, and a shared workbook or deck is edited by one of you at a time while the other watches.
+
 ## 0.56.0 - 2026-12-03
 
 ### Changed

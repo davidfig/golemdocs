@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { csv, tsv } from '../src/formats/handlers/csv.ts';
 import txt from '../src/formats/handlers/txt.ts';
-import { sourceFromFile, stem } from '../src/formats/source.ts';
+import { sourceFromFile, stem, storedSource } from '../src/formats/source.ts';
 import { decodeText, encodeText, hasExtension, isTextName, looksLikeText } from '../src/formats/textFiles.ts';
 import { FORMATS, acceptList, kindFromName } from '../src/ui/formats.ts';
 
@@ -92,4 +92,14 @@ test('a stored plain text file is searched by its lines, in any of its encodings
   assert.deepEqual(textSegments(new Uint8Array([0x63, 0x61, 0x66, 0xe9])).map((s) => s.text), ['café'], 'Windows-1252');
   assert.deepEqual(textSegments(new Uint8Array([0xff, 0xfe, 0x68, 0x00, 0x69, 0x00])).map((s) => s.text), ['hi'], 'UTF-16');
   assert.deepEqual(textSegments(new Uint8Array(0)).map((s) => s.text), ['']);
+});
+
+test('a document kept in the account opens by its kind, not as Word (a shared text file, CSV, workbook or deck)', () => {
+  const empty = () => new ArrayBuffer(0);
+  assert.equal(storedSource('plain.txt', bytes('one\ntwo').slice().buffer).kind, 'txt');
+  assert.equal(storedSource('Meals.csv', bytes('a,b').slice().buffer).kind, 'csv');
+  assert.equal(storedSource('Budget.xlsx', empty()).kind, 'xlsx');
+  assert.equal(storedSource('review.pptx', empty()).kind, 'pptx');
+  // A name that says nothing is read as Word, as before.
+  assert.equal(storedSource('Untitled', empty()).kind, 'docx');
 });

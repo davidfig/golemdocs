@@ -2705,6 +2705,12 @@ function importDropped(drop: Extract<Dropped, { kind: 'import' }>): Promise<void
   return importDocuments(drop.name, () => drop.read());
 }
 
+/** Names for a message: the first few, then how many more (a long list would fill the status bar). */
+function nameList(names: readonly string[], shown = 5): string {
+  const list = names.slice(0, shown).map((n) => `“${n}”`).join(', ');
+  return names.length > shown ? t('app.andMore', { names: list, count: names.length - shown }) : list;
+}
+
 /**
  * Imports documents (a ZIP's, or files dropped together) into their folders, made as needed, or the
  * ones here with the same names; `name` is what they came in, for the progress card.
@@ -2722,7 +2728,7 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
   const READ_SHARE = 10;
   try {
     setStatus(t('app.importingZip', { name }));
-    const { files, skipped } = await read(progress.signal, (done, total) => progress.update((done / total) * READ_SHARE, 100, t('app.importProgress', { done, total })));
+    const { files, skipped, skippedNames = [] } = await read(progress.signal, (done, total) => progress.update((done / total) * READ_SHARE, 100, t('app.importProgress', { done, total })));
     if (!files.length) return setStatus(t('app.importZipNone', { name }));
     const cloud = account !== null;
     // Not guessed from nothing: a folder list that can't be read would make every folder a duplicate.
@@ -2756,6 +2762,8 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
         return null;
       }
     };
+    // Pictures that turned out not to be readable, by name (with the files that were never going to open, they are named at the end).
+    const unreadable: string[] = [];
     progress.startTimer();
     const result = await importFiles(files, {
       folders,
@@ -2803,7 +2811,10 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
       ask: askDuplicate,
       async save(name, bytes, folderId) {
         const doc = await kept(name, bytes);
-        if (!doc) return false;
+        if (!doc) {
+          unreadable.push(name);
+          return false;
+        }
         const info = await saveSaved({ name: doc.name, bytes: doc.bytes, owner, ...(folderId !== null && { folderId }) });
         if (owner) {
           // Sent in batches (and left in the queue meanwhile, so whatever a batch doesn't take goes the ordinary way, offline too).
@@ -2825,7 +2836,9 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
       finished = true;
     }
     if (result.cancelled) return setStatus(t('app.importCancelled', { count: result.imported }));
-    if (left) setStatus(t('app.importedZipSkipped', { count: result.imported, skipped: left }));
+    const named = [...skippedNames, ...unreadable];
+    if (left && named.length) setStatus(t('app.importedZipSkippedNames', { count: result.imported, names: nameList(named) }));
+    else if (left) setStatus(t('app.importedZipSkipped', { count: result.imported, skipped: left }));
     else if (result.unchanged) setStatus(t('app.importedZipUnchanged', { count: result.imported, unchanged: result.unchanged }));
     else setStatus(t('app.importedZip', { count: result.imported }));
   } catch (e) {

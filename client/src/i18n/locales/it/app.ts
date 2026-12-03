@@ -54,6 +54,8 @@ export const app: Partial<Messages> = {
   'app.importZipNone': '{name} non contiene documenti importabili',
   'app.importedZip': 'Documenti importati: {count}',
   'app.importedZipSkipped': 'Documenti importati: {count}. File non apribili ignorati: {skipped}',
+  'app.importedZipSkippedNames': 'Documenti importati: {count}. File saltati che non si possono aprire: {names}',
+  'app.andMore': '{names} e altri {count}',
   'app.importDuplicateTitle': 'Nome già in uso',
   'app.importDuplicateMessage': '«{name}» esiste già con un contenuto diverso. Cosa fare con il nuovo file?',
   'app.importDuplicateAll': 'Fai lo stesso per tutti i duplicati rimanenti',

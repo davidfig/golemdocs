@@ -53,6 +53,8 @@ export const app: Partial<Messages> = {
   'app.importZipNone': '{name}에 가져올 수 있는 문서가 없습니다',
   'app.importedZip': '가져온 문서: {count}',
   'app.importedZipSkipped': '가져온 문서: {count}. 열 수 없는 파일은 건너뛰었습니다: {skipped}',
+  'app.importedZipSkippedNames': '가져온 문서: {count}. 열 수 없어 건너뛴 파일: {names}',
+  'app.andMore': '{names} 외 {count}개',
   'app.importDuplicateTitle': '이미 사용 중인 이름',
   'app.importDuplicateMessage': '“{name}”은(는) 이미 다른 내용으로 존재합니다. 새 파일을 어떻게 할까요?',
   'app.importDuplicateAll': '남은 모든 중복 항목에 같은 방식 적용',

@@ -56,6 +56,8 @@ export const app: Catalog = {
   'app.importZipNone': 'В {name} нет документов, которые можно импортировать',
   'app.importedZip': 'Импортировано документов: {count}',
   'app.importedZipSkipped': 'Импортировано документов: {count}. Файлы, которые нельзя открыть, пропущены: {skipped}',
+  'app.importedZipSkippedNames': 'Импортировано документов: {count}. Пропущены файлы, которые нельзя открыть: {names}',
+  'app.andMore': '{names} и ещё {count}',
   'app.importDuplicateTitle': 'Имя уже занято',
   'app.importDuplicateMessage': '«{name}» уже существует с другим содержимым. Что сделать с новым файлом?',
   'app.importDuplicateAll': 'Применить ко всем остальным дубликатам',

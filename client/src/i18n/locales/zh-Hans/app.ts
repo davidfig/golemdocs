@@ -53,6 +53,8 @@ export const app: Partial<Messages> = {
   'app.importZipNone': '{name} 中没有可导入的文档',
   'app.importedZip': '已导入的文档：{count}',
   'app.importedZipSkipped': '已导入的文档：{count}。已跳过无法打开的文件：{skipped}',
+  'app.importedZipSkippedNames': '已导入文档：{count}。已跳过无法打开的文件：{names}',
+  'app.andMore': '{names} 等另外 {count} 个',
   'app.importDuplicateTitle': '名称已被使用',
   'app.importDuplicateMessage': '“{name}”已存在，但内容不同。要如何处理新文件？',
   'app.importDuplicateAll': '对其余所有重复项执行相同操作',

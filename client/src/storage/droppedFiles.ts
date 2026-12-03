@@ -3,7 +3,7 @@
 // them in a folder named after it.
 
 import { isZipName, stem } from '../formats/source.ts';
-import { placeFile, readZipFiles, type ZipContents, type ZipFile } from './zipImport.ts';
+import { baseName, placeFile, readZipFiles, type ZipContents, type ZipFile } from './zipImport.ts';
 
 /** What was dropped: one file to open, or documents to import (null: nothing that is a file). */
 export type Dropped = { kind: 'file'; file: File } | { kind: 'import'; name: string; read(): Promise<ZipContents> } | null;
@@ -76,7 +76,7 @@ async function walk(entries: FileSystemEntry[], under = ''): Promise<{ path: str
 /** The documents among the files, each where its path puts it (a ZIP's own in a folder of its name). */
 async function readFiles(files: { path: string; file(): Promise<File> }[]): Promise<ZipContents> {
   const out: ZipFile[] = [];
-  let skipped = 0;
+  const skippedNames: string[] = [];
   for (const { path, file } of files) {
     if (isZipName(path)) {
       const place = placeFile(path.replace(/\.zip$/i, '.txt')); // its folders, by the rules for any file
@@ -85,23 +85,23 @@ async function readFiles(files: { path: string; file(): Promise<File> }[]): Prom
         const inner = await readZipFiles(new Uint8Array(await (await file()).arrayBuffer()));
         const folder = [...place.folders, stem(place.name)];
         out.push(...inner.files.map((f) => ({ ...f, folders: [...folder, ...f.folders] })));
-        skipped += inner.skipped;
+        skippedNames.push(...(inner.skippedNames ?? []));
       } catch {
-        skipped++; // not a ZIP after all, or a damaged one
+        skippedNames.push(baseName(path)); // not a ZIP after all, or a damaged one
       }
       continue;
     }
     const place = placeFile(path);
     if (place === 'junk') continue;
     if (place === 'skip') {
-      skipped++;
+      skippedNames.push(baseName(path));
       continue;
     }
     try {
       out.push({ ...place, bytes: new Uint8Array(await (await file()).arrayBuffer()) });
     } catch {
-      skipped++; // moved or deleted since it was dropped
+      skippedNames.push(baseName(path)); // moved or deleted since it was dropped
     }
   }
-  return { files: out, skipped };
+  return { files: out, skipped: skippedNames.length, skippedNames };
 }

@@ -54,6 +54,8 @@ export const app = {
   'app.importZipNone': '{name} has no documents that can be imported',
   'app.importedZip': 'Imported documents: {count}',
   'app.importedZipSkipped': 'Imported documents: {count}. Skipped files that cannot be opened: {skipped}',
+  'app.importedZipSkippedNames': 'Imported documents: {count}. Skipped files that cannot be opened: {names}',
+  'app.andMore': '{names} and {count} more',
   'app.importDuplicateTitle': 'Name already in use',
   'app.importDuplicateMessage': '“{name}” already exists with different contents. What should happen to the new file?',
   'app.importDuplicateAll': 'Do this for all remaining duplicates',

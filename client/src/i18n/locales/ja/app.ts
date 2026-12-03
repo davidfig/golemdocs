@@ -53,6 +53,8 @@ export const app: Partial<Messages> = {
   'app.importZipNone': '{name} にインポートできるドキュメントはありません',
   'app.importedZip': 'インポートしたドキュメント：{count}',
   'app.importedZipSkipped': 'インポートしたドキュメント：{count}。開けないファイルはスキップしました：{skipped}',
+  'app.importedZipSkippedNames': '読み込んだ文書: {count}。開けないためスキップしたファイル: {names}',
+  'app.andMore': '{names} ほか {count} 件',
   'app.importDuplicateTitle': '名前が使用されています',
   'app.importDuplicateMessage': '「{name}」はすでに異なる内容で存在します。新しいファイルをどうしますか？',
   'app.importDuplicateAll': '残りの重複すべてに同じ操作を行う',

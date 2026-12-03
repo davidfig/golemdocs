@@ -117,10 +117,13 @@ test.describe('Format dialogs', () => {
 });
 
 test.describe('The document’s right-click menu from the keyboard', () => {
-  test('Shift+F10 opens the word’s menu with the keyboard in it; Right opens the synonyms, Enter picks one', async ({ app }) => {
+  test('Shift+F10 opens the word’s menu with the keyboard in it, the clipboard first; Right opens the synonyms, Enter picks one', async ({ app }) => {
     await withText(app, 'The quick fox');
     await app.press('ArrowRight', 6); // inside "quick"
     await app.press('Shift+F10');
+    // The clipboard's commands come first (Cut and Copy are off with nothing selected), then the word's.
+    await expect(app.page.getByRole('menuitem', { name: 'Paste', exact: true })).toBeFocused();
+    await app.press('ArrowDown', 2);
     const synonyms = app.page.getByRole('menuitem', { name: 'Synonyms', exact: true });
     await expect(synonyms).toBeFocused();
     await expect(synonyms).toHaveAttribute('aria-haspopup', 'menu');
@@ -148,7 +151,7 @@ test.describe('The document’s right-click menu from the keyboard', () => {
     await withText(app, 'The quick fox');
     await app.press('ArrowRight', 6);
     await app.press('Shift+F10');
-    await expect(app.page.getByRole('menuitem', { name: 'Synonyms', exact: true })).toBeFocused();
+    await expect(app.page.getByRole('menuitem', { name: 'Paste', exact: true })).toBeFocused();
     await app.press('Escape');
     await expect(app.page.getByRole('menu')).toHaveCount(0);
     await expect.poll(() => focusedId(app)).toBe('input');

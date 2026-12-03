@@ -1104,6 +1104,23 @@ export class VectorEditor {
     }
   }
 
+  /**
+   * A right click at a point of the window: the shape under it is picked, as a click would pick it, unless it is
+   * picked already (so the menu acts on everything picked). On empty space, or while text is typed, the selection stays.
+   */
+  pickAt(clientX: number, clientY: number): void {
+    const scene = this.scene;
+    const frame = this.host.layer.frame();
+    if (!scene || !frame || this.typing || this._tool !== 'select') return;
+    const rect = this.host.canvas.getBoundingClientRect();
+    const at = frame.fromScreen(clientX - rect.left, clientY - rect.top);
+    const hit = hitTest(scene, { x: at[0], y: at[1] }, LINE_REACH / frame.unit);
+    if (!hit) return;
+    const target = this.pickTarget(hit, false);
+    if (this._selection.some((p) => p.join() === target.join())) return;
+    this.pick([target], false);
+  }
+
   /** Selects nodes picked in the layers list. */
   pick(paths: NodePath[], add: boolean): void {
     if (!this.scene) return;

@@ -2,6 +2,10 @@
 
 ## 0.55.1 - Unreleased
 
+### Changed
+
+- Every kind of file now has a right-click menu, opened with the mouse, the menu key or Shift+F10, and it starts with Cut, Copy, Paste and Select All. In a document they come before a word's synonyms and a table's commands. Plain text files, PDFs, pictures and drawings, which had no menu unless there was a spelling mistake under the pointer, now get one too, and a drawing's adds Group, Duplicate, Delete and the Bring to Front and Send to Back commands. Right-clicking a shape in a drawing picks it first, so they act on that shape.
+
 ### Fixed
 
 - Insert › Comment now works in Markdown documents, where it was greyed out. The comments are kept in the file itself, in the CriticMarkup form other Markdown editors know.

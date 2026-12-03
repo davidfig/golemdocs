@@ -5326,11 +5326,37 @@ async function pictureMenu(hit: { page: GpuPage; x: number; y: number }, at: { x
 /** Synonyms the right-click menu offers for a word: the first few of each meaning. */
 const MENU_SYNONYMS = 10;
 
-/** The right-click menu on text with no mistake under the pointer: the word's synonyms (with the Thesaurus), and in a table the table's commands. */
+/** The Edit menu's clipboard commands, which every right-click menu in a file starts with: the same commands, run the same way as from the menu bar, so they work for every kind of file. */
+const CLIPBOARD_COMMANDS = ['edit.cut', 'edit.copy', 'edit.paste', 'edit.selectAll'];
+function clipboardItems(): PopupItem[] {
+  // Whether something is selected is read now, not at the last frame: the menu often opens straight after a selection changed.
+  chrome.update({ ...editingState(), ...(vector && isDrawing() && { vector: vector.state(paneOpen('layers')) }) });
+  return commandItems(CLIPBOARD_COMMANDS);
+}
+
+/** Menu bar commands as rows of a right-click menu: those the file can't do are left out, those that don't apply now are greyed. */
+function commandItems(ids: readonly (string | 'separator')[]): PopupItem[] {
+  const { registry } = chrome;
+  return ids.flatMap((id): PopupItem[] => {
+    if (id === 'separator') return [id];
+    const command = registry.get(id);
+    return registry.isAvailable(command) ? [{ label: command.plainLabel, run: () => void registry.execute(command), disabled: !registry.isEnabled(command) }] : [];
+  });
+}
+
+/** The right-click menu where a file has nothing more to offer than the Edit menu's clipboard commands; a drawing's adds the Drawing menu's commands for its selection, in that menu's order. */
+function clipboardMenu(at: { x: number; y: number }): void {
+  const drawing = isDrawing() ? ['separator', 'vector.group', 'vector.ungroup', 'vector.duplicate', 'vector.delete', 'separator', 'vector.front', 'vector.forward', 'vector.backward', 'vector.back'] : [];
+  showPopupMenu([...clipboardItems(), ...commandItems(drawing)], at.x, at.y, stripMnemonic(t(isDrawing() ? 'vector.menu' : 'chrome.menu.edit')), focusInput);
+}
+
+/** The right-click menu on text with no mistake under the pointer: the clipboard commands, the word's synonyms (with the Thesaurus), and in a table the table's commands. */
 function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdate['spell']>['word'], table: boolean, live?: string): void {
   const item = (id: string) => ({ label: chrome.registry.get(id).plainLabel, run: () => void chrome.registry.execute(id) });
   const label = (key: Parameters<typeof t>[0]) => stripMnemonic(t(key));
-  const items: PopupItem[] = [];
+  const items: PopupItem[] = [...clipboardItems(), 'separator'];
+  // A file that can't be edited offers no synonyms to put in: only the clipboard.
+  if (!FORMATS[session.doc.kind].editable) word = undefined;
   if (word) {
     const selectWord = () => send({ kind: 'select', paragraph: word.paragraph, from: word.from, to: word.to });
     // The menu opens at once: the synonyms come from the layout worker (which fetches the thesaurus the first time) and fill the submenu when they arrive.
@@ -5362,7 +5388,7 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
     );
   }
   if (table) {
-    if (items.length) items.push('separator');
+    items.push('separator');
     items.push(
       { label: label('chrome.table.insert'), items: [item('table.insertRowAbove'), item('table.insertRowBelow'), item('table.insertColumnLeft'), item('table.insertColumnRight')] },
       { label: label('chrome.table.delete'), items: [item('table.deleteRows'), item('table.deleteColumns'), item('table.deleteTable')] },
@@ -5372,7 +5398,7 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
   if (live) {
     items.push({ label: t('live.field.unlink'), run: () => session.channel.command({ kind: 'stopLive', source: live }) });
   }
-  showPopupMenu(items, at.x, at.y, word ? t('spelling.synonyms') : table ? stripMnemonic(t('chrome.menu.table')) : t('live.card.title'), focusInput);
+  showPopupMenu(items, at.x, at.y, stripMnemonic(t('chrome.menu.edit')), focusInput);
 }
 
 /** Where a double click was, when the picture it is on had not been picked yet: it is opened in the image editor once it is. */
@@ -5403,7 +5429,7 @@ function showSelection(update: SelectionUpdate): void {
   if (update.search) findDialog.report(update.search);
   if (update.spell?.menu) {
     if (spellMenuAt?.caret) spellMenuAt = { ...spellMenuAt, ...caretPoint() };
-    if (!update.spell.issue && (update.spell.table || update.spell.word || update.spell.live) && spellMenuAt && !spellMenuAt.hover) textMenu(spellMenuAt, update.spell.word, !!update.spell.table, update.spell.live);
+    if (!update.spell.issue && spellMenuAt && !spellMenuAt.hover) textMenu(spellMenuAt, update.spell.word, !!update.spell.table, update.spell.live);
     else showSpellMenu(update.spell.issue, spellMenuAt);
     spellMenuAt = null;
   } else if (update.spell) spellDialog.report(update.spell);
@@ -7766,24 +7792,27 @@ onSurfaces('contextmenu', (e) => {
     (sheetView.active ? sheetView : slidesView).contextMenu(e.clientX, e.clientY, e.offsetX, e.offsetY);
     return;
   }
+  const at = { x: e.clientX, y: e.clientY };
   if (textView.active) {
-    // A plain text file: the same menu, from the text editor's own marks.
-    if (!spellDialog.checkingLive) return;
+    // A plain text file: a mistake's menu, from the text editor's own marks, else the clipboard's.
     e.preventDefault();
-    const at = { x: e.clientX, y: e.clientY };
-    void textView.spellIssueAt(e.offsetX, e.offsetY).then((issue) => {
-      if (issue) spellMenu.show(issue, at.x, at.y);
-    });
+    if (!spellDialog.checkingLive) return clipboardMenu(at);
+    void textView.spellIssueAt(e.offsetX, e.offsetY).then((issue) => (issue ? spellMenu.show(issue, at.x, at.y) : clipboardMenu(at)));
     return;
   }
-  if (session.annotating) return;
-  const hit = pageAt(e.offsetX, e.offsetY);
-  if (!hit) return;
+  // A drawing: the shape under the pointer is picked first, so the menu acts on it.
+  if (isDrawing() && vector?.editor.active) vector.editor.pickAt(e.clientX, e.clientY);
+  // A drawing, a picture, a PDF's form and notes, or off the pages: the clipboard's menu, for what is selected.
+  const hit = session.annotating || isPicture() || isDrawing() ? null : pageAt(e.offsetX, e.offsetY);
+  if (!hit) {
+    if (!session.loaded || session.doc.none) return;
+    e.preventDefault();
+    return clipboardMenu(at);
+  }
   // A picture of the text has its own menu (a mistake under a picture is not shown, so it is the picture's).
   if (FORMATS[session.doc.kind].editable && !isPicture() && !isDrawing() && hit.page.images.some((i) => hit.x >= i.x && hit.x <= i.x + i.width && hit.y >= i.y && hit.y <= i.y + i.height)) {
     e.preventDefault();
     focusInput();
-    const at = { x: e.clientX, y: e.clientY };
     void pictureMenu(hit, at).then((shown) => {
       if (!shown) {
         spellMenuAt = at;
@@ -7792,19 +7821,24 @@ onSurfaces('contextmenu', (e) => {
     });
     return;
   }
-  // A mistake under the pointer has its menu; otherwise a table has its own (the worker says which).
-  if (!spellDialog.checkingLive && !FORMATS[session.doc.kind].editable) return;
   e.preventDefault();
+  // A file that can't be edited and isn't being checked has nothing to ask the worker: the clipboard's menu.
+  if (!spellDialog.checkingLive && !FORMATS[session.doc.kind].editable) return clipboardMenu(at);
+  // A mistake under the pointer has its menu; otherwise the clipboard's, with a word's synonyms and a table's commands (the worker says which).
   focusInput();
-  spellMenuAt = { x: e.clientX, y: e.clientY };
+  spellMenuAt = at;
   send({ kind: 'spellAt', page: hit.page.id, x: hit.x, y: hit.y, check: spellDialog.checkingLive });
 });
 
 // The same menu from the keyboard: the menu key or Shift+F10 in the document opens it for the word at the caret, under it,
 // with the keyboard in the menu (its synonyms, the Thesaurus, a mistake's suggestions, a table's commands).
 function caretMenu(): boolean {
-  if (!session.selection.caret || textView.active || sheetView.active || slidesView.active || session.annotating || isPicture() || isDrawing()) return false;
-  if (!spellDialog.checkingLive && !FORMATS[session.doc.kind].editable) return false;
+  if (sheetView.active || slidesView.active || !session.loaded || session.doc.none) return false;
+  // Where there is no caret to put it under (a plain text file, a drawing, a picture, a PDF's form): the clipboard's menu, at the document's corner.
+  if (!session.selection.caret || textView.active || session.annotating || isPicture() || isDrawing() || (!spellDialog.checkingLive && !FORMATS[session.doc.kind].editable)) {
+    clipboardMenu(caretPoint());
+    return true;
+  }
   // The worker answers about its own caret, which keys typed just before may have moved beyond the one shown here.
   spellMenuAt = { ...caretPoint(), caret: true };
   send({ kind: 'spellAt', page: session.selection.caret.page, x: 0, y: 0, caret: true, check: spellDialog.checkingLive });
@@ -7822,6 +7856,18 @@ function caretPoint(): { x: number; y: number } {
 input.addEventListener('keydown', (e) => {
   if (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && caretMenu()) e.preventDefault();
 });
+// A plain text file has its own editor and textarea: the menu key or Shift+F10 there opens the clipboard's menu.
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!textView.active || !textView.hasFocus || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clipboardMenu(caretPoint());
+  },
+  true,
+);
 // The menu key sends a `contextmenu` to the focused textarea; the browser's own menu for it would offer nothing useful.
 input.addEventListener('contextmenu', (e) => {
   if (e.button === 2) return;

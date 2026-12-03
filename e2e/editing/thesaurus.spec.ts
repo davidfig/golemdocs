@@ -55,7 +55,7 @@ test.describe('Thesaurus', () => {
     await withText(app, text);
     const gaps = await lineGaps(app, text.length);
     await clickAt(app, { x: (gaps[4].x + gaps[9].x) / 2, y: gaps[0].y }, { button: 'right' });
-    const popup = app.page.getByRole('menu', { name: 'Synonyms' }).first();
+    const popup = app.page.getByRole('menu', { name: 'Edit' }).first();
     await popup.getByRole('menuitem', { name: 'Synonyms', exact: true }).hover();
     await app.page.getByRole('menuitem', { name: 'speedy', exact: true }).click();
     await expect.poll(() => app.text()).toBe('The speedy fox is in the garden.');
@@ -72,7 +72,7 @@ test.describe('Thesaurus', () => {
     await withText(app, text);
     const gaps = await lineGaps(app, text.length);
     await clickAt(app, { x: (gaps[4].x + gaps[9].x) / 2, y: gaps[0].y }, { button: 'right' });
-    const popup = app.page.getByRole('menu', { name: 'Synonyms' }).first();
+    const popup = app.page.getByRole('menu', { name: 'Edit' }).first();
     await expect(popup.getByRole('menuitem', { name: 'Thesaurus', exact: true })).toBeVisible();
     await popup.getByRole('menuitem', { name: 'Synonyms', exact: true }).hover();
     await expect(app.page.getByRole('menuitem', { name: 'Loading…', exact: true })).toBeVisible();

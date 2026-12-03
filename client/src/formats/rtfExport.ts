@@ -1,6 +1,6 @@
 // Document model -> Rich Text Format. Writes each run's effective formatting (styles resolved),
 // so the file looks the same wherever it is opened, plus a stylesheet for headings so word
-// processors still see them as headings. Tables, hyperlinks, lists, page breaks, PNG and JPEG
+// processors still see them as headings. Tables, hyperlinks, lists (with their bullets), paragraph borders (a horizontal rule is one), page breaks, PNG and JPEG
 // pictures, page setup and comments are kept; tracked changes, footnotes, headers and footers,
 // and text boxes are dropped (their body text stays). A comment is written as Word's RTF
 // annotation: {\*\atrfstart N}range{\*\atrfend N}, then its initials, author and
@@ -8,7 +8,7 @@
 // \atnparent. There is no RTF form of "resolved", so that is not kept.
 
 import { isMathInline, readMathInline, StyleResolver, toLatex } from '@golemdocs/docx';
-import type { Block, Comment, Inline, NumberingLevel, Paragraph, Run, RunContent, Table, TableCell, WordDocument } from '@golemdocs/docx';
+import type { Block, Comment, Inline, NumberingLevel, Paragraph, ParagraphBorders, Run, RunContent, Table, TableCell, WordDocument } from '@golemdocs/docx';
 import { HIGHLIGHTS } from './rtfImport.ts';
 
 /** An ISO 8601 date as an RTF DTTM (minute, hour, day, month, year since 1900 and weekday, packed in 32 bits), in UTC. */
@@ -22,6 +22,18 @@ export function isoToDttm(iso: string | undefined): number | undefined {
 }
 
 const LIST_NFC: Record<string, number> = { decimal: 0, upperRoman: 1, lowerRoman: 2, upperLetter: 3, lowerLetter: 4, decimalZero: 22, bullet: 23, none: 255 };
+/** RTF's border style words for the model's border values. */
+const BORDER_WORDS: Record<string, string> = {
+  single: '\\brdrs',
+  thick: '\\brdrth',
+  double: '\\brdrdb',
+  dotted: '\\brdrdot',
+  dashed: '\\brdrdash',
+  dotDash: '\\brdrdashd',
+  dotDotDash: '\\brdrdashdd',
+  triple: '\\brdrtriple',
+  wave: '\\brdrwavy',
+};
 const TITLE_STYLE = 7;
 const QUOTE_STYLE = 8;
 
@@ -182,11 +194,25 @@ class RtfWriter {
       const fixed = spacing.lineRule === 'exact' || spacing.lineRule === 'atLeast';
       out += `\\sl${spacing.lineRule === 'exact' ? -spacing.line : spacing.line}\\slmult${fixed ? 0 : 1}`;
     }
+    out += this.borders(props.borders);
     if (props.keepNext) out += '\\keepn';
     if (props.keepLines) out += '\\keep';
     if (props.pageBreakBefore) out += '\\pagebb';
     if (props.outlineLevel !== undefined && props.outlineLevel < 9) out += `\\outlinelevel${props.outlineLevel}`;
     return `${out} ${this.inlines(p.children, style)}`;
+  }
+
+  /** Paragraph borders (a horizontal rule is an empty paragraph's bottom border): widths in twips, spacing too. */
+  private borders(borders: ParagraphBorders | undefined): string {
+    let out = '';
+    for (const [side, word] of [['top', 'brdrt'], ['left', 'brdrl'], ['bottom', 'brdrb'], ['right', 'brdrr'], ['between', 'brdrbtw']] as const) {
+      const b = borders?.[side];
+      if (!b?.val || b.val === 'nil' || b.val === 'none') continue;
+      out += `\\${word}${BORDER_WORDS[b.val] ?? '\\brdrs'}\\brdrw${Math.max(1, Math.round(((b.sz ?? 4) * 20) / 8))}`;
+      if (b.space) out += `\\brsp${Math.round(b.space * 20)}`;
+      if (b.color && /^[0-9a-f]{6}$/i.test(b.color)) out += `\\brdrcf${this.colorIndex(b.color)}`;
+    }
+    return out;
   }
 
   private inlines(inlines: readonly Inline[], style: string | undefined, link = false): string {

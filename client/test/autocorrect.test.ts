@@ -128,6 +128,8 @@ test('a web address is made a link by the space after it, without the punctuatio
   assert.equal(urlAt('see www. '), null);
   assert.equal(urlAt('see http:// '), null);
   assert.equal(urlAt('example.com '), null);
+  // The address of a Markdown link being typed is left for the Markdown shortcut.
+  assert.equal(urlAt('See [a link](https://example.com). '), null);
 });
 
 test('sentence starts', () => {

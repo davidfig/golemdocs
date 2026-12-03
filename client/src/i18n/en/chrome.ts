@@ -336,7 +336,7 @@ export const chrome = {
   'chrome.shortcuts.needKey': 'Press a letter, digit or symbol key (with Ctrl, Alt, ⌘ or Shift if you like).',
   'chrome.shortcuts.search': 'Search commands',
   'chrome.shortcuts.noMatch': 'No commands match.',
-  'chrome.file.rename': '&Rename…',
+  'chrome.file.rename': '&Rename',
   'chrome.file.rename.tip': 'Change this document\'s name',
   'chrome.title.label': 'Document name',
   'chrome.title.tip': 'Click to rename',

@@ -60,6 +60,7 @@ before decrypting into it can't refuse it (`syncedService`); its question names 
   encrypted folder as "Encrypted folder"; opening either asks for the key. Unlocking opens everything that key encrypted.
 - **Unlocked only for the session.** A session ends when the page reloads, the tab closes or the app quits; on Lock; after 15 minutes with
   nothing done (to be set in Options). Locking saves the open encrypted document, closes it, and forgets every decrypted thing.
+  An encrypted document that was open when the page reloaded asks for the key at once and opens again once unlocked (`openLocal`).
 - **Signed in or not**, the same.
 - **Encrypting ends sharing.** Encrypting a document removes its shares and public link (and a folder's, its folder shares and link), ends
   its room (which forgets the edits it kept), and deletes its thumbnail and search index, in the account and in this browser (with its

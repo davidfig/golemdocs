@@ -18,9 +18,13 @@ import { nearestPage, type Bounds } from './document/arrange.ts';
 import type { GpuPage } from './webgl/gpuPage.ts';
 import { CSS_PX_PER_POINT, zoomAnchor, type Camera } from './view/camera.ts';
 import type { FindTab } from './ui/findDialog.ts';
-import { blankSource, lastNewKind } from './ui/newKinds.ts';
+import { blankSource, lastNewKind, rememberNewKind, untitledNumber } from './ui/newKinds.ts';
+import { PICTURE_KINDS, VECTOR_KINDS } from './ui/formats.ts';
 import { acceptList, worksWithoutDocument, type ImageOp, type SheetOp, type SlidesOp, type MediaOp, type AudioOp, type VectorOp, type Action, type DocumentKind, type ActionKind, type ChromeHost, type FormMode, type ListedDocument, type Sample, type ViewMode, type ZoomTarget } from './ui/index.ts';
 import { t } from './i18n/index.ts';
+
+/** The types New makes by drawing a blank document's pages as a new document of its own (see `convertToPicture` in main.ts). */
+const SEPARATE_KINDS = [...PICTURE_KINDS, ...VECTOR_KINDS];
 
 export interface AppHooks {
   /** Show (or hide) the dashboard of all documents. */
@@ -37,7 +41,10 @@ export interface AppHooks {
   caretInView?(): { x: number; y: number } | null;
   pages(): readonly GpuPage[];
   bounds(): Bounds;
-  open(source: DocumentSource): void;
+  /** Opens a new document; `store: false` keeps it out of the library until it is edited (a blank that only becomes a picture or drawing). */
+  open(source: DocumentSource, options?: { store?: boolean }): void;
+  /** The names of the documents in the library, so a new one is not given a name already there. */
+  documentNames(): string[];
   /** Opens a picked or dropped audio or video file, played from the file itself (and kept only if it is small enough: see media/mediaFiles.ts). */
   openMediaFile(file: File): void;
   /** Resolves once a document other than the one open now has opened. */
@@ -307,7 +314,7 @@ const SUPPORTED = new Set<ActionKind>([
 const ANNOTATION_ACTIONS = new Set<ActionKind>(['setHighlight', 'toggleMark']);
 
 /** The formats a document can be converted to. */
-const CONVERTIBLE = new Set<DocumentKind>(['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'xlsx', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'pdf', 'md', 'txt']);
+const CONVERTIBLE = new Set<DocumentKind>(['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'xlsx', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'pdf', 'md', 'txt', 'pptx']);
 
 export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: File): void } {
   let untitled = 0;
@@ -439,16 +446,20 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           return app.setFormMode(action.mode);
         case 'new':
           await app.prepareNew(action.folderId);
-          untitled++;
           {
+            const base = t('app.blankDocumentName');
+            untitled = untitledNumber(base, app.documentNames(), untitled);
             const kind = action.docKind ?? lastNewKind();
-            const { source, converted } = blankSource(kind, `${t('app.blankDocumentName')}${untitled}`);
+            const { source, converted } = blankSource(kind, `${base}${untitled}`);
             const ready = converted ? app.documentReady() : null;
-            app.open(source);
+            // A picture or drawing is made from the blank's pages as a document of its own: the blank is not kept beside it.
+            app.open(source, { store: !SEPARATE_KINDS.includes(kind) });
             if (ready) {
               await ready;
               await app.convert(kind);
             }
+            // Made, so New makes it next (opening the blank it started from noted a Word document).
+            rememberNewKind(kind);
           }
           return;
         case 'newChat':

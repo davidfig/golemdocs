@@ -27,7 +27,7 @@ test.describe('Document name', () => {
 
   test('File ▸ Rename puts the cursor in the name', async ({ app, page }) => {
     await app.blank();
-    await choose(app, 'File', 'Rename…');
+    await choose(app, 'File', 'Rename');
     await expect(title(page)).toBeFocused();
   });
 

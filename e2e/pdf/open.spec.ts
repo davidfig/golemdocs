@@ -60,8 +60,8 @@ test.describe('opening a PDF', () => {
     const chooser = app.page.waitForEvent('filechooser');
     await app.menu('File', 'Import…');
     await (await chooser).setFiles({ name: 'broken.pdf', mimeType: 'application/pdf', buffer: Buffer.from('this is not a pdf at all') });
-    await expect(app.page.getByRole('alert')).toContainText('broken.pdf: not a PDF file');
-    expect(await app.page.evaluate(() => (window as unknown as { status: string }).status)).toContain('not a PDF file');
+    const dialog = app.page.getByRole('dialog', { name: 'Can’t open broken.pdf' });
+    await expect(dialog).toContainText('Details: not a PDF file');
   });
 
   test('a truncated PDF is reported instead of opening', async ({ app }) => {
@@ -70,7 +70,7 @@ test.describe('opening a PDF', () => {
     const chooser = app.page.waitForEvent('filechooser');
     await app.menu('File', 'Import…');
     await (await chooser).setFiles({ name: 'cut.pdf', mimeType: 'application/pdf', buffer: whole.subarray(0, 40) });
-    await expect(app.page.getByRole('alert')).toContainText('cut.pdf:');
+    await expect(app.page.getByRole('dialog', { name: 'Can’t open cut.pdf' })).toContainText('The file may be damaged');
   });
 });
 

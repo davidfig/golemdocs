@@ -77,6 +77,29 @@
 - Slides: the Overview strip shows slides in their new order straight away after adding, duplicating, moving, deleting or undoing, and marks hidden slides "(hidden)", for screen readers too.
 - Screen readers now read a dialog's set of choice buttons as a named group of separate options: in Slide › Theme, "Slides" with "Light" and "Dark", where the first button used to be read as "SlidesLightDark".
 - Slides: empty placeholders on a slide now say "Click to add title" and "Click to add text" instead of the master's "Click to edit Master title style".
+- Spreadsheets and CSV files opened one right after another (importing several in a row, say) are all kept. Before, a workbook was lost if the next file opened within a second of it.
+- Deleting from the Files sidebar or File › Open now says that the documents go to the Trash, where they can be restored for 30 days. It used to say they were deleted permanently.
+- File › Convert To › Plain Text now asks first, since plain text keeps only the words: formatting, tables, lists and pictures are removed and converting back doesn’t bring them back. It used to say the document kept everything.
+- After Convert To, the message says what a downloaded file leaves out: pictures for Markdown, LaTeX, Typst, AsciiDoc, reStructuredText, Org, MediaWiki, Textile, DocBook, JATS, FictionBook and Jupyter; tables, quotes, lists and pictures for OPML; everything but the first table for CSV and TSV. It used to say "Nothing was lost."
+- New › PNG, JPEG, WebP, SVG or Compressed SVG no longer leaves an empty Word document in your files beside the picture or drawing it makes.
+- New no longer gives a document a name already in use: after a reload it went back to Document1, so several documents could share a name.
+- Opening a PDF, picture, drawing or book no longer makes New (and the "New Document" button when nothing is open) make one of those next, and New’s list of types no longer starts with picture formats while a picture is open. When nothing is open, the button names the type it makes if that isn’t a Word document (New CSV, say).
+- Excel workbooks have the green spreadsheet icon in Files and File › Open, and audio and video files have icons of their own, instead of the Word document's.
+- Files and File › Open sort names with numbers by their value, so Document2 comes before Document10.
+- A document's right-click menu in Files and File › Open is split into groups: opening and sharing it, then Rename, Move, Encrypt and Delete. File › Rename no longer has an ellipsis, since it renames in place.
+- Importing a ZIP or a folder names the files it skipped because they can’t be opened, rather than only counting them.
+- A PDF made by Print, Print Preview or Download is titled by the document’s name when the document has no title of its own, rather than by its first line.
+- A FictionBook file downloaded and opened again keeps its bulleted and numbered lists, rather than turning them into paragraphs that start with “•” or a number.
+- A horizontal rule, paragraph borders and the bullets of a list (such as “–”) are kept when a document is saved as Rich Text Format and opened again.
+- A Word 97-2003 (.doc) file dropped on the window with other files, or imported in a folder or ZIP, becomes a Word document, as File › Import makes it, and is searched like one. Before, it stayed a .doc that Search All Documents tried to read again and again.
+- Reloading the page while an encrypted document is open asks for the key and opens it again. It used to say the document was no longer saved in this browser.
+- In File › Version History, each row’s Open as New Document, Rename and Delete buttons say which version (and whether it is kept on this device or in your account) they are for, so a screen reader can tell the rows apart.
+- A file that can’t be read (damaged, empty, or not what its name says) now says so in a dialog, in plain words, and leaves no empty page behind. Before, an empty grey page stayed open under a short technical message.
+- A PDF or a picture saved with the wrong extension (a PDF named .docx, a PNG named .pdf) opens as what it is.
+- Typing a Markdown link followed by a full stop, “[a link](https://example.com).”, now makes the link, rather than turning only the address into one and leaving the brackets. “- [x] ” typed on the next item of a task list ticks it.
+- File › Convert To › PowerPoint Presentation now makes a deck from the document (a slide for each top-level heading); it only said it wasn’t available yet. A deck made this way, or with New, no longer says it is an Excel workbook.
+- The list beside the New button shows the types you made last, then every type in the same groups and order as File › Convert To, so Markdown and the other popular formats are near the top.
+- A Markdown reference link (`[text][1]` with `[1]: address "Title"`) keeps its title.
 
 ## 0.56.0 - 2026-12-03
 

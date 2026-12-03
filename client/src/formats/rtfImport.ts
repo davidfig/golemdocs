@@ -12,6 +12,7 @@ import type {
   Comment,
   Inline,
   Paragraph,
+  ParagraphBorders,
   ParagraphProperties,
   Run,
   RunContent,
@@ -95,9 +96,44 @@ interface ParaState {
   list: number | undefined;
   level: number;
   inTable: boolean;
+  /** Paragraph borders by side, as written (\brdrt, \brdrb, ...), until \pard. */
+  borders: Partial<Record<BorderSide, RtfBorder>> | undefined;
 }
 
-type Destination = 'body' | 'skip' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'listtable' | 'listoverride' | 'fldinst' | 'fldrslt' | 'pict' | 'pn' | 'annotation' | 'atnfield';
+/** A list level from \listtable: its number format, first number and, for bullets, the bullet. */
+interface ListLevelDef {
+  format: string;
+  start: number;
+  bullet?: string;
+}
+
+type BorderSide = 'top' | 'left' | 'bottom' | 'right' | 'between';
+/** A border as RTF writes it: a style, a width and spacing in twips, a colour table index. */
+interface RtfBorder {
+  val: string;
+  width: number;
+  space: number;
+  color: number;
+}
+
+const BORDER_SIDES: Record<string, BorderSide> = { brdrt: 'top', brdrl: 'left', brdrb: 'bottom', brdrr: 'right', brdrbtw: 'between' };
+const BORDER_STYLES: Record<string, string> = {
+  brdrs: 'single',
+  brdrth: 'thick',
+  brdrdb: 'double',
+  brdrdot: 'dotted',
+  brdrdash: 'dashed',
+  brdrdashsm: 'dashed',
+  brdrdashd: 'dotDash',
+  brdrdashdd: 'dotDotDash',
+  brdrtriple: 'triple',
+  brdrwavy: 'wave',
+  brdrsh: 'single',
+  brdrhair: 'single',
+  brdrnone: 'none',
+};
+
+type Destination = 'body' | 'skip' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'listtable' | 'listoverride' | 'fldinst' | 'fldrslt' | 'pict' | 'pn' | 'annotation' | 'atnfield' | 'leveltext';
 
 interface Frame {
   dest: Destination;
@@ -165,10 +201,13 @@ class RtfReader {
   private styleNames = new Map<number, string>();
   private styleIndex = -1;
   private styleName = '';
+  /** The paragraph border the border words that follow describe; null after a cell's or row's (\clbrdrb, \trbrdrb), which are not read. */
+  private borderSide: BorderSide | null = null;
 
   // Lists: \listtable definitions and \listoverride numbers, then plain \pn lists.
-  private readonly lists = new Map<number, { levels: { format: string; start: number }[] }>();
-  private currentList: { levels: { format: string; start: number }[] } | null = null;
+  private readonly lists = new Map<number, { levels: ListLevelDef[] }>();
+  private currentList: { levels: ListLevelDef[] } | null = null;
+  private levelText = '';
   private currentListId = 0;
   private overrideListId = 0;
   private readonly overrides = new Map<number, number>();
@@ -405,6 +444,12 @@ class RtfReader {
       case 'pict':
         this.pictData(text);
         return;
+      case 'leveltext':
+        for (const ch of text) {
+          if (ch !== ';') this.levelText += ch;
+          else this.endLevelText();
+        }
+        return;
     }
   }
 
@@ -587,7 +632,13 @@ class RtfReader {
       if (word === 's') this.styleIndex = param ?? 0;
       return;
     }
+    if (f.dest === 'leveltext') return;
     if (f.dest === 'listtable') {
+      if (word === 'leveltext') {
+        f.dest = 'leveltext';
+        this.levelText = '';
+        return;
+      }
       this.listTableWord(word, param);
       return;
     }
@@ -608,6 +659,12 @@ class RtfReader {
     if (f.dest === 'skip') return;
     if (SKIPPED.has(word)) {
       f.dest = 'skip';
+      return;
+    }
+    if (Object.hasOwn(BORDER_STYLES, word)) {
+      const side = this.borderSide;
+      const border = side && f.para.borders?.[side];
+      if (side && border) f.para.borders = { ...f.para.borders, [side]: { ...border, val: BORDER_STYLES[word] } };
       return;
     }
 
@@ -744,6 +801,36 @@ class RtfReader {
       case 'intbl':
         p.inTable = true;
         return;
+      case 'brdrt':
+      case 'brdrl':
+      case 'brdrb':
+      case 'brdrr':
+      case 'brdrbtw':
+        this.borderSide = BORDER_SIDES[word];
+        p.borders = { ...p.borders, [this.borderSide]: { val: 'single', width: 0, space: 0, color: 0 } };
+        return;
+      case 'clbrdrt':
+      case 'clbrdrl':
+      case 'clbrdrb':
+      case 'clbrdrr':
+      case 'trbrdrt':
+      case 'trbrdrl':
+      case 'trbrdrb':
+      case 'trbrdrr':
+      case 'trbrdrh':
+      case 'trbrdrv':
+        this.borderSide = null;
+        return;
+      case 'brdrw':
+      case 'brsp':
+      case 'brdrcf': {
+        const side = this.borderSide;
+        const border = side && p.borders?.[side];
+        if (!side || !border) return;
+        const key = word === 'brdrw' ? 'width' : word === 'brsp' ? 'space' : 'color';
+        p.borders = { ...p.borders, [side]: { ...border, [key]: param ?? 0 } };
+        return;
+      }
 
       // Content
       case 'par':
@@ -844,10 +931,22 @@ class RtfReader {
   }
 
   private plainPara(): ParaState {
-    return { align: undefined, left: 0, right: 0, first: 0, before: 0, after: 0, line: 0, lineMult: false, keepNext: false, keepLines: false, pageBefore: false, style: undefined, outline: undefined, list: undefined, level: 0, inTable: false };
+    return { align: undefined, left: 0, right: 0, first: 0, before: 0, after: 0, line: 0, lineMult: false, keepNext: false, keepLines: false, pageBefore: false, style: undefined, outline: undefined, list: undefined, level: 0, inTable: false, borders: undefined };
   }
 
   // --- Lists --------------------------------------------------------------------------------
+
+  /** A bulleted level's \leveltext (a length, then the label): its bullet, as the model draws it. */
+  private endLevelText(): void {
+    const level = this.currentList?.levels.at(-1);
+    const label = this.levelText.slice(1);
+    this.levelText = '';
+    if (!level || [...label].length !== 1) return;
+    const code = label.codePointAt(0)!;
+    // Word writes its bullets in the Symbol, Wingdings and Courier New fonts, which the model doesn't keep.
+    const bullet = code === 0xf0b7 ? '•' : code === 0xf0a7 ? '▪' : label === 'o' ? '◦' : code >= 0xe000 && code < 0xf900 ? undefined : label;
+    if (bullet) level.bullet = bullet;
+  }
 
   private listTableWord(word: string, param: number | null): void {
     if (word === 'list') {
@@ -866,7 +965,7 @@ class RtfReader {
     }
   }
 
-  private numberingLevels(levels: { format: string; start: number }[]) {
+  private numberingLevels(levels: ListLevelDef[]) {
     return Array.from({ length: 9 }, (_, l) => {
       const def = levels[l] ?? levels[0] ?? { format: 'decimal', start: 1 };
       return {
@@ -874,7 +973,7 @@ class RtfReader {
         start: def.start,
         format: def.format,
         suffix: 'tab' as const,
-        text: def.format === 'bullet' ? ['•', '◦', '▪'][l % 3] : `%${l + 1}.`,
+        text: def.format === 'bullet' ? ((levels[l] && def.bullet) ?? ['•', '◦', '▪'][l % 3]) : `%${l + 1}.`,
         justification: 'left',
         paragraphProperties: { indent: { left: 720 * (l + 1), hanging: 360 } },
         attrs: {},
@@ -1094,6 +1193,18 @@ class RtfReader {
 
   // --- Paragraphs, cells, rows --------------------------------------------------------------
 
+  /** The model's paragraph borders from RTF's: widths in twips become eighths of a point, spacing points. */
+  private paragraphBorders(borders: ParaState['borders']): ParagraphBorders | undefined {
+    if (!borders) return undefined;
+    const out: ParagraphBorders = {};
+    for (const [side, b] of Object.entries(borders) as [BorderSide, RtfBorder][]) {
+      if (b.val === 'none') continue;
+      const color = b.color > 0 ? this.colors[b.color] : null;
+      out[side] = { val: b.val, sz: Math.max(2, Math.round(((b.width || 10) * 8) / 20)), space: Math.round(b.space / 20), color: color ?? 'auto' };
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
   private endParagraph(final: boolean): void {
     this.flushBytes();
     this.flushText();
@@ -1125,6 +1236,8 @@ class RtfReader {
     if (p.keepNext) properties.keepNext = true;
     if (p.keepLines) properties.keepLines = true;
     if (p.pageBefore) properties.pageBreakBefore = true;
+    const borders = this.paragraphBorders(p.borders);
+    if (borders) properties.borders = borders;
     if (p.outline !== undefined && !heading && p.outline <= 8) properties.outlineLevel = p.outline;
     const numId = p.list !== undefined && p.list > 0 ? this.listInstance(p.list) : this.pnKind ? this.pnInstance(this.pnKind) : undefined;
     if (numId !== undefined) {

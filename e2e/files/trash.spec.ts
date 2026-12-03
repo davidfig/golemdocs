@@ -39,6 +39,9 @@ async function deleteFirstCard(page: Page): Promise<void> {
   const card = cards(page).first();
   await card.hover();
   await card.getByRole('button', { name: 'Delete' }).click();
+  // It goes to the Trash, and the dialog says so rather than that it is gone for good.
+  await expect(page.getByRole('alertdialog')).toContainText('Deleted documents go to the Trash, where they’re kept for 30 days and can be restored.');
+  await expect(page.getByRole('alertdialog')).not.toContainText('permanently');
   await confirm(page);
 }
 
@@ -68,6 +71,7 @@ test('File › Open shows Trash as a folder: a deleted document is there, Restor
   await dashboard(page).getByRole('button', { name: 'Trash', exact: true }).click();
   await cards(page).first().click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete Forever' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('This permanently deletes 1 item. It can’t be undone.');
   await confirm(page);
   await expect(dashboard(page).getByText('The trash is empty.')).toBeVisible();
   await expect(dashboard(page).getByRole('button', { name: 'Empty Trash' })).toBeDisabled();
@@ -88,6 +92,7 @@ test('Trash is pinned below the Files tree, opens in its place, restores from it
   const name = (await doc.textContent())!.trim();
   await doc.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('go to the Trash');
   await confirm(page);
   await expect(sidebar(page).locator('.wm-files-file')).toHaveCount(0);
 

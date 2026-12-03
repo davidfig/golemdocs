@@ -20,7 +20,12 @@ export interface ZipFile {
 export interface ZipContents {
   files: ZipFile[];
   skipped: number;
+  /** The names of the files skipped (each without its folders), to say which they were. */
+  skippedNames?: string[];
 }
+
+/** A file's own name, from its path in a ZIP or a dropped folder. */
+export const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /** Folder names the system adds to a ZIP, or a name that is hidden: not the user's documents. */
 const isJunk = (segments: readonly string[]): boolean => segments[0] === '__MACOSX' || segments.some((s) => s.startsWith('.'));
@@ -44,7 +49,7 @@ export async function readZipFiles(bytes: Uint8Array, progress: { signal?: Abort
   // One file that can't be read (encrypted, say) is skipped, not the reason the rest aren't imported.
   const archive = ZipArchive.read(bytes, { lenient: true });
   const files: ZipFile[] = [];
-  let skipped = archive.unreadable.filter((path) => placeFile(path) !== 'junk').length;
+  const skippedNames = archive.unreadable.filter((path) => placeFile(path) !== 'junk').map(baseName);
   let done = 0;
   for (const [path, entry] of archive.entries) {
     // An abort rejects with its AbortError; what was read is dropped.
@@ -53,16 +58,16 @@ export async function readZipFiles(bytes: Uint8Array, progress: { signal?: Abort
     const place = placeFile(path);
     if (place === 'junk') continue;
     if (place === 'skip') {
-      skipped++;
+      skippedNames.push(baseName(path));
       continue;
     }
     try {
       files.push({ ...place, bytes: await entry.read() });
     } catch {
-      skipped++; // damaged
+      skippedNames.push(baseName(path)); // damaged
     }
   }
-  return { files, skipped };
+  return { files, skipped: skippedNames.length, skippedNames };
 }
 
 /** Whether two byte sequences are identical. */

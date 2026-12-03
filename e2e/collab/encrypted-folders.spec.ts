@@ -108,6 +108,14 @@ test('encrypt a single document from the File menu, and lock it', { tag: '@heavy
   await setup.getByRole('button', { name: 'I saved it' }).click();
   await expect.poll(async () => (await cloudDocs(page))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(true);
   await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('just this one');
+  // A reload locks it: the document that was open asks for the key, then opens again (not "no longer saved").
+  await page.reload();
+  const unlock = page.getByRole('dialog', { name: 'Unlock Encrypted Documents' });
+  await unlock.getByLabel('Encryption key').fill(key);
+  await unlock.getByRole('button', { name: 'Unlock' }).click();
+  await expect(unlock).toHaveCount(0);
+  await app.ready();
+  await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('just this one');
   // Locked, it shows in the Files pane as an encrypted document.
   await app.menu('File', 'Lock encrypted documents');
   await expect(page.locator('.wm-files-file', { hasText: 'Encrypted document' })).toHaveCount(1);

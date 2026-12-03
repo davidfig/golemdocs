@@ -1,5 +1,6 @@
 import { test, expect, type App } from '../fixtures';
 import { clipboardText, typeAndSelect } from './helpers';
+import { confirmPlainText } from '../files/helpers';
 
 // Every kind of file has a right-click menu, and it starts with the Edit menu's clipboard commands, run as the menu bar runs them.
 
@@ -8,7 +9,9 @@ const rows = (app: App, name = 'Edit') => popup(app, name).getByRole('menuitem')
 
 /** Turns the open document into another kind of file (File › Convert To) and waits for it to open. */
 async function convert(app: App, to: string, kind: string): Promise<void> {
-  await app.page.evaluate((id) => window.golem.commands.run(id), `file.convertTo.${to}`);
+  await app.page.evaluate((id) => void window.golem.commands.run(id), `file.convertTo.${to}`);
+  // Plain text keeps only the words, so the app asks first.
+  if (to === 'txt') await confirmPlainText(app.page);
   await expect.poll(() => app.page.evaluate(() => window.golem.state().kind), { timeout: 20_000 }).toBe(kind);
   await app.idle();
 }

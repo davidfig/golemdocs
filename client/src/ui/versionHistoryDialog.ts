@@ -103,8 +103,11 @@ export class VersionHistoryDialog {
     const source = h('span', { class: 'wm-history-source', text: t(entry.source === 'account' ? 'history.account' : 'history.device') });
     const info = h('div', { class: 'wm-history-info' }, title, meta, source);
     const actions = h('div', { class: 'wm-history-actions' });
+    // Each row's buttons say which version they are for: two rows may share a time (one kept here, one in the account).
+    const version = t('history.rowName', { when: label, where: t(entry.source === 'account' ? 'history.account' : 'history.device') });
+    const named = (action: string) => ({ type: 'button', 'aria-label': t('history.actionLabel', { action, version }) });
     if (canEdit) {
-      const open = h('button', { class: 'wm-button', text: t('history.open'), attrs: { type: 'button' } });
+      const open = h('button', { class: 'wm-button', text: t('history.open'), attrs: named(t('history.open')) });
       open.addEventListener('click', () => {
         if (busy()) return;
         setBusy(true);
@@ -121,9 +124,9 @@ export class VersionHistoryDialog {
           },
         );
       });
-      const rename = h('button', { class: 'wm-button', text: t('history.rename'), attrs: { type: 'button' } });
+      const rename = h('button', { class: 'wm-button', text: t('history.rename'), attrs: named(t('history.rename')) });
       rename.addEventListener('click', () => this.editName(target, entry, info, refresh));
-      const remove = h('button', { class: 'wm-button', text: t('history.delete'), attrs: { type: 'button' } });
+      const remove = h('button', { class: 'wm-button', text: t('history.delete'), attrs: named(t('history.delete')) });
       remove.addEventListener('click', () => {
         void confirmDelete(t('history.deleteTitle'), [entry.name !== null ? `${entry.name} (${label})` : label]).then(async (yes) => {
           if (!yes) return;
@@ -133,7 +136,7 @@ export class VersionHistoryDialog {
       });
       actions.append(open, rename, remove);
     }
-    return h('li', { class: 'wm-history-row', attrs: { 'aria-label': t('history.rowLabel', { when: label }) } }, info, actions);
+    return h('li', { class: 'wm-history-row', attrs: { 'aria-label': version } }, info, actions);
   }
 
   /** Replaces the row's text with a field for the version's name. */

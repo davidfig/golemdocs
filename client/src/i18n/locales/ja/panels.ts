@@ -96,6 +96,7 @@ export const panels: Partial<Messages> = {
   'panels.delete.list': '削除する項目',
   'panels.delete.note.one': '{count} 件の項目を完全に削除します。この操作は元に戻せません。',
   'panels.delete.note': '{count} 件の項目を完全に削除します。この操作は元に戻せません。',
+  'panels.delete.trashNote': '削除した文書はごみ箱に移動し、30日間保管されます。その間は復元できます。',
   'panels.delete.titleDoc': '「{name}」を削除しますか？',
   'panels.delete.titleFolder': 'フォルダー「{name}」を削除しますか？',
   'panels.delete.titleMany.one': '{count} 件の項目を削除しますか？',

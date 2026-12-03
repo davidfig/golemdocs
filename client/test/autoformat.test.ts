@@ -28,6 +28,9 @@ test('text that only looks like a shortcut stays as typed', () => {
 test('check boxes: "[ ] " and "[x] " start a task list, also inside a bullet', () => {
   assert.deepEqual(blockShortcut('[ ] ', plain)?.actions, [{ kind: 'toggleList', list: 'task', force: true }]);
   assert.deepEqual(blockShortcut('[x] ', { styled: false, listed: true })?.actions, [{ kind: 'toggleList', list: 'taskDone', force: true }]);
+  // "- [x] " typed on the next item of a task list ticks it (its "- " was no shortcut there, the line being listed already).
+  assert.deepEqual(blockShortcut('- [x] ', { styled: false, listed: true })?.actions, [{ kind: 'toggleList', list: 'taskDone', force: true }]);
+  assert.equal(blockShortcut('- [x] ', { styled: false, listed: true })?.remove, 6);
   assert.equal(blockShortcut('[ ] ', { styled: true, listed: false }), null);
 });
 

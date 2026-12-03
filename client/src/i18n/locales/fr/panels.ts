@@ -100,6 +100,7 @@ export const panels: Partial<Messages> = {
   'panels.delete.list': 'Éléments à supprimer',
   'panels.delete.note.one': 'Cela supprime définitivement {count} élément. Cette action est irréversible.',
   'panels.delete.note': 'Cela supprime définitivement {count} éléments. Cette action est irréversible.',
+  'panels.delete.trashNote': 'Les documents supprimés vont dans la Corbeille, où ils sont conservés 30 jours et peuvent être restaurés.',
   'panels.delete.titleDoc': 'Supprimer « {name} » ?',
   'panels.delete.titleFolder': 'Supprimer le dossier « {name} » ?',
   'panels.delete.titleMany.one': 'Supprimer {count} élément ?',

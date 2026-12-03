@@ -83,6 +83,18 @@ test('every format converts to every other from one Word document', skip, async 
   }
 });
 
+test('a PDF or a picture with the wrong extension opens as what it is', () => {
+  const buffer = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  const pdf = buffer(new TextEncoder().encode('%PDF-1.7\n%\u00e2\u00e3\n1 0 obj\n<<>>\nendobj\n'));
+  const png = buffer(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]));
+  assert.equal(sourceFromFile('wrong-ext.docx', pdf)?.kind, 'pdf');
+  assert.equal(sourceFromFile('wrong.pdf', png)?.kind, 'image');
+  assert.equal(sourceFromFile('picture.md', png)?.kind, 'image');
+  assert.equal(sourceFromFile('right.pdf', pdf)?.kind, 'pdf');
+  // Text that only mentions the header further on stays text.
+  assert.equal(sourceFromFile('notes.md', buffer(new TextEncoder().encode('# PDF\n\nA PDF starts %PDF-1.7.\n')))?.kind, 'md');
+});
+
 test('files open as the format their extension names', () => {
   const bytes = new ArrayBuffer(0);
   assert.equal(sourceFromFile('a.DOCX', bytes)?.kind, 'docx');

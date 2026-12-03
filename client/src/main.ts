@@ -15,10 +15,11 @@ import { EditJournal, hasJournal, holdPage, journalDocuments, journalsSupported,
 import { droppedFromFiles, pickedFolder, takeDropped, type Dropped } from './storage/droppedFiles.ts';
 import { incomingBridge, watchIncoming } from './desktop/incoming.ts';
 import { importFiles, readZipFiles, sameBytes, type ZipContents } from './storage/zipImport.ts';
+import { isCfb } from './formats/cfb.ts';
 import { showProgress } from './ui/progressToast.ts';
 import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
-import { blankSource, lastNewKind, rememberNewKind } from './ui/newKinds.ts';
+import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
@@ -85,7 +86,7 @@ import { loadSite, site, siteUnknown } from './site.ts';
 import { checkoutUrl, fetchSubscription, planState, portalUrl, sellsSubscriptions, SubscriptionError, waitForSubscription, type Subscription } from './subscription.ts';
 import { Dashboard, type DashboardState } from './ui/dashboard.ts';
 import { opensFromCloud } from './ui/dashboardFormat.ts';
-import { narrow, showChoice, showConfirm } from './ui/popup.ts';
+import { narrow, showChoice, showConfirm, showDialog } from './ui/popup.ts';
 import { uniqueName } from './storage/uniqueName.ts';
 import { askToRun, pickScript, showScriptsDialog } from './ui/scriptDialogs.ts';
 import { ScriptsApp } from './scripts/app.ts';
@@ -121,6 +122,7 @@ import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, se
 import { GpuPage } from './webgl/gpuPage.ts';
 import { PageRenderer, type FrameStats, type PaneOrigin } from './webgl/pageRenderer.ts';
 import { getLocale, initLocale, t, type MessageKey } from './i18n/index.ts';
+import { convertLosesContent, switchedNoticeKey } from './formats/convertNotice.ts';
 import { FindDialog } from './ui/findDialog.ts';
 import { SpellDialog } from './ui/spellDialog.ts';
 import { autoCorrectOptions, autoCorrectReplacements, onAutoCorrect, rereadAutoCorrect } from './ui/autoCorrect.ts';
@@ -933,7 +935,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   if (ask.newDrawing) session.newDrawingSince = ask.newDrawing;
   if (options.none) nothingOpenScreen.show();
   else nothingOpenScreen.hide();
-  if (!session.doc.builtIn) rememberNewKind(session.doc.kind);
+  if (!session.doc.builtIn) rememberOpenedKind(session.doc.kind);
   // Meant for this document only: a later one isn't filed there by mistake.
   newDocumentFolder = null;
   const opening = session.doc;
@@ -1213,9 +1215,20 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       documentEdited();
     },
     error(message) {
+      const fresh = !s.loaded && opening === s.doc;
       s.loaded = true;
       documentReady();
-      void reportOpenFailure(message, (message) => t('app.documentError', { name, message }));
+      void (async () => {
+        // A file that could not be read at all (damaged, or not what its name says): nothing is left open, and a dialog says so in
+        // plain words, rather than an empty page under a toast that goes away. (Code of an older build is reported as before.)
+        if (fresh && !(await isChunkOfOldBuild(message, __BUILD_ID__)) && opening === s.doc) {
+          openingKey = null;
+          openSource('none', 'replace', { pane: s.id });
+          showDialog(t('app.cantOpenTitle', { name }), h('div', {}, h('p', { text: t('app.cantOpenBody') }), h('p', { class: 'wm-find-message', text: t('app.cantOpenDetail', { message }) })));
+          return;
+        }
+        await reportOpenFailure(message, (message) => t('app.documentError', { name, message }));
+      })();
     },
     notice: (message) => reportError(message),
     vectorScene(state) {
@@ -2737,10 +2750,26 @@ function importDropped(drop: Extract<Dropped, { kind: 'import' }>): Promise<void
   return importDocuments(drop.name, () => drop.read());
 }
 
+/** Names for a message: the first few, then how many more (a long list would fill the status bar). */
+function nameList(names: readonly string[], shown = 5): string {
+  const list = names.slice(0, shown).map((n) => `“${n}”`).join(', ');
+  return names.length > shown ? t('app.andMore', { names: list, count: names.length - shown }) : list;
+}
+
 /**
  * Imports documents (a ZIP's, or files dropped together) into their folders, made as needed, or the
  * ones here with the same names; `name` is what they came in, for the progress card.
  */
+/** A Word 97-2003 file as a .docx of the same name; null if it can't be read (an encrypted one is kept as it is). */
+async function legacyAsDocx(name: string, bytes: Uint8Array): Promise<{ name: string; bytes: Uint8Array } | null> {
+  try {
+    const { docToDocument } = await import('./formats/docImport.ts');
+    return { name: `${stem(name)}.docx`, bytes: await (await docToDocument(bytes)).write() };
+  } catch {
+    return null;
+  }
+}
+
 async function importDocuments(name: string, read: (signal: AbortSignal, onProgress: (done: number, total: number) => void) => Promise<ZipContents>): Promise<void> {
   const root = newDocumentFolder;
   newDocumentFolder = null;
@@ -2754,7 +2783,7 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
   const READ_SHARE = 10;
   try {
     setStatus(t('app.importingZip', { name }));
-    const { files, skipped } = await read(progress.signal, (done, total) => progress.update((done / total) * READ_SHARE, 100, t('app.importProgress', { done, total })));
+    const { files, skipped, skippedNames = [] } = await read(progress.signal, (done, total) => progress.update((done / total) * READ_SHARE, 100, t('app.importProgress', { done, total })));
     if (!files.length) return setStatus(t('app.importZipNone', { name }));
     const cloud = account !== null;
     // Not guessed from nothing: a folder list that can't be read would make every folder a duplicate.
@@ -2780,7 +2809,9 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
       showSync();
     };
     // A picture is kept as the PNG it opens as (GIF, BMP and SVG); null if it can't be read.
+    // A Word 97-2003 file becomes the Word document it opens as, as File › Import makes it.
     const kept = async (name: string, bytes: Uint8Array): Promise<{ name: string; bytes: Uint8Array } | null> => {
+      if (/\.doc$/i.test(name) && isCfb(bytes)) return (await legacyAsDocx(name, bytes)) ?? { name, bytes };
       if (sourceFromFile(name, new ArrayBuffer(0))?.kind !== 'image') return { name, bytes };
       try {
         return await toPng(name, bytes);
@@ -2788,6 +2819,8 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
         return null;
       }
     };
+    // Pictures that turned out not to be readable, by name (with the files that were never going to open, they are named at the end).
+    const unreadable: string[] = [];
     progress.startTimer();
     const result = await importFiles(files, {
       folders,
@@ -2835,7 +2868,10 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
       ask: askDuplicate,
       async save(name, bytes, folderId) {
         const doc = await kept(name, bytes);
-        if (!doc) return false;
+        if (!doc) {
+          unreadable.push(name);
+          return false;
+        }
         const info = await saveSaved({ name: doc.name, bytes: doc.bytes, owner, ...(folderId !== null && { folderId }) });
         if (owner) {
           // Sent in batches (and left in the queue meanwhile, so whatever a batch doesn't take goes the ordinary way, offline too).
@@ -2857,7 +2893,9 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
       finished = true;
     }
     if (result.cancelled) return setStatus(t('app.importCancelled', { count: result.imported }));
-    if (left) setStatus(t('app.importedZipSkipped', { count: result.imported, skipped: left }));
+    const named = [...skippedNames, ...unreadable];
+    if (left && named.length) setStatus(t('app.importedZipSkippedNames', { count: result.imported, names: nameList(named) }));
+    else if (left) setStatus(t('app.importedZipSkipped', { count: result.imported, skipped: left }));
     else if (result.unchanged) setStatus(t('app.importedZipUnchanged', { count: result.imported, unchanged: result.unchanged }));
     else setStatus(t('app.importedZip', { count: result.imported }));
   } catch (e) {
@@ -3305,6 +3343,15 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
   const undo = saved && (await getUndo(saved.info).catch(() => null));
   if (!latest()) return;
   if (!saved) {
+    // Encrypted, and locked (as reloading leaves it): it opens once unlocked, as from the list (docs/encrypted-folders.md).
+    const sealed = await getSaved(id, { sealed: true }).catch(() => null);
+    if (!latest()) return;
+    if (sealed?.info.encrypted && !isUnlocked()) {
+      openSource('none', 'replace');
+      // Unless something else was opened meanwhile.
+      if ((await showUnlock()) && new URLSearchParams(location.search).get('doc') === 'none') openSource(`local:${id}`, 'replace', ask);
+      return;
+    }
     // Gone (deleted, or Back to where it was): nothing is open in its place.
     openSource('none', 'replace', { notice: t('app.localGone') });
     return;
@@ -4218,7 +4265,7 @@ async function download(): Promise<void> {
     const name = large ? textView.fileName : fileName();
     const type = large ? 'text/plain' : FORMATS[session.doc.kind].mime;
     const kind = session.doc.kind as Format;
-    const bytes = large ?? (await editorBytes('file')) ?? (await session.channel.convert(kind));
+    const bytes = large ?? (await editorBytes('file')) ?? (await session.channel.convert(kind, { title: stem(session.doc.name) }));
     if (await saveFile(name, bytes, type)) setStatus(t('app.downloaded', { name }));
   } catch (e) {
     reportError(t('app.downloadFailed', { message: (e as Error).message }));
@@ -4235,7 +4282,7 @@ async function print(preview: boolean): Promise<void> {
   const sheetPdf = sheetView.active ? sheetView.printPdf() : slidesView.active ? slidesView.printPdf() : null;
   if (!sheetPdf && !(await openAsDocument())) return;
   const name = fileName().replace(/\.[^.]*$/, '') + '.pdf'; // named now: another document may be open by the time the bytes come back
-  const bytes = (sheetPdf ? await sheetPdf : await session.channel.convert('pdf')) as Uint8Array;
+  const bytes = (sheetPdf ? await sheetPdf : await session.channel.convert('pdf', { title: stem(session.doc.name) })) as Uint8Array;
   try {
     const outcome = await printPdf(name, bytes, preview);
     if (outcome === 'preview') setStatus(t('app.printInPreview'));
@@ -4255,13 +4302,7 @@ const KEEPS_LIVE: ReadonlySet<string> = new Set(['docx', 'odt', 'md', 'html', 'w
 /** Said once the document has opened in its new format (what exporting to it leaves out, where that's something). */
 function switchedNotice(to: Format): string {
   const { label, extensions } = FORMATS[to];
-  if (to === 'pdf') return t('app.switchedPdf');
-  const params = { label, extension: extensions[0] ?? '' };
-  if (to === 'md') return t('app.switchedMd', params);
-  if (to === 'txt') return t('app.switchedTxt', params);
-  if (to === 'html') return t('app.switchedHtml', params);
-  if (to === 'jpeg' || to === 'webp') return t('app.switchedPictureLossy', params);
-  return t('app.switchedLossless', params);
+  return t(switchedNoticeKey(to) as MessageKey, { label, extension: extensions[0] ?? '' });
 }
 
 /**
@@ -4290,6 +4331,13 @@ async function convertTo(to: DocumentKind): Promise<void> {
   if (!inGrid && !(await openAsDocument())) return;
   const from = session.doc.kind;
   if (to === from) return;
+  // Plain text keeps only the words, here as well as in a file: asked first.
+  if (convertLosesContent(from, to)) {
+    const asked = session.doc;
+    const yes = await showChoice(t('app.convertTxtTitle'), h('p', { text: t('app.convertTxtBody') }), [{ label: t('app.convertTxtButton'), value: true, primary: true }], { role: 'alertdialog' });
+    focusInput();
+    if (yes !== true || session.doc !== asked) return;
+  }
   // A drawing's pictures are made from the drawing itself (at full resolution), as a document's pages are drawn into one.
   if (PICTURE_KINDS.includes(to) && !PICTURE_KINDS.includes(from) && !VECTOR_KINDS.includes(from)) return convertToPicture(to as 'png' | 'jpeg' | 'webp');
   if (VECTOR_KINDS.includes(to) && !VECTOR_KINDS.includes(from)) return convertToDrawing(to as 'svg' | 'svgz');
@@ -4337,7 +4385,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   void refreshLibrary();
   if (account) scheduleUpload(info.id, 0);
   // Said once it has opened: known before it opens, since some formats (a workbook, a deck, text) open only after a wait.
-  let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t('app.switchedXlsx') : switchedNotice(to);
+  let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t(to === 'pptx' ? 'app.switchedPptx' : 'app.switchedXlsx') : switchedNotice(to);
   if (!keepBook && !toWorkbook && (await liveLost)) notice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
   // Another document opened meanwhile: the converted one is saved, in the library, but not opened over it.
   if (!latest()) return;
@@ -7099,10 +7147,11 @@ const chromeHost = createChromeHost({
   },
   pages: () => session.pages,
   bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
-  open: (source) => {
+  open: (source, options) => {
     address(new URLSearchParams(), true);
-    open(source, { store: true });
+    open(source, { store: options?.store ?? true });
   },
+  documentNames: () => library.entries.map((e) => e.name),
   openSample: openSource,
   syncNow,
   share,

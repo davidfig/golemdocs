@@ -269,7 +269,8 @@ test.describe('shared-computer notice', () => {
 });
 
 test.describe('toast messages', () => {
-  const badFile = { name: 'broken.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('this is not a zip file at all') };
+  // A file of a kind that can't be opened: the status says so, in a toast too. (A damaged document says so in a dialog: import-binary-formats.spec.ts.)
+  const badFile = { name: 'archive.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 255, 0, 1, 2, 3, 0, 0, 9]) };
 
   test('a failure appears as an alert at the bottom of the window, and a click dismisses it', async ({ app, page }) => {
     await app.blank();

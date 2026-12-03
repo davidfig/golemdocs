@@ -20,6 +20,11 @@ const KINDS: [string, FileKind][] = [
   ['Letter.docx', 'doc'],
   ['Letter.odt', 'doc'],
   ['Untitled', 'doc'],
+  ['Budget.xlsx', 'sheet'],
+  ['Recording.wav', 'audio'],
+  ['tone.mp3', 'audio'],
+  ['clip.mp4', 'video'],
+  ['photo.heic', 'image'],
 ];
 
 test('a file name says which icon it gets', () => {

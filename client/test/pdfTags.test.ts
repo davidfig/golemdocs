@@ -220,6 +220,12 @@ test('a document with no title or heading is titled by its opening words', skip,
   assert.match(xmp(back), /<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Minutes of the meeting/);
 });
 
+test('a document with no title of its own is titled by its name before its first heading', skip, async () => {
+  const doc = await markdownToDocument('# Section 1\n\nSome text.');
+  const back = PdfDocument.load(await documentToPdf(doc, fonts!, { title: 'Document3' }));
+  assert.equal(back.getMetadata('Title'), 'Document3');
+});
+
 test('the PDF declares PDF/UA only when every font is embedded and every picture described', skip, async () => {
   const md = '# Report\n\nSome **bold** and *italic* text.';
   const embedded = PdfDocument.load(await documentToPdf(await markdownToDocument(md), withFiles!));

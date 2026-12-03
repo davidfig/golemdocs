@@ -78,3 +78,18 @@ test('a ZIP is imported into the same folders, and importing it again skips what
   await expectNames(cards(page), ['plan.md', 'plan (2).md']);
   await expectNames(folders(page), ['Reports']);
 });
+
+test('the files in a ZIP that cannot be opened are named, not only counted', async ({ app }) => {
+  await app.goto('?doc=welcome');
+  const stamp = Date.now().toString(36);
+  const zip: Upload = {
+    name: `odd-${stamp}.zip`,
+    mimeType: 'application/zip',
+    buffer: buildZip([
+      { name: `kept-${stamp}.txt`, data: 'fine' },
+      { name: 'noext', data: 'no extension' },
+      { name: 'Tools/setup.exe', data: 'MZ' },
+    ]),
+  };
+  await importZip(app, zip, 'Imported documents: 1. Skipped files that cannot be opened: “noext”, “setup.exe”');
+});

@@ -3,7 +3,7 @@
 
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { blankWith, buildPng, dropFile, formatLabel, importFile, readZip, status, text, waitForOpen } from './helpers';
+import { blankWith, buildPng, dropFile, fixture, formatLabel, importFile, readZip, status, text, waitForOpen } from './helpers';
 
 const choice = (page: Page, name: string) => page.getByRole('dialog', { name: `What should be done with ${name}?` });
 
@@ -162,6 +162,25 @@ test('several files dropped together are all imported, and the open document sta
   const recent = page.getByRole('menu').last();
   await expect(recent.getByRole('menuitem', { name: /a\.txt/ })).toBeVisible();
   await expect(recent.getByRole('menuitem', { name: /b\.txt/ })).toBeVisible();
+});
+
+test('a Word 97-2003 file dropped with others becomes a Word document', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  const doc = fixture('word97.doc');
+  await page.evaluate((base64) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], 'word97.doc'));
+    dt.items.add(new File(['second file'], 'b.txt'));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: 300, clientY: 300, bubbles: true, cancelable: true }));
+  }, doc.buffer.toString('base64'));
+  await expect.poll(() => status(page)).toContain('Imported documents: 2');
+  await app.menu('File', 'Open Recent');
+  const recent = page.getByRole('menu').last();
+  await expect(recent.getByRole('menuitem', { name: /word97\.docx/ })).toBeVisible();
+  await recent.getByRole('menuitem', { name: /word97\.docx/ }).click();
+  await waitForOpen(app, 'word97.docx');
+  expect(await formatLabel(page)).toBe('Word Document');
+  expect(await app.text()).toContain('Apple');
 });
 
 test('dropping something that is not a file (dragged text) does nothing', async ({ app, page }) => {

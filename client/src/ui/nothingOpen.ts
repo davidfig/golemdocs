@@ -4,6 +4,7 @@
 
 import { t } from '../i18n/index.ts';
 import { h } from './dom.ts';
+import { lastNewKind, newKindLabel } from './newKinds.ts';
 import './nothingOpen.css';
 
 export class NothingOpenScreen {
@@ -30,7 +31,9 @@ export class NothingOpenScreen {
   show(): void {
     // Set here rather than once, so a change of language shows.
     this.message.textContent = t('app.nothingOpen');
-    this.newButton.textContent = t('app.nothingOpenNew');
+    // New makes the type used last: named, unless it is a Word document (New Document).
+    const kind = lastNewKind();
+    this.newButton.textContent = kind === 'docx' ? t('app.nothingOpenNew') : t('panels.dashboard.newKind', { type: newKindLabel(kind) });
     this.openButton.textContent = t('app.nothingOpenOpen');
     this.root.hidden = false;
   }

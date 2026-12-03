@@ -96,6 +96,7 @@ export const panels: Partial<Messages> = {
   'panels.delete.list': '要删除的项目',
   'panels.delete.note.one': '这将永久删除 {count} 项，且无法撤销。',
   'panels.delete.note': '这将永久删除 {count} 项，且无法撤销。',
+  'panels.delete.trashNote': '已删除的文档会移到回收站，在那里保留 30 天，期间可以恢复。',
   'panels.delete.titleDoc': '删除“{name}”？',
   'panels.delete.titleFolder': '删除文件夹“{name}”？',
   'panels.delete.titleMany.one': '删除 {count} 项？',

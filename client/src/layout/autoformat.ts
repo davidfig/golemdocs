@@ -40,7 +40,8 @@ const HEADING = /^(#{1,6}) $/;
 const BULLET = /^[-*+] $/;
 const NUMBER = /^1[.)] $/;
 const QUOTE = /^> $/;
-const TASK = /^\[( |x|X)\] $/;
+// After a bullet too: "- [x] " typed on the next item of a task list (where "- " was not a shortcut, the line being a list already).
+const TASK = /^(?:[-*+] )?\[( |x|X)\] $/;
 
 /** The text typed so far on a line (up to the caret, ending with the space just typed) as a line start. */
 export function blockShortcut(before: string, line: LineContext): BlockShortcut | null {

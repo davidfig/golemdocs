@@ -27,9 +27,11 @@ test('reads documents with their folders, leaving out system files and types tha
     { name: 'Work/tool.exe', data: enc.encode('x') },
     { name: 'Work/', data: new Uint8Array() },
   ]);
-  const { files, skipped } = await readZipFiles(zip);
+  const { files, skipped, skippedNames } = await readZipFiles(zip);
   assert.deepEqual(files.map((f) => [f.folders, f.name]), [[[], 'top.txt'], [['Work', 'Reports'], 'q1.md']]);
   assert.equal(skipped, 1);
+  // Named, so the person is told which file it was.
+  assert.deepEqual(skippedNames, ['tool.exe']);
   assert.equal(new TextDecoder().decode(files[1].bytes), '# q1');
 });
 
@@ -56,9 +58,10 @@ test('a file in the ZIP that cannot be read is skipped, not the reason the rest 
   let central = -1;
   for (let i = zip.length - 4; i >= 0; i--) if (view.getUint32(i, true) === 0x02014b50 && new TextDecoder().decode(zip.subarray(i + 46, i + 46 + 10)) === 'locked.txt') central = i;
   view.setUint16(central + 8, view.getUint16(central + 8, true) | 1, true);
-  const { files, skipped } = await readZipFiles(zip);
+  const { files, skipped, skippedNames } = await readZipFiles(zip);
   assert.deepEqual(files.map((f) => f.name), ['good.txt']);
   assert.equal(skipped, 1);
+  assert.deepEqual(skippedNames, ['locked.txt']);
 });
 
 test('names not marked as UTF-8 that are not UTF-8 are read as code page 437, as Windows writes them', async () => {

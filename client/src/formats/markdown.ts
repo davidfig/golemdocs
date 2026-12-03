@@ -387,7 +387,7 @@ function nodeText(n: INode): string {
 }
 
 /** Inline Markdown to model inlines. Linear-ish: delimiter matching uses the CommonMark stack with per-kind bottoms. */
-function parseInline(text: string, refs: Map<string, string>, used: Set<string>, addComments: (blocks: CriticBlock[]) => string[]): Inline[] {
+function parseInline(text: string, refs: Map<string, LinkReference>, used: Set<string>, addComments: (blocks: CriticBlock[]) => string[]): Inline[] {
   const nodes: INode[] = [];
   const brackets: Bracket[] = [];
   const allDelims: Delim[] = [];
@@ -729,7 +729,8 @@ function parseInline(text: string, refs: Map<string, string>, used: Set<string>,
           if (label !== null && !label.startsWith('^')) {
             const found = refs.get(normalizeLabel(label));
             if (found !== undefined) {
-              url = found;
+              url = found.url;
+              title = found.title;
               end = e;
             }
           }
@@ -1228,14 +1229,20 @@ function tableAt(lines: string[], i: number): { header: string[]; aligns: (strin
   return { header, aligns };
 }
 
-const DEFINITION = /^ {0,3}\[([^\]\n]{1,999})\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*(?:\n|$)/;
+/** A link reference definition (`[label]: url "title"`). */
+interface LinkReference {
+  url: string;
+  title?: string;
+}
+
+const DEFINITION = /^ {0,3}\[([^\]\n]{1,999})\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'|\(([^()\n]*)\)))?[ \t]*(?:\n|$)/;
 
 const BULLETS = ['•', '–', '•'];
 const ORDERED_FORMATS = ['decimal', 'lowerLetter', 'lowerRoman'];
 
 class Builder {
   readonly doc: WordDocument;
-  readonly refs = new Map<string, string>();
+  readonly refs = new Map<string, LinkReference>();
   readonly pending: { p: Paragraph; text: string }[] = [];
   readonly used = new Set<string>();
   /** Paragraphs made from ordinary text (candidates for becoming list items). */
@@ -1587,7 +1594,8 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
       if (!b.refs.has(key)) {
         let dest = m[2];
         if (dest.startsWith('<') && dest.endsWith('>')) dest = dest.slice(1, -1);
-        b.refs.set(key, unescapeUrl(dest));
+        const title = m[3] ?? m[4] ?? m[5];
+        b.refs.set(key, { url: unescapeUrl(dest), ...(title !== undefined && { title: unescapeUrl(title) }) });
       }
       text = text.slice(m[0].length).trimStart();
     }

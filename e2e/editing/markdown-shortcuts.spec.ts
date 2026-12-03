@@ -24,6 +24,20 @@ test.describe('Markdown shortcuts as you type', () => {
     expect(file.text.trim()).toBe('# Title\n\n- [ ] todo\n- [ ] more\n\nSome **bold** and *it* and `code` and [a link](https://example.com/) end\n\n---\n\nAfter');
   });
 
+  test('a link finished by a full stop, and a ticked task typed on the next item, come out as typed', async ({ app }) => {
+    await app.blank();
+    await convertTo(app, 'Markdown (.md)', 'Markdown');
+    await app.focus();
+    await app.type('See [a link](https://example.com). Done');
+    await expect.poll(() => app.text()).toBe('See a link. Done');
+    await app.press('Enter', 2);
+    await app.type('- [ ] one');
+    await app.press('Enter');
+    await app.type('- [x] two');
+    const file = await app.download(() => app.menu('File', 'Download'));
+    expect(file.text.trim()).toBe('See [a link](https://example.com). Done\n\n- [ ] one\n- [x] two');
+  });
+
   test('an Obsidian link typed before a space becomes a link to the document, and is saved the same way', async ({ app }) => {
     await app.blank();
     await convertTo(app, 'Markdown (.md)', 'Markdown');

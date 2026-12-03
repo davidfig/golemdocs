@@ -22,12 +22,23 @@ test('a Word document with no text opens as an empty document', async ({ app }) 
   expect(await formatLabel(app.page)).toBe('Word Document');
 });
 
-test('a damaged Word document reports an error and keeps the current document', async ({ app }) => {
+test('a damaged Word document says so in a dialog, and leaves nothing open', async ({ app }) => {
   await app.goto('?doc=welcome');
   const [chooser] = await Promise.all([app.page.waitForEvent('filechooser'), app.menu('File', 'Import…')]);
   await chooser.setFiles({ name: 'broken.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('this is not a zip file at all') });
-  await expect.poll(() => status(app.page), { timeout: 20_000 }).toContain('broken.docx');
-  await expect.poll(() => status(app.page)).not.toContain('laying out');
+  const dialog = app.page.getByRole('dialog', { name: 'Can’t open broken.docx' });
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await expect(dialog).toContainText('The file may be damaged, or it may not be the kind of file its name says.');
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toBeHidden();
+  // No empty page with live toolbars: the screen for no document.
+  await expect(app.page.getByRole('button', { name: 'New Document', exact: true })).toBeVisible();
+});
+
+test('a PDF or a picture with the wrong extension opens as what it is', async ({ app }) => {
+  await app.goto('?doc=welcome');
+  await importFile(app, { name: 'picture.pdf', buffer: buildPng(4, 3) });
+  expect(await formatLabel(app.page)).toBe('PNG Image');
 });
 
 const LEGACY: [string, string][] = [

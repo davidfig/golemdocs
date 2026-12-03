@@ -31,7 +31,12 @@ export function isFormat(kind: string): kind is Format {
  */
 export interface FormatHandler {
   read(bytes: Uint8Array): Promise<{ document: WordDocument; extensions: Extensions }>;
-  write(document: WordDocument, extensions: Extensions, fonts: FontSet): Promise<Uint8Array>;
+  write(document: WordDocument, extensions: Extensions, fonts: FontSet, options?: WriteOptions): Promise<Uint8Array>;
+}
+
+/** What a file is written with besides the document. `title`: the document's name, for a format that names itself inside (a PDF). */
+export interface WriteOptions {
+  title?: string;
 }
 
 const docx: FormatHandler = {
@@ -92,8 +97,8 @@ export async function readDocument(format: Format, bytes: Uint8Array): Promise<W
 }
 
 /** Writes the model plus the target format's own extension as a file of that format. */
-export async function exportDocument(document: WordDocument, extensions: Extensions, format: Format, fonts: FontSet): Promise<Uint8Array> {
-  return (await HANDLERS[format]()).write(document, extensions, fonts);
+export async function exportDocument(document: WordDocument, extensions: Extensions, format: Format, fonts: FontSet, options: WriteOptions = {}): Promise<Uint8Array> {
+  return (await HANDLERS[format]()).write(document, extensions, fonts, options);
 }
 
 /** Writes the model as a file of the given format. */

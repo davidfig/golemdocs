@@ -1,5 +1,6 @@
 import { expect, test } from '../fixtures';
 import { look, pictureBox } from '../layout/helpers';
+import { confirmPlainText } from '../files/helpers';
 import { clickOnPage, decodePdf, dragOnPage, editMode, makeEncryptedPdf, makePdf, makeScanPdf, modeButton, openPdf, pageCount, readBack, selectBetween, showPage, tool } from './helpers';
 
 const sample = () =>
@@ -32,6 +33,7 @@ test.describe('Convert To, from a PDF', () => {
 
   test('Plain Text and Markdown carry the text over', async ({ app }) => {
     await app.menu('File', 'Convert To', 'Plain Text');
+    await confirmPlainText(app.page);
     await expect(formatBox(app)).toHaveAccessibleDescription('Plain Text');
     await expect.poll(() => app.text()).toContain('Hello PDF world');
     await app.menu('File', 'Convert To', 'Markdown');

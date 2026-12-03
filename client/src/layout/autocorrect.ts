@@ -285,5 +285,8 @@ export function urlAt(before: string): UrlCorrection | null {
   const typedText = m[1];
   // A bare "www." or "http://" is not an address yet.
   if (!/^(?:https?:\/\/[^\s/]+\.[^\s/]{2,}|www\.[^\s/.]+\.[^\s/]{2,})/iu.test(typedText) && !/^https?:\/\/localhost/iu.test(typedText)) return null;
-  return { start: text.length - typedText.length, text: typedText, url: /^www\./i.test(typedText) ? `https://${typedText}` : typedText };
+  const start = text.length - typedText.length;
+  // The address of a Markdown link being typed, "[text](https://…)": not a link of its own.
+  if (text.slice(0, start).endsWith('](')) return null;
+  return { start, text: typedText, url: /^www\./i.test(typedText) ? `https://${typedText}` : typedText };
 }

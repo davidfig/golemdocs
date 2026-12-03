@@ -23,6 +23,7 @@
 - In File › Version History, each row’s Open as New Document, Rename and Delete buttons say which version (and whether it is kept on this device or in your account) they are for, so a screen reader can tell the rows apart.
 - A file that can’t be read (damaged, empty, or not what its name says) now says so in a dialog, in plain words, and leaves no empty page behind. Before, an empty grey page stayed open under a short technical message.
 - A PDF or a picture saved with the wrong extension (a PDF named .docx, a PNG named .pdf) opens as what it is.
+- Typing a Markdown link followed by a full stop, “[a link](https://example.com).”, now makes the link, rather than turning only the address into one and leaving the brackets. “- [x] ” typed on the next item of a task list ticks it.
 - File › Convert To › PowerPoint Presentation now makes a deck from the document (a slide for each top-level heading); it only said it wasn’t available yet. A deck made this way, or with New, no longer says it is an Excel workbook.
 - The list beside the New button shows the types you made last, then every type in the same groups and order as File › Convert To, so Markdown and the other popular formats are near the top.
 - A Markdown reference link (`[text][1]` with `[1]: address "Title"`) keeps its title.

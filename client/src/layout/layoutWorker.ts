@@ -2746,9 +2746,9 @@ class OpenDocument {
     const end = before.length;
     const allows = (actions: Action[]) => actions.every((a) => formatAllows(profile, a));
     const select = (from: number, to: number) => editor.apply({ kind: 'select', paragraph: index, from, to });
-    // A #tag is also finished by the punctuation after it (not a full stop: "#v1.2" goes on).
-    if (TAG_ENDINGS.includes(typed) && !code) {
-      const link = tagShortcut(before.slice(0, -1));
+    // A #tag is also finished by the punctuation after it (not a full stop: "#v1.2" goes on), and so is "[text](url)" (a full stop too).
+    if ((TAG_ENDINGS.includes(typed) || typed === '.') && !code) {
+      const link = linkShortcut(before.slice(0, -1)) ?? (typed === '.' ? null : tagShortcut(before.slice(0, -1)));
       if (link && allows([{ kind: 'insertLink' } as Action])) {
         select(link.start, end - 1);
         editor.apply({ kind: 'setLink', url: link.url, text: link.text });

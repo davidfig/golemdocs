@@ -16,6 +16,8 @@
 - Screen readers no longer find a stale "laying out…" message left behind once a document has opened.
 - A PDF whose text you changed in Edit PDF now converts to Word (or any other format) with the text as you changed it, and text you redacted no longer comes through in the converted document.
 - In the Files sidebar, the row under the pointer no longer looks just like the open document's row, which made it seem that two documents were open. The open document's row now also has a bar at its side and bold text.
+- A picture's zoom now counts its own pixels, so 100% shows one screen pixel for each pixel of the picture. Very small pictures showed a zoom far below how much they were magnified, and very large ones a zoom above it.
+- A small picture magnified a lot now shows its pixels as sharp squares, as picture editors do, rather than smoothed into a blur.
 
 ## 0.56.0 - 2026-12-03
 

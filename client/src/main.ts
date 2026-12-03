@@ -528,6 +528,35 @@ try {
 const pictureSizes = new WeakMap<object, { width: number; height: number }>();
 const pictureSizing = new WeakSet<object>();
 
+/** A picture's size in pixels, read from its file the first time it is asked for (null until then). */
+function pictureSize(s: DocumentSession): { width: number; height: number } | null {
+  const known = pictureSizes.get(s.doc);
+  if (known || pictureSizing.has(s.doc) || !s.loaded) return known ?? null;
+  const doc = s.doc;
+  pictureSizing.add(doc);
+  void s.channel
+    .convert(doc.kind as Format)
+    .then((bytes) => {
+      const size = sniffImage(bytes);
+      if (!size) return;
+      pictureSizes.set(doc, { width: size.width, height: size.height });
+      requestRender();
+    })
+    .catch(() => pictureSizing.delete(doc));
+  return null;
+}
+
+/**
+ * How much a picture's zoom is told bigger than its camera's: a picture's zoom is in its own pixels (100%: one CSS pixel each),
+ * whatever size its page was given (imageDoc.ts gives a tiny picture an inch, and shrinks a huge one to Word's largest page).
+ * 1 for anything else, or a picture whose size isn't known yet.
+ */
+function pictureZoomScale(s: DocumentSession = session): number {
+  const size = isPicture(s) ? pictureSize(s) : null;
+  const page = s.pages[0];
+  return size && page && size.width > 0 ? (page.width * CSS_PX_PER_POINT) / size.width : 1;
+}
+
 // View: Print layout or Flow, remembered in this browser for each kind of file (ui/viewMode.ts) and set again as each document
 // opens, in the pane it opens in (`DocumentView.mode`). The third view, the page grid, is `grid`: it is left when another document
 // opens, back to this one.
@@ -5844,7 +5873,7 @@ function render(): void {
     renamable: renamable(),
     kind: textView.active ? 'largetext' : active.embeddedDrawing ? 'svg' : active.doc.kind,
     pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!active.selectedPicture,
-    zoom: active.view.camera.zoom,
+    zoom: active.view.camera.zoom * pictureZoomScale(active),
     pagesPanel: paneOpen('pages'),
     filesPanel: paneOpen('files'),
     chatPanel: paneOpen(CHAT_PANE),
@@ -5912,6 +5941,7 @@ function drawView(session: DocumentSession): FrameStats {
   syncFocus(session);
   // The renderer is the app's: what it draws with is the session's, given on each draw (each pane's, once there are several).
   renderer.images = session.images;
+  if (session.images) session.images.pixelGrid = isPicture(session);
   renderer.blanks = session.view.gridState.blanks;
   renderer.focusBand = session.view.focusBand;
   renderer.flat = reflowing(session);
@@ -7072,6 +7102,7 @@ const chromeHost = createChromeHost({
   },
   loading: (name) => (name === null ? loadingScreen.hide() : showLoading(name)),
   view: () => session.view,
+  zoomScale: () => pictureZoomScale(),
   pages: () => session.pages,
   bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
   open: (source) => {
@@ -10209,24 +10240,14 @@ function updateFooter(): void {
     // The page is the drawing's size at 96 dpi.
     picture = { width: Math.round((session.pages[0].width * 96) / 72), height: Math.round((session.pages[0].height * 96) / 72) };
   } else if (isPicture()) {
-    picture = pictureSizes.get(session.doc) ?? null;
-    if (!picture && !pictureSizing.has(session.doc)) {
-      const doc = session.doc;
-      pictureSizing.add(doc);
-      void pictureBytes().then((bytes) => {
-        const size = sniffImage(bytes);
-        if (!size) return;
-        pictureSizes.set(doc, { width: size.width, height: size.height });
-        requestRender();
-      });
-    }
+    picture = pictureSize(session);
   }
   const center = session.view.camera.toDocument(session.view.width / 2, session.view.height / 2);
   const here = reflowing() ? null : nearestPage(session.pages, center.x, center.y);
   footer.update({
     kind: session.doc.kind,
     page: here ? { current: session.pages.indexOf(here) + 1, count: session.pages.length } : null,
-    zoom: session.view.camera.zoom,
+    zoom: session.view.camera.zoom * pictureZoomScale(),
     // A book says how far through it the reader is, not how many words it has.
     words: isBook() ? null : session.footerWords,
     written: writtenForFooter(),

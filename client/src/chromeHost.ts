@@ -32,6 +32,8 @@ export interface AppHooks {
   prepareNew(folderId: string | null | undefined): Promise<void>;
   /** The active document's view: its camera, and its size in CSS pixels (the pane's, not the canvas's). */
   view(): { camera: Camera; width: number; height: number };
+  /** The zoom shown per camera zoom: 1, but for a picture whose page isn't its pixels' size (see `pictureZoomScale` in main.ts). */
+  zoomScale?(): number;
   pages(): readonly GpuPage[];
   bounds(): Bounds;
   open(source: DocumentSource): void;
@@ -379,7 +381,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
   const zoomTo = (to: ZoomTarget): void => {
     const { camera, width, height } = app.view();
     if (typeof to === 'number') {
-      camera.zoomAt(width / 2, height / 2, to / camera.zoom);
+      camera.zoomAt(width / 2, height / 2, to / (app.zoomScale?.() ?? 1) / camera.zoom);
     } else if (to === 'allPages') {
       camera.fit(app.bounds(), width, height);
     } else if (app.engine()) {

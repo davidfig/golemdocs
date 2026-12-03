@@ -214,3 +214,18 @@ test('a CSV’s date column is wide enough for its dates when it opens (QA 4.11)
   // Fitting it is not a change to the file: there is nothing to undo.
   expect((await page.evaluate(() => (window as unknown as { sheetEditor: { state(): { canUndo: boolean } } }).sheetEditor.state().canUndo))).toBe(false);
 });
+
+test('a pivot table’s columns fit its labels once it is refreshed (QA 4.09)', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  await dropFile(page, { name: 'pivots.xlsx', buffer: readFileSync(resolve(process.cwd(), 'client/test/fixtures/sheets/pivots.xlsx')), mimeType: 'application/octet-stream' });
+  await waitForOpen(app, 'pivots.xlsx');
+  await expect.poll(async () => (await state(page)).loaded, { timeout: 20_000 }).toBe(true);
+  await page.getByRole('tab', { name: 'Pivot' }).click();
+  await expect.poll(async () => (await state(page)).info?.name).toBe('Pivot');
+  const before = await Promise.all([0, 1, 2].map((c) => columnWidth(page, c)));
+  await app.menu('Sheet', 'PivotTable', 'Refresh');
+  // "Row Labels", "Sum of Amount" and "Grand Total" are wider than a column of the default width.
+  await expect.poll(async () => (await Promise.all([0, 1, 2].map((c) => columnWidth(page, c)))).some((w, i) => w > before[i])).toBe(true);
+  const widths = await Promise.all([0, 1, 2].map((c) => columnWidth(page, c)));
+  widths.forEach((w, i) => expect(w).toBeGreaterThanOrEqual(before[i]));
+});

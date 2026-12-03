@@ -537,7 +537,10 @@ test('Insert › PivotTable makes a pivot on a new sheet from the field list; it
   await page.getByRole('menuitem', { name: 'PivotTable Fields' }).click();
   await area(1, 'Columns')();
   await dialog.getByRole('button', { name: 'OK' }).click();
-  await clickCell(page, 3, 1);
+  // By name: the pivot's columns widen to fit it just after, which would move a click.
+  const nameBox = page.getByRole('textbox', { name: 'Name box' });
+  await nameBox.fill('B4');
+  await nameBox.press('Enter');
   await expect.poll(async () => (await state(page)).content.input).toBe('Pens');
 });
 

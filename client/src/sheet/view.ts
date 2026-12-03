@@ -370,7 +370,7 @@ export class SheetEditorView {
         if (this.fitOnOpen) {
           this.fitOnOpen = false;
           const cols = this.info?.cols ?? 0;
-          if (cols) void this.fitNumbers(range(0, Math.min(cols, 64) - 1), true);
+          if (cols) void this.fitNumbers(range(0, Math.min(cols, 64) - 1), { opening: true });
         }
         break;
       case 'image':
@@ -727,7 +727,8 @@ export class SheetEditorView {
     this.placeEditor();
     this.formulaInput.readOnly = !!reply.content.locked;
     const sel = this.selection;
-    this.nameBox.value = sel.r0 === sel.r1 && sel.c0 === sel.c1 ? `${columnName(at.col)}${at.row + 1}` : rangeName(sel);
+    // Not while a name is being typed into it (a late edit reloads the active cell).
+    if (document.activeElement !== this.nameBox) this.nameBox.value = sel.r0 === sel.r1 && sel.c0 === sel.c1 ? `${columnName(at.col)}${at.row + 1}` : rangeName(sel);
     void this.speak();
   }
 
@@ -1064,7 +1065,7 @@ export class SheetEditorView {
   private pivotItems(pivot: number): PopupItem[] {
     return [
       { label: t('sheet.op.pivotFields'), run: () => void this.editPivotFields(pivot) },
-      { label: t('sheet.op.refreshPivots'), run: () => void this.edit({ kind: 'refreshPivots' }) },
+      { label: t('sheet.op.refreshPivots'), run: () => void this.pivotEdit({ kind: 'refreshPivots' }) },
     ];
   }
 
@@ -1112,7 +1113,15 @@ export class SheetEditorView {
     const choice = await askPivotFields(facts.names, facts.values, facts.choice);
     this.afterCard();
     if (!choice || JSON.stringify(choice) === JSON.stringify(facts.choice)) return;
-    void this.edit({ kind: 'pivotFields', index, choice });
+    void this.pivotEdit({ kind: 'pivotFields', index, choice });
+  }
+
+  /** An edit that lays a pivot table out again; its columns then fit what it shows. */
+  private async pivotEdit(op: EditOp): Promise<void> {
+    const changed = await this.edit(op);
+    if (!changed?.ranges.length || changed.message) return;
+    const cols = [...new Set(changed.ranges.flatMap((r) => columnsOf(r)))].sort((a, b) => a - b);
+    await this.fitNumbers(cols, { pivot: true });
   }
 
   /** Select Data: the chart's series and categories in a dialog. */
@@ -1279,6 +1288,11 @@ export class SheetEditorView {
         e.preventDefault();
         this.focus();
       }
+    });
+    // Left without going anywhere: it names the selection again.
+    this.nameBox.addEventListener('blur', () => {
+      const sel = this.selection;
+      this.nameBox.value = sel.r0 === sel.r1 && sel.c0 === sel.c1 ? `${columnName(this.active.col)}${this.active.row + 1}` : rangeName(sel);
     });
     this.tabList.addEventListener('keydown', (e) => this.tabKey(e));
     onContextMenu(this.tabList, (e) => {
@@ -1900,18 +1914,19 @@ export class SheetEditorView {
   /**
    * Widens columns of the default width whose numbers or dates would show as ####, as Excel does when one is typed: the
    * widening is part of that edit (undone with it). `opening`: a CSV file just read, whose columns are fitted without
-   * counting as a change to it.
+   * counting as a change to it. `pivot`: the columns a pivot table was laid out in, widened for all their text, whatever
+   * their width (Excel's "autofit column widths on update").
    */
-  private async fitNumbers(cols: number[], opening = false): Promise<void> {
+  private async fitNumbers(cols: number[], how: { opening?: boolean; pivot?: boolean } = {}): Promise<void> {
     const sheet = this.sheetIndex;
     for (const c of cols) {
       const g = this.geometry;
       if (!g || this.readOnly || sheet !== this.sheetIndex) return;
-      if (g.cols.custom(c) || g.cols.hidden(c)) continue;
-      const widest = await this.widestText(c, true);
+      if ((g.cols.custom(c) && !how.pivot) || g.cols.hidden(c)) continue;
+      const widest = await this.widestText(c, !how.pivot);
       if (widest === null || sheet !== this.sheetIndex) return;
       const need = widest ? fitWidth(widest) : 0;
-      if (need > (this.geometry ?? g).cols.size(c)) await this.edit({ kind: 'columnWidth', cols: [c], size: need, join: true }, opening);
+      if (need > (this.geometry ?? g).cols.size(c)) await this.edit({ kind: 'columnWidth', cols: [c], size: need, join: true }, how.opening);
     }
   }
 
@@ -1988,8 +2003,8 @@ export class SheetEditorView {
       clientX: canvas.left + x,
       clientY: canvas.top + y + 8,
       fields: pivot.fields.length > 1 ? { names: pivot.fields.map((f) => f.name), current: which, choose: (i) => void this.openPivotFilter(pivot, x, y, i) } : undefined,
-      sort: (descending) => void this.edit({ kind: 'pivotField', index: pivot.index, field, sort: descending ? 'descending' : 'ascending' }),
-      apply: (choice) => void this.edit({ kind: 'pivotField', index: pivot.index, field, shown: choice.values }),
+      sort: (descending) => void this.pivotEdit({ kind: 'pivotField', index: pivot.index, field, sort: descending ? 'descending' : 'ascending' }),
+      apply: (choice) => void this.pivotEdit({ kind: 'pivotField', index: pivot.index, field, shown: choice.values }),
       closed: () => this.focus(),
     });
   }
@@ -2999,7 +3014,7 @@ export class SheetEditorView {
         void this.editNote();
         return;
       case 'refreshPivots':
-        void this.edit({ kind: 'refreshPivots' });
+        void this.pivotEdit({ kind: 'refreshPivots' });
         return;
       case 'insertPivot':
         void this.insertPivot(this.ranges.length === 1 ? sel : { r0: this.active.row, c0: this.active.col, r1: this.active.row, c1: this.active.col });

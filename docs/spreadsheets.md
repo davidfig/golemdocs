@@ -647,7 +647,8 @@ fits the column (the worker sends each style's longest texts, the page measures 
 date typed into a column of the default width that would show as `####` widens it the same way (`fitNumbers`, only
 the column's numbers measured), as a `columnWidth` edit with `join`, which History folds into the edit before it, so one
 undo takes back both; a CSV or TSV file opened with no widths of its own has its columns fitted so, without counting as a
-change. `=TODAY()`, `=NOW()` and `=DATE()` give a General cell a date format (`formulaFormat`).
+change. `=TODAY()`, `=NOW()` and `=DATE()` give a General cell a date format (`formulaFormat`). A pivot laid out again (Refresh, its field list, a
+field's sort or filter) widens its columns for all their text, whatever their width, the same joined way (`pivotEdit`).
 
 **Conditional formatting** (`sheet/conditional.ts`): read from the XML around the cells (and from an image's copy of it),
 evaluated in the worker as tiles are built (`ConditionalPainter`: `cellIs`, formula rules and every rule type Excel writes a

@@ -52,7 +52,7 @@ test('converting to Markdown switches the document in place, keeps its text and 
   await convertTo(app, 'Markdown (.md)', 'Markdown');
   expect(await app.text()).toBe('Some text\nMore text');
   await expect(app.page).toHaveTitle('Document1.md - Golem Docs');
-  await expect.poll(() => status(app.page)).toMatch(/^Now editing as Markdown\. .*only downloading a \.md file leaves out fonts, colors/);
+  await expect.poll(() => status(app.page)).toMatch(/^Now editing as Markdown\. .*only downloading a \.md file leaves out pictures, fonts, colors/);
   // The same document, not a second one: the dashboard shows it once, under its new name.
   await app.menu('File', 'Open…');
   await expect(app.page.getByRole('button', { name: /^Open Document1/ })).toHaveCount(1);
@@ -62,14 +62,32 @@ test('converting to Markdown switches the document in place, keeps its text and 
 test('the notice after a conversion says what the new format leaves out', { tag: '@heavy' }, async ({ app }) => {
   await blankWith(app, 'Some text');
   await convertTo(app, 'Plain Text (.txt)', 'Plain Text');
-  await expect.poll(() => status(app.page)).toMatch(/only downloading a \.txt file leaves out all formatting, tables and images/);
+  await expect.poll(() => status(app.page)).toBe('Now editing as Plain Text. Only the text was kept.');
   await convertTo(app, 'Web Page (.html)', 'Web Page');
   // A web page opens as a page of its own (slower than a document), and its notice comes once it has: as long as convertTo allows.
-  await expect.poll(() => status(app.page), { timeout: 30_000 }).toMatch(/only downloading a \.html file leaves out page setup, headers and footers, comments and embedded pictures/);
+  await expect.poll(() => status(app.page), { timeout: 30_000 }).toMatch(/only downloading a \.html file leaves out page setup, headers and footers, and comments\./);
   await convertTo(app, 'Word Document (.docx)', 'Word Document');
   await expect.poll(() => status(app.page)).toBe('Now editing as Word Document. Nothing was lost.');
   await convertTo(app, 'PDF (.pdf)', 'PDF');
   await expect.poll(() => status(app.page)).toContain('Now shown as PDF, which can’t be edited.');
+});
+
+test('Plain Text asks first, and Cancel keeps the document as it was', async ({ app, page }) => {
+  await blankWith(app, 'Kept as it is');
+  await app.menu('File', 'Convert To', 'Plain Text (.txt)');
+  const dialog = page.getByRole('alertdialog', { name: 'Convert to Plain Text?' });
+  await expect(dialog).toContainText('Formatting, headings, lists, tables, pictures and links are removed');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  expect(await formatLabel(page)).toBe('Word Document');
+});
+
+test('a markup format says a download leaves out pictures, not that nothing was lost', async ({ app }) => {
+  await blankWith(app, 'Some text');
+  await convertTo(app, 'LaTeX (.tex)', 'LaTeX');
+  await expect.poll(() => status(app.page)).toBe('Now editing as LaTeX. The document keeps everything; only downloading a .tex file leaves out its pictures and any formatting LaTeX can’t express.');
+  await convertTo(app, 'OPML (.opml)', 'OPML');
+  await expect.poll(() => status(app.page)).toMatch(/leaves out tables, quotes, lists and pictures\.$/);
 });
 
 test('a workbook made by converting says so once it has opened, though it opens after a wait', async ({ app }) => {

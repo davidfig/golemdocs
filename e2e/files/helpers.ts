@@ -317,9 +317,18 @@ export async function waitForSaved(page: Page, name = '.*'): Promise<void> {
   await expect.poll(() => status(page), { timeout: 15_000 }).toMatch(new RegExp(`Saved “${name}” in this browser`));
 }
 
+/** Says yes to Convert To › Plain Text's question (it keeps only the words). */
+export async function confirmPlainText(page: Page): Promise<void> {
+  const dialog = page.getByRole('alertdialog', { name: 'Convert to Plain Text?' });
+  await expect(dialog).toContainText('converting it back won’t bring them back');
+  await dialog.getByRole('button', { name: 'Convert' }).click();
+}
+
 /** File ▸ Convert To ▸ `menuLabel` (e.g. 'OpenDocument Text (.odt)'); resolves once the document is open in that format. */
 export async function convertTo(app: App, menuLabel: string, formatName: string): Promise<void> {
   await app.menu('File', 'Convert To', menuLabel);
+  // Plain text keeps only the words, so the app asks first.
+  if (menuLabel.startsWith('Plain Text')) await confirmPlainText(app.page);
   await expect.poll(() => formatLabel(app.page), { timeout: 30_000 }).toBe(formatName);
   await app.ready();
   await app.settle();

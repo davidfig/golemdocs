@@ -121,6 +121,7 @@ import { flowOptions, lineCharacters, onFlowOptionsChange, rereadFlowOptions, se
 import { GpuPage } from './webgl/gpuPage.ts';
 import { PageRenderer, type FrameStats, type PaneOrigin } from './webgl/pageRenderer.ts';
 import { getLocale, initLocale, t, type MessageKey } from './i18n/index.ts';
+import { convertLosesContent, switchedNoticeKey } from './formats/convertNotice.ts';
 import { FindDialog } from './ui/findDialog.ts';
 import { SpellDialog } from './ui/spellDialog.ts';
 import { autoCorrectOptions, autoCorrectReplacements, onAutoCorrect, rereadAutoCorrect } from './ui/autoCorrect.ts';
@@ -4217,13 +4218,7 @@ const KEEPS_LIVE: ReadonlySet<string> = new Set(['docx', 'odt', 'md', 'html', 'w
 /** Said once the document has opened in its new format (what exporting to it leaves out, where that's something). */
 function switchedNotice(to: Format): string {
   const { label, extensions } = FORMATS[to];
-  if (to === 'pdf') return t('app.switchedPdf');
-  const params = { label, extension: extensions[0] ?? '' };
-  if (to === 'md') return t('app.switchedMd', params);
-  if (to === 'txt') return t('app.switchedTxt', params);
-  if (to === 'html') return t('app.switchedHtml', params);
-  if (to === 'jpeg' || to === 'webp') return t('app.switchedPictureLossy', params);
-  return t('app.switchedLossless', params);
+  return t(switchedNoticeKey(to) as MessageKey, { label, extension: extensions[0] ?? '' });
 }
 
 /**
@@ -4252,6 +4247,13 @@ async function convertTo(to: DocumentKind): Promise<void> {
   if (!inGrid && !(await openAsDocument())) return;
   const from = session.doc.kind;
   if (to === from) return;
+  // Plain text keeps only the words, here as well as in a file: asked first.
+  if (convertLosesContent(from, to)) {
+    const asked = session.doc;
+    const yes = await showChoice(t('app.convertTxtTitle'), h('p', { text: t('app.convertTxtBody') }), [{ label: t('app.convertTxtButton'), value: true, primary: true }], { role: 'alertdialog' });
+    focusInput();
+    if (yes !== true || session.doc !== asked) return;
+  }
   // A drawing's pictures are made from the drawing itself (at full resolution), as a document's pages are drawn into one.
   if (PICTURE_KINDS.includes(to) && !PICTURE_KINDS.includes(from) && !VECTOR_KINDS.includes(from)) return convertToPicture(to as 'png' | 'jpeg' | 'webp');
   if (VECTOR_KINDS.includes(to) && !VECTOR_KINDS.includes(from)) return convertToDrawing(to as 'svg' | 'svgz');

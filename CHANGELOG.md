@@ -6,6 +6,8 @@
 
 - Spreadsheets and CSV files opened one right after another (importing several in a row, say) are all kept. Before, a workbook was lost if the next file opened within a second of it.
 - Deleting from the Files sidebar or File › Open now says that the documents go to the Trash, where they can be restored for 30 days. It used to say they were deleted permanently.
+- File › Convert To › Plain Text now asks first, since plain text keeps only the words: formatting, tables, lists and pictures are removed and converting back doesn't bring them back. It used to say the document kept everything.
+- After Convert To, the message says what a downloaded file leaves out: pictures for Markdown, LaTeX, Typst, AsciiDoc, reStructuredText, Org, MediaWiki, Textile, DocBook, JATS, FictionBook and Jupyter; tables, quotes, lists and pictures for OPML; everything but the first table for CSV and TSV. It used to say "Nothing was lost."
 
 ## 0.56.0 - 2026-12-03
 

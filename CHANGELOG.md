@@ -2,6 +2,12 @@
 
 ## 0.57.0 - Unreleased
 
+### Changed
+
+- Typing a table row by row in a sheet: after a run of Tabs, Enter goes to the next row of the column the run began in, as in Excel, instead of further to the right.
+- Workbooks and presentations no longer offer View › Print Layout, Flow, Page Grid, Ruler, Hide Space Between Pages and Formatting Marks, or the ¶ button, which did nothing to them. In a presentation, the status bar's Page Grid button opens the Slide Sorter and Print Layout goes back to the slides; a workbook's status bar has no view buttons.
+- The Sheet menu fits on a laptop's screen: Insert, Delete, Clear, Hide and Unhide, Freeze, Merge and Alignment are now submenus, and Increase and Decrease Decimal are in Number Format.
+
 ### Fixed
 
 - Text in Arabic, Hebrew, Thai, Devanagari and the other Indian scripts, Armenian, Georgian, Ethiopic, Khmer, Lao and Myanmar is now drawn in documents, spreadsheet cells and large text files, where it was a blank gap. Each script's font is fetched only when a document uses it. The letters are drawn one by one for now: Arabic and Hebrew still run left to right, with Arabic letters unjoined.
@@ -38,7 +44,6 @@
 - The keys of the Equation dialog have names a screen reader can say ("Fraction", "Square root") rather than their LaTeX.
 - The grammar check now catches “he go”, “she don’t” and “I has”, and no longer flags a correct “does he have” or “if she were”.
 - Typing a font that isn't one of the app's fonts into the Font box now says that the text is shown in a similar one (the name is kept for other apps).
-
 - Tab at the start of a list item (or with whole items selected) moves it a level in, and Shift+Tab moves it a level out, as the Increase and Decrease Indent buttons do. Tab used to type a tab character after the number.
 - Deleting all the text a comment is on now deletes the comment too, as in Word. It used to stay behind, invisible, still counted in the Comments panel's title.
 - The button that posts a new comment now says Comment rather than Reply.
@@ -55,14 +60,6 @@
 - Zooming in or out from the keyboard, the View menu or the zoom box keeps the caret where it is, rather than leaving a blank part of the page on screen.
 - Opening the Comments pane (or another pane) beside a page shown at 100% no longer zooms it out.
 - A document's right-click menu now has Font…, Paragraph…, Bullets and Numbering, and Hyperlink… and Comment, as in Word, and offers Synonyms only for a word rather than a whole selection.
-### Changed
-
-- Typing a table row by row in a sheet: after a run of Tabs, Enter goes to the next row of the column the run began in, as in Excel, instead of further to the right.
-- Workbooks and presentations no longer offer View › Print Layout, Flow, Page Grid, Ruler, Hide Space Between Pages and Formatting Marks, or the ¶ button, which did nothing to them. In a presentation, the status bar's Page Grid button opens the Slide Sorter and Print Layout goes back to the slides; a workbook's status bar has no view buttons.
-- The Sheet menu fits on a laptop's screen: Insert, Delete, Clear, Hide and Unhide, Freeze, Merge and Alignment are now submenus, and Increase and Decrease Decimal are in Number Format.
-
-### Fixed
-
 - Sorting with a whole column selected (click its letter, then Sheet › Sort A to Z or Z to A) sorts the rows of the whole table that column belongs to, so every row keeps its own cells. It used to reorder that column alone.
 - Double-clicking a cell right after clicking it no longer opens the editor with the previous cell's text, and text typed into a cell is no longer lost when it matches the cell you just left.
 - Sheet › Rename Sheet now turns the sheet's tab into a name field, as the tab's own menu does. It used to do nothing, and what you typed went into a cell.

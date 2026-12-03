@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CONVERT_ORDER, FORMAT_GROUPS, PICTURE_CONVERT_ORDER, VECTOR_CONVERT_ORDER, convertTargets, formatGroup } from '../src/ui/formats.ts';
+import { CONVERT_ORDER, FORMAT_GROUPS, FORMATS, PICTURE_CONVERT_ORDER, VECTOR_CONVERT_ORDER, convertTargets, formatAllows, formatGroup } from '../src/ui/formats.ts';
 
 test('every format that can be converted to is in a group, so none falls under Popular by default', () => {
   const grouped = new Set(FORMAT_GROUPS.flatMap((g) => g.kinds));
@@ -19,4 +19,9 @@ test('each group heading appears once in the list of formats', () => {
 test('an email message and a notebook are listed with the documents', () => {
   assert.equal(formatGroup('eml'), 'documents');
   assert.equal(formatGroup('ipynb'), 'documents');
+});
+
+test('Markdown takes comments, which it keeps as CriticMarkup', () => {
+  assert.ok(formatAllows(FORMATS.md, { kind: 'insertComment' }));
+  assert.ok(!formatAllows(FORMATS.txt, { kind: 'insertComment' }));
 });

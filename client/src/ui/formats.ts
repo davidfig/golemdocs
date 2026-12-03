@@ -268,6 +268,8 @@ export const FORMATS: Record<DocumentKind, FormatProfile> = {
     indent: true,
     tables: true,
     links: true,
+    // Kept in the file as CriticMarkup (see formats/markdown.ts).
+    comments: true,
     codeBlocks: true,
     horizontalRule: true,
   },

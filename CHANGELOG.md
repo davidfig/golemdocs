@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.55.1 - Unreleased
+
+### Fixed
+
+- Insert › Comment now works in Markdown documents, where it was greyed out. The comments are kept in the file itself, in the CriticMarkup form other Markdown editors know.
+
 ## 0.55.0 - 2026-12-02
 
 ### Added

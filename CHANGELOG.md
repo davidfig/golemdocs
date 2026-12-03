@@ -19,6 +19,7 @@
 - Screen readers now say a different name for every swatch of the Font Color and Highlight palettes (Sea Green, Sky Blue, Lavender…) rather than "Blue" eight times.
 - Zooming in or out from the keyboard, the View menu or the zoom box keeps the caret where it is, rather than leaving a blank part of the page on screen.
 - Opening the Comments pane (or another pane) beside a page shown at 100% no longer zooms it out.
+- A document's right-click menu now has Font…, Paragraph…, Bullets and Numbering, and Hyperlink… and Comment, as in Word, and offers Synonyms only for a word rather than a whole selection.
 
 ## 0.56.0 - 2026-12-03
 

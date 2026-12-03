@@ -5337,6 +5337,9 @@ const MENU_SYNONYMS = 10;
 
 /** The Edit menu's clipboard commands, which every right-click menu in a file starts with: the same commands, run the same way as from the menu bar, so they work for every kind of file. */
 const CLIPBOARD_COMMANDS = ['edit.cut', 'edit.copy', 'edit.paste', 'edit.selectAll'];
+/** A document's right-click menu on text: the Format menu's commands for it, in that menu's order, and the Insert menu's that go on it. */
+const TEXT_MENU_FORMAT = ['format.font', 'format.paragraph', 'format.bullets', 'format.numbering'];
+const TEXT_MENU_INSERT = ['insert.link', 'insert.comment'];
 function clipboardItems(): PopupItem[] {
   // Whether something is selected is read now, not at the last frame: the menu often opens straight after a selection changed.
   chrome.update({ ...editingState(), ...(vector && isDrawing() && { vector: vector.state(paneOpen('layers')) }) });
@@ -5349,7 +5352,8 @@ function commandItems(ids: readonly (string | 'separator')[]): PopupItem[] {
   return ids.flatMap((id): PopupItem[] => {
     if (id === 'separator') return [id];
     const command = registry.get(id);
-    return registry.isAvailable(command) ? [{ label: command.plainLabel, run: () => void registry.execute(command), disabled: !registry.isEnabled(command) }] : [];
+    // Labelled as in the menu bar: one that opens a dialog keeps its "…".
+    return registry.isAvailable(command) ? [{ label: stripMnemonic(command.label), run: () => void registry.execute(command), disabled: !registry.isEnabled(command) }] : [];
   });
 }
 
@@ -5363,9 +5367,12 @@ function clipboardMenu(at: { x: number; y: number }): void {
 function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdate['spell']>['word'], table: boolean, live?: string): void {
   const item = (id: string) => ({ label: chrome.registry.get(id).plainLabel, run: () => void chrome.registry.execute(id) });
   const label = (key: Parameters<typeof t>[0]) => stripMnemonic(t(key));
-  const items: PopupItem[] = [...clipboardItems(), 'separator'];
-  // A file that can't be edited offers no synonyms to put in: only the clipboard.
-  if (!FORMATS[session.doc.kind].editable) word = undefined;
+  const editable = FORMATS[session.doc.kind].editable;
+  // As in Word: the clipboard, then formatting the text, then the word's synonyms, then what can be put on it (a link, a comment).
+  const items: PopupItem[] = [...clipboardItems(), 'separator', ...(editable ? [...commandItems(TEXT_MENU_FORMAT), 'separator' as const] : [])];
+  // A file that can't be edited offers no synonyms to put in: only the clipboard. Nor does a selection of more than the word.
+  const selected = session.selection.text.trim();
+  if (!editable || (selected && word && selected !== word.text)) word = undefined;
   if (word) {
     const selectWord = () => send({ kind: 'select', paragraph: word.paragraph, from: word.from, to: word.to });
     // The menu opens at once: the synonyms come from the layout worker (which fetches the thesaurus the first time) and fill the submenu when they arrive.
@@ -5396,6 +5403,7 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
       },
     );
   }
+  if (editable) items.push('separator', ...commandItems(TEXT_MENU_INSERT));
   if (table) {
     items.push('separator');
     items.push(

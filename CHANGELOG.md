@@ -5,6 +5,7 @@
 ### Fixed
 
 - Spreadsheets and text files have File › Version History and Trash, and Tools › Options, like every other kind of file, and their File menu is grouped the same way.
+- The Window menu no longer ticks Comments and Layers when their panes aren't showing; with no comments, or outside a picture or drawing, they are greyed out instead of doing nothing.
 
 ## 0.56.0 - 2026-12-03
 

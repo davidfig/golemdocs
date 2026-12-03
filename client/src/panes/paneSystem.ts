@@ -203,6 +203,12 @@ export class PaneSystem {
     return panes(this.layout).some((p) => p.kind === kind);
   }
 
+  /** Whether a pane of `kind` has something to show for the open document (Comments only with comments, Layers only in a picture or drawing). */
+  canShow(kind: string): boolean {
+    const spec = paneKind(kind);
+    return !!spec && (spec.available?.() ?? true);
+  }
+
   /** Whether a pane of `kind` is on the screen now (in the layout, its group's shown pane, its group shown). */
   showing(kind: string): boolean {
     for (const [id, frame] of this.frames) if (frame.ref.kind === kind && frame.visible && findPane(this.layout, id)) return true;

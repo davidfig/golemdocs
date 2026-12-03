@@ -14,6 +14,8 @@ export const panels = {
   'panels.pages.label': 'Overview',
   'panels.pages.list': 'Pages',
   'panels.pages.page': 'Page {number}',
+  'panels.pages.pageHidden': 'Page {number}, hidden',
+  'panels.pages.numberHidden': '{number} (hidden)',
   'panels.pages.delete': 'Delete page {number}',
   'panels.pages.map': 'Document overview',
   'panels.pages.textMap': 'File overview',

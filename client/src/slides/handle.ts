@@ -193,7 +193,7 @@ export class SlidesEditor {
   }
 
   /** The slides, for the slide strip. */
-  stripPages(): readonly { width: number; height: number }[] {
+  stripPages(): readonly { width: number; height: number; hidden?: boolean }[] {
     return this.view?.isOpen ? this.view.stripPages() : [];
   }
 

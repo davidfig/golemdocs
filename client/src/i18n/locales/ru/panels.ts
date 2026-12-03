@@ -214,6 +214,8 @@ export const panels: Catalog = {
   'panels.pages.label': 'Обзор',
   'panels.pages.list': 'Страницы',
   'panels.pages.page': 'Страница {number}',
+  'panels.pages.pageHidden': 'Страница {number}, скрыта',
+  'panels.pages.numberHidden': '{number} (скрыта)',
   'panels.pages.delete': 'Удалить страницу {number}',
   'panels.pages.map': 'Обзор документа',
   'panels.pages.textMap': 'Обзор файла',

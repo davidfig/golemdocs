@@ -182,6 +182,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.label': '概览',
   'panels.pages.list': '页面',
   'panels.pages.page': '第 {number} 页',
+  'panels.pages.pageHidden': '第 {number} 页，已隐藏',
+  'panels.pages.numberHidden': '{number}（已隐藏）',
   'panels.pages.delete': '删除第 {number} 页',
   'panels.pages.map': '文档概览',
   'panels.pages.textMap': '文件概览',

@@ -17,6 +17,11 @@
 - A circular reference (a formula that refers to its own cell, directly or through others) now shows 0 and says so when you enter it, as Excel does. It used to count up by one each time the sheet recalculated.
 - A formula that cannot be read, such as `=SUM(` or `=1+`, is no longer entered as text showing `#NAME?`: a message says what is wrong and the cell stays open to put it right. To type text that starts with =, put an apostrophe before it.
 - Opening or editing a PowerPoint presentation no longer logs a search-index error.
+- Slides: a hidden slide's "(hidden)" mark in Print Layout is no longer cut off; when the margin is too narrow it shows as a tag in the slide's corner.
+- Slides: Insert › Text Box followed by Escape (or clicking away) without typing no longer leaves an empty text box behind.
+- Slides: the Overview strip shows slides in their new order straight away after adding, duplicating, moving, deleting or undoing, and marks hidden slides "(hidden)", for screen readers too.
+- Screen readers now read a dialog's set of choice buttons as a named group of separate options: in Slide › Theme, "Slides" with "Light" and "Dark", where the first button used to be read as "SlidesLightDark".
+- Slides: empty placeholders on a slide now say "Click to add title" and "Click to add text" instead of the master's "Click to edit Master title style".
 
 ## 0.56.0 - 2026-12-03
 

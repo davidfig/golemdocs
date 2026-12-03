@@ -15,16 +15,18 @@ import { h } from '../ui/dom.ts';
 import { attachTextInput, focusTextInput } from '../ui/textInput.ts';
 import { showPopupMenu, type PopupItem } from '../ui/popupMenu.ts';
 import { announce } from '../ui/announce.ts';
+import { forcedColors } from '../ui/accessibilityOptions.ts';
 import { IS_MAC } from '../ui/shortcuts.ts';
 import type { Region } from '../ui/focusRegions.ts';
 import { SLIDE_ONLY_OPS, type Action, type FormatState, type SlidesOp } from '../ui/actions.ts';
 import { readClipboard } from '../ui/clipboard.ts';
 import { hexOf } from '../drawingml/color.ts';
+import { hasText, txBodyOf } from '../drawingml/text.ts';
 import { ShapeEditor, type ShapeChange } from '../drawingml/editor.ts';
 import { isLinePreset, SHAPE_GROUPS } from '../drawingml/shapeChoices.ts';
 import { shapeMenuItems, shapeName } from '../ui/shapePicker.ts';
 import { Deck, isSlidePart, masterOfPage, paragraphText, type LayoutPart, type PagePart, type SlidePart } from './deck.ts';
-import { History, Transaction } from './history.ts';
+import { History, Transaction, type Step } from './history.ts';
 import { EMU_PER_PX, at, kid, kids } from './ooxml.ts';
 import { SlideFonts } from './fonts.ts';
 import { colorContext, slideScene, type ShapeView, type SlideScene } from './scene.ts';
@@ -56,6 +58,27 @@ export interface SlidesEditorDeps {
 
 /** Gap between slides down the page, and in the sorter, in points. */
 const GAP = 28;
+
+/** A hidden slide's mark when the margin beside it has no room for it: a small dark tag in the slide's top left corner. */
+function hiddenTag(ctx: CanvasRenderingContext2D, text: string, left: number, top: number, width: number, ratio: number): void {
+  const pad = 4 * ratio;
+  const textW = ctx.measureText(text).width;
+  const tagW = Math.min(textW + 2 * pad, width - 2 * pad);
+  if (tagW <= 2 * pad) return;
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  const forced = forcedColors();
+  const css = (rgb: number): string => `#${rgb.toString(16).padStart(6, '0')}`;
+  ctx.fillStyle = forced ? css(forced.text) : 'rgba(40, 40, 40, 0.85)';
+  ctx.fillRect(left + pad, top + pad, tagW, 12 * ratio + 2 * pad);
+  ctx.fillStyle = forced ? css(forced.page) : '#ffffff';
+  ctx.beginPath();
+  ctx.rect(left + pad, top + pad, tagW, 12 * ratio + 2 * pad);
+  ctx.clip();
+  ctx.fillText(text, left + 2 * pad, top + 2 * pad);
+  ctx.restore();
+}
 /** A change to a slide, kept in the deck's history. */
 interface SlideChange extends ShapeChange {
   tx: Transaction;
@@ -167,6 +190,7 @@ export class SlidesEditorView {
       render: () => this.deps.render(),
       state: () => this.onState?.(),
       leftText: () => {
+        this.dropEmptyTextBox();
         this.history.seal();
         this.contentVersion++;
         this.onState?.();
@@ -283,15 +307,23 @@ export class SlidesEditorView {
     return { x: 0, y: 0, width: right, height: bottom };
   }
 
-  private strip: { width: number; height: number; slide: PagePart }[] = [];
+  private strip: { width: number; height: number; slide: PagePart; hidden: boolean }[] = [];
 
-  /** The slides as pages, for the slide strip (the pages panel): the same list, and the same page for a slide, until the slides change. */
-  stripPages(): readonly { width: number; height: number; slide: PagePart }[] {
+  /**
+   * The slides as pages, for the slide strip (the pages panel): the same list, and the same page for a slide, until the slides
+   * change. A slide hidden or shown again is a new page, so the strip marks it.
+   */
+  stripPages(): readonly { width: number; height: number; slide: PagePart; hidden: boolean }[] {
     const slides = this.pages;
-    if (this.strip.length !== slides.length || this.strip.some((p, i) => p.slide !== slides[i])) {
+    const hiddenAt = (slide: PagePart): boolean => !this.masterView && isHidden(slide);
+    if (this.strip.length !== slides.length || this.strip.some((p, i) => p.slide !== slides[i] || p.hidden !== hiddenAt(slides[i]))) {
       const known = new Map(this.strip.map((p) => [p.slide, p]));
       const { w, h: hh } = this.slideSize;
-      this.strip = slides.map((slide) => known.get(slide) ?? { width: w, height: hh, slide });
+      this.strip = slides.map((slide) => {
+        const page = known.get(slide);
+        const hidden = hiddenAt(slide);
+        return page && page.hidden === hidden ? page : { width: w, height: hh, slide, hidden };
+      });
     }
     return this.strip;
   }
@@ -484,7 +516,12 @@ export class SlidesEditorView {
           ctx.fillText(label, left, top - 6 * ratio);
         } else {
           ctx.textAlign = 'right';
-          ctx.fillText(label, left - 6 * ratio, top);
+          // "(hidden)" goes beside the number while the margin has room for it, else on a tag in the slide's corner.
+          if (!isHidden(p.slide) || ctx.measureText(label).width <= left - 12 * ratio) ctx.fillText(label, left - 6 * ratio, top);
+          else {
+            ctx.fillText(String(i + 1), left - 6 * ratio, top);
+            hiddenTag(ctx, t('slides.hidden'), left, top, w, ratio);
+          }
           ctx.textAlign = 'left';
         }
       }
@@ -993,9 +1030,32 @@ export class SlidesEditorView {
     const element = newShape(tree, textBox ? 'rect' : preset, frame, textBox ? t('slides.textBoxName') : name, textBox);
     tree.children.push(element);
     this.shapes.selected = [element];
-    this.commit(step);
-    if (textBox) this.shapes.editText(slide, element, element, 'end');
+    const made = this.commit(step);
+    if (textBox) {
+      this.shapes.editText(slide, element, element, 'end');
+      if (made && this.shapes.text?.element === element) this.newTextBox = { slide, element, step: made };
+    }
     announce(t('slides.inserted'));
+  }
+
+  /** A text box just inserted, until its text is first left: dropped then if it is still empty, as PowerPoint does. */
+  private newTextBox: { slide: PagePart; element: XmlElement; step: Step } | null = null;
+
+  private dropEmptyTextBox(): void {
+    const fresh = this.newTextBox;
+    this.newTextBox = null;
+    const deck = this.deck;
+    if (!fresh || !deck || this.readOnly || hasText(txBodyOf(fresh.element))) return;
+    const tree = treeOf(fresh.slide);
+    if (!tree.children.includes(fresh.element)) return;
+    // Nothing done since it was put in: as if it never was, with nothing to redo. Else (typed in, then emptied) it is deleted as a step of its own.
+    if (!this.history.discard(deck, fresh.step)) {
+      const step = new Transaction(deck, t('slides.op.deleteShape'));
+      deleteShapes(fresh.slide, [fresh.element], step);
+      this.history.commit(step, { before: null, after: null });
+    }
+    this.shapes.selected = [];
+    this.changed(true);
   }
 
   private insertTable(rows: number, cols: number): void {
@@ -1047,9 +1107,10 @@ export class SlidesEditorView {
 
   // ---- Undo ---------------------------------------------------------------------------------------------------------
 
-  private commit(tx: Transaction, structure = false, merge?: string, before?: unknown): void {
-    this.history.commit(tx, { before: before ?? null, after: null }, merge);
+  private commit(tx: Transaction, structure = false, merge?: string, before?: unknown): Step | null {
+    const step = this.history.commit(tx, { before: before ?? null, after: null }, merge);
     this.changed(structure || tx.touched.has(this.deck!.presentation.name));
+    return step;
   }
 
   get canUndo(): boolean {
@@ -1076,6 +1137,8 @@ export class SlidesEditorView {
     const deck = this.deck;
     if (!deck || this.readOnly) return;
     const slideName = this.pages[this.current]?.name;
+    // Undoing while in a new text box takes the box away itself; it is not dropped again on leaving it.
+    this.newTextBox = null;
     const step = back ? this.history.undo(deck) : this.history.redo(deck);
     if (!step) return;
     this.shapes.reset();

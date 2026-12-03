@@ -82,6 +82,14 @@ export class History {
     if (last) last.merge = undefined;
   }
 
+  /** Takes back `step` as if it had never been made, when it is still the last one (an empty new text box left): nothing to redo. */
+  discard(deck: Deck, step: Step): boolean {
+    if (this.undoes[this.undoes.length - 1] !== step) return false;
+    this.undoes.pop();
+    for (const state of step.before.values()) restorePart(deck, state);
+    return true;
+  }
+
   undo(deck: Deck): Step | null {
     const step = this.undoes.pop();
     if (!step) return null;

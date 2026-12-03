@@ -2478,7 +2478,7 @@ async function upload(id: string): Promise<void> {
   if (id === session.doc.localId && (session.doc.room?.watching || session.doc.room?.catchingUp)) return keepWatchedEdits(session.doc);
   // Edited together in its room (edits made offline, say, queued again once back): the room has them and the server saves it,
   // and would refuse this upload (423). It is uploaded from here again once the room is down to one session.
-  if (openDocuments().some((d) => d.localId === id && (d.room?.mode === 'shared' || d.room?.mode === 'handoff'))) return;
+  if (openDocuments().some((d) => d.localId === id && d.room?.mode === 'shared')) return;
   const before = library.local.find((d) => d.id === id)?.name;
   const { doc, conflictCopy, merged } = await uploadToCloud(id, true, mergeHost);
   // A document made in this session gets its room once it is in the account (and one without a room, as it could not be reached, tries again).

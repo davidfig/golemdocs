@@ -131,6 +131,11 @@ test('a computer lends its models only once it is turned on in Options › AI, u
     await app.menu('Tools', 'Options…');
     const options = mac.getByRole('dialog', { name: 'Options' });
     await options.getByRole('tab', { name: 'AI' }).click();
+    // With the AI tab there are seven: they still sit on one row, none broken over two lines.
+    const tabs = options.getByRole('tablist');
+    const tabHeights = await options.getByRole('tab').evaluateAll((all) => all.map((tab) => tab.getBoundingClientRect().height));
+    expect(new Set(tabHeights.map(Math.round)).size).toBe(1);
+    expect((await tabs.boundingBox())!.height).toBeLessThan(tabHeights[0]! * 1.5 + 12);
     const name = options.getByRole('textbox', { name: 'This computer’s name' });
     await expect(name).toBeDisabled();
     await options.getByRole('checkbox', { name: 'Let my other devices use these models' }).check();

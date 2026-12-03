@@ -180,7 +180,7 @@ export function roving(group: HTMLElement, items: string, current: string, verti
 export function tabStrip(panes: readonly (readonly [string, HTMLElement])[], first = 0, onShow?: (index: number) => void): HTMLElement {
   const strip = h('div', { class: 'wm-find-tabs', attrs: { role: 'tablist' } });
   const buttons = panes.map(([label], i) => {
-    const button = h('button', { class: 'wm-find-tab', text: label, attrs: { type: 'button', role: 'tab' } });
+    const button = h('button', { class: 'wm-find-tab', text: label, attrs: { type: 'button', role: 'tab', 'data-label': label } });
     button.addEventListener('click', () => show(i));
     strip.append(button);
     return button;

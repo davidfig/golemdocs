@@ -2113,8 +2113,23 @@ html.wm-titlebar .wm-corner {
 
 /* --- Tools > Options (see optionsDialog.ts) ----------------------------------------------------- */
 
+/* As wide as other dialogs, or as its row of tabs if that is wider (min-content: the tabs keep to one row, the text wraps). */
+.wm-options-dialog {
+  width: min-content;
+  min-width: min(520px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+}
+
 .wm-options-dialog .wm-find-tabs {
+  flex-wrap: nowrap;
   padding-top: 8px;
+}
+
+/* A screen too narrow for the row: the tabs wrap instead. */
+@media (max-width: 640px) {
+  .wm-options-dialog .wm-find-tabs {
+    flex-wrap: wrap;
+  }
 }
 
 /* The panes share one cell, so the dialog is as big as the largest and doesn't jump when the tab changes. */
@@ -2449,6 +2464,7 @@ html.wm-titlebar .wm-corner {
 
 .wm-find-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 6px 12px 0;
   border-bottom: 1px solid var(--wm-border);
@@ -2461,6 +2477,18 @@ html.wm-titlebar .wm-corner {
   border-radius: 5px 5px 0 0;
   background: var(--wm-field-bg);
   cursor: default;
+  /* A label never breaks over two lines: a tab that doesn't fit goes to the next row whole. */
+  white-space: nowrap;
+}
+
+/* Each tab keeps room for its label in bold, so selecting one doesn't move the others or resize the dialog. */
+.wm-find-tab[data-label]::after {
+  content: attr(data-label);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 700;
 }
 
 .wm-find-tab[aria-selected='true'] {

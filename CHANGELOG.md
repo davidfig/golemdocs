@@ -6,6 +6,7 @@
 
 - Spreadsheets and text files have File › Version History and Trash, and Tools › Options, like every other kind of file, and their File menu is grouped the same way.
 - The Window menu no longer ticks Comments and Layers when their panes aren't showing; with no comments, or outside a picture or drawing, they are greyed out instead of doing nothing.
+- After a reload with the window split, the document keeps the keyboard rather than the empty pane beside it, so the toolbars and zoom work straight away.
 
 ## 0.56.0 - 2026-12-03
 

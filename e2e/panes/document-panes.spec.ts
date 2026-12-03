@@ -50,6 +50,20 @@ test.describe('Several document panes', () => {
     await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs']);
   });
 
+  test('after a reload, an empty split pane leaves the keyboard with the document (QA 6.17)', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    await app.menu('Window', 'Split Right');
+    await expect.poll(() => titles(page)).toEqual(['Welcome to Golem Docs', 'Document']);
+    await page.reload();
+    await app.ready();
+    await app.idle();
+    await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Document']);
+    await expect.poll(async () => (await documentPanes(page))[0]!.active).toBe(true);
+    expect(await page.evaluate(() => window.golem.state().nothingOpen)).toBe(false);
+    // So the formatting controls and zoom work without first clicking the document.
+    expect(await app.run('view.zoomIn')).toBe(true);
+  });
+
   test('Alt-click in Files opens a document to the side; it comes back after a reload, with the keyboard in the first pane, until its pane is closed', async ({ app, page }) => {
     await withSavedDocument(app, 'Side A');
     await row(page, 'Side A').click({ modifiers: ['Alt'] });

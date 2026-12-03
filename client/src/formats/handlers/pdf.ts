@@ -19,7 +19,7 @@ const handler: FormatHandler = {
   async read(bytes) {
     return { document: await pdfToDocument(bytes), extensions: {} };
   },
-  write: (document, _extensions, fonts) => documentToPdf(document, fonts),
+  write: (document, _extensions, fonts, options) => documentToPdf(document, fonts, options),
 };
 
 export default handler;

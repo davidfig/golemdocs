@@ -15,6 +15,7 @@
 - Files and File › Open sort names with numbers by their value, so Document2 comes before Document10.
 - A document's right-click menu in Files and File › Open is split into groups: opening and sharing it, then Rename, Move, Encrypt and Delete. File › Rename no longer has an ellipsis, since it renames in place.
 - Importing a ZIP or a folder names the files it skipped because they can’t be opened, rather than only counting them.
+- A PDF made by Print, Print Preview or Download is titled by the document’s name when the document has no title of its own, rather than by its first line.
 
 ## 0.56.0 - 2026-12-03
 

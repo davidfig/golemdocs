@@ -3332,7 +3332,7 @@ async function exportCopy(request: number, source: DocumentSource, to: Format): 
 }
 
 /** The open document exported as a file of a format: only what that format can hold. */
-async function exportAs(doc: number, request: number, to: Format): Promise<void> {
+async function exportAs(doc: number, request: number, to: Format, title?: string): Promise<void> {
   try {
     const open = openDoc(doc);
     // Asked for while the document was loading, or with commands still to run: once they have.
@@ -3343,7 +3343,7 @@ async function exportAs(doc: number, request: number, to: Format): Promise<void>
     // A PDF whose text wasn't edited exports as the original, pages and all.
     await open.document?.fetchMissingMedia();
     if (to === 'pdf' && open.original && (!open.document || (open.pagesCurrent && !open.edited))) bytes = await annotatedPdf(open.original, currentExtensions(open), async () => editFontsFor(await fontsReady));
-    else bytes = await exportDocument(open.document ?? (await reflow(open.original!, currentExtensions(open))), open.extensions, to, await fontsReady);
+    else bytes = await exportDocument(open.document ?? (await reflow(open.original!, currentExtensions(open))), open.extensions, to, await fontsReady, { title });
     const buffer = bytes.slice().buffer;
     post({ type: 'saved', request, bytes: buffer }, [buffer]);
   } catch (e) {
@@ -3639,7 +3639,7 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       void journalCopy(message.request, message.source, message.batches);
       break;
     case 'convert':
-      void exportAs(message.doc, message.request, message.to);
+      void exportAs(message.doc, message.request, message.to, message.title);
       break;
     case 'pictureBase':
       void pictureBase(message.doc, message.request);

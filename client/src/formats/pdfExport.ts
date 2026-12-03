@@ -311,15 +311,16 @@ function drawRects(d: PageDrawing, list: { count: number; rect(i: number): [numb
 }
 
 /** Lays out `doc` and writes it as a PDF, one PDF page per laid-out page. */
-export async function documentToPdf(doc: WordDocument, fonts: FontSet): Promise<Uint8Array> {
+export async function documentToPdf(doc: WordDocument, fonts: FontSet, options: { title?: string } = {}): Promise<Uint8Array> {
   // Fresh layout: the editor's pages have had their buffers transferred away.
   const layout = await layoutDocument(doc, fonts);
   lostCount = 0;
   const pdf = PdfDocument.create();
   const tree = new StructureTree(pdf);
   const tags = new DocumentTags(doc, tree);
-  // A title is what a viewer and a screen reader announce: the document's, else its first heading or opening words.
-  const title = (await coreTitle(doc)) ?? tags.fallbackTitle();
+  // A title is what a viewer and a screen reader announce: the document's own (File › Properties), else its name, else its first
+  // heading or opening words.
+  const title = (await coreTitle(doc)) ?? (options.title?.trim() || undefined) ?? tags.fallbackTitle();
   if (title) pdf.setMetadata('Title', title);
   pdf.setMetadata('Creator', 'Golem Docs');
   pdf.setMetadata('Producer', 'Golem Docs PDF export');

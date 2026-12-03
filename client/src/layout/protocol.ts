@@ -363,7 +363,7 @@ export type ToWorker =
   /** The whole document as a .wdoc; `lens` records a different format to edit it as next time. */
   | { type: 'save'; doc: number; request: number; lens?: Format }
   /** The document exported as a file of a format (the open document is left as it is). */
-  | { type: 'convert'; doc: number; request: number; to: Format }
+  | { type: 'convert'; doc: number; request: number; to: Format; title?: string }
   /** The open picture's own file, without the shapes drawn over it. */
   | { type: 'pictureBase'; doc: number; request: number }
   /**

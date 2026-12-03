@@ -407,10 +407,13 @@ export class LayoutChannel {
     this.connection.send({ type: 'replayJournal', doc: this.doc, batches });
   }
 
-  /** The open document exported as a file of a format (lossy); the open document doesn't change. */
-  convert(to: Format): Promise<Uint8Array> {
+  /**
+   * The open document exported as a file of a format (lossy); the open document doesn't change. `title`: what the file is called
+   * inside (a PDF's title), when the document has no title of its own: its name.
+   */
+  convert(to: Format, options: { title?: string } = {}): Promise<Uint8Array> {
     const doc = this.doc;
-    return this.connection.askBytes((request) => ({ type: 'convert', doc, request, to })).then((bytes) => new Uint8Array(bytes));
+    return this.connection.askBytes((request) => ({ type: 'convert', doc, request, to, ...(options.title && { title: options.title }) })).then((bytes) => new Uint8Array(bytes));
   }
 
   /** The open picture's own file, without the shapes drawn over it (what a fill finds its region in). */

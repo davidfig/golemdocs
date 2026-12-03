@@ -4194,7 +4194,7 @@ async function download(): Promise<void> {
     const name = large ? textView.fileName : fileName();
     const type = large ? 'text/plain' : FORMATS[session.doc.kind].mime;
     const kind = session.doc.kind as Format;
-    const bytes = large ?? (await editorBytes('file')) ?? (await session.channel.convert(kind));
+    const bytes = large ?? (await editorBytes('file')) ?? (await session.channel.convert(kind, { title: stem(session.doc.name) }));
     if (await saveFile(name, bytes, type)) setStatus(t('app.downloaded', { name }));
   } catch (e) {
     reportError(t('app.downloadFailed', { message: (e as Error).message }));
@@ -4211,7 +4211,7 @@ async function print(preview: boolean): Promise<void> {
   const sheetPdf = sheetView.active ? sheetView.printPdf() : slidesView.active ? slidesView.printPdf() : null;
   if (!sheetPdf && !(await openAsDocument())) return;
   const name = fileName().replace(/\.[^.]*$/, '') + '.pdf'; // named now: another document may be open by the time the bytes come back
-  const bytes = (sheetPdf ? await sheetPdf : await session.channel.convert('pdf')) as Uint8Array;
+  const bytes = (sheetPdf ? await sheetPdf : await session.channel.convert('pdf', { title: stem(session.doc.name) })) as Uint8Array;
   try {
     const outcome = await printPdf(name, bytes, preview);
     if (outcome === 'preview') setStatus(t('app.printInPreview'));

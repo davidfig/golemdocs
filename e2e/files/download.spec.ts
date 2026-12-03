@@ -1,6 +1,7 @@
 // File ▸ Download and Download All: names, what each format keeps and drops, and saving rules.
 
 import { MOD, expect, test } from './fixtures';
+import { decodePdf } from '../pdf/helpers';
 import { blankWith, buildDocx, convertTo, importFile, readZip, sheetRows, status, text, waitForOpen, waitForSaved } from './helpers';
 
 test('Download gives a new document the .docx name and says so', async ({ app }) => {
@@ -167,4 +168,15 @@ test('Download All numbers documents that share a name, and keeps each in its ow
   const bodies = files.filter((f) => f.name.endsWith('.txt')).map((f) => f.bytes.toString());
   // The new document is a text file too: the last type made is the one File › New makes.
   expect(bodies.length).toBe(3);
+});
+
+test('a document downloaded as a PDF is titled by its name, not its first line', async ({ app }) => {
+  await blankWith(app, 'Section 1', 'Some text.');
+  await convertTo(app, 'PDF (.pdf)', 'PDF');
+  const file = await app.download(() => app.menu('File', 'Download'));
+  expect(file.name).toBe('Document1.pdf');
+  // The XMP metadata holds the title as plain text.
+  const pdf = decodePdf(file.bytes);
+  expect(pdf).toMatch(/<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Document1</);
+  expect(pdf).not.toMatch(/<dc:title><rdf:Alt><rdf:li xml:lang="x-default">Section 1/);
 });

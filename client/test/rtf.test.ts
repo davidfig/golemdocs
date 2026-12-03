@@ -258,3 +258,54 @@ test('a link address with a quote and a font name with a semicolon survive a rou
   assert.equal(backLink.url, 'http://e.com/?a=%22b%22');
   assert.equal((backLink.children[0] as Run).properties.fonts?.ascii, 'OddFont');
 });
+
+test('a horizontal rule (a bottom border) survives a round trip through RTF', async () => {
+  const source = await markdownToDocument('Above\n\n---\n\nBelow\n');
+  const rtf = new TextDecoder().decode(await documentToRtf(source));
+  assert.match(rtf, /\\brdrb\\brdrs\\brdrw15\\brsp20\\brdrcf\d+/);
+  const back = await rtfToDocument(new TextEncoder().encode(rtf));
+  const rule = paragraphs(back).find((p) => p.properties.borders);
+  assert.ok(rule, 'the rule is kept');
+  assert.equal(paragraphText(rule), '');
+  assert.deepEqual(rule.properties.borders, { bottom: { val: 'single', sz: 6, space: 1, color: 'A6A6A6' } });
+});
+
+test('reads paragraph borders but not cell borders, and \\pard ends them', async () => {
+  const doc = await rtfToDocument(
+    bytes(
+      '{\\rtf1{\\colortbl;\\red255\\green0\\blue0;}\\pard\\brdrt\\brdrdb\\brdrw30\\brdrcf1\\brdrl\\brdrnone One\\par\\pard Two\\par' +
+        '\\trowd\\clbrdrb\\brdrs\\brdrw10\\cellx2000\\pard\\intbl Cell\\cell\\row}',
+    ),
+  );
+  const [one, two] = paragraphs(doc);
+  assert.deepEqual(one.properties.borders, { top: { val: 'double', sz: 12, space: 0, color: 'FF0000' } });
+  assert.equal(two.properties.borders, undefined);
+  const table = doc.body.find((b): b is Table => b.kind === 'table')!;
+  const cell = table.rows[0].kind === 'row' && table.rows[0].cells[0];
+  const inner = cell && cell.kind === 'cell' ? (cell.children[0] as Paragraph) : undefined;
+  assert.equal(inner?.properties.borders, undefined);
+});
+
+test('a bulleted list keeps its bullets through RTF', async () => {
+  const source = await markdownToDocument('- one\n  - two\n    - three\n');
+  const bullets = (doc: WordDocument) => {
+    const p = paragraphs(doc).find((q) => q.properties.numbering)!;
+    const instance = doc.numbering.instances.find((i) => i.id === p.properties.numbering!.id)!;
+    return doc.numbering.abstracts.find((a) => a.id === instance.abstractId)!.levels.slice(0, 3).map((l) => l.text);
+  };
+  const abstract = source.numbering.abstracts.find((a) => a.levels[0].format === 'bullet')!;
+  abstract.levels[1].text = '–';
+  const back = await rtfToDocument(await documentToRtf(source));
+  assert.deepEqual(bullets(back), bullets(source));
+  assert.equal(bullets(back)[1], '–');
+});
+
+test("reads Word's Symbol and Courier New bullets", async () => {
+  const doc = await rtfToDocument(
+    bytes(
+      "{\\rtf1{\\*\\listtable{\\list\\listtemplateid1{\\listlevel\\levelnfc23{\\leveltext\\'01\\u-3913 ?;}}{\\listlevel\\levelnfc23{\\leveltext\\'01o;}}\\listid7}}" +
+        '{\\*\\listoverridetable{\\listoverride\\listid7\\ls1}}\\pard\\ls1 One\\par}',
+    ),
+  );
+  assert.deepEqual(doc.numbering.abstracts[0].levels.slice(0, 3).map((l) => l.text), ['•', '◦', '▪']);
+});

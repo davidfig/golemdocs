@@ -2,6 +2,10 @@
 
 ## 0.57.0 - Unreleased
 
+### Changed
+
+- Typing a table row by row in a sheet: after a run of Tabs, Enter goes to the next row of the column the run began in, as in Excel, instead of further to the right.
+
 ### Fixed
 
 - Sorting with a whole column selected (click its letter, then Sheet › Sort A to Z or Z to A) sorts the rows of the whole table that column belongs to, so every row keeps its own cells. It used to reorder that column alone.

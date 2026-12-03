@@ -140,3 +140,25 @@ test('Sheet › Rename Sheet turns the tab into a name field, and the name typed
   await expect.poll(async () => (await state(page)).sheets).toEqual(['Cases', 'Numbers']);
   expect(errors).toEqual([]);
 });
+
+test('Enter after typing across a row with Tab goes to the next row of the column the row began in (QA 4.06)', async ({ app, page }) => {
+  await open(app, page);
+  await clickCell(page, 10, 6);
+  for (const text of ['a', 'b']) {
+    await page.keyboard.type(text);
+    await page.keyboard.press('Tab');
+  }
+  await page.keyboard.type('c');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await state(page)).active).toEqual({ row: 11, col: 6 });
+  await expect.poll(async () => (await cell(page, 10, 8))?.input).toBe('c');
+  // Tab without typing, then Enter, does the same; an arrow in between forgets where the run began.
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await state(page)).active).toEqual({ row: 12, col: 6 });
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await state(page)).active).toEqual({ row: 13, col: 8 });
+});

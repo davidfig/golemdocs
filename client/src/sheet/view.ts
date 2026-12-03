@@ -210,6 +210,8 @@ export class SheetEditorView {
   private contentOf = '';
   /** The cell being edited, how editing began (typing over it, or F2 / a double click to change it), and its text. */
   /** The cell being edited; `pending` while its contents (to edit) have not come from the worker yet. */
+  /** The column a run of Tabs began in, for the Enter that ends it (`move`); null once anything else moves the selection. */
+  private tabStart: number | null = null;
   private editing: { row: number; col: number; mode: 'enter' | 'edit'; pending?: boolean } | null = null;
   private copied: CellRange | null = null;
   /** The sheet the copied range is on, and the text it put on the clipboard (to know a paste is of it). */
@@ -584,6 +586,7 @@ export class SheetEditorView {
   // --- The selection ---
 
   private select(row: number, col: number, extend = false, keepRanges = false): void {
+    this.tabStart = null;
     row = Math.max(0, Math.min(MAX_ROWS - 1, row));
     col = Math.max(0, Math.min(MAX_COLUMNS - 1, col));
     if (extend) {
@@ -878,7 +881,7 @@ export class SheetEditorView {
   }
 
   /** Ends editing, keeping what was typed (`commit`) or not; then moves as Enter or Tab would. */
-  private commitEdit(commit = true, move?: { dRow: number; dCol: number }, fillSelection = false): void {
+  private commitEdit(commit = true, move?: { dRow: number; dCol: number; key?: 'tab' | 'enter' }, fillSelection = false): void {
     const e = this.editing;
     if (!e) return;
     this.editing = null;
@@ -902,7 +905,7 @@ export class SheetEditorView {
     } else if (!commit) {
       this.formulaInput.value = this.content.input;
     }
-    if (move) this.move(move.dRow, move.dCol, false);
+    if (move) this.move(move.dRow, move.dCol, false, move.key);
     this.focus();
     this.deps.render();
   }
@@ -1391,11 +1394,11 @@ export class SheetEditorView {
           else return false;
           return true;
         case 'Tab':
-          this.move(0, e.shiftKey ? -1 : 1, true);
+          this.move(0, e.shiftKey ? -1 : 1, true, 'tab');
           return true;
         case 'Enter':
           if (mod || e.altKey) return false;
-          this.move(e.shiftKey ? -1 : 1, 0, true);
+          this.move(e.shiftKey ? -1 : 1, 0, true, 'enter');
           return true;
         case 'F2':
           // Shift+F2: the cell's note, to read or change (Excel's).
@@ -1469,11 +1472,11 @@ export class SheetEditorView {
       case 'Enter':
         if (e.altKey || (IS_MAC && e.ctrlKey && !e.metaKey)) return; // a line break in the cell
         e.preventDefault();
-        this.commitEdit(true, mod ? undefined : { dRow: e.shiftKey ? -1 : 1, dCol: 0 }, mod);
+        this.commitEdit(true, mod ? undefined : { dRow: e.shiftKey ? -1 : 1, dCol: 0, key: 'enter' }, mod);
         return;
       case 'Tab':
         e.preventDefault();
-        this.commitEdit(true, { dRow: 0, dCol: e.shiftKey ? -1 : 1 });
+        this.commitEdit(true, { dRow: 0, dCol: e.shiftKey ? -1 : 1, key: 'tab' });
         return;
       case 'Escape':
         e.preventDefault();
@@ -1499,13 +1502,20 @@ export class SheetEditorView {
   }
 
   /** Enter and Tab move within the selection when it is more than one cell, else to the next cell. */
-  private move(dRow: number, dCol: number, withinSelection: boolean): void {
+  /**
+   * Moves the active cell, within the selection or (one cell selected) out of it. `key` says Tab or Enter moved it:
+   * Enter after a run of Tabs goes down to the column the run began in (Excel's way of typing a table row by row).
+   */
+  private move(dRow: number, dCol: number, withinSelection: boolean, key?: 'tab' | 'enter'): void {
     const g = this.geometry;
     if (!g) return;
     const sel = this.selection;
     const many = withinSelection && (sel.r0 !== sel.r1 || sel.c0 !== sel.c1);
     if (!many) {
-      this.select(dRow ? g.step(g.rows, this.active.row, dRow) : this.active.row, dCol ? g.step(g.cols, this.active.col, dCol) : this.active.col);
+      const start = key === 'tab' ? (this.tabStart ?? this.active.col) : null;
+      const col = key === 'enter' && dRow > 0 && this.tabStart !== null ? this.tabStart : dCol ? g.step(g.cols, this.active.col, dCol) : this.active.col;
+      this.select(dRow ? g.step(g.rows, this.active.row, dRow) : this.active.row, col);
+      this.tabStart = start;
       return;
     }
     let { row, col } = this.active;

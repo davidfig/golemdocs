@@ -15,6 +15,7 @@
 - While you edit audio, the Overview's timeline now shows the sound as edited, after each cut, effect, undo or recording, and a press on it moves the editor's cursor there.
 - Screen readers no longer find a stale "laying out…" message left behind once a document has opened.
 - A PDF whose text you changed in Edit PDF now converts to Word (or any other format) with the text as you changed it, and text you redacted no longer comes through in the converted document.
+- In the Files sidebar, the row under the pointer no longer looks just like the open document's row, which made it seem that two documents were open. The open document's row now also has a bar at its side and bold text.
 
 ## 0.56.0 - 2026-12-03
 

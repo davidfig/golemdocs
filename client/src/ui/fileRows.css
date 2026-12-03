@@ -55,9 +55,13 @@
   stroke-linejoin: round;
 }
 
-.wm-files-close:hover,
-.wm-files-row:hover {
+.wm-files-close:hover {
   background: var(--wm-hot);
+}
+
+/* Lighter than the open document's row, so a row under the pointer never looks like a second open document. */
+.wm-files-row:hover {
+  background: var(--wm-row-hover);
 }
 
 .wm-files-tree,
@@ -123,8 +127,19 @@ details[open] > .wm-files-row > .wm-files-twist svg {
   white-space: nowrap;
 }
 
-.wm-files-current {
+/* The open document: tinted, with a bar at its side and bold text, so it is not told by colour alone (as the Outline's heading). */
+.wm-files-current,
+.wm-files-current:hover {
   background: var(--wm-hot);
+  box-shadow: inset 3px 0 var(--wm-hot-border);
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .wm-files-current,
+  .wm-files-current:hover {
+    box-shadow: inset 3px 0 Highlight;
+  }
 }
 
 .wm-files-row:focus-visible {

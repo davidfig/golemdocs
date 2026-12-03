@@ -32,6 +32,25 @@ test('View opens it, it lists the documents, opens one on a click, and the choic
   await expect(panel(page)).toBeHidden();
 });
 
+test('the row under the pointer does not look like the open document\'s row, which has a bar and bold text', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  for (const file of [text('alpha.txt', 'the first'), text('beta.md', '# second')]) {
+    await importFile(app, file);
+    await waitForSaved(page, file.name);
+  }
+  await app.menu('Window', 'Files Sidebar');
+  await expect(row(page, 'beta')).toHaveClass(/wm-files-current/);
+  await row(page, 'alpha').hover();
+  const look = (name: string) => row(page, name).evaluate((el) => ({ background: getComputedStyle(el).backgroundColor, bar: getComputedStyle(el).boxShadow, weight: getComputedStyle(el).fontWeight }));
+  const hovered = await look('alpha');
+  const current = await look('beta');
+  expect(hovered.background).not.toBe(current.background);
+  expect(hovered.bar).toBe('none');
+  expect(current.bar).not.toBe('none');
+  expect(Number(current.weight)).toBeGreaterThan(Number(hovered.weight));
+  await expect(panel(page).locator('[aria-current="true"]')).toHaveCount(1);
+});
+
 test('its key opens and closes it, from the document and from the sidebar itself, and the menu shows the key', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));

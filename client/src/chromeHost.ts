@@ -381,7 +381,8 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
     if (typeof to === 'number') {
       camera.zoomAt(width / 2, height / 2, to / camera.zoom);
     } else if (to === 'allPages') {
-      camera.fit(app.bounds(), width, height);
+      // A text file has no pages: its whole length is fitted.
+      camera.fitAll(app.bounds(), app.engine() ? null : currentPage(), width, height);
     } else if (app.engine()) {
       // A big text file has no pages: "page width" and "whole page" both fit its text to the window's width, from the left.
       const area = app.bounds();
@@ -395,12 +396,14 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
       if (to === 'wholePage') {
         camera.fit(page, width, height, 16);
       } else {
-        // Page width: fill the view with the page, keeping the top of the view where it was.
-        const top = camera.toDocument(0, 0).y;
+        // Page width: fill the view with the page, keeping the top of the view where it was, or, coming in from far out (All
+        // Pages), the middle: the top of a view of many pages is pages away from the one being read.
+        const before = camera.toDocument(0, 0).y;
+        const middle = camera.toDocument(width / 2, height / 2).y;
         camera.zoom = Math.min(Math.max((width - 32) / (page.width * CSS_PX_PER_POINT), camera.minZoom), camera.maxZoom);
         const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
         camera.x = page.x + page.width / 2 - (width / 2) * pointsPerCss;
-        camera.y = top;
+        camera.y = middle - before > page.height ? middle - (height / 2) * pointsPerCss : before;
       }
     }
     app.viewChanged();

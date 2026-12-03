@@ -4,6 +4,9 @@ export const CSS_PX_PER_POINT = 96 / 72;
 /** A zoom as the percentage shown: whole numbers, with a decimal below 10% (a sheet zooms out to 0.1%). */
 export const zoomPercent = (zoom: number): number => (zoom >= 0.1 ? Math.round(zoom * 100) : Math.round(zoom * 1000) / 10);
 
+/** The smallest a page is drawn by View › Zoom › All Pages, in CSS px tall: about an inch, still a page at a glance. */
+export const MIN_PAGE_CSS = 96;
+
 /**
  * Maps document space (points, y down) to the canvas. Changing it never touches glyph
  * buffers, only uniforms, which is what makes zoom and scroll cheap.
@@ -52,6 +55,22 @@ export class Camera {
     const pointsPerCss = 1 / (this.zoom * CSS_PX_PER_POINT);
     this.x = bounds.x + bounds.width / 2 - (cssWidth / 2) * pointsPerCss;
     this.y = bounds.y + bounds.height / 2 - (cssHeight / 2) * pointsPerCss;
+  }
+
+  /**
+   * View › Zoom › All Pages: fits every page in the view, unless that would make a page smaller than `minPageCss` CSS px tall (a
+   * long document would be a strip of specks). Then it zooms out only that far, around `around` (the page being read), so the view
+   * shows as many pages as fit and keeps the place.
+   */
+  fitAll(bounds: { x: number; y: number; width: number; height: number }, around: { x: number; y: number; width: number; height: number } | null, cssWidth: number, cssHeight: number, minPageCss = MIN_PAGE_CSS): void {
+    this.fit(bounds, cssWidth, cssHeight);
+    if (!around) return;
+    const smallest = Math.min(Math.max(minPageCss / (around.height * CSS_PX_PER_POINT), this.minZoom), this.maxZoom);
+    if (this.zoom >= smallest) return;
+    this.zoom = smallest;
+    const pointsPerCss = 1 / (this.zoom * CSS_PX_PER_POINT);
+    this.x = bounds.x + bounds.width / 2 - (cssWidth / 2) * pointsPerCss;
+    this.y = around.y + around.height / 2 - (cssHeight / 2) * pointsPerCss;
   }
 
   /**

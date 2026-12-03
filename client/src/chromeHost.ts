@@ -3,6 +3,7 @@
 // (formatting, undo, tables…), add them to SUPPORTED and to perform(); the UI enables them.
 
 import type { WireCommand } from './layout/protocol.ts';
+import type { ToastKind } from './ui/toast.ts';
 import { FORMAT_ACTIONS, TABLE_EDITS, type FormatAction } from './layout/formatting.ts';
 import type { DocumentSource } from './layout/protocol.ts';
 import { WDOC_EXTENSION } from './formats/wdoc.ts';
@@ -198,7 +199,7 @@ export interface AppHooks {
   /** Edit › Copy as Live Link in a document: the part at the caret (a titled table, a bookmark, a section). */
   copyLiveLink(): Promise<void>;
   focusEditor(): void;
-  notify(message: string): void;
+  notify(message: string, kind?: ToastKind): void;
   toggleGrid(): void;
   /** Pull the pages panel out beside the document, or push it back. */
   togglePagesPanel(): void;
@@ -503,7 +504,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           if (action.name === 'pasteSpecial') return app.showPasteSpecial();
           if (action.name === 'searchAll') return app.showSearchAll();
           if (action.name === 'find' || action.name === 'replace' || action.name === 'goTo') return app.showFind(action.name);
-          return app.notify(t('app.notAvailable', { name: action.name }));
+          return app.notify(t('app.notAvailable', { name: action.name }), 'info');
         case 'print':
         case 'printPreview':
           return app.print(action.kind === 'printPreview');
@@ -631,7 +632,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           if (!app.annotating()) return app.send({ kind: 'format', action });
           if (action.mark === 'underline') return app.send({ kind: 'annotate', annotation: 'underline' });
           if (action.mark === 'strikethrough') return app.send({ kind: 'annotate', annotation: 'strikeout' });
-          return app.notify(t('app.notAvailable', { name: action.mark }));
+          return app.notify(t('app.notAvailable', { name: action.mark }), 'info');
         case 'setFont':
         case 'setFontSize':
         case 'growFont':
@@ -675,7 +676,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           return;
         }
         default:
-          app.notify(t('app.notAvailable', { name: action.kind }));
+          app.notify(t('app.notAvailable', { name: action.kind }), 'info');
       }
     },
 

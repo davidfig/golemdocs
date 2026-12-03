@@ -9,6 +9,7 @@
 - View › Zoom › All Pages on a long document no longer shrinks the pages to specks: it zooms out until a page is about an inch tall, around the page you are reading, and Page Width afterwards comes back to that page.
 - Page Setup says which field is wrong (and marks it) when it refuses the values, and the message goes as soon as they are right.
 - Insert › Table and Split Cells say what sizes they take (and mark the field) when a number is out of range or missing, instead of doing nothing.
+- Messages that only inform (the Full Screen hint, a command that isn't available yet, someone reading elsewhere) appear in the theme's colours; only errors are red.
 - The keys of the Equation dialog have names a screen reader can say ("Fraction", "Square root") rather than their LaTeX.
 
 ## 0.56.0 - 2026-12-03

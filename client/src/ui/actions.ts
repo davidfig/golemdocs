@@ -8,6 +8,7 @@
 import { DEFAULT_DRAW_STYLE } from '../formats/imageDraw.ts';
 import type { DrawStyle, DrawTool } from '../formats/imageDraw.ts';
 import type { ShapeId } from '../vector/shapes.ts';
+import type { ToastKind } from './toast.ts';
 
 export type Mark = 'bold' | 'italic' | 'underline' | 'strikethrough' | 'superscript' | 'subscript' | 'code';
 export type Alignment = 'left' | 'center' | 'right' | 'justify';
@@ -761,8 +762,8 @@ export interface ChromeHost {
   perform(action: Action): void | Promise<void>;
   /** Puts keyboard focus back in the document. */
   focusEditor(): void;
-  /** A short message for the user (errors, "not available yet"). */
-  notify(message: string): void;
+  /** A short message for the user: an error, or (`info`) something to know, such as "not available yet". */
+  notify(message: string, kind?: ToastKind): void;
   /** Gives the document a new name (cleaned for a file name); returns the name kept, or null if it can't be renamed. */
   renameDocument(name: string): string | null;
   /** The vault folder (desktop app), or null in a browser: where it is (null while none is chosen) and a way to show it in the file manager. */

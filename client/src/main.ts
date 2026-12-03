@@ -107,7 +107,7 @@ import { LoadingScreen } from './ui/loadingScreen.ts';
 import { savedViewMode, saveViewMode } from './ui/viewMode.ts';
 import { NothingOpenScreen } from './ui/nothingOpen.ts';
 import { AltTextPopover } from './ui/altTextPopover.ts';
-import { showToast } from './ui/toast.ts';
+import { showToast, type ToastKind } from './ui/toast.ts';
 import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop } from './document/arrange.ts';
 import { LayoutClient } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
@@ -645,7 +645,7 @@ function startBook(key: string): void {
   void book.fromAccount().then((theirs) => {
     if (theirs && session.reading === book) {
       goToReading(theirs);
-      showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }));
+      showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }), 'info');
     }
     asked();
   }, asked);
@@ -780,7 +780,7 @@ function lookForLaterReading(): void {
   void book.fromAccount().then((theirs) => {
     if (!theirs || session.reading !== book) return;
     goToReading(theirs);
-    showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }));
+    showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }), 'info');
   });
 }
 window.addEventListener('focus', lookForLaterReading);
@@ -806,11 +806,11 @@ function setStatus(text: string): void {
   requestRender();
 }
 
-/** A message the person needs to see (something failed or can't be done): the status, and a toast. */
-function reportError(text: string): void {
+/** A message the person needs to see (something failed, or, as `info`, something to know): the status, and a toast. */
+function reportError(text: string, kind: ToastKind = 'error'): void {
   loadingScreen.hide();
   setStatus(text);
-  showToast(text);
+  showToast(text, kind);
 }
 
 /** The note offering a reload, once it is made. */
@@ -3049,7 +3049,7 @@ async function manageSubscription(): Promise<void> {
 async function afterCheckout(): Promise<void> {
   const paid = await waitForSubscription();
   await connect(Promise.resolve(signedIn)); // sync starts: their browser's documents move into the account
-  showToast(paid ? t('app.subscribed') : t('app.subscribePending'));
+  showToast(paid ? t('app.subscribed') : t('app.subscribePending'), 'info');
 }
 
 /**
@@ -5432,7 +5432,7 @@ function showSelection(update: SelectionUpdate): void {
     chromeHost.perform({ kind: 'insertMath' });
   }
   updateCursor();
-  if (update.jumpMissed) showToast(t(update.jumpMissed === 'heading' ? 'a11y.noHeading' : 'a11y.noTable'));
+  if (update.jumpMissed) showToast(t(update.jumpMissed === 'heading' ? 'a11y.noHeading' : 'a11y.noTable'), 'info');
   if (update.search) findDialog.report(update.search);
   if (update.spell?.menu) {
     if (spellMenuAt?.caret) spellMenuAt = { ...spellMenuAt, ...caretPoint() };
@@ -5459,8 +5459,8 @@ function showSelection(update: SelectionUpdate): void {
   formLayer.update(update.fields ?? null);
   pdfTextLayer.update(update.pdfText ?? null);
   pdfTools.update(update.pdfText ?? null, update.pdfObject ?? null);
-  if (update.pdfNotice) showToast(t('chrome.pdfEdit.partialRedaction'));
-  if (update.pdfFontNotice) showToast(t('chrome.pdfEdit.fontSubstituted', { fonts: update.pdfFontNotice.join(', ') }));
+  if (update.pdfNotice) showToast(t('chrome.pdfEdit.partialRedaction'), 'info');
+  if (update.pdfFontNotice) showToast(t('chrome.pdfEdit.fontSubstituted', { fonts: update.pdfFontNotice.join(', ') }), 'info');
   if (editSent) {
     // Timed to the frame that shows it (the render asked for above runs first), from the oldest keystroke not yet answered.
     const sent = editSent;

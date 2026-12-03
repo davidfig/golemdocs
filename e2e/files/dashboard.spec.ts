@@ -88,7 +88,7 @@ test('a workbook\'s card shows the top left of its sheet', async ({ app, page })
   expect(dark).toBeGreaterThan(50);
 });
 
-test('under Dark Pages the thumbnails are dark pages with light letters', async ({ app, page }) => {
+test('under Dark Pages the thumbnails are dark pages with light letters', { tag: '@heavy' }, async ({ app, page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await saveThree(app);
   await app.menu('File', 'Open…');
@@ -110,7 +110,7 @@ test('under Dark Pages the thumbnails are dark pages with light letters', async 
   expect(await lightShare()).toBeLessThan(0.5);
 });
 
-test('clicking a card opens that document and closes the dashboard', async ({ app, page }) => {
+test('clicking a card opens that document and closes the dashboard', { tag: '@heavy' }, async ({ app, page }) => {
   await saveThree(app);
   await app.menu('File', 'Open…');
   await dashboard(page).getByRole('button', { name: 'Open beta.md' }).click();
@@ -122,7 +122,7 @@ test('clicking a card opens that document and closes the dashboard', async ({ ap
   await expect.poll(() => page.url()).toContain('doc=local%3A');
 });
 
-test('the search box filters the cards by name', async ({ app, page }) => {
+test('the search box filters the cards by name', { tag: '@heavy' }, async ({ app, page }) => {
   await saveThree(app);
   await app.menu('File', 'Open…');
   const search = dashboard(page).getByRole('searchbox', { name: 'Search documents' });

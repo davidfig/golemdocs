@@ -137,7 +137,7 @@ test.describe('language fallbacks', () => {
     expect((await lang(page)).lang).toBe('de');
   });
 
-  test('if a language file cannot be loaded the interface still works, in English', async ({ app, page }) => {
+  test('if a language file cannot be loaded the interface still works, in English', { tag: '@heavy' }, async ({ app, page }) => {
     await page.route(/\/i18n\/locales\/de\//, (route) => route.abort());
     await app.goto('?doc=welcome');
     await expect(titles(page).nth(0)).toHaveText('File');

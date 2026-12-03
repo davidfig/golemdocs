@@ -16,12 +16,12 @@ test('Word document: every menu is offered in full', async ({ app }) => {
   expect(hasItem(await menuContents(app, 'File'), 'Page Setup')).toBe(true);
 });
 
-test('Markdown: structure and links, but no pictures, comments or page layout', async ({ app }) => {
+test('Markdown: structure, links and comments, but no pictures or page layout', async ({ app }) => {
   await app.goto('?doc=welcome');
   await importFile(app, text('a.md', '# H\n\nhello'));
   const insert = await menuContents(app, 'Insert');
-  for (const item of ['Table', 'Horizontal Line', 'Code Block', 'Hyperlink']) expect(hasItem(insert, item), item).toBe(true);
-  for (const item of ['Picture', 'Comment', 'Footnote', 'Page Numbers', 'Text Box', 'Equation']) expect(hasItem(insert, item, true), item).toBe(false);
+  for (const item of ['Table', 'Horizontal Line', 'Code Block', 'Hyperlink', 'Comment']) expect(hasItem(insert, item), item).toBe(true);
+  for (const item of ['Picture', 'Footnote', 'Page Numbers', 'Text Box', 'Equation']) expect(hasItem(insert, item, true), item).toBe(false);
   const format = await menuContents(app, 'Format');
   expect(hasItem(format, 'Styles')).toBe(true);
   expect(hasItem(format, 'Borders and Shading', true)).toBe(false);

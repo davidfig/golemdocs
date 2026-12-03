@@ -267,7 +267,7 @@ test.describe('Several document panes', () => {
     expect(await viewIn(0)).toBe('print');
   });
 
-  test('a workbook opens to the side, and after a reload both panes show it from its first cell', async ({ app, page }) => {
+  test('a workbook opens to the side, and after a reload both panes show it from its first cell', { tag: '@heavy' }, async ({ app, page }) => {
     await app.goto('?doc=welcome');
     const buffer = readFileSync(resolve(process.cwd(), 'client/test/fixtures/sheets/pivots.xlsx'));
     await dropFile(page, { name: 'pivots.xlsx', buffer, mimeType: 'application/octet-stream' });

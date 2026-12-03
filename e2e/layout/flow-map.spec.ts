@@ -34,7 +34,7 @@ test.describe("Flow's map", () => {
     await expect(map).toBeHidden();
   });
 
-  test('a press on the map scrolls the document there, and a heading\'s label goes to the heading', async ({ app, page }) => {
+  test('a press on the map scrolls the document there, and a heading\'s label goes to the heading', { tag: '@heavy' }, async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await app.run('view.flow');
     await app.idle();

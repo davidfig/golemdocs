@@ -121,7 +121,7 @@ test.describe('Panes', () => {
     await page.mouse.up();
   });
 
-  test('dragging a tab to the bottom of Files puts it under Files; past the panes, onto the status bar, along the window bottom', async ({ app, page }) => {
+  test('dragging a tab to the bottom of Files puts it under Files; past the panes, onto the status bar, along the window bottom', { tag: '@heavy' }, async ({ app, page }) => {
     await withPanes(app);
     const ws = (await page.locator('#workspace').boundingBox())!;
     const files = (await pane(page, 'files')).rect!;

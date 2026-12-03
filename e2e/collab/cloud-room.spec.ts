@@ -64,7 +64,7 @@ test.describe('a cloud document open on two devices', () => {
     await a.context.close();
   });
 
-  test('a third device joining late gets the current document and is counted', async ({ browser }) => {
+  test('a third device joining late gets the current document and is counted', { tag: '@heavy' }, async ({ browser }) => {
     const { a, b, doc } = await cloudPair(browser, ['one']);
     await a.app.type(' two');
     await expectText(b.app, 'one two');
@@ -91,7 +91,7 @@ test.describe('a cloud document open on two devices', () => {
     await a.context.close();
   });
 
-  test('undo only undoes your own edits', async ({ browser }) => {
+  test('undo only undoes your own edits', { tag: '@heavy' }, async ({ browser }) => {
     const { a, b } = await cloudPair(browser, ['x']);
     await a.app.type('AAA');
     await expectText(b.app, 'xAAA');
@@ -212,7 +212,7 @@ test.describe('pictures and drawings in a cloud document', () => {
   const imagesOn = (page: import('@playwright/test').Page) =>
     page.evaluate(() => (window as unknown as { pages: { images: unknown[] }[] }).pages.reduce((n, pg) => n + pg.images.length, 0));
 
-  test('they go in alone, travel with the document to a device that joins, and a picture added by either device reaches the other with its bytes', async ({ browser }) => {
+  test('they go in alone, travel with the document to a device that joins, and a picture added by either device reaches the other with its bytes', { tag: '@heavy' }, async ({ browser }) => {
     const person = await newPerson(browser, 'pictures');
     const doc = await uploadDoc(person.page, 'Mine.docx', await makeDocx(browser, ['hello']));
     const app = await openCloud(person.page, doc.id);

@@ -144,6 +144,7 @@ export const app: Partial<Messages> = {
   'app.switchedHtml': '現在以 {label} 編輯。文件保留其他所有內容；只有下載為 {extension} 檔案時，才會省去版面設定、頁首頁尾和註解。',
   'app.switchedLossless': '目前以 {label} 編輯。沒有任何內容遺失。',
   'app.switchedXlsx': '現在以 Excel 活頁簿編輯：文件的第一個表格成為其工作表。文件的其餘部分不在活頁簿中。',
+  'app.switchedPptx': '現在以 PowerPoint 簡報編輯：文件的每個一級標題開始一張投影片，其下的文字隨之放入。表格和圖片不在簡報中。',
   'app.switchedMarkup': '現在以 {label} 編輯。文件保留所有內容；只有下載為 {extension} 檔案時，才會省去圖片以及 {label} 無法表達的格式。',
   'app.switchedOutline': '現在以 {label} 編輯。文件保留所有內容；只有下載的 {extension} 檔案只以大綱形式保留文字，不含表格、引文、清單和圖片。',
   'app.switchedDelimited': '現在以 {label} 編輯：文件的第一個表格成為工作表。文件的其餘部分不在檔案中。',

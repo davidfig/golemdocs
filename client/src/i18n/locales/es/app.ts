@@ -150,6 +150,7 @@ export const app: Partial<Messages> = {
   'app.switchedHtml': 'Ahora se edita como {label}. El documento conserva todo lo demás; solo al descargar un archivo {extension} se omiten la configuración de página, los encabezados y pies de página, y los comentarios.',
   'app.switchedLossless': 'Ahora se edita como {label}. No se perdió nada.',
   'app.switchedXlsx': 'Ahora se edita como libro de Excel: la primera tabla del documento es su hoja. El resto del documento no está en el libro.',
+  'app.switchedPptx': 'Ahora se edita como presentación de PowerPoint: cada título de primer nivel del documento empieza una diapositiva, con el texto que lo sigue. Las tablas y las imágenes no están en la presentación.',
   'app.switchedMarkup': 'Ahora se edita como {label}. El documento lo conserva todo; solo al descargar un archivo {extension} se omiten las imágenes y el formato que {label} no puede expresar.',
   'app.switchedOutline': 'Ahora se edita como {label}. El documento lo conserva todo; solo un archivo {extension} descargado guarda únicamente el texto, como esquema, sin tablas, citas, listas ni imágenes.',
   'app.switchedDelimited': 'Ahora se edita como {label}: la primera tabla del documento es su hoja. El resto del documento no está en el archivo.',

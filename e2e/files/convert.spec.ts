@@ -90,6 +90,12 @@ test('a markup format says a download leaves out pictures, not that nothing was 
   await expect.poll(() => status(app.page)).toMatch(/leaves out tables, quotes, lists and pictures\.$/);
 });
 
+test('Convert To › PowerPoint makes a deck of the document’s headings and says what it leaves out', async ({ app }) => {
+  await blankWith(app, 'Some text');
+  await convertTo(app, 'PowerPoint Presentation (.pptx)', 'PowerPoint Presentation');
+  await expect.poll(() => status(app.page)).toMatch(/^Now editing as a PowerPoint Presentation: each top-level heading/);
+});
+
 test('a workbook made by converting says so once it has opened, though it opens after a wait', async ({ app }) => {
   await blankWith(app, 'Some text');
   await convertTo(app, 'Excel Workbook (.xlsx)', 'Excel Workbook');

@@ -4314,7 +4314,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   void refreshLibrary();
   if (account) scheduleUpload(info.id, 0);
   // Said once it has opened: known before it opens, since some formats (a workbook, a deck, text) open only after a wait.
-  let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t('app.switchedXlsx') : switchedNotice(to);
+  let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t(to === 'pptx' ? 'app.switchedPptx' : 'app.switchedXlsx') : switchedNotice(to);
   if (!keepBook && !toWorkbook && (await liveLost)) notice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
   // Another document opened meanwhile: the converted one is saved, in the library, but not opened over it.
   if (!latest()) return;

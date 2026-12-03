@@ -16,6 +16,7 @@
 - A document's right-click menu in Files and File › Open is split into groups: opening and sharing it, then Rename, Move, Encrypt and Delete. File › Rename no longer has an ellipsis, since it renames in place.
 - Importing a ZIP or a folder names the files it skipped because they can’t be opened, rather than only counting them.
 - A PDF made by Print, Print Preview or Download is titled by the document’s name when the document has no title of its own, rather than by its first line.
+- File › Convert To › PowerPoint Presentation now makes a deck from the document (a slide for each top-level heading); it only said it wasn’t available yet. A deck made this way, or with New, no longer says it is an Excel workbook.
 
 ## 0.56.0 - 2026-12-03
 

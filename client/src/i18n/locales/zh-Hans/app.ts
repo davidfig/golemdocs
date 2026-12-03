@@ -144,6 +144,7 @@ export const app: Partial<Messages> = {
   'app.switchedHtml': '现在以 {label} 编辑。文档保留其他所有内容；只有下载为 {extension} 文件时，才会省去页面设置、页眉页脚和批注。',
   'app.switchedLossless': '当前以 {label} 编辑。没有任何内容丢失。',
   'app.switchedXlsx': '现在作为 Excel 工作簿编辑：文档的第一个表格成为其工作表。文档的其余部分不在工作簿中。',
+  'app.switchedPptx': '现在以 PowerPoint 演示文稿编辑：文档的每个一级标题开始一张幻灯片，其下的文本随之放入。表格和图片不在演示文稿中。',
   'app.switchedMarkup': '现在以 {label} 编辑。文档保留所有内容；只有下载为 {extension} 文件时，才会省去图片以及 {label} 无法表达的格式。',
   'app.switchedOutline': '现在以 {label} 编辑。文档保留所有内容；只有下载的 {extension} 文件只以大纲形式保留文本，不含表格、引文、列表和图片。',
   'app.switchedDelimited': '现在以 {label} 编辑：文档的第一个表格成为工作表。文档的其余部分不在文件中。',

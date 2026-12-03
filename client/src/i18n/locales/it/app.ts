@@ -150,6 +150,7 @@ export const app: Partial<Messages> = {
   'app.switchedHtml': 'Ora stai modificando come {label}. Il documento conserva tutto il resto; solo scaricando un file {extension} si perdono impostazioni di pagina, intestazioni e piè di pagina, e commenti.',
   'app.switchedLossless': 'Ora in modifica come {label}. Non è andato perso nulla.',
   'app.switchedXlsx': 'Ora si modifica come cartella di lavoro di Excel: la prima tabella del documento è il suo foglio. Il resto del documento non è nella cartella di lavoro.',
+  'app.switchedPptx': 'Ora stai modificando come presentazione PowerPoint: ogni titolo di primo livello del documento apre una diapositiva, con il testo che lo segue. Tabelle e immagini non sono nella presentazione.',
   'app.switchedMarkup': 'Ora stai modificando come {label}. Il documento conserva tutto; solo scaricando un file {extension} si perdono le immagini e la formattazione che {label} non può esprimere.',
   'app.switchedOutline': 'Ora stai modificando come {label}. Il documento conserva tutto; solo un file {extension} scaricato contiene soltanto il testo, come struttura, senza tabelle, citazioni, elenchi e immagini.',
   'app.switchedDelimited': 'Ora stai modificando come {label}: la prima tabella del documento è il suo foglio. Il resto del documento non è nel file.',

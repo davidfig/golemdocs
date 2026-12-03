@@ -190,6 +190,12 @@ export type PdfWireCommand = Extract<WireCommand, { kind: 'annotate' | 'setField
 
 const PDF_COMMANDS: ReadonlySet<string> = new Set(['annotate', 'setFields', 'pdfPick', 'pdfText', 'pdfPutDown', 'pdfStyle', 'pdfMoveText', 'pdfMove', 'pdfShape', 'pdfAddShape', 'pdfAddImage', 'pdfAddText', 'pdfPageOp']);
 
+/**
+ * What a `selectionHtml` message is matched to the selection by: its text, or for a selection with no text (a picture or an
+ * equation on its own) where it is, so the HTML of one object is never copied for another.
+ */
+export const selectionKey = (update: Pick<SelectionUpdate, 'text' | 'at'>): string => update.text || `\uFFFC${JSON.stringify(update.at ?? null)}`;
+
 export const isPdfCommand = (command: WireCommand): command is PdfWireCommand => PDF_COMMANDS.has(command.kind);
 
 /** A box on a page: points from its top left, y down. */
@@ -440,6 +446,8 @@ export interface SelectionUpdate {
   reveal: boolean;
   /** Selected text, for copy and cut. */
   text: string;
+  /** Something is selected (not just a caret), even when it holds no text: a picture or an equation on its own. */
+  selected?: boolean;
   /** Formatting at the caret or across the selection, for the toolbar. */
   format: FormatState;
   /** Set once after a `spellNext`: what is wrong at the selection, or null when nothing more is. */
@@ -533,7 +541,7 @@ export type FromWorker =
   | { type: 'done'; doc: number; pages: number; timings: LayoutTimings }
   | ({ type: 'selection'; doc: number } & SelectionUpdate)
   /** The selected text as HTML (`text` is the plain text it was made from, to match it with the selection), for copy. */
-  | { type: 'selectionHtml'; doc: number; text: string; html: string }
+  | { type: 'selectionHtml'; doc: number; /** The selection it is for (`selectionKey`). */ text: string; html: string }
   /** The answer to `a11yPages`: the pages' structure (those still laid out), and the headings when asked for. */
   | { type: 'a11yPages'; doc: number; pages: A11yPage[]; headings?: A11yHeading[] }
   | { type: 'error'; doc: number; message: string }

@@ -624,6 +624,8 @@ function rawOnly(el: HElement): boolean {
       if (child.type === 'text') {
         if (/\S/.test(child.text)) return true;
       } else if (child.type === 'comment') raw = true;
+      // An equation is read (as one), though its MathML elements are not otherwise mapped.
+      else if (child.name === 'math') return true;
       else if (!mapped(child.name)) raw = true;
       else if (CONTENT_VOID.has(child.name) || content(child)) return true;
     }

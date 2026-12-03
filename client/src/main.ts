@@ -112,7 +112,7 @@ import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom
 import { LayoutClient } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
-import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
+import { FONT_BASE, selectionKey, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
 import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
 import { CSS_PX_PER_POINT, type Camera } from './view/camera.ts';
@@ -5394,6 +5394,11 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
       { label: label('chrome.table.delete'), items: [item('table.deleteRows'), item('table.deleteColumns'), item('table.deleteTable')] },
     );
   }
+  // On an equation (the right click picked it): it is edited in the Equation dialog, as Insert › Equation does with it selected.
+  if (session.math && FORMATS[session.doc.kind].editable) {
+    // With the clipboard commands: a group of its own would hold only it.
+    items.splice(items.indexOf('separator'), 0, { label: t('math.editMenu'), run: () => void chromeHost.perform({ kind: 'insertMath' }) });
+  }
   // In a live block: it can be turned into ordinary content (docs/live-blocks.md §9).
   if (live) {
     items.push({ label: t('live.field.unlink'), run: () => session.channel.command({ kind: 'stopLive', source: live }) });
@@ -5411,7 +5416,7 @@ let blinkTimer = 0;
 /** The selection as HTML, once the layout worker has written it (it follows a moment after the selection settles). */
 let selectionHtml: { text: string; html: string } | null = null;
 function selectedHtml(): string | undefined {
-  return selectionHtml && selectionHtml.text === session.selection.text ? selectionHtml.html : undefined;
+  return selectionHtml && selectionHtml.text === selectionKey(session.selection) ? selectionHtml.html : undefined;
 }
 
 /** A selection the session has taken (`DocumentSession.takeSelection`): what shows it and what waited for it follow. */
@@ -5420,9 +5425,11 @@ function showSelection(update: SelectionUpdate): void {
   commentsPanel.update(update.comments, update.activeComment);
   liveCard.caretIn(update.live?.source ?? null, caretLineOnScreen());
   setSelectedPicture(update.picture ?? null);
-  if (editMathUntil > performance.now()) {
+  // A double click on an equation edits it. The first click's selection can arrive after the double click: only the one
+  // that picks the equation counts.
+  if (editMathUntil > performance.now() && session.math) {
     editMathUntil = 0;
-    if (session.math) chromeHost.perform({ kind: 'insertMath' });
+    chromeHost.perform({ kind: 'insertMath' });
   }
   updateCursor();
   if (update.jumpMissed) showToast(t(update.jumpMissed === 'heading' ? 'a11y.noHeading' : 'a11y.noTable'));
@@ -6961,7 +6968,7 @@ attachTextInput(input, {
   copyHtml: selectedHtml,
   copyOther: (cut) => copySelectedPicture(cut),
   cut: () => {
-    if (session.selection.text) send({ kind: 'delete', direction: 'backward' });
+    if (hasDocumentSelection()) send({ kind: 'delete', direction: 'backward' });
   },
   paste: (clip) => {
     if (!bookRefuses()) pasteClipboard(clip);
@@ -7290,6 +7297,9 @@ const chromeHost = createChromeHost({
     ...corpusNames.map((name) => ({ id: `corpus:${name}`, label: name.replace(/&/g, '&&') })),
   ],
 });
+/** Whether the document has something selected, text or not: a picture or an equation on its own counts, so it can be cut and copied. */
+const hasDocumentSelection = (): boolean => session.selection.text.length > 0 || session.selection.selected || (!!session.selectedPicture && !textView.active);
+
 /**
  * What the open editor can undo and redo, and whether something is selected: read every frame, and again just before a command runs
  * (see ChromeOptions.liveState), because a key pressed right after an edit can arrive before the next frame.
@@ -7299,7 +7309,7 @@ function editingState(): Pick<ChromeState, 'canUndo' | 'canRedo' | 'hasSelection
   return {
     // Whether audio is being edited, so Select All and Paste work at once.
     media: mediaState(),
-    hasSelection: engine ? engine.hasSelection : session.selection.text.length > 0,
+    hasSelection: engine ? engine.hasSelection : hasDocumentSelection(),
     canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? session.vectorSteps.canUndo : isDrawing() || session.embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? session.layerSteps.canUndo || session.pictureHistory.undo.length > 0 : session.canUndo,
     canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? session.vectorSteps.canRedo : isDrawing() || session.embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? session.layerSteps.canRedo || session.pictureHistory.redo.length > 0 : session.canRedo,
   };

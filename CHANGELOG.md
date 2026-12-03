@@ -1,5 +1,13 @@
 # What’s New in Golem Docs
 
+## 0.57.0 - Unreleased
+
+### Fixed
+
+- Cut and Copy work on a picture or an equation selected on its own: the Edit menu and toolbar buttons were greyed out. A copied equation pastes back as an equation.
+- A double click on an equation opens it in Edit Equation every time, and its right-click menu picks it and offers Edit Equation….
+- The keys of the Equation dialog have names a screen reader can say ("Fraction", "Square root") rather than their LaTeX.
+
 ## 0.56.0 - 2026-12-03
 
 ### Changed

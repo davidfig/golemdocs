@@ -537,8 +537,10 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           if (app.engine()) return app.engine()!.cut();
           if (app.copyPicture(true)) return;
           const text = app.selectedText();
-          if (!text) return;
-          await writeClipboardRich(text, app.selectedHtml());
+          const html = app.selectedHtml();
+          // An equation on its own has no text: its HTML is what is copied.
+          if (!text && !html) return;
+          await writeClipboardRich(text, html);
           app.send({ kind: 'delete', direction: 'backward' });
           return;
         }

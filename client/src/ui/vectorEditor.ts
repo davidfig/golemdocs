@@ -20,6 +20,7 @@ import { DASHES, presetById } from '../vector/brushPresets.ts';
 import { nudgeScene } from '../vector/nudge.ts';
 import { addEmptyGroup, isLayer, nextLayerName, isHidden, isLocked, lockedIn, moveNodeTo, setLocked, setName, setVisible, addNode, cloneScene, duplicateNodes, groupNodes, nodeAt, outermost, removeNodes, reorderNodes, selectionBounds, setStyle, styleOf, transformNodes, translateNodes, ungroupNode, worldMatrix } from '../vector/edit.ts';
 import type { NodePath, Order } from '../vector/edit.ts';
+import { copiedSvg, isSvgText, pasteSvg } from '../vector/clipboard.ts';
 import { outline } from '../vector/geometry.ts';
 import type { Bounds } from '../vector/geometry.ts';
 import { hitTest, hitTestAll, nodesInRect } from '../vector/hit.ts';
@@ -320,6 +321,11 @@ export class VectorEditor {
     return this.scene !== null;
   }
 
+  /** Whether a text is being typed in the drawing (its box has the keys and the clipboard). */
+  get isTyping(): boolean {
+    return !!this.typing;
+  }
+
   get selection(): readonly NodePath[] {
     return this._selection;
   }
@@ -588,6 +594,25 @@ export class VectorEditor {
 
   duplicate(): void {
     this.edit((scene, selection) => duplicateNodes(scene, selection));
+  }
+
+  /** The picked shapes as an SVG document for the clipboard (vector/clipboard.ts); with `cut`, they are taken out. Null when nothing is picked. */
+  copy(cut = false): string | null {
+    if (!this.scene || this.typing) return null;
+    const svg = copiedSvg(this.scene, this._selection);
+    if (svg && cut) this.delete();
+    return svg;
+  }
+
+  /** Pastes an SVG document from the clipboard where its shapes were, in the group being worked in, and picks them. Whether it was one. */
+  paste(text: string): boolean {
+    if (!this.scene || this.typing || !isSvgText(text)) return false;
+    const next = cloneScene(this.scene);
+    const paths = pasteSvg(next, text, this.container(next));
+    if (!paths) return false;
+    this.nodes = null;
+    this.commit(next, paths);
+    return true;
   }
 
   /**

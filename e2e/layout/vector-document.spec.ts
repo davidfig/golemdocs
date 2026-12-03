@@ -746,3 +746,28 @@ test('Edit has no Go To in a drawing, where ⌘G is Group', async ({ app }) => {
   await openMenu(app, 'Edit');
   await expect(menuRow(app.page, 'Go To…')).toHaveCount(0);
 });
+
+test('Edit › Cut takes a picked shape to the clipboard as SVG, and Edit › Paste puts it back', async ({ app }) => {
+  await openDrawing(app);
+  const layers = app.page.getByRole('tree', { name: 'Layers' }).getByRole('treeitem');
+  const at = await onPage(app, 0.75, 0.5); // the green circle's middle
+  await app.page.mouse.click(at.x, at.y);
+  await expect(layers.first()).toHaveAttribute('aria-selected', 'true');
+  await app.menu('Edit', 'Cut');
+  await expect(layers).toHaveCount(1);
+  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toMatch(/<svg[\s\S]*<circle/);
+  await app.menu('Edit', 'Paste');
+  await expect(layers).toHaveCount(2);
+  await expect(layers.first()).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(async () => (await currentSvg(app)).match(/<circle /g)?.length ?? 0, { timeout: 15_000 }).toBe(1);
+});
+
+test('the Outline popup lays the palette out in its own columns, like every colour popup without a fill header', async ({ app }) => {
+  await openDrawing(app);
+  const at = await onPage(app, 0.75, 0.5);
+  await app.page.mouse.click(at.x, at.y);
+  await app.page.getByRole('button', { name: 'Outline Color options' }).click();
+  const grid = app.page.locator('.wm-palette .wm-palette-grid').first();
+  const columns = await grid.evaluate((g) => ({ shown: getComputedStyle(g).gridTemplateColumns.split(' ').length, own: Number((g as HTMLElement).style.getPropertyValue('--palette-columns')) }));
+  expect(columns.shown).toBe(columns.own);
+});

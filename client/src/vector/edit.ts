@@ -133,7 +133,7 @@ export function removeNodes(scene: Scene, paths: readonly NodePath[]): void {
 }
 
 /** A copy of a node that doesn't repeat any id of the original (ids are unique in a file). */
-function copyNode(node: SceneNode): SceneNode {
+export function copyNode(node: SceneNode): SceneNode {
   const copy = structuredClone(node);
   const strip = (n: SceneNode): void => {
     delete n.id;

@@ -562,7 +562,7 @@ export function colorButton(spec: ColorSpec, registry: CommandRegistry): Control
   main.addEventListener('click', () => apply(color));
   arrow.addEventListener('click', () => {
     if (popupOpenFor(el)) return closePopup();
-    const panel = h('div', { class: spec.emptyNone ? 'wm-palette wm-fill-palette' : 'wm-palette', attrs: { role: 'dialog', 'aria-label': spec.label } });
+    const panel = h('div', { class: `wm-palette${spec.emptyNone ? ' wm-fill-palette' : ''}${spec.header ? ' wm-palette-flow' : ''}`, attrs: { role: 'dialog', 'aria-label': spec.label } });
     // The popup opens on the colour the selection really has.
     if (spec.shown) color = spec.shown(registry.state()).color ?? color;
     const cells: HTMLElement[] = [];

@@ -1301,8 +1301,9 @@ html.wm-titlebar .wm-corner {
   padding: 2px 3px;
 }
 
-/* In the Fill popup (its fill types and gradient editor are wider than the palette) the swatches flow across the whole width. */
-.wm-fill-palette .wm-palette-grid {
+/* In a popup with a header wider than the palette (the Fill popups' fill types and gradient editor, in drawings and pictures alike) the
+   swatches flow across the whole width; every other colour popup keeps the palette's own columns. */
+.wm-palette-flow .wm-palette-grid {
   grid-template-columns: repeat(auto-fill, 18px);
   justify-content: center;
 }

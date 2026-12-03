@@ -7371,6 +7371,8 @@ const findDialog = new FindDialog(document.body, {
     if (comment) send({ kind: 'selectComment', id: comment.id });
   },
   focusEditor: focusInput,
+  // A PDF shown as its pages is found in, not replaced in.
+  canReplace: () => !session.annotating,
 });
 
 // File ▸ Properties.
@@ -10836,7 +10838,7 @@ Object.defineProperties(window, {
   status: { get: () => status },
   room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
-  selectionState: { get: () => ({ caret: session.selection.caret, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, at: session.selection.at, fading: session.selection.fading }) },
+  selectionState: { get: () => ({ caret: session.selection.caret, focus: session.selection.focus, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, at: session.selection.at, fading: session.selection.fading }) },
 });
 
 // Back and Forward: the document and the Documents screen the address names.

@@ -1036,6 +1036,7 @@ class OpenDocument {
       footerStats: this.footerStats,
       docProperties: this.props,
       documentInfo: this.documentInfo,
+      search: this.search ?? undefined,
       fields: annotator.fields.map((f) => this.wireField(f)).filter((f) => f !== null),
       pdfText: this.wirePicked(annotator),
       pdfObject: this.wireObject(annotator),
@@ -1044,6 +1045,7 @@ class OpenDocument {
       ...(this.heading !== undefined && { heading: this.heading }),
     };
     this.heading = undefined;
+    this.search = null;
     this.reveal = false;
     this.commandAt = 0;
     return update;
@@ -1129,7 +1131,7 @@ class OpenDocument {
   /** Commands on a PDF shown as its own pages: selecting text, and marking it up. */
   private pdfCommand(annotator: PdfAnnotator, wire: WireCommand): void {
     // Someone who may only look (a viewer, cut off from the room, or watching while someone else holds it) can select and copy, nothing more.
-    if (this.readOnly && wire.kind !== 'pointer' && wire.kind !== 'selectAll') return this.refusedWatching();
+    if (this.readOnly && wire.kind !== 'pointer' && wire.kind !== 'selectAll' && wire.kind !== 'find') return this.refusedWatching();
     this.commandAt = performance.now();
     this.reveal = false;
     let changed: number[] = [];
@@ -1152,6 +1154,12 @@ class OpenDocument {
       case 'selectAll':
         annotator.selectPage();
         break;
+      case 'find': {
+        const found = annotator.find({ text: wire.text, caseSensitive: wire.matchCase ?? false, wholeWord: wire.wholeWord ?? false, regex: wire.regex ?? false }, wire.backward ?? false);
+        this.search = { found };
+        this.reveal = found;
+        break;
+      }
       case 'annotate': {
         const page = annotator.annotate(wire.annotation, { color: wire.color, text: wire.text });
         if (page !== null) changed = [page];

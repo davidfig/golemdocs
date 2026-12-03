@@ -28,7 +28,7 @@ Things worth knowing:
 
 ## In the app
 
-- `client/src/layout/pdfAnnotator.ts` (in the layout worker) owns the layers and the undo history, and knows what is picked.
+- `client/src/layout/pdfAnnotator.ts` (in the layout worker) owns the layers and the undo history, and knows what is picked. It also answers Edit › Find (`find`, `pageMatches`: the page's characters joined line by line with a space, searched with the editors' shared `@golemdocs/editor/pattern`); a PDF has no Replace (`canReplace` on the Find dialog, `edit.replace` hidden).
 - `client/src/formats/pdfPages.ts` shows the pages: `setEdits` applies a list, `original(index)` scans the file's own page (from a second, untouched copy) to find what a click hit.
 - `client/src/ui/pdfTextLayer.ts` is the editor over a picked block: the page shows the block blank while it is open, and the editor draws the text in the same place, size and color.
 - `client/src/ui/pdfEditTools.ts` is the palette (tools, the selection's settings, page buttons) and the layer with the selection frame and the drag-to-place catcher.

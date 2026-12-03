@@ -11,6 +11,7 @@
 - The account button no longer says you don't have a sync subscription when your account syncs without one. Subscribe is still there if you want to.
 - A setting you change on one computer (the status bar, the theme, spelling and the rest that follow your account) now shows on your other computers that are already open, when you come back to them, rather than only after they are reloaded.
 - A comment's time in the Comments pane now moves on from "Just now" as the minutes pass, even when nothing else changes. Before, a comment someone else added could say "Just now" for ever.
+- Tools › Scripts with no scripts no longer offers Run, Insert in Document, Turn Off and Forget Permission, which did nothing.
 
 ## 0.56.0 - 2026-12-03
 

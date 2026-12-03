@@ -172,3 +172,11 @@ test('a button block shows its action’s name, and its card runs it', async ({ 
   await openFile(app, page, 'Log/Log.md');
   await expect.poll(() => app.text(), { timeout: 20_000 }).toContain('stamped');
 });
+
+test('with no scripts, the Scripts dialog has nothing to run, insert, turn off or forget', async ({ app, page }) => {
+  await app.blank();
+  await app.menu('Tools', 'Scripts…');
+  const scripts = page.getByRole('dialog', { name: 'Scripts' });
+  await expect(scripts.getByText('There are no scripts.', { exact: false })).toBeVisible();
+  for (const name of ['Run', 'Insert in Document', 'Turn Off', 'Forget Permission', 'Undo This Run']) await expect(scripts.getByRole('button', { name, exact: true })).toBeDisabled();
+});

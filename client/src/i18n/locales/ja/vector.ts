@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': 'ベクター(&V)',
   'vector.toolbar': 'ベクター',
+  'vector.detour.message': '「{name}」の図形を編集中',
   'vector.select': '選択',
   'vector.rect': '長方形',
   'vector.ellipse': '楕円',

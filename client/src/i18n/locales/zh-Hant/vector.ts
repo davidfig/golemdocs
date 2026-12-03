@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '向量(&V)',
   'vector.toolbar': '向量',
+  'vector.detour.message': '正在編輯「{name}」中的繪圖',
   'vector.select': '選取',
   'vector.rect': '矩形',
   'vector.ellipse': '橢圓',

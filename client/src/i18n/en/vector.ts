@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '&Drawing',
   'vector.toolbar': 'Drawing',
+  'vector.detour.message': 'Editing a drawing in “{name}”',
   'vector.select': 'Select',
   'vector.rect': 'Rectangle',
   'vector.ellipse': 'Ellipse',

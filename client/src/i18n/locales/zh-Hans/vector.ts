@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '矢量(&V)',
   'vector.toolbar': '矢量',
+  'vector.detour.message': '正在编辑“{name}”中的绘图',
   'vector.select': '选择',
   'vector.rect': '矩形',
   'vector.ellipse': '椭圆',

@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '벡터(&V)',
   'vector.toolbar': '벡터',
+  'vector.detour.message': '“{name}”의 드로잉 편집 중',
   'vector.select': '선택',
   'vector.rect': '사각형',
   'vector.ellipse': '타원',

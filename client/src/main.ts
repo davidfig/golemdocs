@@ -78,7 +78,7 @@ import { SelectionHandles, type HandleEnd } from './ui/selectionHandles.ts';
 import { PictureFrame } from './ui/pictureFrame.ts';
 import { showPopupMenu, type PopupItem } from './ui/popupMenu.ts';
 import { inCaseOf, synonymsOf } from './spelling/thesaurus.ts';
-import { PictureDetourBar } from './ui/pictureDetourBar.ts';
+import { DetourBar } from './ui/detourBar.ts';
 import { showFolderShareDialog, showShareDialog } from './ui/shareDialog.ts';
 import { showSignInDialog } from './ui/signIn.ts';
 import { loadSite, site, siteUnknown } from './site.ts';
@@ -933,6 +933,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   drawLayer.cancel();
   // A drawing that was changed comes back as the same drawing, with the editor's own copy still in front of it.
   if (!options.pictureEdit) {
+    if (session.embeddedDrawing) drawingDetourBar.update(null);
     session.embeddedDrawing = null;
     vector?.closeEmbedded();
     vector?.editor.close();
@@ -4424,7 +4425,7 @@ const isDrawing = (s: DocumentSession = session): boolean => VECTOR_KINDS.includ
 /** The document a picture was taken from: where to open it again, which picture it was (paragraph and offset), and whether the picture was changed. */
 let pictureDetour: { source: string; name: string; at: { paragraph: number; offset: number }; edited: boolean } | null = null;
 /** An edited picture waiting for its document to open again, to be put in place of the old one. */
-const pictureDetourBar = new PictureDetourBar(
+const pictureDetourBar = new DetourBar(
   session.viewport,
   () => void finishPictureDetour(true),
   () => void finishPictureDetour(false),
@@ -4444,7 +4445,7 @@ async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Pr
     if (doc !== session.doc) return;
     const source = `local:${id}`;
     pictureDetour = { source, name: doc.name, at: picture.at, edited: false };
-    pictureDetourBar.update(doc.name);
+    pictureDetourBar.update(t('picture.detour.message', { name: doc.name }));
     open({ kind: 'image', name: `${t('picture.detour.fileName')}.${type === 'jpeg' ? 'jpg' : type === 'webp' ? 'webp' : 'png'}`, bytes: bytes.slice().buffer }, { detour: true });
   } catch (e) {
     pictureDetour = null;
@@ -6156,7 +6157,11 @@ function press(e: Press): void {
   if (clicks === 2 && !session.embeddedDrawing && FORMATS[session.doc.kind].editable && !isDrawing()) {
     const image = hit.page.images.find((i) => i.svg && hit.x >= i.x && hit.x <= i.x + i.width && hit.y >= i.y && hit.y <= i.y + i.height);
     // A drawing embedded from another document is saved into that document, and this one reopened: that takes it out of a room.
-    if (image?.svg && !(image.embed !== undefined && sharedLive())) return void editEmbeddedDrawing(hit.page.id, image.svg, image.embed);
+    // The presses inside the drawing don't reach this count, so the run of clicks ends here: a double click soon after leaving it is a double click again.
+    if (image?.svg && !(image.embed !== undefined && sharedLive())) {
+      lastClick.count = 0;
+      return void editEmbeddedDrawing(hit.page.id, image.svg, image.embed);
+    }
   }
   // ...and on a picture, in the image editor: the click before it selected the picture.
   if (clicks === 2 && FORMATS[session.doc.kind].editable) {
@@ -9691,9 +9696,11 @@ async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string):
       },
       leave: () => void leaveEmbeddedDrawing(),
     });
+    drawingDetourBar.update(t('vector.detour.message', { name: doc.name }));
     focusInput();
   } catch {
     session.embeddedDrawing = null;
+    drawingDetourBar.update(null);
     vector?.closeEmbedded();
   }
   requestRender();
@@ -9719,6 +9726,16 @@ async function saveEmbeddedDrawing(body: string, svg: string): Promise<boolean> 
 }
 
 let leavingDrawing: Promise<void> | null = null;
+
+/** Says a drawing of the document is being edited, with Done (the same as Escape or a press outside it) and Cancel (the drawing stays as it was). */
+const drawingDetourBar = new DetourBar(
+  session.viewport,
+  () => void leaveEmbeddedDrawing(),
+  () => {
+    if (session.embeddedDrawing) session.embeddedDrawing.latest = null;
+    void leaveEmbeddedDrawing();
+  },
+);
 
 /** Done with the embedded drawing: if it changed, the document gets the new version (and is opened again to show it, unless `reopen` is false: another document is opening). */
 function leaveEmbeddedDrawing(reopen = true): Promise<void> {
@@ -9754,6 +9771,7 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
     reportError((error as Error).message);
   } finally {
     session.embeddedDrawing = null;
+    drawingDetourBar.update(null);
     vectorSession.closeEmbedded();
     focusInput();
     requestRender();

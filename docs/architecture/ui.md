@@ -43,7 +43,7 @@ The editor itself is a WebGL canvas; everything around it (menus, toolbars, dial
 | `client/src/ui/theme.ts`, `ui.css` | Color schemes via `--wm-*` variables and `data-theme`; the UI font (`--wm-font`, `uiFont()` for canvas labels) |
 | `client/public/ui-fonts/` | The UI font, Atkinson Hyperlegible Next (OFL): Latin and Latin Extended woff2 files, upright and italic, declared by `@font-face` in `ui.css` and fetched only when used. Other scripts fall through `--wm-font` to the system font |
 | `client/src/ui/dashboard.ts` | Documents screen (thumbnails, folders, selection; Grid or List, and its places in the browser's history) |
-| `client/src/ui/pictureFrame.ts`, `pictureDetourBar.ts` | The frame and resize handles around the picture selected in the text; the Done / Cancel bar while a picture of the text is open in the image editor |
+| `client/src/ui/pictureFrame.ts`, `detourBar.ts` | The frame and resize handles around the picture selected in the text; the Done / Cancel bar while a picture of the text is open in the image editor, or a drawing of it in the vector editor |
 | `client/src/ui/*Layer.ts`, `vectorEditor.ts`, `vectorSession.ts` | DOM layers over the canvas (forms, PDF text, pointers, vector editing) |
 | `client/src/view/camera.ts` | `Camera`: document points to canvas; zoom and scroll only change uniforms |
 | `client/src/ui/scrollOptions.ts` | Tools › Options: scroll half a screen past the end (`Camera.scrollPastEnd`; synced, on by default) |

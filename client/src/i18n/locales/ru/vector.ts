@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '&Векторы',
   'vector.toolbar': 'Векторы',
+  'vector.detour.message': 'Редактирование рисунка в «{name}»',
   'vector.select': 'Выделение',
   'vector.rect': 'Прямоугольник',
   'vector.ellipse': 'Эллипс',

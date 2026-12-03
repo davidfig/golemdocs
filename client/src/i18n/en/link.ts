@@ -1,5 +1,6 @@
 export const link = {
   'link.title': 'Insert Hyperlink',
+  'link.editTitle': 'Edit Hyperlink',
   'link.textLabel': 'Text to display',
   'link.textField': 'Text to display:',
   'link.addressField': 'Address:',

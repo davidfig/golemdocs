@@ -220,6 +220,12 @@
   gap: 12px;
 }
 
+/* The list and the preview take the room the buttons leave, rather than stopping part way across. */
+.wm-fd-styles .wm-fd-columns {
+  flex: 1;
+  min-width: 0;
+}
+
 @media (max-width: 560px) {
   .wm-fd-columns {
     grid-template-columns: minmax(0, 1fr);

@@ -34,6 +34,16 @@ async function matchEnd(app: App): Promise<number> {
 }
 
 test.describe('Find', () => {
+  test('typing the text to find selects the first match after the caret, and keeps to it while it still matches', async ({ app }) => {
+    await withText(app, 'The cat sat on the mat. The Cat is a CAT. Concatenate cats.');
+    await app.press(`${DOC}+End`);
+    await openFind(app);
+    await query(app).pressSequentially('cat', { delay: 50 });
+    await expect.poll(() => app.selectedText()).toBe('cat');
+    await query(app).press('Enter');
+    await expect.poll(() => app.selectedText()).toBe('Cat');
+  });
+
   test('at a phone\'s width the dialog stays on the screen', async ({ app, page }) => {
     await app.blank();
     await page.setViewportSize({ width: 390, height: 700 });

@@ -70,6 +70,9 @@ test('grammar: common mix-ups are flagged with the fix, and correct uses are not
   assert.deepEqual(grammar('Their is a problem. Their house is big.'), ['their-there:Their is→There is']);
   assert.deepEqual(grammar('This is better then that, more then enough. Then we left.'), ['then-than:better then→better than', 'then-than:more then→more than']);
   assert.deepEqual(grammar('I is here. He are late. They was there. You has it. We is fine.'), ['subject-verb:I is→I am', 'subject-verb:He are→He is', 'subject-verb:They was→They were', 'subject-verb:You has→You have', 'subject-verb:We is→We are']);
+  // QA 1.14: the plain form after he, she or it, and "I has"; but not after a helping verb ("does he have"), nor "if he were".
+  assert.deepEqual(grammar('He go to school. I has two dogs. She don’t know. It do work.'), ['subject-verb:He go→He goes', 'subject-verb:I has→I have', 'subject-verb:She don’t→She doesn’t', 'subject-verb:It do→It does']);
+  assert.deepEqual(grammar('Does he have it? Can she go now? Let it go. If he were here, would they have come? Did I have it? Why does it do that?'), []);
   assert.deepEqual(grammar('Whose car? Who’s car is that?'), ['whos-whose:Who’s car→Whose car']);
 });
 

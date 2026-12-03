@@ -35,6 +35,7 @@ export const panels: Partial<Messages> = {
   'panels.comments.delete': '删除',
   'panels.comments.unknown': '未知',
   'panels.comments.reply': '回复',
+  'panels.comments.post': '批注',
   'panels.comments.replyPlaceholder': '回复…',
   'panels.comments.addPlaceholder': '添加批注…',
   'panels.comments.save': '保存',

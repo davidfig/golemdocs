@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Camera, clampFlowAxis, CSS_PX_PER_POINT, MIN_PAGE_CSS, zoomPercent } from '../src/view/camera.ts';
+import { Camera, clampFlowAxis, CSS_PX_PER_POINT, MIN_PAGE_CSS, zoomAnchor, zoomPercent } from '../src/view/camera.ts';
 
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -335,4 +335,10 @@ test('clamp with top: pages shorter than the view sit at its top, not in the mid
   camera.y = 200;
   camera.clamp(page, 390, 730, 24, 24, true);
   near(camera.y, 200);
+});
+
+test('a zoom keeps the caret where it is while it is in view, else the middle of the view', () => {
+  assert.deepEqual(zoomAnchor({ x: 120, y: 40 }, 800, 600), { x: 120, y: 40 });
+  assert.deepEqual(zoomAnchor({ x: 120, y: 900 }, 800, 600), { x: 400, y: 300 }, 'scrolled away from the caret');
+  assert.deepEqual(zoomAnchor(null, 800, 600), { x: 400, y: 300 });
 });

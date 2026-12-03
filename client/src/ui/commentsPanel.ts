@@ -300,7 +300,7 @@ export class CommentsPanel {
   private draftItem(): Item {
     const card = h('article', { class: 'wm-comment wm-comment-active wm-comment-draft' });
     const box = this.box('', '', t('panels.comments.addPlaceholder'));
-    const send = h('button', { text: t('panels.comments.reply'), class: 'wm-comment-primary', attrs: { type: 'button' } });
+    const send = h('button', { text: t('panels.comments.post'), class: 'wm-comment-primary', attrs: { type: 'button' } });
     const cancel = h('button', { text: t('panels.comments.cancel'), attrs: { type: 'button' } });
     const submit = () => {
       const text = box.value.trim();

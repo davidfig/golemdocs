@@ -102,7 +102,7 @@ export type Command =
   /** Selects the text a comment is on. */
   | { kind: 'selectComment'; id: string }
   /** Selects the next (or previous) match of `text` after the selection, wrapping around the document. */
-  | { kind: 'find'; text: string; matchCase?: boolean; backward?: boolean; wholeWord?: boolean; regex?: boolean }
+  | { kind: 'find'; text: string; matchCase?: boolean; backward?: boolean; wholeWord?: boolean; regex?: boolean; /** The search text was just edited: a match may begin where the selection begins (so it grows with the text typed). */ refine?: boolean }
   /** Replaces every match of `text` in the document. */
   | { kind: 'replaceAll'; text: string; with: string; matchCase?: boolean; wholeWord?: boolean; regex?: boolean }
   /**

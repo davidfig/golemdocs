@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AUTOCORRECT_DEFAULTS, autoCorrect, ordinalAt, sentenceStart, urlAt, type AutoCorrectOptions } from '../src/layout/autocorrect.ts';
+import { AUTOCORRECT_DEFAULTS, autoCorrect, enterCorrection, ordinalAt, sentenceStart, urlAt, type AutoCorrectOptions } from '../src/layout/autocorrect.ts';
 import { TYPOS, matchCase } from '../src/layout/typos.ts';
 import { cleanReplacements, parseAutoCorrect, parseReplacements } from '../src/ui/autoCorrect.ts';
 
@@ -207,4 +207,19 @@ test('replacement lists are cleaned: text without spaces, no repeats', () => {
   assert.deepEqual(parseReplacements('nonsense'), []);
   assert.deepEqual(parseReplacements(null), []);
   assert.deepEqual(parseReplacements('[["a","b"]]'), [['a', 'b']]);
+});
+
+test('Enter finishes the last word as a space does: a one-word paragraph gets its capital, a typo its fix', () => {
+  const enter = (before: string, options = on) => {
+    const fix = enterCorrection(before, options);
+    return fix ? before.slice(0, fix.from) + fix.text + before.slice(fix.to) : before;
+  };
+  assert.equal(enter('after'), 'After');
+  assert.equal(enter('done'), 'Done');
+  assert.equal(enter('It is teh'), 'It is the');
+  assert.equal(enter('Item a'), 'Item a');
+  assert.equal(enter('after', off('capitalize')), 'after');
+  assert.equal(enter('after '), 'after ', 'a space already finished it');
+  assert.equal(enter(''), '');
+  assert.equal(enterCorrection('word -', on), null, 'nothing is put in for the Enter itself');
 });

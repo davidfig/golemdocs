@@ -2,6 +2,7 @@ import type { Messages } from '../../index.ts';
 
 export const link: Partial<Messages> = {
   'link.title': '插入超链接',
+  'link.editTitle': '编辑超链接',
   'link.textLabel': '显示文本',
   'link.textField': '显示文本：',
   'link.addressField': '网址：',

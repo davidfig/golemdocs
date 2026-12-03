@@ -2,6 +2,7 @@ import type { Catalog } from '../../index.ts';
 
 export const link: Catalog = {
   'link.title': 'Вставка гиперссылки',
+  'link.editTitle': 'Изменение гиперссылки',
   'link.textLabel': 'Текст',
   'link.textField': 'Текст:',
   'link.addressField': 'Адрес:',

@@ -21,7 +21,8 @@ export interface FindQuery {
 }
 
 export interface FindHost {
-  find(query: FindQuery, backward: boolean): void;
+  /** `refine`: the text searched for was just edited, so the match found so far may still be the one. */
+  find(query: FindQuery, backward: boolean, refine?: boolean): void;
   /** Replace the selection with `replacement` when it is a match of the query; then find the next. */
   replace(query: FindQuery, replacement: string): void;
   replaceAll(query: FindQuery, replacement: string): void;
@@ -209,7 +210,7 @@ export class FindDialog {
     // Editing what is searched for starts again from the selection.
     this.query.addEventListener('input', () => {
       this.findMessage.textContent = '';
-      if (this.query.value) this.host.find(this.queryNow(), false);
+      if (this.query.value) this.host.find(this.queryNow(), false, true);
     });
   }
 

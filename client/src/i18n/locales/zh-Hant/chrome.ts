@@ -242,6 +242,7 @@ export const chrome: Partial<Messages> = {
   'chrome.control.sizeBox': '字型大小方塊',
   'chrome.control.size': '字型大小',
   'chrome.control.badSize': '字型大小必須是介於 1 到 1638 之間的數字',
+  'chrome.control.fontSubstituted': '此處沒有 {font} 字型，因此文字以相似的字型顯示。字型名稱會保留，供其他應用程式使用。',
   'chrome.perform.fontSize': '字型大小',
   'chrome.control.highlight': '醒目提示',
   'chrome.control.noHighlight': '無',

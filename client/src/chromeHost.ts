@@ -16,7 +16,7 @@ import type { DrawStyle } from './formats/imageDraw.ts';
 import { looksLikeText, usesTextEngine } from './formats/textFiles.ts';
 import { nearestPage, type Bounds } from './document/arrange.ts';
 import type { GpuPage } from './webgl/gpuPage.ts';
-import { CSS_PX_PER_POINT, type Camera } from './view/camera.ts';
+import { CSS_PX_PER_POINT, zoomAnchor, type Camera } from './view/camera.ts';
 import type { FindTab } from './ui/findDialog.ts';
 import { blankSource, lastNewKind } from './ui/newKinds.ts';
 import { acceptList, worksWithoutDocument, type ImageOp, type SheetOp, type SlidesOp, type MediaOp, type AudioOp, type VectorOp, type Action, type DocumentKind, type ActionKind, type ChromeHost, type FormMode, type ListedDocument, type Sample, type ViewMode, type ZoomTarget } from './ui/index.ts';
@@ -33,6 +33,8 @@ export interface AppHooks {
   prepareNew(folderId: string | null | undefined): Promise<void>;
   /** The active document's view: its camera, and its size in CSS pixels (the pane's, not the canvas's). */
   view(): { camera: Camera; width: number; height: number };
+  /** The caret's place in the view (CSS pixels from its top left), if the document has one: a zoom keeps it where it is. */
+  caretInView?(): { x: number; y: number } | null;
   pages(): readonly GpuPage[];
   bounds(): Bounds;
   open(source: DocumentSource): void;
@@ -380,7 +382,8 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
   const zoomTo = (to: ZoomTarget): void => {
     const { camera, width, height } = app.view();
     if (typeof to === 'number') {
-      camera.zoomAt(width / 2, height / 2, to / camera.zoom);
+      const at = zoomAnchor(app.caretInView?.() ?? null, width, height);
+      camera.zoomAt(at.x, at.y, to / camera.zoom);
     } else if (to === 'allPages') {
       // A text file has no pages: its whole length is fitted.
       camera.fitAll(app.bounds(), app.engine() ? null : currentPage(), width, height);
@@ -589,7 +592,8 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           return zoomTo(action.to);
         case 'zoomBy': {
           const { camera, width, height } = app.view();
-          camera.zoomAt(width / 2, height / 2, action.factor);
+          const at = zoomAnchor(app.caretInView?.() ?? null, width, height);
+          camera.zoomAt(at.x, at.y, action.factor);
           app.viewChanged();
           return;
         }

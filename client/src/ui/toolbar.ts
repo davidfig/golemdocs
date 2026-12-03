@@ -6,7 +6,7 @@ import type { Action, ChromeState, DocumentKind } from './actions.ts';
 import type { CommandRegistry } from './commands.ts';
 import { t } from '../i18n/index.ts';
 import { h, keepFocus, setAttr, toggleClass } from './dom.ts';
-import { colorName } from './colorName.ts';
+import { paletteNames } from './colorName.ts';
 import { ICONS, iconElement } from './icons.ts';
 import { closePopup, narrow, openPopup, popupOpenFor } from './popup.ts';
 import { toolbarTitle } from './toolbarLayout.ts';
@@ -475,9 +475,10 @@ export function paletteContents(o: { noneLabel: string; noneEmpty?: boolean; non
   const gridOf = (colors: readonly string[]) => {
     const grid = h('div', { class: 'wm-palette-grid' });
     grid.style.setProperty('--palette-columns', String(o.rows[0].length));
-    for (const c of colors) {
-      // Said by its name ("dark blue"), not its code, and the one in use is said to be current.
-      const cell = h('button', { class: 'wm-swatch', title: c, attrs: { type: 'button', 'aria-label': colorName(c) } });
+    const names = paletteNames(colors);
+    for (const [i, c] of colors.entries()) {
+      // Said by its name ("dark blue"), not its code, each one differently, and the one in use is said to be current.
+      const cell = h('button', { class: 'wm-swatch', title: c, attrs: { type: 'button', 'aria-label': names[i] } });
       cell.style.background = c;
       if (o.color && c.toLowerCase() === o.color.toLowerCase()) markCurrent(cell, true);
       cell.addEventListener('click', () => o.choose(c));

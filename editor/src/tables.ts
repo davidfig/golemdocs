@@ -373,7 +373,7 @@ export abstract class EditorTables extends EditorSections {
   protected tab(backward: boolean): CommandResult {
     const [, end] = this.ordered();
     const at = this.replica.engine.index.locate(end.paragraph);
-    if (!at) return backward ? NO_CHANGE : this.apply({ kind: 'insertText', text: '\t' });
+    if (!at) return this.listLevel(backward) ?? (backward ? NO_CHANGE : this.apply({ kind: 'insertText', text: '\t' }));
     const cells = this.gridOf(at.table).flatMap((g) => g.cells.map((c) => c.cell));
     const here = cells.indexOf(at.cell);
     const target = cells[here + (backward ? -1 : 1)];
@@ -388,6 +388,25 @@ export abstract class EditorTables extends EditorSections {
     const [ops] = this.insertRowsOps({ ...sel, first: sel.grid.length - 1, last: sel.grid.length - 1 }, false) ?? [[]];
     const first = ops[0]?.type === 'insertRow' ? this.firstPara(ops[0].row) : undefined;
     return this.edit(ops.length && first ? [ops, { paragraph: first, offset: 0 }] : null);
+  }
+
+  /**
+   * Tab and Shift+Tab in a list, as Word does: Tab at the start of an item (or with whole items selected) moves the items a level in,
+   * and Shift+Tab anywhere in an item moves it a level out. Null when the keys do something else here (a tab character).
+   */
+  protected listLevel(backward: boolean): CommandResult | null {
+    const items = this.selectedParagraphs();
+    if (!items.length || !items.every((p) => p.properties.numbering?.id)) return null;
+    const [start, end] = this.ordered();
+    const wholeItems = start.offset === 0 && (this.collapsed || end.paragraph !== start.paragraph || end.offset === paragraphLength(end.paragraph));
+    if (!backward && !wholeItems) return null;
+    const ops: Operation[] = [];
+    for (const p of items) {
+      const numbering = p.properties.numbering!;
+      const level = Math.min(Math.max((numbering.level ?? 0) + (backward ? -1 : 1), 0), 8);
+      if (level !== (numbering.level ?? 0)) ops.push(this.setProperties(p, { numbering: { ...numbering, level } }));
+    }
+    return ops.length ? this.editInPlace(ops) : NO_CHANGE;
   }
 
   protected firstPara(row: TableRow): string | undefined {

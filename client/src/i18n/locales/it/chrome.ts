@@ -242,6 +242,7 @@ export const chrome: Partial<Messages> = {
   'chrome.control.sizeBox': 'Casella Dimensione carattere',
   'chrome.control.size': 'Dimensione carattere',
   'chrome.control.badSize': 'La dimensione del carattere deve essere un numero compreso tra 1 e 1638',
+  'chrome.control.fontSubstituted': '{font} non è tra i caratteri disponibili qui, quindi il testo è mostrato con uno simile. Il nome viene conservato per le altre app.',
   'chrome.perform.fontSize': 'Dimensione carattere',
   'chrome.control.highlight': 'Evidenziazione',
   'chrome.control.noHighlight': 'Nessuna',

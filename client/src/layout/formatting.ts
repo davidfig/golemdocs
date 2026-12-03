@@ -471,7 +471,8 @@ export function formatCommand(action: FormatAction, editor: Editor, format: Form
       if (edit.font?.family) fonts.add(edit.font.family);
       const known = edit.id ? (doc.styles.styles.find((s) => s.id === edit.id) ?? builtInStyle(edit.id)) : undefined;
       const id = known?.id ?? styleIdFor(edit.name, new Set(doc.styles.styles.map((s) => s.id)));
-      const style = editedStyle(known, edit, id, styles);
+      // One of Word's own styles keeps its name, as in Word: Word knows it by that name.
+      const style = editedStyle(known, known && !known.customStyle && known.name ? { ...edit, name: known.name } : edit, id, styles);
       return { kind: 'operations', ops: [...(style.basedOn ? defineStyle(doc, style.basedOn) : []), { type: 'setStyle', id, style }] };
     }
     case 'deleteStyle':

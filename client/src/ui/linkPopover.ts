@@ -54,6 +54,8 @@ export class LinkPopover {
   private readonly open: HTMLButtonElement;
   private readonly ok: HTMLButtonElement;
   private readonly cancel: HTMLButtonElement;
+  /** The title bar's text: Insert Hyperlink, or Edit Hyperlink for a link already there. */
+  private readonly heading: HTMLElement;
   /** The link the pointer opened the form for (null for Insert Hyperlink). */
   private target: LinkTarget | null = null;
   /** What is done with the form's answer (null while it is closed). */
@@ -87,7 +89,9 @@ export class LinkPopover {
       ),
       h('div', { class: 'wm-dialog-buttons spread' }, h('span', { class: 'wm-link-actions' }, this.unlink, this.open), h('span', { class: 'wm-link-actions' }, this.ok, this.cancel)),
     );
-    this.root = h('div', { class: 'wm-dialog wm-link wm-over', attrs: { role: 'dialog', 'aria-label': t('link.title') } }, dialogTitleBar(t('link.title'), () => this.hide()), this.form);
+    const titleBar = dialogTitleBar(t('link.title'), () => this.hide());
+    this.heading = titleBar.firstElementChild as HTMLElement;
+    this.root = h('div', { class: 'wm-dialog wm-link wm-over', attrs: { role: 'dialog', 'aria-label': t('link.title') } }, titleBar, this.form);
     this.root.hidden = true;
     this.root.addEventListener('pointerenter', () => window.clearTimeout(this.hideTimer));
     this.root.addEventListener('pointerleave', () => this.leave());
@@ -189,6 +193,7 @@ export class LinkPopover {
     this.url.value = draft.url;
     this.message.textContent = '';
     const editable = this.actions.editable();
+    this.heading.textContent = draft.existing && editable ? t('link.editTitle') : t('link.title');
     this.text.readOnly = !editable;
     this.url.readOnly = !editable;
     this.ok.hidden = !editable;

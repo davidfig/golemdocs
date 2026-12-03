@@ -21,7 +21,11 @@ test.describe('Shared controls', () => {
     await app.page.getByRole('toolbar').getByRole('button', { name: 'Font Color options' }).click();
     const palette = app.page.getByRole('dialog', { name: 'Font Color' });
     await expect(palette.locator('.wm-swatch[title="#FF0000"]')).toHaveAttribute('aria-label', 'Red');
-    await expect(palette.locator('.wm-swatch[title="#008000"]')).toHaveAttribute('aria-label', 'Dark Green');
+    await expect(palette.locator('.wm-swatch[title="#008000"]')).toHaveAttribute('aria-label', 'Green');
+    await expect(palette.locator('.wm-swatch[title="#003300"]')).toHaveAttribute('aria-label', 'Dark Green');
+    // No two swatches sound the same.
+    const names = await palette.locator('.wm-swatch').evaluateAll((cells) => cells.map((c) => c.getAttribute('aria-label')));
+    expect(new Set(names).size).toBe(names.length);
     await palette.locator('.wm-swatch[title="#008000"]').click();
     await app.page.getByRole('toolbar').getByRole('button', { name: 'Font Color options' }).click();
     await expect(palette.locator('.wm-swatch[aria-current="true"]')).toHaveAttribute('title', '#008000');

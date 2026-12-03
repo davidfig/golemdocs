@@ -31,6 +31,16 @@ test.describe('right-click menu in every kind of file', () => {
     await expect.poll(() => app.text()).toBe('copy me');
   });
 
+  test('a document: Font, Paragraph and the lists, then a link and a comment, as in Word; no synonyms for more than a word', async ({ app }) => {
+    await app.blank();
+    await typeAndSelect(app, 'one two three');
+    await rightClickMiddle(app);
+    await expect(rows(app)).toContainText(['Cut', 'Copy', 'Paste', 'Select All', 'Font…', 'Paragraph…', 'Bullets', 'Numbering', 'Hyperlink…', 'Comment']);
+    await expect(popup(app).getByRole('menuitem', { name: 'Synonyms', exact: true })).toHaveCount(0);
+    await popup(app).getByRole('menuitem', { name: 'Font…', exact: true }).click();
+    await expect(app.page.getByRole('dialog', { name: 'Font', exact: true })).toBeVisible();
+  });
+
   test('a plain text file: the clipboard menu, and Select All from it lets Copy run', async ({ app }) => {
     await app.goto('?doc=welcome');
     await convert(app, 'txt', 'largetext');

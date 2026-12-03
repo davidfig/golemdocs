@@ -109,6 +109,21 @@ test.describe('Format › Font', () => {
 });
 
 test.describe('Format › Borders and Shading', () => {
+  test('the dialog keeps its size and place between its tabs, and Shading shows no border buttons', async ({ app }) => {
+    await start(app);
+    await app.menu('Format', 'Borders and Shading');
+    const box = dialog(app, 'Borders and Shading');
+    await expect(box.getByRole('button', { name: 'Top' })).toBeVisible();
+    await app.settle();
+    const before = await box.boundingBox();
+    await box.getByRole('tab', { name: 'Shading' }).click();
+    await expect(box.getByRole('button', { name: 'Top' })).toBeHidden();
+    expect(await box.boundingBox()).toEqual(before);
+    await box.getByRole('tab', { name: 'Borders' }).click();
+    await expect(box.getByRole('button', { name: 'Top' })).toBeVisible();
+    expect(await box.boundingBox()).toEqual(before);
+  });
+
   test('a box and a fill on the paragraph, then back to none', async ({ app }) => {
     await start(app);
     await app.menu('Format', 'Borders and Shading');
@@ -319,6 +334,9 @@ test.describe('Format › Styles', () => {
     await box.getByRole('listbox', { name: 'Styles' }).getByRole('option', { name: 'Normal', exact: true }).click();
     await expect(box.getByRole('button', { name: 'Modify…' })).toBeEnabled();
     await expect(box.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    // Nor renamed: Word knows them by their names.
+    await box.getByRole('button', { name: 'Modify…' }).click();
+    await expect(dialog(app, 'Modify Style').getByRole('textbox', { name: 'Name' })).not.toBeEditable();
   });
 });
 

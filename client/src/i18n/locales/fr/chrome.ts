@@ -242,6 +242,7 @@ export const chrome: Partial<Messages> = {
   'chrome.control.sizeBox': 'Zone Taille de police',
   'chrome.control.size': 'Taille de police',
   'chrome.control.badSize': 'La taille de police doit être un nombre compris entre 1 et 1638',
+  'chrome.control.fontSubstituted': '{font} ne fait pas partie des polices disponibles ici : le texte s’affiche dans une police semblable. Le nom est conservé pour les autres applications.',
   'chrome.perform.fontSize': 'Taille de police',
   'chrome.control.highlight': 'Surlignage',
   'chrome.control.noHighlight': 'Aucun',

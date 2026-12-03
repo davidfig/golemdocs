@@ -242,6 +242,7 @@ export const chrome: Partial<Messages> = {
   'chrome.control.sizeBox': 'Cuadro de tamaño de fuente',
   'chrome.control.size': 'Tamaño de fuente',
   'chrome.control.badSize': 'El tamaño de fuente debe ser un número entre 1 y 1638',
+  'chrome.control.fontSubstituted': '{font} no está entre las fuentes disponibles aquí, así que el texto se muestra en una parecida. El nombre se conserva para otras aplicaciones.',
   'chrome.perform.fontSize': 'Tamaño de fuente',
   'chrome.control.highlight': 'Resaltado',
   'chrome.control.noHighlight': 'Ninguno',

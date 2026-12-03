@@ -201,6 +201,46 @@ test.describe('zoom with the keyboard and pointer', () => {
     await expectZoom(page, (z) => Math.abs(z - 1) < 0.005, 'actual size');
   });
 
+  test('zooming in keeps the caret where it is, so the text being written stays in view', async ({ app, page }) => {
+    await blankReady(app);
+    await app.type('abc def ghi');
+    await app.idle();
+    const caretOnScreen = () =>
+      page.evaluate(() => {
+        const w = window as unknown as { selectionState: { caret: { page: number; x: number; y: number } }; pages: { id: number; x: number; y: number }[]; camera: { x: number; y: number; zoom: number } };
+        const c = w.selectionState.caret;
+        const p = w.pages.find((q) => q.id === c.page)!;
+        const k = w.camera.zoom * (96 / 72);
+        return { x: Math.round((p.x + c.x - w.camera.x) * k), y: Math.round((p.y + c.y - w.camera.y) * k) };
+      });
+    const before = await caretOnScreen();
+    await page.keyboard.press(`${MOD}+=`);
+    await page.keyboard.press(`${MOD}+=`);
+    await expectZoom(page, (z) => Math.abs(z - 1.5625) < 0.005);
+    const after = await caretOnScreen();
+    // The page, still narrower than the window, stays centred across it; the caret's line stays where it was.
+    const view = await page.evaluate(() => document.getElementById('canvas')!.clientWidth);
+    expect(after.x).toBeGreaterThan(0);
+    expect(after.x).toBeLessThan(view);
+    expect(Math.abs(after.y - before.y)).toBeLessThan(12);
+  });
+
+  test('opening the Comments pane leaves the zoom at 100%', async ({ app, page }) => {
+    // Wide enough for the page at 100%, but not for the page and the pane beside it.
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await blankReady(app);
+    await expectZoom(page, (z) => Math.abs(z - 1) < 0.005);
+    await app.type('alpha beta');
+    await app.press('Home');
+    await app.press('Shift+End');
+    await page.keyboard.press(`${MOD}+Alt+m`);
+    await page.locator('.wm-comment-draft textarea').fill('a note');
+    await page.locator('.wm-comment-draft textarea').press('Enter');
+    await expect(page.locator('.wm-comments .wm-comment')).toHaveCount(1);
+    await app.idle();
+    await expectZoom(page, (z) => Math.abs(z - 1) < 0.005);
+  });
+
   test('Ctrl + wheel (and so a trackpad pinch) zooms about the pointer', async ({ app, page }) => {
     await blankReady(app);
     await page.keyboard.press(`${MOD}+0`);

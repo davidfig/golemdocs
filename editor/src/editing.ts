@@ -3,7 +3,7 @@
 import { type Position, type ParagraphFormat, type CommandResult, NO_CHANGE } from './types.ts';
 import type { Selection as OpSelection } from '@golemdocs/ops';
 
-import { newParagraphProperties, paragraphLength, runPropertiesAt, type Paragraph, type ParagraphProperties } from '@golemdocs/docx';
+import { commentMarkerOffsets, newParagraphProperties, paragraphLength, runPropertiesAt, type Paragraph, type ParagraphProperties } from '@golemdocs/docx';
 import { END, Mapping, Replica, type Applied, type Operation, type Pos, type RemoteChange, type ServerMessage } from '@golemdocs/ops';
 import { EditorNavigation } from './navigation.ts';
 
@@ -125,8 +125,37 @@ export abstract class EditorEditing extends EditorNavigation {
     return { type: 'setParagraphProperties', paragraph: this.replica.id(p), properties };
   }
 
-  /** Deletes the selection; the caret goes to its start. */
+  /** Deletes the selection; the caret goes to its start. A comment whose text all goes goes with it, as in Word. */
   protected deleteSelection(): [Operation[], Pos] | null {
+    const plan = this.deleteSelectionOps();
+    if (plan) plan[0].push(...this.commentsDeletedWith());
+    return plan;
+  }
+
+  /** The comments (replies too) every marker of which is inside the selection, deleted. */
+  private commentsDeletedWith(): Operation[] {
+    if (!this.doc.comments.length) return [];
+    const [start, end] = this.ordered();
+    const list = this.paragraphs();
+    const first = this.indexOf(start.paragraph);
+    const last = this.indexOf(end.paragraph);
+    const ops: Operation[] = [];
+    for (const comment of this.doc.comments) {
+      let inside = 0;
+      let outside = 0;
+      list.forEach((p, i) => {
+        for (const offset of commentMarkerOffsets(p, comment.id)) {
+          const within = i >= first && i <= last && (i > first || offset >= start.offset) && (i < last || offset < end.offset);
+          if (within) inside++;
+          else outside++;
+        }
+      });
+      if (inside && !outside) ops.push({ type: 'setComment', id: comment.id, comment: null });
+    }
+    return ops;
+  }
+
+  private deleteSelectionOps(): [Operation[], Pos] | null {
     if (this.collapsed) return null;
     const [start, end] = this.ordered();
     const a = start.paragraph;

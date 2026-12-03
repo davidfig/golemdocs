@@ -39,6 +39,7 @@ export const panels: Partial<Messages> = {
   'panels.comments.delete': 'Supprimer',
   'panels.comments.unknown': 'Inconnu',
   'panels.comments.reply': 'Répondre',
+  'panels.comments.post': 'Commenter',
   'panels.comments.replyPlaceholder': 'Répondre…',
   'panels.comments.addPlaceholder': 'Ajouter un commentaire…',
   'panels.comments.save': 'Enregistrer',

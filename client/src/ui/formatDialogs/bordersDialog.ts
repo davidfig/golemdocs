@@ -76,10 +76,17 @@ export function showBordersDialog(current: BordersChoice | undefined): Promise<B
     h('div', { class: 'wm-page-grid' }, field(t('format.borders.color'), color.el), field(t('format.borders.space'), space, t('paragraph.pt'))),
   );
   const shadingTab = h('div', { class: 'wm-page-tab', attrs: { role: 'tabpanel' } }, field(t('format.borders.fill'), fill.el));
-  const top = tabStrip([
-    [t('format.borders.tabBorders'), bordersTab],
-    [t('format.borders.tabShading'), shadingTab],
-  ]);
+  // The sides' buttons are for borders: on the Shading tab the preview shows only the fill.
+  const top = tabStrip(
+    [
+      [t('format.borders.tabBorders'), bordersTab],
+      [t('format.borders.tabShading'), shadingTab],
+    ],
+    0,
+    (i) => {
+      for (const button of buttons.values()) button.style.visibility = i === 1 ? 'hidden' : '';
+    },
+  );
   const preview = h(
     'div',
     { class: 'wm-fd-borders' },

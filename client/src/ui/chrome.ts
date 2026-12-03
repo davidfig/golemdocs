@@ -52,6 +52,7 @@ import { flowOptions, LINE_LENGTHS, setFlowOption, TYPEWRITER_POSITIONS } from '
 import { Toolbar, btn, colorButton, comboBox, control, tableGridButton, tsep, type Control, type PaletteControl, type ToolbarItem } from './toolbar.ts';
 import { debugSettings } from './debugSettings.ts';
 import { autoFormatOn, setAutoFormat } from './autoFormat.ts';
+import { lineSpacingLabel } from './lineSpacing.ts';
 import { SCREEN_READER_SHORTCUT, screenReaderOn, setScreenReader } from './screenReader.ts';
 import { rowControls, type Region } from './focusRegions.ts';
 import { lockGuidesOn, selectAfterPencilOn, setLockGuides, setSelectAfterPencil, setShowGuides, showGuidesOn } from './drawingOptions.ts';
@@ -594,7 +595,7 @@ export class Chrome {
       a('format.altText', t('a11y.alt.menu'), { kind: 'altText' }, { enabled: (s) => !!s.pictureSelected }),
     );
     for (const lines of [1, 1.15, 1.5, 2, 2.5, 3]) {
-      r.add(a(`format.spacing.${lines}`, lines.toFixed(lines % 1 ? 2 : 1).replace(/0$/, ''), { kind: 'setLineSpacing', lines }));
+      r.add(a(`format.spacing.${lines}`, lineSpacingLabel(lines), { kind: 'setLineSpacing', lines }));
     }
 
     // Tools
@@ -1557,9 +1558,12 @@ export class Chrome {
             enabled: () => r.allows({ kind: 'setFont', family: 'Calibri' }),
             optionStyle: (font) => `font-family:${JSON.stringify(font)},system-ui;font-size:13px`,
             commit: (text) => {
-              const family = this.fonts.find((f) => f.toLowerCase() === text.toLowerCase()) ?? text;
+              const known = this.fonts.find((f) => f.toLowerCase() === text.toLowerCase());
+              const family = known ?? text;
               this.recentFonts = [family, ...this.recentFonts.filter((f) => f !== family)].slice(0, 3);
               r.perform({ kind: 'setFont', family }, t('chrome.perform.font'));
+              // A font that isn't here is kept, as Word keeps it (another app may have it), but it is said that it is shown in another.
+              if (!known && this.fonts.length) this.options.host.notify(t('chrome.control.fontSubstituted', { font: family }));
               return true;
             },
           },

@@ -35,6 +35,7 @@ export const panels: Partial<Messages> = {
   'panels.comments.delete': '삭제',
   'panels.comments.unknown': '알 수 없음',
   'panels.comments.reply': '답글',
+  'panels.comments.post': '메모 추가',
   'panels.comments.replyPlaceholder': '답글…',
   'panels.comments.addPlaceholder': '댓글 추가…',
   'panels.comments.save': '저장',

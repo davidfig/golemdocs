@@ -93,7 +93,7 @@ import { fontShowcase, plainTextDocument } from './samples.ts';
 import { FormatReader } from './selectionFormat.ts';
 import { bookmarksOf, stylesOf } from './dialogFormats.ts';
 import { builtInStyles, formatCommand, type FormatAction } from './formatting.ts';
-import { AUTOCORRECT_DEFAULTS, AUTOCORRECT_KEYS, autoCorrect, ordinalAt, urlAt } from './autocorrect.ts';
+import { AUTOCORRECT_DEFAULTS, AUTOCORRECT_KEYS, autoCorrect, enterCorrection, ordinalAt, urlAt } from './autocorrect.ts';
 import { blockShortcut, inlineShortcut, lineShortcut, linkShortcut, tagShortcut, wikiLinkShortcut, type LineContext } from './autoformat.ts';
 import { FORMATS, formatAllows } from '../ui/formats.ts';
 import type { Action, DocumentInfo, DocumentKind, Mark } from '../ui/actions.ts';
@@ -115,6 +115,7 @@ import { APP_WORDS } from '../spelling/appWords.ts';
 import { affixEncoding, Dictionary, ENGLISH_SMALL_WORDS } from '../spelling/dictionary.ts';
 import { loadThesaurus } from '../spelling/thesaurus.ts';
 import { clock, TaskLog, type TaskTime } from './taskLog.ts';
+import { commentsToMark } from './commentMarks.ts';
 import { DICTIONARY_FILES, documentLanguage, paragraphLanguage, type SpellLanguage, type Unchecked } from '../spelling/languages.ts';
 
 /** Milliseconds of layout between updates: small enough that the first pages show quickly. */
@@ -770,9 +771,12 @@ class OpenDocument {
       if (list.length) remoteRects.push({ color: person.color, rects: list.flatMap((r) => [r.page.id, r.x, r.y, r.width, r.height]) });
     }
     const commented = editor.comments();
-    const commentRects = new Float64Array(commented.reduce((n, c) => n + c.rects.length, 0) * 5);
+    const activeComment = editor.activeComment();
+    // A resolved thread's text is no longer marked (as in Word), unless the caret is in it.
+    const marked = commentsToMark(commented, activeComment);
+    const commentRects = new Float64Array(marked.reduce((n, c) => n + c.rects.length, 0) * 5);
     let k = 0;
-    for (const c of commented) for (const r of c.rects) commentRects.set([r.page.id, r.x, r.y, r.width, r.height], 5 * k++);
+    for (const c of marked) for (const r of c.rects) commentRects.set([r.page.id, r.x, r.y, r.width, r.height], 5 * k++);
     const spellStart = performance.now();
     const spellMarks = this.spellMarks(editor);
     const spellMs = performance.now() - spellStart;
@@ -780,7 +784,7 @@ class OpenDocument {
       caret: caret(g.caret),
       rects,
       comments: commented.map((c) => ({ id: c.id, author: c.author, initials: c.initials, date: c.date, parentId: c.parentId, resolved: c.resolved, text: c.text, page: c.rects[0]?.page.id ?? null, y: c.rects[0]?.y ?? 0 })),
-      activeComment: editor.activeComment(),
+      activeComment,
       commentRects,
       changes: this.changeRects(editor),
       spellMarks,
@@ -2604,6 +2608,9 @@ class OpenDocument {
     // Backspace right after a shortcut turned into formatting takes it back to the characters typed.
     const converted = this.converted;
     this.converted = null;
+    // Enter autocorrects only a word typed just before it, not text the caret was moved to.
+    const typedLast = this.typedLast;
+    this.typedLast = false;
     let edited: boolean;
     let after: void | Promise<void> = undefined;
     if (wire.kind === 'undo') edited = editor.undo().edited;
@@ -2621,7 +2628,10 @@ class OpenDocument {
       } else command = wire as Command;
       const rule = command.kind === 'insertParagraph' ? this.lineShortcut(editor) : command.kind === 'pointer' ? this.checkboxClick(editor, command) : null;
       // A #tag at the end of the line is finished by Enter too.
-      if (!rule && command.kind === 'insertParagraph') this.tagBeforeEnter(editor);
+      if (!rule && command.kind === 'insertParagraph') {
+        if (typedLast) this.correctBeforeEnter(editor);
+        this.tagBeforeEnter(editor);
+      }
       if (rule) {
         edited = true;
         after = rule;
@@ -2629,7 +2639,10 @@ class OpenDocument {
         const result = editor.apply(command);
         edited = result.edited;
         if (command.kind === 'find' || command.kind === 'replaceAll') this.search = { found: result.found, replaced: result.replaced };
-        if (edited && command.kind === 'insertText') after = this.typedShortcut(editor, command.text) ?? this.pastedUrl(editor, command.text);
+        if (edited && command.kind === 'insertText') {
+          this.typedLast = true;
+          after = this.typedShortcut(editor, command.text) ?? this.pastedUrl(editor, command.text);
+        }
       }
     }
     // Edits send the selection once the changed pages are laid out.
@@ -2659,6 +2672,8 @@ class OpenDocument {
 
   /** The last shortcut turned into formatting: the edits to undo to get the typed characters back, and the caret then. */
   private converted: { steps: number; paragraph: number; offset: number } | null = null;
+  /** Whether the last command typed text (so Enter may autocorrect the word before it). */
+  private typedLast = false;
 
   /** What shortcuts may do here: the format can express headings, lists and marks, and the caret is in plain text. */
   private shortcutContext(editor: Editor, markdown = true): { profile: (typeof FORMATS)[DocumentKind]; line: LineContext; code: boolean; index: number; before: string } | null {
@@ -2838,6 +2853,23 @@ class OpenDocument {
     const index = editor.paragraphs().indexOf(hit.paragraph);
     editor.apply({ kind: 'select', paragraph: index, from: 0, to: 0 });
     return this.formatSteps(editor, [{ kind: 'toggleList', list: hit.checked ? 'task' : 'taskDone', force: true }]).then(() => editor.setSelectionIds(selection));
+  }
+
+  /** Enter at the end of a word autocorrects it as a space would: "after" alone on its line becomes "After". */
+  private correctBeforeEnter(editor: Editor): void {
+    const rules = live.autoCorrect;
+    if (!AUTOCORRECT_KEYS.some((key) => rules[key])) return;
+    const context = this.shortcutContext(editor, false);
+    if (!context || context.code) return;
+    const [at] = editor.ordered();
+    const language = () => paragraphLanguageOf(at.paragraph, documentLanguageOf(editor), paragraphText(at.paragraph));
+    const fix = enterCorrection(context.before, rules, language, { custom: live.replacements, words: spelling.words });
+    if (!fix || !CORE_TEXT.test(fix.text) || this.formats?.read(...editor.ordered(), editor.paragraphs(), editor.pending).marks?.code) return;
+    const end = context.before.length;
+    editor.apply({ kind: 'select', paragraph: context.index, from: fix.from, to: fix.to });
+    editor.apply({ kind: 'insertText', text: fix.text });
+    const caret = end - (fix.to - fix.from) + fix.text.length;
+    editor.apply({ kind: 'select', paragraph: context.index, from: caret, to: caret });
   }
 
   /** Enter right after a #tag or a web address (not yet a link) makes it one, then the paragraph is split as usual. */

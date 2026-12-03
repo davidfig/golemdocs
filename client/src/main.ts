@@ -556,6 +556,11 @@ let status = '';
 const editTimes = new EditTimes();
 /** When the oldest edit not answered yet was sent, for the latency readout (0: none waiting). */
 let editSent = 0;
+/** Edits sent so far (the status bar's count waits for the typing to stop, but not for the spelling and other updates that follow). */
+let editsSent = 0;
+/** When the count asked for by `refreshFooterSoon` runs, and the edits it was asked for after. */
+let footerDue = 0;
+let footerEdits = 0;
 /** How long the current document took to open, ms. */
 let loadTimes: { pages: number; glyphs: number; firstPage: number; total: number; read: number; fonts: number; body: number; headers: number } | null = null;
 /**
@@ -953,6 +958,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   session.canUndo = session.canRedo = false;
   session.footerWords = session.footerSelection = null;
   window.clearTimeout(session.footerTimer);
+  footerDue = 0;
   startWordHistory(options);
   // The session's picture textures, which the one renderer draws with: clear() drops the old document's and any loads still under way.
   session.images?.clear();
@@ -1795,6 +1801,7 @@ const PAGE_FIT_MARGIN_PX = 16;
 let keepCamera = false;
 
 function placeCamera(s: DocumentSession = session): void {
+  const first = !s.view.cameraPlaced;
   s.view.cameraPlaced = true;
   // A workbook places its own camera when it opens (openSheet): pages left from the last document, or a resize, must not move it.
   if ((s.editors.sheet ?? sheetView).active || (s.editors.slides ?? slidesView).active) return;
@@ -1822,8 +1829,10 @@ function placeCamera(s: DocumentSession = session): void {
     s.view.camera.fit(s.view.bounds, s.view.width, s.view.height, 32);
   } else {
     // Word's view: first page at 100%, centered, with a little gray above it. On a screen narrower
-    // than the page, zoomed out until the page's width fits.
-    s.view.camera.zoom = Math.min(1, Math.max(0.1, (s.view.width - PAGE_FIT_MARGIN_PX) / (s.view.bounds.width * CSS_PX_PER_POINT)));
+    // than the page, zoomed out until the page's width fits. Once placed, a page at 100% stays so when the view narrows (a
+    // panel opening beside it): only one zoomed out to fit follows the view's width.
+    const fit = Math.min(1, Math.max(0.1, (s.view.width - PAGE_FIT_MARGIN_PX) / (s.view.bounds.width * CSS_PX_PER_POINT)));
+    s.view.camera.zoom = first || s.view.camera.zoom < 1 ? fit : s.view.camera.zoom;
     const pointsPerCss = 1 / (s.view.camera.zoom * CSS_PX_PER_POINT);
     s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - (s.view.width / 2) * pointsPerCss;
     s.view.camera.y = s.view.bounds.y - 24 * pointsPerCss;
@@ -5357,6 +5366,9 @@ const MENU_SYNONYMS = 10;
 
 /** The Edit menu's clipboard commands, which every right-click menu in a file starts with: the same commands, run the same way as from the menu bar, so they work for every kind of file. */
 const CLIPBOARD_COMMANDS = ['edit.cut', 'edit.copy', 'edit.paste', 'edit.selectAll'];
+/** A document's right-click menu on text: the Format menu's commands for it, in that menu's order, and the Insert menu's that go on it. */
+const TEXT_MENU_FORMAT = ['format.font', 'format.paragraph', 'format.bullets', 'format.numbering'];
+const TEXT_MENU_INSERT = ['insert.link', 'insert.comment'];
 function clipboardItems(): PopupItem[] {
   // Whether something is selected is read now, not at the last frame: the menu often opens straight after a selection changed.
   chrome.update({ ...editingState(), ...(vector && isDrawing() && { vector: vector.state(paneOpen('layers')) }) });
@@ -5369,7 +5381,8 @@ function commandItems(ids: readonly (string | 'separator')[]): PopupItem[] {
   return ids.flatMap((id): PopupItem[] => {
     if (id === 'separator') return [id];
     const command = registry.get(id);
-    return registry.isAvailable(command) ? [{ label: command.plainLabel, run: () => void registry.execute(command), disabled: !registry.isEnabled(command) }] : [];
+    // Labelled as in the menu bar: one that opens a dialog keeps its "…".
+    return registry.isAvailable(command) ? [{ label: stripMnemonic(command.label), run: () => void registry.execute(command), disabled: !registry.isEnabled(command) }] : [];
   });
 }
 
@@ -5383,9 +5396,12 @@ function clipboardMenu(at: { x: number; y: number }): void {
 function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdate['spell']>['word'], table: boolean, live?: string): void {
   const item = (id: string) => ({ label: chrome.registry.get(id).plainLabel, run: () => void chrome.registry.execute(id) });
   const label = (key: Parameters<typeof t>[0]) => stripMnemonic(t(key));
-  const items: PopupItem[] = [...clipboardItems(), 'separator'];
-  // A file that can't be edited offers no synonyms to put in: only the clipboard.
-  if (!FORMATS[session.doc.kind].editable) word = undefined;
+  const editable = FORMATS[session.doc.kind].editable;
+  // As in Word: the clipboard, then formatting the text, then the word's synonyms, then what can be put on it (a link, a comment).
+  const items: PopupItem[] = [...clipboardItems(), 'separator', ...(editable ? [...commandItems(TEXT_MENU_FORMAT), 'separator' as const] : [])];
+  // A file that can't be edited offers no synonyms to put in: only the clipboard. Nor does a selection of more than the word.
+  const selected = session.selection.text.trim();
+  if (!editable || (selected && word && selected !== word.text)) word = undefined;
   if (word) {
     const selectWord = () => send({ kind: 'select', paragraph: word.paragraph, from: word.from, to: word.to });
     // The menu opens at once: the synonyms come from the layout worker (which fetches the thesaurus the first time) and fill the submenu when they arrive.
@@ -5416,6 +5432,7 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
       },
     );
   }
+  if (editable) items.push('separator', ...commandItems(TEXT_MENU_INSERT));
   if (table) {
     items.push('separator');
     items.push(
@@ -5594,6 +5611,7 @@ function send(command: WireCommand, s: DocumentSession = session): void {
   if (!BACKGROUND_COMMANDS.has(command.kind)) commandsSent++;
   if (command.kind !== 'move' && command.kind !== 'pointer' && command.kind !== 'select' && command.kind !== 'selectAll' && command.kind !== 'find' && command.kind !== 'spellNext' && command.kind !== 'spellWords' && command.kind !== 'spellIgnored' && command.kind !== 'spellCheck' && command.kind !== 'autoFormat' && command.kind !== 'autoCorrect' && command.kind !== 'spellAt' && command.kind !== 'countWords' && command.kind !== 'getProperties' && command.kind !== 'selectWord') {
     editSent ||= performance.now();
+    editsSent++;
     if (FORMATS[s.doc.kind].editable || (s.annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited();
   }
   s.channel.command(command);
@@ -7071,6 +7089,14 @@ const chromeHost = createChromeHost({
   },
   loading: (name) => (name === null ? loadingScreen.hide() : showLoading(name)),
   view: () => session.view,
+  caretInView: () => {
+    // The document's own caret (the editors with views of their own keep theirs: they zoom about the middle).
+    const caret = session.selection.caret;
+    const page = caret && session.pagesById.get(caret.page);
+    if (!caret || !page || textView.active || sheetView.active || slidesView.active || mediaView.active) return null;
+    const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+    return { x: (page.x + caret.x - session.view.camera.x) * scale, y: (page.y + caret.y + caret.height / 2 - session.view.camera.y) * scale };
+  },
   pages: () => session.pages,
   bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
   open: (source) => {
@@ -7352,7 +7378,7 @@ const chrome = mountChrome(document.getElementById('chrome')!, { host: chromeHos
 
 // Edit ▸ Find, Replace and Go To.
 const findDialog = new FindDialog(document.body, {
-  find: (query, backward) => send({ kind: 'find', ...query, backward }),
+  find: (query, backward, refine) => send({ kind: 'find', ...query, backward, ...(refine && { refine }) }),
   replace: (query, replacement) => {
     const put = replacementFor(session.selection.text, { text: query.text, caseSensitive: query.matchCase, wholeWord: query.wholeWord, regex: query.regex }, replacement);
     if (put !== null) send(put ? { kind: 'insertText', text: put } : { kind: 'delete', direction: 'backward' });
@@ -10078,8 +10104,15 @@ function renderAtMidnight(): void {
 }
 renderAtMidnight();
 
-/** Asks the worker for the counts, once the document has been still for a moment. */
+/**
+ * Asks the worker for the counts, once the typing has stopped for a moment. Only an edit puts the count off: the updates that follow
+ * one (spelling marks, the caret) don't, or the count lagged a second or more behind the typing.
+ */
 function refreshFooterSoon(): void {
+  const now = performance.now();
+  if (editsSent === footerEdits && footerDue > now) return;
+  footerEdits = editsSent;
+  footerDue = now + 300;
   window.clearTimeout(session.footerTimer);
   session.footerTimer = window.setTimeout(refreshFooter, 300);
 }
@@ -10843,7 +10876,7 @@ Object.defineProperties(window, {
   status: { get: () => status },
   room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
-  selectionState: { get: () => ({ caret: session.selection.caret, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, at: session.selection.at, fading: session.selection.fading }) },
+  selectionState: { get: () => ({ caret: session.selection.caret, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, at: session.selection.at, fading: session.selection.fading }) },
 });
 
 // Back and Forward: the document and the Documents screen the address names.

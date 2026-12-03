@@ -23,12 +23,14 @@ export abstract class EditorSearch extends EditorLinks {
     return findInText(paragraphText(paragraph), regex, wholeWord);
   }
 
-  protected find(query: FindOptions, backward: boolean): boolean {
+  protected find(query: FindOptions, backward: boolean, refine = false): boolean {
     const options = optionsOf(query);
     const regex = compileSearch(options);
     const list = this.paragraphs();
     if (!regex || !list.length) return false;
-    const [start, end] = this.ordered();
+    const [start, selectionEnd] = this.ordered();
+    // Refining the text searched for keeps to the match found so far, if it still matches: the search starts where it starts.
+    const end = refine && !backward ? start : selectionEnd;
     const from = this.indexOf(backward ? start.paragraph : end.paragraph);
     // Every paragraph once from the selection, then the one it began in again for matches before it.
     for (let step = 0; step <= list.length; step++) {

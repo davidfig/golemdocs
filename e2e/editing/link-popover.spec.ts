@@ -42,8 +42,23 @@ test.describe('Link form', () => {
     await expect(card(app)).toBeVisible();
     await expect(card(app).getByRole('textbox', { name: 'Address' })).toHaveValue('https://example.com/page');
     await expect(card(app).getByRole('textbox', { name: 'Text to display' })).toHaveValue('click here');
+    await expect(card(app)).toHaveAccessibleName('Edit Hyperlink');
+    await expect(card(app).locator('.wm-dialog-title')).toHaveText('Edit Hyperlink');
     await app.page.mouse.move(on.x, on.y - 150);
     await expect(card(app)).toBeHidden();
+  });
+
+  test('Ctrl/Cmd+K in a link opens it as Edit Hyperlink, and on plain text as Insert Hyperlink', async ({ app }) => {
+    await linked(app);
+    await app.press('ArrowRight');
+    await app.press(`${MOD}+k`);
+    await expect(dialog(app.page, 'Edit Hyperlink')).toBeVisible();
+    await app.press('Escape');
+    await expect(card(app)).toBeHidden();
+    await app.press('End');
+    await waitCaretSettled(app);
+    await app.press(`${MOD}+k`);
+    await expect(dialog(app.page, 'Insert Hyperlink')).toBeVisible();
   });
 
   test('changing the address and the text there changes the link', async ({ app }) => {

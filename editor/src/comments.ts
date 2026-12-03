@@ -110,11 +110,12 @@ export abstract class EditorComments extends EditorFormatting {
     return marks;
   }
 
-  /** Every comment, with the highlight over its range. */
+  /** Every comment, with the highlight over its range. One whose thread has no place left in the text (all of it deleted before deleting took comments along) is left out. */
   comments(): CommentGeometry[] {
     if (!this.doc.comments.length) return [];
     const ranges = commentRanges(this.paragraphs());
-    return this.doc.comments.map((c) => {
+    const placed = (c: Comment) => ranges.has(c.id) || ranges.has(this.threadRoot(c.id)?.id ?? c.id);
+    return this.doc.comments.filter(placed).map((c) => {
       const range = ranges.get(c.id);
       return {
         id: c.id,

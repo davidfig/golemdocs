@@ -36,6 +36,25 @@
 - Messages that only inform (the Full Screen hint, a command that isn't available yet, someone reading elsewhere) appear in the theme's colours; only errors are red.
 - On a phone, or zoomed out, a document's pages start at the top of the window instead of floating in the middle with an empty band above them.
 - The keys of the Equation dialog have names a screen reader can say ("Fraction", "Square root") rather than their LaTeX.
+- The grammar check now catches “he go”, “she don’t” and “I has”, and no longer flags a correct “does he have” or “if she were”.
+- Typing a font that isn't one of the app's fonts into the Font box now says that the text is shown in a similar one (the name is kept for other apps).
+
+- Tab at the start of a list item (or with whole items selected) moves it a level in, and Shift+Tab moves it a level out, as the Increase and Decrease Indent buttons do. Tab used to type a tab character after the number.
+- Deleting all the text a comment is on now deletes the comment too, as in Word. It used to stay behind, invisible, still counted in the Comments panel's title.
+- The button that posts a new comment now says Comment rather than Reply.
+- Format › Line Spacing lists 1.0, 2.0 and 3.0 rather than "1.", "2." and "3.".
+- The link card says Edit Hyperlink when it opens on a link that is already there.
+- Pressing Enter now autocorrects the word before it, as a space does, so a paragraph of one word starts with a capital too.
+- A resolved comment's text is no longer marked in the document, unless the caret is in it.
+- The status bar's word count catches up as soon as you stop typing, rather than waiting for the spelling check to finish too.
+- Typing in Edit › Find selects the first match after the caret and stays on it while it still matches, rather than jumping ahead a match with each letter.
+- Word's own styles (Heading 1, Normal and the rest) can no longer be renamed in Format › Styles › Modify, as in Word. Renaming one left both names in the list.
+- The Styles dialog's list and preview now fill its width.
+- Borders and Shading, Font and the other dialogs with tabs keep their size and place from tab to tab, and the Shading tab no longer shows the border buttons.
+- Screen readers now say a different name for every swatch of the Font Color and Highlight palettes (Sea Green, Sky Blue, Lavender…) rather than "Blue" eight times.
+- Zooming in or out from the keyboard, the View menu or the zoom box keeps the caret where it is, rather than leaving a blank part of the page on screen.
+- Opening the Comments pane (or another pane) beside a page shown at 100% no longer zooms it out.
+- A document's right-click menu now has Font…, Paragraph…, Bullets and Numbering, and Hyperlink… and Comment, as in Word, and offers Synonyms only for a word rather than a whole selection.
 
 ## 0.56.0 - 2026-12-03
 

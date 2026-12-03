@@ -10,7 +10,7 @@ test.describe('comments panel', () => {
     await expect(page.locator('.wm-comments')).toBeHidden();
   });
 
-  test('Insert > Comment opens a draft card; the Reply button posts it under the signed-in author', async ({ app, page }) => {
+  test('Insert > Comment opens a draft card; its Comment button posts it under the signed-in author', async ({ app, page }) => {
     await app.blank();
     await app.type('alpha beta gamma');
     await app.press('Home');
@@ -18,7 +18,7 @@ test.describe('comments panel', () => {
     const draft = await openDraft(app);
     await expect(page.locator('.wm-comment-draft')).toHaveCount(1);
     await draft.fill('first note');
-    await page.locator('.wm-comment-draft').getByRole('button', { name: 'Reply' }).click();
+    await page.locator('.wm-comment-draft').getByRole('button', { name: 'Comment', exact: true }).click();
     await expect(commentsTitle(page)).toHaveText('Comments (1)');
     const posted = card(page, 'first note');
     await expect(posted.locator('strong')).toHaveText('e2e');
@@ -76,6 +76,25 @@ test.describe('comments panel', () => {
     await expect(commentsTitle(page)).toHaveText('Comments (0)');
   });
 
+  test('deleting all of the commented text deletes its comment too', async ({ app, page }) => {
+    await app.blank();
+    await app.type('This is a test');
+    await app.press('Home');
+    await selectForward(app, 4);
+    await addComment(app, 'First comment');
+    await expect(commentsTitle(page)).toHaveText('Comments (1)');
+    await app.press(`${MOD}+a`);
+    await app.press('Delete');
+    await app.type('new text');
+    await expect.poll(() => app.text()).toBe('new text');
+    await expect(page.locator('.wm-comments')).toBeHidden();
+    // A new comment counts alone.
+    await app.press('Home');
+    await selectForward(app, 3);
+    await addComment(app, 'Second comment');
+    await expect(commentsTitle(page)).toHaveText('Comments (1)');
+  });
+
   test('a signed-out guest comments as "Guest NNN"', async ({ browser }) => {
     const context = await signedOutContext(browser);
     const app = new App(await context.newPage());
@@ -101,10 +120,10 @@ test.describe('comments panel', () => {
     await expect(page.locator('.wm-comments')).toBeHidden();
 
     box = await openDraft(app);
-    await page.locator('.wm-comment-draft').getByRole('button', { name: 'Reply' }).click(); // nothing written: stays a draft
+    await page.locator('.wm-comment-draft').getByRole('button', { name: 'Comment', exact: true }).click(); // nothing written: stays a draft
     await expect(page.locator('.wm-comment-draft')).toHaveCount(1);
     await box.fill('   ');
-    await page.locator('.wm-comment-draft').getByRole('button', { name: 'Reply' }).click();
+    await page.locator('.wm-comment-draft').getByRole('button', { name: 'Comment', exact: true }).click();
     await expect(page.locator('.wm-comment-draft')).toHaveCount(1);
     await expect(commentsTitle(page)).toHaveText('Comments (0)');
     await box.focus();
@@ -125,7 +144,7 @@ test.describe('comments panel', () => {
     await box.press('Shift+Enter');
     await box.pressSequentially('line two');
     await expect(page.locator('.wm-comment-draft')).toHaveCount(1);
-    await page.locator('.wm-comment-draft').getByRole('button', { name: 'Reply' }).click();
+    await page.locator('.wm-comment-draft').getByRole('button', { name: 'Comment', exact: true }).click();
     await expect(commentsTitle(page)).toHaveText('Comments (1)');
     expect((await commentTexts(page))[0]).toBe('line one\nline two');
   });
@@ -200,6 +219,8 @@ test.describe('comments panel', () => {
     await card(page, 'note on gamma').click();
     await expect(card(page, 'note on alpha')).toHaveCount(0);
     await expect(commentsTitle(page)).toHaveText('Comments (2)'); // still a comment of the document
+    // Its text is no longer marked on the page: only "gamma" is.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { selectionState: { commentMarks: number } }).selectionState.commentMarks)).toBe(1);
 
     await page.getByLabel('Show resolved').check();
     await expect(card(page, 'note on alpha')).toHaveCount(1);

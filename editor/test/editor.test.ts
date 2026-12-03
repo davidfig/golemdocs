@@ -256,12 +256,45 @@ test('comment threads: replies share the range, resolve, and deleting the first 
   assert.equal(doc.body[0].kind === 'paragraph' && doc.body[0].children.every((c) => c.kind === 'run'), true, 'no markers are left');
 });
 
+test('deleting all of a comment\'s text deletes the comment and its replies; undo brings them back', skip, async () => {
+  const { doc, editor, apply, texts } = await setup(['This is a test', 'More']);
+  await apply({ kind: 'move', to: 'documentStart' }, { kind: 'move', to: 'wordRight', extend: true });
+  await apply({ kind: 'addComment', text: 'First comment', author: 'Ada' });
+  await apply({ kind: 'replyComment', id: editor.comments()[0].id, text: 'Reply', author: 'Bo' });
+  // A delete that leaves the commented text alone keeps the comment.
+  await apply({ kind: 'move', to: 'documentEnd' }, { kind: 'move', to: 'lineStart', extend: true }, { kind: 'delete', direction: 'backward' });
+  assert.equal(doc.comments.length, 2);
+  await apply({ kind: 'selectAll' }, { kind: 'delete', direction: 'backward' }, { kind: 'insertText', text: 'New text' });
+  assert.deepEqual(texts(), ['New text']);
+  assert.equal(doc.comments.length, 0, 'no comment is left without its text');
+  assert.deepEqual(editor.comments(), []);
+  editor.undo();
+  editor.undo();
+  assert.equal(doc.comments.length, 2);
+  // A comment already left without any text (a file saved before deleting took comments along) is not listed.
+  doc.comments.push({ id: '999', author: 'Old', paragraphs: ['Orphan'] });
+  assert.equal(editor.comments().length, 2);
+});
+
 test('a comment with nothing selected goes on the word at the caret', skip, async () => {
   const { editor, apply } = await setup(['Hello world']);
   await apply({ kind: 'move', to: 'documentEnd' }, { kind: 'move', to: 'left' }, { kind: 'addComment', text: 'Which?', author: 'Ada' });
   const [comment] = editor.comments();
   await apply({ kind: 'selectComment', id: comment.id });
   assert.equal(editor.selectedText(), 'world');
+});
+
+test('typing the text to find keeps to the first match while it still matches', skip, async () => {
+  const { editor, apply } = await setup(['The cat sat on the mat. The Cat is a CAT. Concatenate cats.']);
+  await apply({ kind: 'move', to: 'documentEnd' });
+  const at = () => editor.ordered()[0].offset;
+  for (const text of ['c', 'ca', 'cat']) editor.apply({ kind: 'find', text, refine: true });
+  assert.equal(at(), 4, 'the first "cat", not the third');
+  assert.equal(editor.selectedText(), 'cat');
+  editor.apply({ kind: 'find', text: 'cat ' , refine: true });
+  assert.equal(at(), 4, 'still the same match');
+  editor.apply({ kind: 'find', text: 'cat' });
+  assert.equal(at(), 28, 'Find Next goes on to the next');
 });
 
 test('find selects each match in turn, wrapping around, forwards and backwards', skip, async () => {
@@ -532,6 +565,32 @@ test('tab outside a table types a tab', skip, async () => {
   // (A tab is one object in the paragraph.)
   assert.deepEqual(texts(), ['ab\uFFFCc']);
   assert.equal(editor.apply({ kind: 'tab', backward: true }).edited, false);
+});
+
+test('Tab at the start of a list item moves it a level in, and Shift+Tab a level out', skip, async () => {
+  const { doc, editor, apply, texts } = await setup(['a', 'b', ''], (d) => {
+    for (const p of d.body as Paragraph[]) p.properties = { numbering: { id: 1, level: 0 } };
+  });
+  const levels = () => (doc.body as Paragraph[]).map((p) => p.properties.numbering?.level ?? 0);
+  // The empty last item, and Tab.
+  await apply({ kind: 'move', to: 'documentEnd' }, { kind: 'tab', backward: false }, { kind: 'insertText', text: 'deep' });
+  assert.deepEqual(texts(), ['a', 'b', 'deep'], 'no tab character');
+  assert.deepEqual(levels(), [0, 0, 1]);
+  // Shift+Tab anywhere in the item.
+  await apply({ kind: 'tab', backward: true });
+  assert.deepEqual(levels(), [0, 0, 0]);
+  assert.equal(editor.apply({ kind: 'tab', backward: true }).edited, false, 'not past the first level');
+  // At the start of a non-empty item.
+  await apply({ kind: 'move', to: 'documentStart' }, { kind: 'move', to: 'down' }, { kind: 'tab', backward: false });
+  assert.deepEqual(levels(), [0, 1, 0]);
+  editor.undo();
+  assert.deepEqual(levels(), [0, 0, 0], 'undoable');
+  // Whole items selected move together.
+  await apply({ kind: 'selectAll' }, { kind: 'tab', backward: false });
+  assert.deepEqual(levels(), [1, 1, 1]);
+  // Inside an item's text, Tab still types a tab.
+  await apply({ kind: 'move', to: 'documentStart' }, { kind: 'move', to: 'right' }, { kind: 'tab', backward: false });
+  assert.deepEqual(texts()[0], 'a\uFFFC');
 });
 
 test('rows are inserted above and below and deleted, each one undoable', skip, async () => {

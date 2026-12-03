@@ -156,7 +156,7 @@ export class Editor extends EditorTables {
         return NO_CHANGE;
       }
       case 'find':
-        return { ...NO_CHANGE, found: this.find(command, command.backward ?? false) };
+        return { ...NO_CHANGE, found: this.find(command, command.backward ?? false, command.refine ?? false) };
       case 'replaceAll':
         return this.replaceAll(command, command.with);
       case 'select': {

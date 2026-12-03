@@ -3,6 +3,7 @@
 ## 0.57.0 - Unreleased
 
 ### Fixed
+- The grammar check now catches “he go”, “she don’t” and “I has”, and no longer flags a correct “does he have” or “if she were”.
 - Typing a font that isn't one of the app's fonts into the Font box now says that the text is shown in a similar one (the name is kept for other apps).
 
 - Tab at the start of a list item (or with whole items selected) moves it a level in, and Shift+Tab moves it a level out, as the Increase and Decrease Indent buttons do. Tab used to type a tab character after the number.

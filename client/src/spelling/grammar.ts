@@ -32,6 +32,12 @@ const ABBREVIATIONS = new Set([
   'e.g', 'i.e', 'etc', 'vs', 'mr', 'mrs', 'ms', 'dr', 'prof', 'st', 'jr', 'sr', 'no', 'nos', 'fig', 'figs', 'approx', 'cf', 'al', 'inc', 'ltd', 'co', 'dept', 'est', 'vol', 'ca', 'p', 'pp', 'ed', 'eds', 'ch', 'sec', 'gen', 'col', 'lt', 'sgt', 'rev', 'hon', 'a.m', 'p.m', 'u.s', 'u.k', 'ph.d', 'm.d',
 ]);
 
+/**
+ * Not after a helping verb or a word that takes the plain form ("does he have", "can she go", "let it do", "if he were"), where
+ * the subject and verb are right as they are.
+ */
+const NOT_ASKED = String.raw`(?<!(?<![\p{L}'’])(?:do|does|did|will|would|can|could|shall|should|may|might|must|let|make|makes|made|help|helps|helped|if|wish|though)\s+)`;
+
 const flipCase = (original: string, replacement: string) => (original[0] !== original[0].toLowerCase() ? replacement[0].toUpperCase() + replacement.slice(1) : replacement);
 
 /** Phrases that are almost always wrong: [pattern, replacement (with $1…), message, rule name]. */
@@ -50,15 +56,16 @@ const PHRASES: [RegExp, string, string, string][] = [
   ],
   [new RegExp(`${BEFORE}irregardless${AFTER}`, 'giu'), 'regardless', 'spelling.rule.irregardless', 'irregardless'],
   [new RegExp(`${BEFORE}I\\s+(is|are)${AFTER}`, 'gu'), 'I am', 'spelling.rule.subjectAm', 'subject-verb'],
-  [new RegExp(`${BEFORE}(he|she|it)\\s+(are|were|have)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
-  [new RegExp(`${BEFORE}(we|they|you)\\s+(is|was|has)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
+  [new RegExp(`${NOT_ASKED}${BEFORE}I\\s+has${AFTER}`, 'gu'), 'I have', 'spelling.rule.subjectVerb', 'subject-verb'],
+  [new RegExp(`${NOT_ASKED}${BEFORE}(he|she|it)\\s+(are|were|have|go|do|don['’]t)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
+  [new RegExp(`${NOT_ASKED}${BEFORE}(we|they|you)\\s+(is|was|has)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
 ];
 
 /** Verb forms for the subject–verb rules: what to say instead. */
 const AGREE: Record<string, Record<string, string>> = {
-  he: { are: 'is', were: 'was', have: 'has' },
-  she: { are: 'is', were: 'was', have: 'has' },
-  it: { are: 'is', were: 'was', have: 'has' },
+  he: { are: 'is', were: 'was', have: 'has', go: 'goes', do: 'does', 'don’t': 'doesn’t', "don't": "doesn't" },
+  she: { are: 'is', were: 'was', have: 'has', go: 'goes', do: 'does', 'don’t': 'doesn’t', "don't": "doesn't" },
+  it: { are: 'is', were: 'was', have: 'has', go: 'goes', do: 'does', 'don’t': 'doesn’t', "don't": "doesn't" },
   we: { is: 'are', was: 'were', has: 'have' },
   they: { is: 'are', was: 'were', has: 'have' },
   you: { is: 'are', was: 'were', has: 'have' },

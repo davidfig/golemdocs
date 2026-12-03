@@ -276,3 +276,21 @@ test('a workbook offers none of a document’s views, ruler or formatting marks,
   await expect(footer.getByRole('button', { name: 'Flow', exact: true })).toHaveCount(0);
   await expect(footer.getByRole('button', { name: 'Page Grid', exact: true })).toHaveCount(0);
 });
+
+test('the Sheet menu fits a laptop’s window, its long runs in submenus (QA 4.15)', async ({ app, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(app, page);
+  await page.getByRole('menubar').getByRole('menuitem', { name: 'Sheet', exact: true }).click();
+  const menu = page.getByRole('menu').first();
+  await expect(menu).toBeVisible();
+  const box = (await menu.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(900);
+  // Nothing in it scrolls out of sight.
+  expect(await menu.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await page.keyboard.press('Escape');
+  // A command in a submenu runs as before.
+  await clickCell(page, 2, 0);
+  await app.menu('Sheet', 'Freeze', 'Freeze Top Row');
+  await app.menu('Sheet', 'Hide and Unhide', 'Hide Columns');
+  await expect.poll(() => columnWidth(page, 0)).toBe(0);
+});

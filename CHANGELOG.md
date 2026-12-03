@@ -5,8 +5,8 @@
 ### Changed
 
 - Typing a table row by row in a sheet: after a run of Tabs, Enter goes to the next row of the column the run began in, as in Excel, instead of further to the right.
-
 - Workbooks and presentations no longer offer View › Print Layout, Flow, Page Grid, Ruler, Hide Space Between Pages and Formatting Marks, or the ¶ button, which did nothing to them. In a presentation, the status bar's Page Grid button opens the Slide Sorter and Print Layout goes back to the slides; a workbook's status bar has no view buttons.
+- The Sheet menu fits on a laptop's screen: Insert, Delete, Clear, Hide and Unhide, Freeze, Merge and Alignment are now submenus, and Increase and Decrease Decimal are in Number Format.
 
 ### Fixed
 

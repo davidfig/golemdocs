@@ -337,3 +337,25 @@ test('a reload puts the tree back where it was scrolled to, and keeps Trash open
   await expect(tree).toBeVisible();
   await expect.poll(() => tree.evaluate((el) => el.scrollTop)).toBe(scrolled);
 });
+
+test('only the open document is marked: none for Welcome, and one after opening another', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  for (const file of [text('alpha.txt', 'the first'), text('beta.md', '# second')]) {
+    await importFile(app, file);
+    await waitForSaved(page, file.name);
+  }
+  await app.menu('Window', 'Files Sidebar');
+  await expect(row(page, 'beta')).toHaveClass(/wm-files-current/);
+  await page.goto('/?doc=welcome');
+  await app.ready();
+  await expect(panel(page)).toBeVisible();
+  await expect(row(page, 'alpha')).toHaveCount(1);
+  await expect(panel(page).locator('.wm-files-current')).toHaveCount(0);
+  await row(page, 'alpha').click();
+  await expect(row(page, 'alpha')).toHaveClass(/wm-files-current/);
+  await expect(panel(page).locator('.wm-files-current')).toHaveCount(1);
+  // The pointer resting on another row is not another mark: hovering looks different from being open.
+  await row(page, 'beta').hover();
+  const look = (name: string) => row(page, name).evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await look('beta')).not.toBe(await look('alpha'));
+});

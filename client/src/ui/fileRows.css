@@ -56,8 +56,9 @@
 }
 
 .wm-files-close:hover,
+/* Lighter than the open document's row, as in the Layers panel: the row under the pointer must not look open too. */
 .wm-files-row:hover {
-  background: var(--wm-hot);
+  background: var(--wm-row-hover);
 }
 
 .wm-files-tree,
@@ -123,8 +124,18 @@ details[open] > .wm-files-row > .wm-files-twist svg {
   white-space: nowrap;
 }
 
-.wm-files-current {
+/* The open document: its colour, and bold, so it is not told by colour alone. */
+.wm-files-current,
+.wm-files-current:hover {
   background: var(--wm-hot);
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .wm-files-current {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }
 
 .wm-files-row:focus-visible {

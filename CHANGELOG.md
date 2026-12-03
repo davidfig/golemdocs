@@ -12,6 +12,7 @@
 - A setting you change on one computer (the status bar, the theme, spelling and the rest that follow your account) now shows on your other computers that are already open, when you come back to them, rather than only after they are reloaded.
 - A comment's time in the Comments pane now moves on from "Just now" as the minutes pass, even when nothing else changes. Before, a comment someone else added could say "Just now" for ever.
 - Tools › Scripts with no scripts no longer offers Run, Insert in Document, Turn Off and Forget Permission, which did nothing.
+- In the Files sidebar, the row under the pointer no longer looks the same as the open document's, which could make two documents look open at once. The open document's row is also bold now.
 
 ## 0.56.0 - 2026-12-03
 

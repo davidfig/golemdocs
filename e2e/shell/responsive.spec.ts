@@ -117,6 +117,25 @@ test.describe('phone layout', () => {
     expect((await app.canvas.boundingBox())!.width).toBeCloseTo(PHONE.width, 0);
   });
 
+  test('in Print Layout at page width, the page starts just under the toolbar, with no empty band above it', async ({ app, page }) => {
+    await page.setViewportSize(PHONE);
+    await app.goto('?doc=welcome');
+    await app.page.evaluate(async () => {
+      await window.golem.commands.run('file.new');
+      await window.golem.waitIdle();
+      await window.golem.commands.run('view.print');
+      await window.golem.commands.run('view.pageWidth');
+      await window.golem.waitIdle();
+    });
+    const gap = () => page.evaluate(() => {
+      const w = window as unknown as { pages: { y: number }[]; camera: { y: number; zoom: number } };
+      return (w.pages[0].y - w.camera.y) * w.camera.zoom * (96 / 72);
+    });
+    // The page is much shorter than the screen at this zoom: it used to be centred, leaving about 120 px of grey above it.
+    await expect.poll(gap).toBeLessThan(40);
+    expect(await gap()).toBeGreaterThan(0);
+  });
+
   test('document text can still be typed and read on a phone-sized window', async ({ app, page }) => {
     await page.setViewportSize(PHONE);
     await app.goto('?doc=welcome');

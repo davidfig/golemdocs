@@ -76,13 +76,17 @@ export class Camera {
   /**
    * Keeps the view over the document: per axis the view may extend at most `padding` CSS px past
    * `bounds` (`paddingX` sideways, if given), and a document smaller than the view is centered instead
-   * (unless `scrollPastEnd` lets the view run half a screen past the end, which then wins).
+   * (unless `scrollPastEnd` lets the view run half a screen past the end, which then wins). With `top`, pages shorter than the view
+   * sit at its top (below `padding`) rather than in the middle, as a document's do: on a phone, a page fitted to the width is far
+   * shorter than the screen, and centring it left a wide empty band under the toolbar.
    */
-  clamp(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number, padding = 24, paddingX = padding): void {
+  clamp(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number, padding = 24, paddingX = padding, top = false): void {
     if (bounds.width <= 0 || bounds.height <= 0) return;
     const pointsPerCss = 1 / (this.zoom * CSS_PX_PER_POINT);
     this.x = clampAxis(this.x, bounds.x, bounds.width, cssWidth * pointsPerCss, paddingX * pointsPerCss);
-    this.y = clampAxis(this.y, bounds.y, bounds.height, cssHeight * pointsPerCss, padding * pointsPerCss, this.scrollPastEnd ? 0.5 : 0);
+    const view = cssHeight * pointsPerCss;
+    const pad = padding * pointsPerCss;
+    this.y = top && axisRoom(bounds.height, view, pad) < 0 ? bounds.y - pad : clampAxis(this.y, bounds.y, bounds.height, view, pad, this.scrollPastEnd ? 0.5 : 0);
   }
 
   /**

@@ -317,3 +317,22 @@ test('All Pages on a long document keeps pages legible and stays on the page bei
   const middle = camera.toDocument(720, 400);
   assert.ok(middle.y >= reading.y && middle.y <= reading.y + reading.height, 'page 56 is in the middle of the view');
 });
+
+test('clamp with top: pages shorter than the view sit at its top, not in the middle (a phone at page width)', () => {
+  const camera = new Camera();
+  camera.zoom = 0.46;
+  const page = { x: 0, y: 0, width: 612, height: 792 };
+  // 390 × 730 CSS px: the page is about 486 px tall.
+  camera.y = 300;
+  camera.clamp(page, 390, 730, 24, 24, true);
+  const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
+  near(camera.y, -24 * pointsPerCss);
+  // Without it (a picture, a drawing), it is centred.
+  camera.clamp(page, 390, 730, 24, 24);
+  assert.ok(camera.y < -100 * pointsPerCss, 'centred, far below the top');
+  // A page taller than the view scrolls as before, with or without.
+  camera.zoom = 2;
+  camera.y = 200;
+  camera.clamp(page, 390, 730, 24, 24, true);
+  near(camera.y, 200);
+});

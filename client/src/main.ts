@@ -5626,7 +5626,11 @@ function clampView(s: DocumentSession = session): void {
     if (renderer.flat) {
       if (s.view.pendingView) s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - width / (s.view.camera.zoom * CSS_PX_PER_POINT) / 2;
       else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd, typewriting(s) && typewriterFraction(flowOptions().typewriterAt)); // typewriter scrolling brings the first and last lines to its line too
-    } else if (!s.view.pendingView) s.view.camera.clamp(s.view.bounds, width, height); // a restored position may lie past the pages that have arrived so far
+    } else if (!s.view.pendingView) {
+      // A restored position may lie past the pages that have arrived so far. A document's pages start at the top of the view however
+      // few they are; a picture or a drawing is centred.
+      s.view.camera.clamp(s.view.bounds, width, height, undefined, undefined, !isPicture(s) && !isDrawing(s) && !s.view.grid);
+    }
   }
 }
 

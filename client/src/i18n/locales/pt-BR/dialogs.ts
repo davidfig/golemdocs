@@ -208,4 +208,11 @@ export const dialogs: Partial<Messages> = {
   'dialogs.find.regex': 'Expressão regular',
   'dialogs.share.folderNote': 'Eles veem tudo nesta pasta e em suas subpastas, inclusive o que você adicionar depois. Editores podem alterar qualquer arquivo e adicionar novos, e só podem renomear ou excluir o que eles mesmos adicionaram.',
   'dialogs.share.folderPublicNote': 'Qualquer pessoa com o link pode ler todos os arquivos desta pasta sem entrar. Links entre os arquivos dela funcionam; links para qualquer coisa fora dela, não. Os mecanismos de busca são solicitados a não listá-la.',
+  // A PDF locked with a password
+  'dialogs.pdfPassword.title': "Senha necessária",
+  'dialogs.pdfPassword.intro': "“{name}” está protegido por senha. Digite-a para abrir o documento. O Golem Docs guarda a cópia dele sem a senha.",
+  'dialogs.pdfPassword.label': "Senha",
+  'dialogs.pdfPassword.open': "Abrir",
+  'dialogs.pdfPassword.wrong': "Essa senha não está certa. Tente de novo.",
+  'dialogs.pdfPassword.cancelled': "{name} não foi aberto: ele precisa da senha.",
 };

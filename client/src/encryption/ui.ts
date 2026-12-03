@@ -11,7 +11,7 @@ import { t } from '../i18n/index.ts';
 import type { LibraryEntry } from '../sync.ts';
 import { announce } from '../ui/announce.ts';
 import { h } from '../ui/dom.ts';
-import { dialogTitleBar, showChoice, showDialog } from '../ui/popup.ts';
+import { dialogTitleBar, passwordField, showChoice, showDialog, showForm } from '../ui/popup.ts';
 import { progressBar } from '../ui/progressToast.ts';
 import type { PopupItem } from '../ui/popupMenu.ts';
 import { decryptDocument, decryptFolder, encryptDocument, encryptFolder, entriesIn, exclusive, learnEncrypted, purgeReadableTrash, readableTrashIn, type ConvertHost } from './convert.ts';
@@ -19,48 +19,10 @@ import { KeyError } from './crypto.ts';
 import { confirmKeys, createKey, currentKey, decryptedInVault, hasEncrypted, isEncryptedFolder, isUnlocked, lock, lockSession, setDecryptedInVault, unlock } from './session.ts';
 import { syncedService } from '../desktop/vaultLocation.ts';
 
-/** A modal form with the shared dialog parts: resolves with what `submit` returns, or null for Cancel, Escape or the close button. */
-function formDialog<T>(title: string, body: Node[], action: string, submit: (show: (message: string) => void) => Promise<T | null>): Promise<T | null> {
-  return new Promise((resolve) => {
-    const dialog = h('dialog', { class: 'wm-dialog wm-encryption-dialog', attrs: { 'aria-label': title } });
-    const message = h('div', { class: 'wm-find-message', attrs: { role: 'alert' } });
-    const cancel = h('button', { class: 'wm-button', text: t('menus.dialog.cancel'), attrs: { type: 'button' } });
-    const ok = h('button', { class: 'wm-button wm-primary', text: action, attrs: { type: 'submit' } });
-    const form = h('form', { class: 'wm-dialog-body', attrs: { method: 'dialog', autocomplete: 'on' } }, ...body, message, h('div', { class: 'wm-dialog-buttons' }, cancel, ok));
-    let result: T | null = null;
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      message.textContent = '';
-      ok.disabled = true;
-      void submit((text) => (message.textContent = text))
-        .then((value) => {
-          if (value === null) return;
-          result = value;
-          dialog.close();
-        })
-        .finally(() => (ok.disabled = false));
-    });
-    dialog.append(dialogTitleBar(title, () => dialog.close()), form);
-    dialog.addEventListener('keydown', (e) => e.stopPropagation());
-    cancel.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => {
-      dialog.remove();
-      resolve(result);
-    });
-    document.body.append(dialog);
-    dialog.showModal();
-    // The first field that shows (the username a password manager files the key under is hidden).
-    [...dialog.querySelectorAll<HTMLInputElement>('input')].find((input) => input.offsetParent !== null)?.focus();
-  });
-}
-
 /** The hidden username a password manager files the key under. */
 const keyUser = () => h('input', { attrs: { type: 'text', name: 'username', autocomplete: 'username', value: t('encryption.keyUser'), hidden: '', 'aria-hidden': 'true', tabindex: '-1' } });
 
-function keyField(label: string, autocomplete: 'current-password' | 'new-password'): { field: HTMLElement; input: HTMLInputElement } {
-  const input = h('input', { class: 'wm-input', attrs: { type: 'password', name: 'password', autocomplete, spellcheck: 'false', autocapitalize: 'off' } }) as HTMLInputElement;
-  return { input, field: h('label', { class: 'wm-encryption-field' }, h('span', { text: label }), input) };
-}
+const keyField = (label: string, autocomplete: 'current-password' | 'new-password') => passwordField(label, autocomplete);
 
 const keyProblem = (error: unknown): string | null =>
   error instanceof KeyError ? (error.problem === 'checksum' ? t('encryption.badChecksum') : t('encryption.badFormat')) : null;
@@ -68,7 +30,7 @@ const keyProblem = (error: unknown): string | null =>
 /** Asks for the key and unlocks everything it opens. Resolves whether it did. */
 export async function showUnlock(): Promise<boolean> {
   const { field, input } = keyField(t('encryption.keyLabel'), 'current-password');
-  const done = await formDialog(t('encryption.unlockTitle'), [h('p', { text: t('encryption.unlockIntro') }), keyUser(), field], t('encryption.unlockButton'), async (show) => {
+  const done = await showForm(t('encryption.unlockTitle'), [h('p', { text: t('encryption.unlockIntro') }), keyUser(), field], t('encryption.unlockButton'), async (show) => {
     try {
       if ((await unlock(input.value)) === 0) {
         show(t('encryption.wrongKey'));
@@ -103,7 +65,7 @@ export async function showSetup(): Promise<boolean> {
   const confirm = keyField(t('encryption.confirmLabel'), 'current-password');
   confirm.input.name = 'confirm';
   confirm.input.autocomplete = 'off';
-  const done = await formDialog(
+  const done = await showForm(
     t('encryption.setupTitle'),
     [h('p', { text: t('encryption.setupIntro') }), keyUser(), saved.field, shown, h('div', { class: 'wm-encryption-row' }, copy, copied), confirm.field],
     t('encryption.setupButton'),
@@ -173,7 +135,7 @@ export const setEncryptionHost = (next: EncryptionHost): void => void (host = ne
  * opened mid-way; nothing in it takes the focus, so the dialog holds it itself, without a focus ring around the whole card.
  */
 function progressDialog(title: string): { update(done: number, total: number, text: string): void; close(): void } {
-  const dialog = h('dialog', { class: 'wm-dialog wm-encryption-dialog wm-encryption-progress', attrs: { 'aria-label': title, tabindex: '-1' } });
+  const dialog = h('dialog', { class: 'wm-dialog wm-form-dialog wm-encryption-progress', attrs: { 'aria-label': title, tabindex: '-1' } });
   const status = h('p', { attrs: { role: 'status' } });
   const bar = progressBar(title);
   dialog.append(dialogTitleBar(title, () => undefined), h('div', { class: 'wm-dialog-body' }, status, bar.element));

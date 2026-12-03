@@ -33,7 +33,7 @@ import type { VectorLayers } from './vectorLayers.ts';
 import type { Scene } from '../vector/model.ts';
 import { PictureLayers } from './pictureLayers.ts';
 import type { Shape } from '../formats/imageDraw.ts';
-import { ObjectSync } from './objectSync.ts';
+import { ObjectSync, type ObjectHistory } from './objectSync.ts';
 import { withSiteLinks } from '../site.ts';
 import { isWdoc, readWdoc, WDOC_VERSION, writeWdoc, type Extensions } from '../formats/wdoc.ts';
 import type { FormField } from '@golemdocs/pdf';
@@ -289,7 +289,8 @@ async function load(source: DocumentSource, fonts: FontSet): Promise<Loaded> {
       // A HEIC photo is read as a JPEG (the picture format's reader converts it).
       const lens: Format = type === 'jpeg' || type === 'webp' ? type : type === 'heic' ? 'jpeg' : 'png';
       const { document, extensions } = await importDocument(lens, new Uint8Array(source.bytes));
-      return flowing(source.name, document, lens, extensions);
+      // The shapes drawn over it, when it is the same picture opened again (turned, resized...) with its layers.
+      return flowing(source.name, document, lens, source.shapes?.length ? { ...extensions, img: { shapes: source.shapes } } : extensions);
     }
     case 'svg': {
       const lens: Format = /\.svgz$/i.test(source.name) ? 'svgz' : 'svg';
@@ -1058,14 +1059,17 @@ class OpenDocument {
       footerStats: this.footerStats,
       docProperties: this.props,
       documentInfo: this.documentInfo,
+      search: this.search ?? undefined,
       fields: annotator.fields.map((f) => this.wireField(f)).filter((f) => f !== null),
       pdfText: this.wirePicked(annotator),
       pdfObject: this.wireObject(annotator),
+      ...(annotator.selectedNote !== null && { pdfNote: annotator.selectedNote }),
       ...(fontNotice.length > 0 && { pdfFontNotice: fontNotice }),
       ...(annotator.partialNotice() && { pdfNotice: 'partialRedaction' as const }),
       ...(this.heading !== undefined && { heading: this.heading }),
     };
     this.heading = undefined;
+    this.search = null;
     this.reveal = false;
     this.commandAt = 0;
     return update;
@@ -1151,7 +1155,7 @@ class OpenDocument {
   /** Commands on a PDF shown as its own pages: selecting text, and marking it up. */
   private pdfCommand(annotator: PdfAnnotator, wire: WireCommand): void {
     // Someone who may only look (a viewer, cut off from the room, or watching while someone else holds it) can select and copy, nothing more.
-    if (this.readOnly && wire.kind !== 'pointer' && wire.kind !== 'selectAll') return this.refusedWatching();
+    if (this.readOnly && wire.kind !== 'pointer' && wire.kind !== 'selectAll' && wire.kind !== 'find') return this.refusedWatching();
     this.commandAt = performance.now();
     this.reveal = false;
     let changed: number[] = [];
@@ -1174,6 +1178,12 @@ class OpenDocument {
       case 'selectAll':
         annotator.selectPage();
         break;
+      case 'find': {
+        const found = annotator.find({ text: wire.text, caseSensitive: wire.matchCase ?? false, wholeWord: wire.wholeWord ?? false, regex: wire.regex ?? false }, wire.backward ?? false);
+        this.search = { found };
+        this.reveal = found;
+        break;
+      }
       case 'annotate': {
         const page = annotator.annotate(wire.annotation, { color: wire.color, text: wire.text });
         if (page !== null) changed = [page];
@@ -1774,6 +1784,19 @@ class OpenDocument {
     this.edited = true;
     this.keepLayers();
     this.postShapes();
+  }
+
+  /** The picture was opened again in place of itself (turned, resized, or an undo of that): this person's steps from then are put back. */
+  restoreLayerHistory(history: ObjectHistory): void {
+    if (!this.isSetUp) return this.later(() => this.setUp.then(() => this.restoreLayerHistory(history)));
+    if (!this.layers || !this.layerSync || this.readOnly) return;
+    this.layerSync.restoreHistory(history);
+    this.postShapes();
+  }
+
+  /** The picture's own file (without the shapes), its shapes, and this person's steps over them. */
+  pictureState(): { shapes: Shape[]; history: ObjectHistory | null } {
+    return { shapes: [...(this.layers?.shapes ?? [])], history: this.layerSync?.history() ?? null };
   }
 
   /** Changes to a drawing's nodes from the room. */
@@ -3171,7 +3194,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
       return await openPdf(entry, source, fonts, t0, { start, client: pdfClient, ...(carried && { version: version ?? null }) });
     }
     // A PDF edited as anything else is reflowed into a flowing document the first time.
-    let document = loaded.document ?? (await reflow(loaded.original!, loaded.extensions));
+    let document = loaded.document ?? (await reflow(loaded.original!, loaded.extensions, async () => editFontsFor(await fonts)));
     // Rooms share the document itself, so any format edited through it can be in one. A picture is the exception: its pixels are not
     // edited together, but the shapes drawn over it (its layers) are, in a room of their own kind.
     const layered = isLayeredFormat(entry.format);
@@ -3402,7 +3425,7 @@ async function exportAs(doc: number, request: number, to: Format, title?: string
     // A PDF whose text wasn't edited exports as the original, pages and all.
     await open.document?.fetchMissingMedia();
     if (to === 'pdf' && open.original && (!open.document || (open.pagesCurrent && !open.edited))) bytes = await annotatedPdf(open.original, currentExtensions(open), async () => editFontsFor(await fontsReady));
-    else bytes = await exportDocument(open.document ?? (await reflow(open.original!, currentExtensions(open))), open.extensions, to, await fontsReady, { title });
+    else bytes = await exportDocument(open.document ?? (await reflow(open.original!, currentExtensions(open), async () => editFontsFor(await fontsReady))), open.extensions, to, await fontsReady, { title });
     const buffer = bytes.slice().buffer;
     post({ type: 'saved', request, bytes: buffer }, [buffer]);
   } catch (e) {
@@ -3411,6 +3434,20 @@ async function exportAs(doc: number, request: number, to: Format, title?: string
 }
 
 /** The open picture's own file, without the shapes drawn over it, answered like an export. */
+/** The open picture's own file with its shapes and this person's steps over them (see `restoreLayerHistory`). */
+async function pictureState(doc: number, request: number): Promise<void> {
+  try {
+    const open = openDoc(doc);
+    if (open?.doc !== doc || !open.document) throw new Error(t('app.documentNotOpen'));
+    const picture = await (await import('../formats/imageDoc.ts')).firstPicture(open.document);
+    if (!picture) throw new Error(t('app.notImage'));
+    const buffer = picture.image.bytes.slice().buffer;
+    post({ type: 'pictureState', request, bytes: buffer, ...open.pictureState() }, [buffer]);
+  } catch (e) {
+    post({ type: 'pictureState', request, bytes: null, shapes: [], history: null, error: (e as Error).message });
+  }
+}
+
 async function pictureBase(doc: number, request: number): Promise<void> {
   try {
     const open = openDoc(doc);
@@ -3702,6 +3739,12 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       break;
     case 'pictureBase':
       void pictureBase(message.doc, message.request);
+      break;
+    case 'pictureState':
+      void pictureState(message.doc, message.request);
+      break;
+    case 'restoreLayerHistory':
+      if (target) target.restoreLayerHistory(message.history);
       break;
     case 'refresh':
       void (target ? target.refresh(message.source, message.view, message.changes, message.undoable) : Promise.resolve(false))

@@ -151,9 +151,10 @@ select.wm-field {
 
 /* The palette: add fields, and the selected field's settings. */
 .wm-forms-palette {
+  /* At the top right of the view: a page's text starts at its top left, which the panel would cover there. */
   position: absolute;
   top: 8px;
-  left: 8px;
+  right: 8px;
   z-index: 2;
   width: 200px;
   padding: 8px;
@@ -277,7 +278,8 @@ select.wm-field {
   gap: 6px;
 }
 
-.wm-forms-row input {
+.wm-forms-row input,
+.wm-forms-row .wm-dropdown {
   flex: 1;
   min-width: 0;
   font: inherit;

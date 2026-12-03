@@ -9,9 +9,17 @@ import { t } from '../i18n/index.ts';
 import type { LookUp } from '../spelling/thesaurus.ts';
 import type { A11yHeading, A11yPage, OutlineNode } from './a11y.ts';
 import { clock } from './taskLog.ts';
+import type { ObjectHistory } from './objectSync.ts';
 import { layoutWorkerName, type DocumentSource, type FromWorker, type LayoutTimings, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type TextMark, type ToWorker, type WireCommand } from './protocol.ts';
 
 /** Callbacks for one document. None fire after another document is opened. */
+/** A picture as it stands: its own file, the shapes over it, and this person's steps over them. */
+export interface PictureState {
+  bytes: Uint8Array;
+  shapes: Shape[];
+  history: ObjectHistory | null;
+}
+
 export interface DocumentListener {
   /** `format`: what the document is edited as; `annotating`: a PDF's own pages, which take markup annotations. */
   opened(name: string, format: Format, annotating: boolean, outdated: boolean): void;
@@ -420,6 +428,24 @@ export class LayoutChannel {
   pictureBase(): Promise<Uint8Array> {
     const doc = this.doc;
     return this.connection.askBytes((request) => ({ type: 'pictureBase', doc, request })).then((bytes) => new Uint8Array(bytes));
+  }
+
+  /** The open picture's own file, the shapes drawn over it and this person's steps over them (kept while it is turned or resized). */
+  pictureState(): Promise<PictureState> {
+    const doc = this.doc;
+    return this.connection.ask(
+      (request) => ({ type: 'pictureState', doc, request }),
+      (answer) => {
+        const { bytes, shapes, history, error } = answer as Extract<Answer, { type: 'pictureState' }>;
+        if (!bytes) throw new Error(error ?? t('app.documentNotOpen'));
+        return { bytes: new Uint8Array(bytes), shapes, history };
+      },
+    );
+  }
+
+  /** Puts back the steps over the shapes of a picture opened again in place of itself (from `pictureState`). */
+  restoreLayerHistory(history: ObjectHistory): void {
+    this.connection.send({ type: 'restoreLayerHistory', doc: this.doc, history });
   }
 
   /**

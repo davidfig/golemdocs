@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '&Vettoriale',
   'vector.toolbar': 'Vettoriale',
+  'vector.detour.message': 'Modifica di un disegno in «{name}»',
   'vector.select': 'Seleziona',
   'vector.rect': 'Rettangolo',
   'vector.ellipse': 'Ellisse',
@@ -167,6 +168,7 @@ export const vector = {
   'vector.newLayer': 'Nuovo livello',
   'vector.newGroup': 'Nuovo gruppo',
   'vector.layerDefault': 'Livello {number}',
+  'vector.pageBackground': "Pagina {number}",
   'vector.selectAfterPencil': 'Seleziona dopo la matita',
   'vector.showGuides': 'Mostra guide',
   'vector.lockGuides': 'Blocca guide',

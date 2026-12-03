@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanDocumentName, displayDocumentName, renamedFileName } from '../src/documentName.ts';
+import { cleanDocumentName, displayDocumentName, renamedFileName, shownExtension } from '../src/documentName.ts';
 
 test('cleanDocumentName removes characters a file name cannot hold and tidies spaces', () => {
   assert.equal(cleanDocumentName('  Q3 / budget:  "final"?  '), 'Q3 budget final');
@@ -47,4 +47,13 @@ test('renamedFileName gives null for an empty name or no change', () => {
   assert.equal(renamedFileName('Report.docx', '  '), null);
   assert.equal(renamedFileName('Report.docx', '.docx'), null);
   assert.equal(renamedFileName('Report.docx', 'Report'), null);
+});
+
+test('the format box shows the file\'s own extension when it is one of its kind\'s, else the kind\'s first', () => {
+  const audio = ['.mp3', '.wav', '.m4a', '.ogg'];
+  assert.equal(shownExtension('tone.wav', audio), '.wav');
+  assert.equal(shownExtension('Recording.WAV', audio), '.wav');
+  assert.equal(shownExtension('song.mp3', audio), '.mp3');
+  assert.equal(shownExtension('Untitled', audio), '.mp3');
+  assert.equal(shownExtension('notes.txt', audio), '.mp3');
 });

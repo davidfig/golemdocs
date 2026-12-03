@@ -148,3 +148,16 @@ export function xmlDocumentKind(bytes: ArrayBuffer): 'docbook' | 'jats' | 'fb2' 
   if (/docbook/i.test(doctype) || /docbook\.org\/ns\/docbook/.test(root[2]) || (/^(book|article)$/.test(name) && !/xmlns=/.test(root[2]))) return 'docbook';
   return null;
 }
+
+const ENCRYPT = new TextEncoder().encode('/Encrypt');
+
+/** A quick look at a PDF's bytes: whether it names an /Encrypt dictionary anywhere. One without is never locked with a password (see pdfUnlock.ts). */
+export function mayBeEncrypted(bytes: Uint8Array): boolean {
+  const first = ENCRYPT[0];
+  for (let i = bytes.indexOf(first); i >= 0 && i <= bytes.length - ENCRYPT.length; i = bytes.indexOf(first, i + 1)) {
+    let j = 1;
+    while (j < ENCRYPT.length && bytes[i + j] === ENCRYPT[j]) j++;
+    if (j === ENCRYPT.length) return true;
+  }
+  return false;
+}

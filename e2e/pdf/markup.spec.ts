@@ -99,19 +99,36 @@ test.describe('marking up a PDF', () => {
     expect(bytes.toString('latin1')).toContain('(Hello PDF world) Tj');
   });
 
-  test('Insert ▸ Comment on a PDF asks for a note and puts a note annotation on the page', async ({ app }) => {
+  test('Insert › Comment on a PDF asks for the note in a form over the page, and puts a note annotation on it', async ({ app }) => {
     await clickOnPage(app.page, 0, 60, 54);
-    app.page.once('dialog', (d) => void d.accept('Check this wording'));
     await app.menu('Insert', 'Comment');
+    const form = app.page.getByRole('dialog', { name: 'Note' });
+    await expect(form).toBeVisible();
+    // Not modal: a card over the page, with the keyboard in its field.
+    await expect(form).not.toHaveAttribute('aria-modal', 'true');
+    const field = form.getByRole('textbox', { name: 'Text of the note' });
+    await expect(field).toBeFocused();
+    await field.fill('Check this wording');
+    await app.page.keyboard.press('Enter');
+    await expect(form).toBeHidden();
     await expectAnnotations(app, 'Text', 1);
+    // The new note is selected: the form opens again with its text, to change it.
+    await app.menu('Insert', 'Comment');
+    await expect(field).toHaveValue('Check this wording');
+    await field.fill('Check this word');
+    await app.page.keyboard.press('Enter');
+    await expect.poll(async () => annotations(await save(app), 'Text')).toHaveLength(1);
     const [note] = annotations(await save(app), 'Text');
-    expect(note).toContain('(Check this wording)');
+    expect(note).toContain('(Check this word)');
   });
 
-  test('cancelling the note prompt adds nothing', async ({ app }) => {
+  test('Escape closes the note form and adds nothing', async ({ app }) => {
     await clickOnPage(app.page, 0, 60, 54);
-    app.page.once('dialog', (d) => void d.dismiss());
     await app.menu('Insert', 'Comment');
+    const form = app.page.getByRole('dialog', { name: 'Note' });
+    await form.getByRole('textbox', { name: 'Text of the note' }).fill('Never mind');
+    await app.page.keyboard.press('Escape');
+    await expect(form).toBeHidden();
     // Edits are handled in order, so once a later highlight is in the file, a note that was going to arrive would have.
     await selectBetween(app.page, 0, ...HELLO);
     await btn(app, 'Highlight').click();

@@ -208,4 +208,11 @@ export const dialogs: Partial<Messages> = {
   'dialogs.find.regex': '規則運算式',
   'dialogs.share.folderNote': '他們能看到此資料夾及其子資料夾中的所有內容，包括你之後新增的。編輯者可以修改任何檔案並新增檔案，但只能重新命名或刪除自己新增的內容。',
   'dialogs.share.folderPublicNote': '任何擁有連結的人無需登入即可閱讀此資料夾中的所有檔案。檔案之間的連結可用，指向資料夾以外內容的連結無法使用。會要求搜尋引擎不要收錄。',
+  // A PDF locked with a password
+  'dialogs.pdfPassword.title': "需要密碼",
+  'dialogs.pdfPassword.intro': "「{name}」受密碼保護。輸入密碼以開啟文件。Golem Docs 儲存的副本不含密碼。",
+  'dialogs.pdfPassword.label': "密碼",
+  'dialogs.pdfPassword.open': "開啟",
+  'dialogs.pdfPassword.wrong': "密碼不正確。請再試一次。",
+  'dialogs.pdfPassword.cancelled': "未開啟 {name}：需要它的密碼。",
 };

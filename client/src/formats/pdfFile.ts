@@ -29,10 +29,20 @@ export async function annotatedPdf(original: Uint8Array, extensions: Extensions,
   return doc.save({ incremental: true });
 }
 
-/** A PDF reflowed into a flowing document, its markup annotations carried into the text. */
-export async function reflow(original: Uint8Array, extensions: Extensions): Promise<WordDocument> {
+/**
+ * A PDF reflowed into a flowing document, its markup annotations carried into the text, and its edits in it (text as edited,
+ * redactions taken out). `editFonts`, when given, sets an edit's new characters in the fonts the page shows them in.
+ */
+export async function reflow(original: Uint8Array, extensions: Extensions, editFonts?: () => Promise<EditFonts>): Promise<WordDocument> {
   const { pdfToDocument, markupToDocument, PdfDocument, readAnnotations } = await import('./handlers/pdf.ts');
-  const document = await pdfToDocument(original, { edits: extensions.pdf?.edits });
+  const edits = extensions.pdf?.edits;
+  let editOptions;
+  if (edits?.length && editFonts) {
+    const fonts = await editFonts();
+    await fonts.ensure(edits);
+    editOptions = fonts.options;
+  }
+  const document = await pdfToDocument(original, { edits, editOptions });
   const pdf = PdfDocument.load(original);
   markupToDocument(document, pdf, extensions.pdf?.annotations ?? readAnnotations(pdf));
   return document;

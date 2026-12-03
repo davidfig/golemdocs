@@ -208,4 +208,11 @@ export const dialogs: Partial<Messages> = {
   'dialogs.find.regex': '正規表現',
   'dialogs.share.folderNote': 'このフォルダーとサブフォルダーの中身すべて（後から追加したものも含む）が表示されます。編集者はすべてのファイルを変更したり新しいファイルを追加したりできますが、名前の変更や削除は自分が追加したものだけです。',
   'dialogs.share.folderPublicNote': 'リンクを知っている人は誰でも、サインインせずにこのフォルダー内のすべてのファイルを読めます。フォルダー内のファイル同士のリンクは機能しますが、外部へのリンクは機能しません。検索エンジンには掲載しないよう求めます。',
+  // A PDF locked with a password
+  'dialogs.pdfPassword.title': "パスワードが必要です",
+  'dialogs.pdfPassword.intro': "「{name}」はパスワードで保護されています。ドキュメントを開くにはパスワードを入力してください。Golem Docs はパスワードなしのコピーを保存します。",
+  'dialogs.pdfPassword.label': "パスワード",
+  'dialogs.pdfPassword.open': "開く",
+  'dialogs.pdfPassword.wrong': "パスワードが正しくありません。もう一度お試しください。",
+  'dialogs.pdfPassword.cancelled': "{name} は開かれませんでした: パスワードが必要です。",
 };

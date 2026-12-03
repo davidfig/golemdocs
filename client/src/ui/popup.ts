@@ -202,6 +202,51 @@ export function showDialog(title: string, body: Node, onClose?: () => void, opti
   ok.focus();
 }
 
+/**
+ * A modal form with the shared dialog parts (a password, a key): resolves with what `submit` returns, or null for Cancel, Escape or
+ * the close button. `submit` is run on Enter or the main button; it returns null to keep the dialog open, after showing a message with
+ * `show` (a wrong password). `className` is added to the dialog's (`wm-form-dialog` is always there).
+ */
+export function showForm<T>(title: string, body: Node[], action: string, submit: (show: (message: string) => void) => Promise<T | null>, options: { className?: string } = {}): Promise<T | null> {
+  return new Promise((resolve) => {
+    const dialog = h('dialog', { class: `wm-dialog wm-form-dialog${options.className ? ` ${options.className}` : ''}`, attrs: { 'aria-label': title } });
+    const message = h('div', { class: 'wm-find-message', attrs: { role: 'alert' } });
+    const cancel = h('button', { class: 'wm-button', text: t('menus.dialog.cancel'), attrs: { type: 'button' } });
+    const ok = h('button', { class: 'wm-button wm-primary', text: action, attrs: { type: 'submit' } });
+    const form = h('form', { class: 'wm-dialog-body', attrs: { method: 'dialog', autocomplete: 'on' } }, ...body, message, h('div', { class: 'wm-dialog-buttons' }, cancel, ok));
+    let result: T | null = null;
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      message.textContent = '';
+      ok.disabled = true;
+      void submit((text) => (message.textContent = text))
+        .then((value) => {
+          if (value === null) return;
+          result = value;
+          dialog.close();
+        })
+        .finally(() => (ok.disabled = false));
+    });
+    dialog.append(dialogTitleBar(title, () => dialog.close()), form);
+    dialog.addEventListener('keydown', (e) => e.stopPropagation());
+    cancel.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(result);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    // The first field that shows (a username a password manager files a key under is hidden).
+    [...dialog.querySelectorAll<HTMLInputElement>('input')].find((input) => input.offsetParent !== null)?.focus();
+  });
+}
+
+/** A labelled password field for `showForm`, with the label above it. */
+export function passwordField(label: string, autocomplete: 'current-password' | 'new-password'): { field: HTMLElement; input: HTMLInputElement } {
+  const input = h('input', { class: 'wm-input', attrs: { type: 'password', name: 'password', autocomplete, spellcheck: 'false', autocapitalize: 'off' } }) as HTMLInputElement;
+  return { input, field: h('label', { class: 'wm-form-field' }, h('span', { text: label }), input) };
+}
+
 /** Asks before doing something that can't be undone. Resolves true only if `action` is clicked. */
 export async function showConfirm(title: string, body: Node, action: string): Promise<boolean> {
   return (await showChoice(title, body, [{ label: action, value: true, primary: true }])) === true;

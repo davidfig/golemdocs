@@ -9,6 +9,7 @@ import { alignOf, cellsOf, isStandardName, nearestStandard, noteRect, quadBoxes,
 import { applyObjectOps, layersOf, type Keyed, type ObjectLayers, type ObjectOp } from '@golemdocs/ops';
 import type { PdfCharacter, PdfView } from '../formats/pdfPages.ts';
 import { parseLiveTag } from '../live/liveMarks.ts';
+import { compileSearch, findInText, type SearchOptions } from '@golemdocs/editor/pattern';
 
 /** A rectangle to show, on a page (by index), in page coordinates. */
 export interface PageRect {
@@ -280,6 +281,33 @@ export class PdfAnnotator {
     this.text = count ? { page, anchor: 0, focus: count - 1, collapsed: false } : null;
   }
 
+  /**
+   * Edit › Find: selects the next match after the selection (the one before it, `backward`), going on through the following pages
+   * (the earlier ones) and round to where it started. Returns whether there was one. A match may run from one line to the next.
+   */
+  find(options: SearchOptions, backward: boolean): boolean {
+    const regex = compileSearch(options);
+    const count = this.view.pageCount;
+    if (!regex || count === 0) return false;
+    const at = this.text;
+    const startPage = at?.page ?? 0;
+    const from = at ? Math.min(at.anchor, at.focus) : -1;
+    const to = at ? (at.collapsed ? from - 1 : Math.max(at.anchor, at.focus)) : -1;
+    for (let step = 0; step <= count; step++) {
+      const page = (((startPage + (backward ? -step : step)) % count) + count) % count;
+      let matches = pageMatches(this.view.characters(page), regex, options.wholeWord);
+      // On the page it starts from, only what is past the selection the first time round; all of it on coming back to it.
+      if (step === 0 && at) matches = matches.filter((m) => (backward ? m.end < from : m.start > to));
+      const match = backward ? matches[matches.length - 1] : matches[0];
+      if (match) {
+        this.selectedId = null;
+        this.text = { page, anchor: match.start, focus: match.end, collapsed: false };
+        return true;
+      }
+    }
+    return false;
+  }
+
   private range(): { page: number; chars: PdfCharacter[] } | null {
     if (!this.text || this.text.collapsed) return null;
     const { page, anchor, focus } = this.text;
@@ -342,6 +370,12 @@ export class PdfAnnotator {
   /** The page the selection is on (for scrolling it into view), if any. */
   get selectionPage(): number | null {
     return this.selected()?.page ?? this.text?.page ?? null;
+  }
+
+  /** The selected note's text, or null when no note is selected (Insert › Comment then changes it rather than adding one). */
+  get selectedNote(): string | null {
+    const selected = this.selected();
+    return selected?.kind === 'note' ? (selected.contents ?? '') : null;
   }
 
   private selected(): Annotation | undefined {
@@ -1027,3 +1061,29 @@ function fontLook(font: string, bold = false, italic = false): { family: string;
 
 /** The picker's standard families and the fonts they are. */
 const STANDARD_FAMILIES: Record<string, 'sans' | 'serif' | 'mono'> = { Helvetica: 'sans', Times: 'serif', Courier: 'mono' };
+
+/** The matches of a search in a page's text, as the first and last of the characters each covers. Lines are joined by a space. */
+export function pageMatches(chars: readonly PdfCharacter[], regex: RegExp, wholeWord: boolean): { start: number; end: number }[] {
+  let text = '';
+  /** The character each code unit of `text` is part of (-1: the space put between lines). */
+  const owner: number[] = [];
+  let line: number | undefined;
+  chars.forEach((c, i) => {
+    if (line !== undefined && c.line !== line && !/\s$/.test(text) && !/^\s/.test(c.text)) {
+      text += ' ';
+      owner.push(-1);
+    }
+    line = c.line;
+    text += c.text;
+    for (let k = 0; k < c.text.length; k++) owner.push(i);
+  });
+  const out: { start: number; end: number }[] = [];
+  for (const m of findInText(text, regex, wholeWord)) {
+    let a = m.index;
+    let b = m.index + m[0].length - 1;
+    while (a <= b && owner[a] < 0) a++;
+    while (b >= a && owner[b] < 0) b--;
+    if (a <= b) out.push({ start: owner[a], end: owner[b] });
+  }
+  return out;
+}

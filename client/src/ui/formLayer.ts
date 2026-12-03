@@ -85,6 +85,9 @@ export class FormLayer {
   private dragging: { id: string; box: Box } | null = null;
   private nextId = 1;
 
+  /** Someone else holds the PDF and this session only watches it: its editing tools are put away, as Undo and Redo are. */
+  private watching = false;
+
   /** The field last focused in Fill In mode (or picked in Edit Form), kept while a menu has the focus. */
   private lastFocused: string | null = null;
 
@@ -161,10 +164,17 @@ export class FormLayer {
 
   // --- Drawing ------------------------------------------------------------------------------
 
+  /** Puts the tools away while the PDF is only watched (someone else holds it), and back once it can be edited. */
+  setWatching(watching: boolean): void {
+    if (watching === this.watching) return;
+    this.watching = watching;
+    this.render();
+  }
+
   private render(): void {
     const on = this.fields !== null;
     this.el.hidden = !on;
-    this.palette.hidden = !on;
+    this.palette.hidden = !on || this.watching;
     this.palette.classList.toggle('wm-forms-palette-fill', this.mode === 'fill');
     this.modes.set(this.mode);
     this.el.classList.toggle('wm-forms-edit', this.mode === 'edit');

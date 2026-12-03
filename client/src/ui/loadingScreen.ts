@@ -38,7 +38,10 @@ export class LoadingScreen {
     if (this.visible) this.detail.textContent = text;
   }
 
+  /** Put away, with nothing left in its live region for a screen reader to come back to. */
   hide(): void {
     this.root.hidden = true;
+    this.name.textContent = '';
+    this.detail.textContent = '';
   }
 }

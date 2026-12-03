@@ -176,7 +176,9 @@ export const app: Catalog = {
   'app.cannotOpenFormat': 'Не удаётся открыть {label}',
   'app.unsupportedOpen': 'Открытие файлов {kind} пока не поддерживается ({name})',
   'app.notAvailable': '«{name}» пока недоступно',
-  'app.notePrompt': 'Заметка',
+  'app.note.title': 'Заметка',
+  'app.note.field': 'Текст',
+  'app.note.label': 'Текст заметки',
 
   // File errors
   'app.notEpub': 'Это не файл EPUB: отсутствует META-INF/container.xml.',

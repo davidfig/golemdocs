@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures';
+import { expect, pickChoice, test } from '../fixtures';
 import type { App } from '../fixtures';
 import { dialog, expectPicture, isReddish, isWhite, makePng, openPicture, pictureToScreen, pixelAt, pngSize, currentPicture } from './helpers';
 
@@ -206,6 +206,12 @@ test.describe('the Layers panel', () => {
       const [r, g] = pixelAt(i, 150, 140);
       return r > 200 && g > 100 && g < 200;
     });
+    // Its blend mode is the shared drop-down, set for the picked layer.
+    const blend = panel.getByRole('button', { name: 'Blend' });
+    await expect(blend).toHaveAccessibleDescription('Normal');
+    await pickChoice(blend, 'Multiply');
+    await expect(blend).toHaveAccessibleDescription('Multiply');
+    await expect.poll(() => app.page.evaluate(() => (window as unknown as { pictureShapes: { blend?: string }[] }).pictureShapes.some((s) => s.blend === 'multiply'))).toBe(true);
   });
 });
 

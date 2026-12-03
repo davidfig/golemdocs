@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': 'ベクター(&V)',
   'vector.toolbar': 'ベクター',
+  'vector.detour.message': '「{name}」の図形を編集中',
   'vector.select': '選択',
   'vector.rect': '長方形',
   'vector.ellipse': '楕円',
@@ -167,6 +168,7 @@ export const vector = {
   'vector.newLayer': '新規レイヤー',
   'vector.newGroup': '新規グループ',
   'vector.layerDefault': 'レイヤー {number}',
+  'vector.pageBackground': "{number} ページ",
   'vector.selectAfterPencil': '鉛筆の後に選択',
   'vector.showGuides': 'ガイドを表示',
   'vector.lockGuides': 'ガイドをロック',

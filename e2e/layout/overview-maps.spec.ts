@@ -1,6 +1,7 @@
 // The Overview pane for what has no pages (ui/flowMap.ts): a text file's map, a workbook's sheet drawn small, and an audio or video
 // file's time down the panel. Each is a scroll bar named for what it shows, drawn, and moved by a press and by the keys.
 
+import { createHash } from 'node:crypto';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test, type App } from '../fixtures';
 import { buildPng, dropFile, importFile, text, waitForOpen } from '../files/helpers';
@@ -93,6 +94,40 @@ test.describe('The Overview pane for what has no pages', () => {
     await page.keyboard.press('ArrowDown');
     await expect.poll(async () => (await player(page)).currentTime).toBeGreaterThan(4);
     await expect(map).toHaveAttribute('aria-valuetext', /seconds/);
+  });
+
+  test('a recording being edited: the map follows each edit and its undo, and a press on it moves the cursor', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    await dropFile(page, wav('Overview edit.wav', 12));
+    await waitForMedia(app, 'Overview edit.wav');
+    await openOverview(app);
+    const map = page.getByRole('scrollbar', { name: 'Timeline overview' });
+    await expect.poll(() => drawn(map), { timeout: 15_000 }).toBe(true);
+    await app.menu('Audio', 'Edit Audio');
+    const wave = page.getByRole('slider', { name: 'Waveform' });
+    await expect(wave).toBeFocused();
+    const picture = async (): Promise<string> => createHash('sha1').update(await map.screenshot()).digest('hex');
+    // Settled: drawn from the editor's own waveform.
+    await page.waitForTimeout(1000);
+    const before = await picture();
+    // The middle half taken out: the swells left are drawn down the whole panel.
+    const box = (await wave.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.25, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.75, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await page.keyboard.press('Delete');
+    await expect(wave).toHaveAttribute('aria-valuemax', '6');
+    await expect.poll(picture, { timeout: 10_000 }).not.toBe(before);
+    await page.waitForTimeout(1000);
+    const edited = await picture();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(wave).toHaveAttribute('aria-valuemax', '12');
+    await expect.poll(picture, { timeout: 10_000 }).not.toBe(edited);
+    // A press near the bottom: the editor's cursor goes near the end.
+    const panel = (await map.boundingBox())!;
+    await page.mouse.click(panel.x + panel.width / 2, panel.y + panel.height * 0.9);
+    await expect.poll(async () => Number(await wave.getAttribute('aria-valuenow'))).toBeGreaterThan(8);
   });
 
   test('a video: a strip of its frames', async ({ app, page }) => {

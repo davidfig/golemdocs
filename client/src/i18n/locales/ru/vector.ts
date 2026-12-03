@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '&Векторы',
   'vector.toolbar': 'Векторы',
+  'vector.detour.message': 'Редактирование рисунка в «{name}»',
   'vector.select': 'Выделение',
   'vector.rect': 'Прямоугольник',
   'vector.ellipse': 'Эллипс',
@@ -167,6 +168,7 @@ export const vector = {
   'vector.newLayer': 'Новый слой',
   'vector.newGroup': 'Новая группа',
   'vector.layerDefault': 'Слой {number}',
+  'vector.pageBackground': "Страница {number}",
   'vector.selectAfterPencil': 'Выделять после карандаша',
   'vector.showGuides': 'Показать направляющие',
   'vector.lockGuides': 'Заблокировать направляющие',

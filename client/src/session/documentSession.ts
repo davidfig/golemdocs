@@ -2,7 +2,7 @@
 // state in here step by step; for now it holds the `OpenDocument` and the types an open is asked with.
 
 import { t } from '../i18n/index.ts';
-import type { LayoutChannel } from '../layout/layoutClient.ts';
+import type { LayoutChannel, PictureState } from '../layout/layoutClient.ts';
 import type { LayoutUpdate, RoomState, SelectionUpdate, WordStats } from '../layout/protocol.ts';
 import { QuietRunner } from '../quietRunner.ts';
 import type { BookReading } from '../reading.ts';
@@ -268,8 +268,8 @@ export class DocumentSession implements PaneSession {
   /** Whether a problem with its blocks was just told (Update Now then doesn't say all is well over it). */
   liveProblemTold = false;
 
-  /** A picture's earlier and later versions, for Undo and Redo of what changes its pixels. */
-  pictureHistory: { undo: Uint8Array[]; redo: Uint8Array[] } = { undo: [], redo: [] };
+  /** A picture's earlier and later versions (its own file, the shapes over it and the steps over those), for Undo and Redo of what changes its pixels. */
+  pictureHistory: { undo: PictureState[]; redo: PictureState[] } = { undo: [], redo: [] };
   /** Whether the picture's layers (the shapes drawn over it) have changes to step back over or forward again. */
   layerSteps = { canUndo: false, canRedo: false };
   /** A drawing edited together: whether the person's own changes to it can be stepped back over or forward again. */

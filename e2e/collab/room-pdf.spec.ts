@@ -45,6 +45,9 @@ test('the one who joins opens the same PDF, as a PDF, and watches: told it is be
   await expect(banner(b)).toContainText('editing this on another device');
   await expect(btn(b, 'Take over')).toBeVisible();
   await expect(banner(a)).toBeHidden();
+  // The watcher's PDF tools are put away, rather than left over the page; the holder keeps them.
+  await expect(b.page.locator('.wm-forms-palette')).toBeHidden();
+  await expect(a.page.locator('.wm-forms-palette')).toBeVisible();
   await context.close();
 });
 
@@ -78,6 +81,8 @@ test('taking over: the watcher holds the PDF and can mark it up, and the one who
   await btn(b, 'Take over').click();
   await expect(banner(b)).toBeHidden({ timeout: 30_000 });
   await expect(banner(a)).toBeVisible();
+  await expect(b.page.locator('.wm-forms-palette')).toBeVisible();
+  await expect(a.page.locator('.wm-forms-palette')).toBeHidden();
   // What the holder had was saved before it let go.
   await expectAnnotations(b, 'Highlight', 1);
   await showPage(b.page, 0);

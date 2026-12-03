@@ -158,7 +158,9 @@ export const app: Partial<Messages> = {
   'app.cannotOpenFormat': '{label}을(를) 열 수 없습니다',
   'app.unsupportedOpen': '{kind} 파일 열기는 아직 지원되지 않습니다({name})',
   'app.notAvailable': '{name}은(는) 아직 사용할 수 없습니다',
-  'app.notePrompt': '메모',
+  'app.note.title': '메모',
+  'app.note.field': '텍스트',
+  'app.note.label': '메모 내용',
 
   // File errors
   'app.notEpub': 'EPUB 파일이 아닙니다. META-INF/container.xml이 없습니다.',

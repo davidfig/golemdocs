@@ -8,6 +8,8 @@ import type { Box, Handle } from '../formats/imagePixels.ts';
 import { t } from '../i18n/index.ts';
 import { CSS_PX_PER_POINT, type Camera } from '../view/camera.ts';
 import { h, isFormField, modalOpen } from './dom.ts';
+import { choiceButton } from './dropdown.ts';
+import { popupOpenFor } from './popup.ts';
 import './pictureTools.css';
 
 export interface CropHost {
@@ -43,12 +45,26 @@ export class CropLayer {
   readonly el = h('div', { class: 'wm-crop', attrs: { hidden: '' } });
   private readonly box = h('div', { class: 'wm-crop-box' });
   private readonly size = h('div', { class: 'wm-crop-size', attrs: { 'aria-live': 'polite' } });
-  private readonly shape = h('select', { class: 'wm-input', attrs: { 'aria-label': t('picture.crop.shape') } });
+  /** The shape the box keeps (the drop-down every list of choices uses): a `SHAPES` value as text. */
+  private readonly shape = choiceButton(
+    {
+      label: t('picture.crop.shape'),
+      groups: () => [{ values: SHAPES.map(([, value]) => String(value)) }],
+      name: (value) => {
+        const name = SHAPES.find(([, v]) => String(v) === value)?.[0] ?? value;
+        return name === 'free' ? t('picture.crop.free') : name === 'original' ? t('picture.crop.original') : name;
+      },
+    },
+    (value) => {
+      this.shape.set(value);
+      this.chooseShape();
+    },
+  );
   private session: Session | null = null;
   private readonly keys = (e: KeyboardEvent) => {
     if (!this.session) return;
-    // Keys typed in a box elsewhere (a comment), or pressed in a dialog, are theirs.
-    if ((isFormField(e.target) && !this.el.contains(e.target as Node)) || modalOpen()) return;
+    // Keys typed in a box elsewhere (a comment), or pressed in a dialog or the open Shape list, are theirs.
+    if ((isFormField(e.target) && !this.el.contains(e.target as Node)) || modalOpen() || popupOpenFor(this.shape.el)) return;
     if (e.key === 'Escape') this.finish(false);
     else if (e.key === 'Enter') this.finish(true);
     else return;
@@ -69,17 +85,11 @@ export class CropLayer {
     this.box.addEventListener('pointerdown', (e) => {
       if (e.target === this.box) this.drag(e, 'move');
     });
-    for (const [name, value] of SHAPES) {
-      const option = h('option', { text: name === 'free' ? t('picture.crop.free') : name === 'original' ? t('picture.crop.original') : name });
-      option.value = String(value);
-      this.shape.append(option);
-    }
-    this.shape.addEventListener('change', () => this.chooseShape());
     const apply = h('button', { class: 'wm-button', text: t('picture.crop.apply'), attrs: { type: 'button' } });
     const cancel = h('button', { class: 'wm-button', text: t('picture.crop.cancel'), attrs: { type: 'button' } });
     apply.addEventListener('click', () => this.finish(true));
     cancel.addEventListener('click', () => this.finish(false));
-    const bar = h('div', { class: 'wm-crop-bar' }, h('label', {}, h('span', { text: t('picture.crop.shape') }), this.shape), apply, cancel);
+    const bar = h('div', { class: 'wm-crop-bar' }, h('span', { class: 'wm-crop-shape' }, h('span', { text: t('picture.crop.shape'), attrs: { 'aria-hidden': 'true' } }), this.shape.el), apply, cancel);
     this.el.append(this.box, bar);
     parent.append(this.el);
   }
@@ -95,7 +105,7 @@ export class CropLayer {
     // Start a little in from the edges, so the box is seen to be one.
     const inset = Math.round(Math.min(width, height) * 0.08);
     this.session.box = clampBox({ x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset }, width, height);
-    this.shape.value = 'null';
+    this.shape.set('null');
     this.el.hidden = false;
     document.addEventListener('keydown', this.keys, true);
     this.position();

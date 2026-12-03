@@ -1,5 +1,6 @@
 import { expect, pickChoice, test } from '../fixtures';
 import { importFile } from '../files/helpers';
+import { menuRow, openMenu } from '../shell/helpers';
 import { pageBoxes, penStroke } from './helpers';
 import type { App } from '../fixtures';
 
@@ -115,6 +116,17 @@ test.describe('editing a drawing', () => {
     await app.menu('Edit', 'Undo');
     await expect(layers).toHaveCount(2);
     await expect.poll(async () => (await currentSvg(app)).includes('id="green"'), { timeout: 15_000 }).toBe(true);
+  });
+
+  test('the Text tool takes what is typed straight after the click, and Escape keeps the text rather than dropping it', async ({ app }) => {
+    await openDrawing(app);
+    await app.toolbarButton('Text').click();
+    const at = await onPage(app, 0.3, 0.85);
+    await app.page.mouse.click(at.x, at.y);
+    await app.page.keyboard.type('Kept');
+    await app.page.keyboard.press('Escape');
+    await expect(app.page.getByRole('tree', { name: 'Layers' }).getByRole('treeitem')).toHaveCount(3);
+    await expect.poll(async () => /<text[^>]*>[^<]*Kept/.test(await currentSvg(app)), { timeout: 15_000 }).toBe(true);
   });
 
   test('a shape is hidden and locked from the layers panel', async ({ app }) => {
@@ -687,6 +699,38 @@ test.describe('converting a drawing', () => {
     await expect(app.page.getByRole('button', { name: 'Document format', exact: true })).toHaveAccessibleDescription(/PDF/);
   });
 
+  test('a blank document made a drawing: its white page is locked, so a drag on it draws a band that picks the shapes and moves nothing', async ({ app }) => {
+    await app.blank();
+    await app.menu('File', 'Convert To', 'SVG Drawing (.svg)');
+    await app.menubar.getByRole('menuitem', { name: 'Drawing' }).waitFor({ timeout: 30_000 });
+    const layers = app.page.getByRole('tree', { name: 'Layers' }).getByRole('treeitem');
+    await expect(layers).toHaveCount(1, { timeout: 30_000 });
+    await expect(layers.first()).toContainText('Page 1');
+    const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+      await app.page.mouse.move(from.x, from.y);
+      await app.page.mouse.down();
+      await app.page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2);
+      await app.page.mouse.move(to.x, to.y);
+      await app.page.mouse.up();
+    };
+    for (const [x0, x1] of [[0.2, 0.35], [0.5, 0.65]]) {
+      await app.toolbarButton('Rectangle').click();
+      await drag(await onPage(app, x0, 0.3), await onPage(app, x1, 0.4));
+    }
+    await expect(layers).toHaveCount(3);
+    const before = await currentSvg(app);
+    // A click on the blank page picks nothing.
+    const blank = await onPage(app, 0.5, 0.8);
+    await app.page.mouse.click(blank.x, blank.y);
+    await expect(app.page.getByRole('tree', { name: 'Layers' }).locator('[aria-selected="true"]')).toHaveCount(0);
+    // A band from the blank page over both rectangles picks the two of them, and the page stays where it is.
+    await drag(await onPage(app, 0.1, 0.2), await onPage(app, 0.8, 0.5));
+    await expect(layers.nth(0)).toHaveAttribute('aria-selected', 'true');
+    await expect(layers.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(layers.nth(2)).toHaveAttribute('aria-selected', 'false');
+    expect((await currentSvg(app)).match(/<rect [^>]*data-golem-locked[^>]*>/)?.[0]).toBe(before.match(/<rect [^>]*data-golem-locked[^>]*>/)?.[0]);
+  });
+
   test('a Word document becomes an SVG drawing with its text as text', async ({ app }) => {
     await app.blank();
     await app.type('Hello vector world');
@@ -695,4 +739,10 @@ test.describe('converting a drawing', () => {
     await expect.poll(async () => (await currentSvg(app)).includes('<text'), { timeout: 30_000 }).toBe(true);
     expect(await currentSvg(app)).toContain('Hello');
   });
+});
+
+test('Edit has no Go To in a drawing, where ⌘G is Group', async ({ app }) => {
+  await openDrawing(app);
+  await openMenu(app, 'Edit');
+  await expect(menuRow(app.page, 'Go To…')).toHaveCount(0);
 });

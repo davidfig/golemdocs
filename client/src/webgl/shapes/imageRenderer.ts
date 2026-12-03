@@ -67,7 +67,15 @@ export function sniffType(bytes: Uint8Array): string {
   return '';
 }
 
-type TextureState = { status: 'loading' } | { status: 'ready'; texture: WebGLTexture } | { status: 'failed' };
+type TextureState = { status: 'loading' } | { status: 'ready'; texture: WebGLTexture; width?: number; height?: number; nearest?: boolean } | { status: 'failed' };
+
+/** Screen pixels a picture pixel covers, from which a picture (`ImageRenderer.pixelGrid`) is shown as sharp squares rather than smoothed. */
+export const PIXEL_GRID_FROM = 4;
+
+/** Whether a bitmap `texels` wide, drawn `devicePixels` wide, is magnified enough to be shown as sharp squares. */
+export function showsPixelGrid(devicePixels: number, texels: number): boolean {
+  return texels > 0 && devicePixels / texels >= PIXEL_GRID_FROM;
+}
 
 /** The most pixels along a side of a drawing's texture, and in all (a drawing zoomed in past it stays as sharp as this). */
 const SVG_MAX_SIDE = 4096;
@@ -133,6 +141,12 @@ export interface DrawImage {
 }
 
 export class ImageRenderer {
+  /**
+   * A picture being looked at closely: a bitmap magnified past `PIXEL_GRID_FROM` screen pixels a pixel is drawn as sharp squares
+   * (nearest neighbour), as picture editors do, rather than smoothed into a blur. Off for documents, whose pictures stay smooth.
+   */
+  pixelGrid = false;
+
   private readonly program: WebGLProgram;
   private readonly u: Record<'u_rect' | 'u_crop' | 'u_viewport' | 'u_image' | 'u_fallback' | 'u_useFallback', WebGLUniformLocation>;
   private readonly textures = new Map<string, TextureState>();
@@ -198,8 +212,8 @@ export class ImageRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.bindTexture(gl.TEXTURE_2D, null);
+      this.textures.set(part, { status: 'ready', texture: texture!, width: bitmap.width, height: bitmap.height });
       bitmap.close();
-      this.textures.set(part, { status: 'ready', texture });
     } catch {
       if (generation !== this.generation) return;
       this.textures.set(part, { status: 'failed' });
@@ -244,6 +258,13 @@ export class ImageRenderer {
       gl.uniform4f(this.u.u_crop, left, top, right, bottom);
       if (state.status === 'ready') {
         gl.bindTexture(gl.TEXTURE_2D, state.texture);
+        if (!drawn && state.width) {
+          const nearest = this.pixelGrid && showsPixelGrid(image.width * scale, state.width * (right - left));
+          if (nearest !== !!state.nearest) {
+            state.nearest = nearest;
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, nearest ? gl.NEAREST : gl.LINEAR);
+          }
+        }
         gl.uniform1f(this.u.u_useFallback, 0);
       } else {
         // Undecodable (EMF/WMF): a light placeholder so the space is visible.

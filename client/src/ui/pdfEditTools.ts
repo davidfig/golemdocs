@@ -9,6 +9,7 @@ import { liveTagText, showsPicture } from '../live/liveMarks.ts';
 import type { WireBox, WireCommand, WirePickedObject, WirePickedText } from '../layout/protocol.ts';
 import { CSS_PX_PER_POINT, type Camera } from '../view/camera.ts';
 import { h, isFormField, modalOpen } from './dom.ts';
+import { choiceButton } from './dropdown.ts';
 import './pdfEditTools.css';
 
 export interface ToolPage {
@@ -420,9 +421,11 @@ export class PdfEditTools {
     const standard = ['Helvetica', 'Times', 'Courier'];
     const choices = [...this.families, ...standard];
     if (!choices.includes(style.family)) choices.unshift(style.family);
-    const family = h('select', { attrs: { 'aria-label': t('chrome.pdfEdit.font') } }, ...choices.map((f) => h('option', { text: f, attrs: { value: f } })));
-    family.value = style.family;
-    family.addEventListener('change', () => send({ font: family.value }));
+    const family = choiceButton({ label: t('chrome.pdfEdit.font'), groups: () => [{ values: choices }], name: (f) => f, fill: true }, (font) => {
+      family.set(font);
+      send({ font });
+    });
+    family.set(style.family);
     const toggle = (label: string, on: boolean, change: (on: boolean) => void) => {
       const box = h('input', { attrs: { type: 'checkbox' } });
       box.checked = on;
@@ -441,7 +444,7 @@ export class PdfEditTools {
     color.addEventListener('change', () => send({ color: color.value }));
     return [
       h('p', { class: 'wm-forms-kind', text: t('chrome.pdfEdit.text') }),
-      h('label', { class: 'wm-forms-row' }, h('span', { text: t('chrome.pdfEdit.font') }), family),
+      h('div', { class: 'wm-forms-row' }, h('span', { text: t('chrome.pdfEdit.font'), attrs: { 'aria-hidden': 'true' } }), family.el),
       h('div', { class: 'wm-pdftools-row' }, toggle(t('chrome.pdfEdit.bold'), style.bold, (bold) => send({ bold })), toggle(t('chrome.pdfEdit.italic'), style.italic, (italic) => send({ italic }))),
       h('label', { class: 'wm-forms-row' }, h('span', { text: t('chrome.pdfEdit.size') }), size),
       h('label', { class: 'wm-forms-row' }, h('span', { text: t('chrome.pdfEdit.color') }), color),

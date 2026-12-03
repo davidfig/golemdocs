@@ -158,7 +158,9 @@ export const app: Partial<Messages> = {
   'app.cannotOpenFormat': '无法打开 {label}',
   'app.unsupportedOpen': '尚不支持打开 {kind} 文件（{name}）',
   'app.notAvailable': '{name} 尚未提供',
-  'app.notePrompt': '备注',
+  'app.note.title': '备注',
+  'app.note.field': '文本',
+  'app.note.label': '备注的文本',
 
   // File errors
   'app.notEpub': '这不是 EPUB 文件：缺少 META-INF/container.xml。',

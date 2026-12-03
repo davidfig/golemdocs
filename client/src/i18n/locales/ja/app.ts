@@ -158,7 +158,9 @@ export const app: Partial<Messages> = {
   'app.cannotOpenFormat': '{label} を開けません',
   'app.unsupportedOpen': '{kind} ファイルを開くことにはまだ対応していません({name})',
   'app.notAvailable': '{name} はまだ利用できません',
-  'app.notePrompt': 'メモ',
+  'app.note.title': 'メモ',
+  'app.note.field': 'テキスト',
+  'app.note.label': 'メモのテキスト',
 
   // File errors
   'app.notEpub': 'これは EPUB ファイルではありません。META-INF/container.xml がありません。',

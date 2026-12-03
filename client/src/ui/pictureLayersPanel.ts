@@ -9,6 +9,7 @@ import { childrenOf, isHiddenIn, isLockedIn, layerName } from '../formats/imageL
 import { t } from '../i18n/index.ts';
 import type { MessageKey } from '../i18n/index.ts';
 import { h } from './dom.ts';
+import { choiceButton } from './dropdown.ts';
 import type { DrawLayer } from './drawLayer.ts';
 import { LAYER_ICONS, LayerTree } from './layerTree.ts';
 import type { LayerAdapter, LayerRow } from './layerTree.ts';
@@ -39,7 +40,18 @@ export interface PictureLayersHost {
 export class PictureLayersPanel {
   private readonly tree: LayerTree;
   private readonly opacity = h('input', { attrs: { type: 'range', min: '0', max: '100', step: '1', 'aria-label': t('picture.layer.opacity') } });
-  private readonly blend = h('select', { class: 'wm-input', attrs: { 'aria-label': t('picture.layer.blend') } });
+  /** The picked layers' blend mode ('' for Normal), in the drop-down every list of choices uses. */
+  private readonly blend = choiceButton(
+    {
+      label: t('picture.layer.blend'),
+      groups: () => [{ values: ['', ...BLENDS] }],
+      name: (value) => (value ? t(BLEND_KEYS[value as Blend]) : t('picture.blend.normal')),
+    },
+    (value) => {
+      this.blend.set(value);
+      this.setProperty({ blend: (value || undefined) as Blend | undefined });
+    },
+  );
   private readonly properties = h('div', { class: 'wm-layer-props' });
   /** Changes with the shapes, the picking and the active layer, so the list is drawn again. */
   private version = 0;
@@ -49,18 +61,9 @@ export class PictureLayersPanel {
     private readonly layer: DrawLayer,
     private readonly host: PictureLayersHost,
   ) {
-    const normal = h('option', { text: t('picture.blend.normal') });
-    normal.value = '';
-    this.blend.append(normal);
-    for (const mode of BLENDS) {
-      const option = h('option', { text: t(BLEND_KEYS[mode]) });
-      option.value = mode;
-      this.blend.append(option);
-    }
-    this.blend.addEventListener('change', () => this.setProperty({ blend: (this.blend.value || undefined) as Blend | undefined }));
     // One step to undo for a drag of the slider, not one for each value on the way.
     this.opacity.addEventListener('change', () => this.setProperty({ opacity: Number(this.opacity.value) >= 100 ? undefined : Number(this.opacity.value) / 100 }));
-    this.properties.append(h('label', {}, t('picture.layer.opacity'), ' ', this.opacity), h('label', {}, t('picture.layer.blend'), ' ', this.blend));
+    this.properties.append(h('label', {}, t('picture.layer.opacity'), ' ', this.opacity), h('span', { class: 'wm-layer-blend' }, h('span', { text: t('picture.layer.blend'), attrs: { 'aria-hidden': 'true' } }), ' ', this.blend.el));
 
     const adapter: LayerAdapter = {
       rows: () => this.rows(),
@@ -117,7 +120,7 @@ export class PictureLayersPanel {
     this.properties.hidden = !first;
     if (first) {
       this.opacity.value = String(Math.round((first.opacity ?? 1) * 100));
-      this.blend.value = first.blend ?? '';
+      this.blend.set(first.blend ?? '');
     }
   }
 

@@ -164,7 +164,9 @@ export const app = {
   'app.cannotOpenFormat': 'Can’t open {label}',
   'app.unsupportedOpen': 'Opening {kind} files isn’t supported yet ({name})',
   'app.notAvailable': '{name} isn’t available yet',
-  'app.notePrompt': 'Note',
+  'app.note.title': 'Note',
+  'app.note.field': 'Text',
+  'app.note.label': 'Text of the note',
 
   // File errors
   'app.notEpub': 'This isn’t an EPUB file: META-INF/container.xml is missing.',

@@ -342,6 +342,22 @@ test('a microphone that isn’t allowed says so', async ({ app, page }) => {
   await expect(page.getByRole('button', { name: 'Record', exact: true })).toBeEnabled();
 });
 
+test('a microphone that doesn’t answer says it is waiting, and Record again cancels', async ({ app, page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => new Promise(() => undefined);
+  });
+  await edit(app, 'quiet.wav', 3);
+  await app.menu('Audio', 'Record');
+  const status = page.locator('.wm-audio-status');
+  await expect(status).toContainText('Waiting for the microphone');
+  const cancel = page.getByRole('button', { name: 'Cancel Recording' });
+  await expect(cancel).toBeEnabled();
+  await cancel.click();
+  await expect(page.getByRole('button', { name: 'Record', exact: true })).toBeEnabled();
+  await expect(status).not.toContainText('Waiting for the microphone');
+  await expect(page.getByRole('status')).toHaveText('Recording cancelled');
+});
+
 test('what is recorded takes the place of what was selected when recording started, whatever is pressed meanwhile', async ({ app, page }) => {
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = async () => {

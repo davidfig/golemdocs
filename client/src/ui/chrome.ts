@@ -63,7 +63,7 @@ import { CommandPalette, filterEntries } from './commandPalette.ts';
 import { AccountButton } from './accountButton.ts';
 import { SyncButton } from './syncButton.ts';
 import { DocumentTitle } from './documentTitle.ts';
-import { displayDocumentName } from '../documentName.ts';
+import { displayDocumentName, shownExtension } from '../documentName.ts';
 import { DEFAULT_LAYOUT, MOBILE_KEYS, MOBILE_PRIMARY, SEPARATOR, loadLayout, saveLayout, type ToolbarLayout } from './toolbarLayout.ts';
 import { ROW_TOOLBARS, rowCut, setToolbarsOneRow, toolbarsOneRow, type RowPart } from './toolbarRow.ts';
 import { desktopBridge, desktopMenu, isDesktopApp, showInFileManagerLabel } from '../desktop/bridge.ts';
@@ -404,8 +404,10 @@ export class Chrome {
       dialog('edit.pasteSpecial', t('chrome.edit.pasteSpecial'), 'pasteSpecial'),
       a('edit.selectAll', t('chrome.edit.selectAll'), { kind: 'selectAll' }, { shortcut: 'Mod+A', enabled: (s) => !s.media || !!s.media.editing }),
       dialog('edit.find', t('chrome.edit.find'), 'find', { icon: 'find', shortcut: 'Mod+F' }),
-      dialog('edit.replace', t('chrome.edit.replace'), 'replace', { shortcut: { other: 'Mod+H', mac: 'Ctrl+H' } }),
-      dialog('edit.goTo', t('chrome.edit.goTo'), 'goTo', { shortcut: 'Mod+G' }),
+      // A PDF shown as its pages is searched, not replaced in (its Find dialog has no Replace tab either).
+      dialog('edit.replace', t('chrome.edit.replace'), 'replace', { shortcut: { other: 'Mod+H', mac: 'Ctrl+H' }, visible: (s) => s.kind !== 'pdf' }),
+      // A picture or a drawing is one page with no comments, and its ⌘G is Group: there is nowhere to go to.
+      dialog('edit.goTo', t('chrome.edit.goTo'), 'goTo', { shortcut: 'Mod+G', visible: (s) => !PICTURE_KINDS.includes(s.kind) && !VECTOR_KINDS.includes(s.kind) }),
       a('edit.nextHeading', t('a11y.nextHeading'), { kind: 'jump', to: 'heading', backward: false }, { shortcut: 'Mod+Alt+PageDown' }),
       a('edit.previousHeading', t('a11y.previousHeading'), { kind: 'jump', to: 'heading', backward: true }, { shortcut: 'Mod+Alt+PageUp' }),
       a('edit.nextTable', t('a11y.nextTable'), { kind: 'jump', to: 'table', backward: false }, { shortcut: 'Mod+Alt+Shift+PageDown' }),
@@ -2012,7 +2014,8 @@ export class Chrome {
           return groups;
         },
         name: (kind) => FORMATS[kind as DocumentKind].label,
-        short: (kind) => (FORMATS[kind as DocumentKind].extensions[0] ?? `.${kind}`).toLowerCase(),
+        // The open document's own extension when it is one of its kind's (a .wav is audio, whose first extension is .mp3).
+        short: (kind) => (kind === documentKind(this.state) ? shownExtension(this.state.documentName ?? '', FORMATS[kind as DocumentKind].extensions) : (FORMATS[kind as DocumentKind].extensions[0] ?? '').toLowerCase()) || `.${kind}`,
       },
       (value) => {
         const to = value as DocumentKind;

@@ -10,6 +10,7 @@ import type { AnnotationKind, FormField } from '@golemdocs/pdf';
 import type { EncodedPage, FaceDescriptor } from '@golemdocs/layout';
 import type { Format } from '../formats/convert.ts';
 import type { Shape } from '../formats/imageDraw.ts';
+import type { ObjectHistory } from './objectSync.ts';
 import type { Scene } from '../vector/model.ts';
 import type { DocumentInfo, FormatState } from '../ui/actions.ts';
 import type { FormatAction } from './formatting.ts';
@@ -38,7 +39,7 @@ export type DocumentSource =
   /** An OpenDocument text file. */
   | { kind: 'odt'; name: string; bytes: ArrayBuffer }
   /** A picture (PNG, JPEG or WebP), opened as a page showing it. */
-  | { kind: 'image'; name: string; bytes: ArrayBuffer }
+  | { kind: 'image'; name: string; bytes: ArrayBuffer; /** The shapes drawn over it (the same picture opened again with its layers). */ shapes?: Shape[] }
   /** A vector drawing (SVG, or gzip-compressed .svgz), opened as a page showing it. */
   | { kind: 'svg'; name: string; bytes: ArrayBuffer }
   /** LaTeX source. */
@@ -372,6 +373,10 @@ export type ToWorker =
   | { type: 'convert'; doc: number; request: number; to: Format; title?: string }
   /** The open picture's own file, without the shapes drawn over it. */
   | { type: 'pictureBase'; doc: number; request: number }
+  /** The open picture's own file, its shapes and the person's steps over them: answered with `pictureState`. */
+  | { type: 'pictureState'; doc: number; request: number }
+  /** The picture was opened again in place of itself: the person's steps over its shapes from then are put back. */
+  | { type: 'restoreLayerHistory'; doc: number; history: ObjectHistory }
   /**
    * The open document's file changed outside the app: its new content (`source`) is put in as edits, keeping the view on the text at
    * `view` (a point on a page: the top of the view). Answered with `refreshed`; not done (`ok` false) means it should be opened again.
@@ -511,6 +516,8 @@ export interface SelectionUpdate {
   pdfText?: WirePickedText | null;
   /** A PDF shown as its own pages: the picture or shape selected (null: none). */
   pdfObject?: WirePickedObject | null;
+  /** A PDF shown as its own pages: the selected note's text, when a note is selected. */
+  pdfNote?: string;
   /** Set once when a redaction couldn't take out all it covers (a picture only partly under it stays whole). */
   pdfNotice?: 'partialRedaction';
   /** Set once for fonts in PDF edits that the app has no equivalent of, so different ones were used. */
@@ -592,6 +599,7 @@ export type FromWorker =
       /** The document `undo` is of. */
       doc?: number;
     }
+  | { type: 'pictureState'; request: number; bytes: ArrayBuffer | null; shapes: Shape[]; history: ObjectHistory | null; error?: string }
   /** An edit made here, in order, for the page to keep until a save holds it; `ops` null when what was done can't be replayed (see storage/editJournal.ts). */
   | { type: 'journal'; doc: number; seq: number; ops: Operation[] | null }
   /** `typed`: not put in, because the document was edited here meanwhile (those edits win; `ok` is true, as nothing needs opening again). */

@@ -39,6 +39,8 @@ export interface AppHooks {
   view(): { camera: Camera; width: number; height: number };
   /** The caret's place in the view (CSS pixels from its top left), if the document has one: a zoom keeps it where it is. */
   caretInView?(): { x: number; y: number } | null;
+  /** The zoom shown per camera zoom: 1, but for a picture whose page isn't its pixels' size (see `pictureZoomScale` in main.ts). */
+  zoomScale?(): number;
   pages(): readonly GpuPage[];
   bounds(): Bounds;
   /** Opens a new document; `store: false` keeps it out of the library until it is edited (a blank that only becomes a picture or drawing). */
@@ -162,6 +164,8 @@ export interface AppHooks {
   drawStyle(change: Partial<DrawStyle>): void;
   /** Insert ▸ Picture: choose a picture file and put it in the document. */
   pickPicture(): void;
+  /** Insert › Comment on a PDF: the form for a note's text over the page, for a new note at the selection or the selected one. */
+  editPdfNote(): void;
   /** Puts a new blank vector drawing in the text and starts editing it. */
   insertDrawing(): void;
   /** The editor of the open file when it is not a document (the text editor), else null. */
@@ -390,7 +394,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
     const { camera, width, height } = app.view();
     if (typeof to === 'number') {
       const at = zoomAnchor(app.caretInView?.() ?? null, width, height);
-      camera.zoomAt(at.x, at.y, to / camera.zoom);
+      camera.zoomAt(at.x, at.y, to / (app.zoomScale?.() ?? 1) / camera.zoom);
     } else if (to === 'allPages') {
       // A text file has no pages: its whole length is fitted.
       camera.fitAll(app.bounds(), app.engine() ? null : currentPage(), width, height);
@@ -684,11 +688,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
         case 'runScript':
           return app.runScript();
         case 'insertComment': {
-          if (!app.annotating()) return app.startComment();
-          const text = window.prompt(t('app.notePrompt'));
-          if (text !== null) app.send({ kind: 'annotate', annotation: 'note', text });
-          app.focusEditor(); // no box of its own to keep the keyboard (see CommandRegistry.execute)
-          return;
+          return app.annotating() ? app.editPdfNote() : app.startComment();
         }
         default:
           app.notify(t('app.notAvailable', { name: action.kind }), 'info');

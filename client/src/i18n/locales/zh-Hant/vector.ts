@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '向量(&V)',
   'vector.toolbar': '向量',
+  'vector.detour.message': '正在編輯「{name}」中的繪圖',
   'vector.select': '選取',
   'vector.rect': '矩形',
   'vector.ellipse': '橢圓',
@@ -167,6 +168,7 @@ export const vector = {
   'vector.newLayer': '新增圖層',
   'vector.newGroup': '新增群組',
   'vector.layerDefault': '圖層 {number}',
+  'vector.pageBackground': "第 {number} 頁",
   'vector.selectAfterPencil': '鉛筆後選取',
   'vector.showGuides': '顯示參考線',
   'vector.lockGuides': '鎖定參考線',

@@ -100,6 +100,24 @@
 - File › Convert To › PowerPoint Presentation now makes a deck from the document (a slide for each top-level heading); it only said it wasn’t available yet. A deck made this way, or with New, no longer says it is an Excel workbook.
 - The list beside the New button shows the types you made last, then every type in the same groups and order as File › Convert To, so Markdown and the other popular formats are near the top.
 - A Markdown reference link (`[text][1]` with `[1]: address "Title"`) keeps its title.
+- A drawing inserted in a document (Insert › Drawing) now shows a bar while you edit it, with Done to keep your changes and Cancel to leave the drawing as it was, where only Escape or a click outside it got you out. Double-clicking the drawing again right after leaving it opens it again.
+- Turning, flipping, cropping or resizing a picture now keeps what you drew on it as layers, turned and moved with the picture. Colour effects such as Grayscale still paint the layers into the picture, but Undo now brings them back, along with every drawing step before it.
+- A PDF locked with a password now asks for it and opens, where it showed only an error and a blank pane. A wrong password asks again. The copy Golem Docs keeps is saved without the password.
+- In a new drawing, or a document converted to one, clicking or dragging on the blank page no longer picks and moves the white page itself. The page is a locked layer now (Page 1 in Layers), so a drag on it draws a selection band around the shapes.
+- Edit › Find works in PDFs: Find Next, Find Previous and Enter select each match in turn and scroll to it, page after page, and a phrase can run from one line to the next. A PDF's Find dialog no longer offers Replace, and Edit › Replace is gone from its menu, since a PDF's text is not replaced that way.
+- Text and Speech Bubble on a picture, and Text in a drawing, no longer lose the first letters typed straight after the click, which left an empty layer and no bubble. Escape now keeps what you typed, as Enter does, instead of throwing it away, and so does picking another tool.
+- The floating PDF Tools panel now starts at the top right of the view instead of over the first words of the page, and it is put away while you are only watching a PDF that someone (or another of your devices) is editing.
+- A WAV file, or a new recording, no longer reads ".mp3" beside its name in the title bar: the format box shows the file's own extension.
+- Recording audio now says it is waiting for the microphone while the browser asks for it, and Record (or R) cancels the wait, where the button only turned grey and stayed that way.
+- While you edit audio, the Overview's timeline now shows the sound as edited, after each cut, effect, undo or recording, and a press on it moves the editor's cursor there.
+- Screen readers no longer find a stale "laying out…" message left behind once a document has opened.
+- A PDF whose text you changed in Edit PDF now converts to Word (or any other format) with the text as you changed it, and text you redacted no longer comes through in the converted document.
+- In the Files sidebar, the row under the pointer no longer looks just like the open document's row, which made it seem that two documents were open. The open document's row now also has a bar at its side and bold text.
+- A picture's zoom now counts its own pixels, so 100% shows one screen pixel for each pixel of the picture. Very small pictures showed a zoom far below how much they were magnified, and very large ones a zoom above it.
+- A small picture magnified a lot now shows its pixels as sharp squares, as picture editors do, rather than smoothed into a blur.
+- Insert › Comment on a PDF now asks for the note in a small form over the page, like the link and Alt Text forms, instead of the browser's own prompt. With a note selected, it opens with that note's text to change.
+- The Font list when editing a PDF's text, the Blend list in a picture's Layers pane and the Shape list on the Crop bar are now the same drop-downs as the rest of the app, instead of the browser's own.
+- Edit › Go To is gone from pictures and drawings, where it had nowhere to go and showed ⌘G, which there is Group.
 
 ## 0.56.0 - 2026-12-03
 

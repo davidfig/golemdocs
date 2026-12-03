@@ -1,5 +1,6 @@
 import { expect, pickChoice, test } from '../fixtures';
-import { currentPicture, dialog, expectPicture, makePng, openPicture, pageBoxes, pixelAt, pngSize, type Rgba } from './helpers';
+import { menuRow, openMenu } from '../shell/helpers';
+import { currentPicture, dialog, expectPicture, makePng, openPicture, pageBoxes, pictureToScreen, pixelAt, pngSize, type Rgba } from './helpers';
 
 /** Red on the left to blue on the right (120 × 60). */
 const GRADIENT = makePng(120, 60);
@@ -23,6 +24,16 @@ test.describe('opening a picture as a document', () => {
     // Left is red, right is blue, as made.
     expect(red(pixelAt(img, 2, 30))).toBeGreaterThan(150);
     expect(red(pixelAt(img, 117, 30))).toBeLessThan(-150);
+  });
+
+  test('Edit has no Go To for a picture, where ⌘G is Group, and a document still has it', async ({ app }) => {
+    await openPicture(app, GRADIENT);
+    await openMenu(app, 'Edit');
+    await expect(menuRow(app.page, 'Go To…')).toHaveCount(0);
+    await app.page.keyboard.press('Escape');
+    await app.goto('?doc=welcome');
+    await openMenu(app, 'Edit');
+    await expect(menuRow(app.page, 'Go To…')).toHaveCount(1);
   });
 
   test('a picture is not text: typing does not change it', async ({ app }) => {
@@ -278,7 +289,16 @@ test.describe('Crop', () => {
     await openPicture(app, BIG);
     await app.menu('Picture', 'Crop…');
     const layer = app.page.locator('.wm-crop');
-    await layer.getByRole('combobox', { name: 'Shape' }).selectOption({ label: '1:1' });
+    // The shared drop-down, not a native one; picking from it with Enter picks, rather than applying the crop.
+    const shape = layer.getByRole('button', { name: 'Shape' });
+    await expect(shape).toHaveAccessibleDescription('Free');
+    await shape.focus();
+    await app.page.keyboard.press('ArrowDown');
+    await app.page.keyboard.press('ArrowDown');
+    await app.page.keyboard.press('ArrowDown');
+    await app.page.keyboard.press('Enter');
+    await expect(shape).toHaveAccessibleDescription('1:1');
+    await expect(layer).toBeVisible();
     const text = await layer.locator('.wm-crop-size').textContent();
     const [w, h] = text!.split(' × ').map(Number);
     expect(Math.abs(w - h)).toBeLessThanOrEqual(1);
@@ -319,5 +339,50 @@ test.describe('Crop', () => {
     await app.page.keyboard.press('Escape');
     await expect(layer).toBeHidden();
     expect(pngSize((await currentPicture(app)).bytes)).toEqual({ width: 400, height: 300 });
+  });
+});
+
+test.describe('a tiny picture', () => {
+  /** CSS pixels a picture pixel covers on screen. */
+  const shownScale = async (app: import('../fixtures').App, width: number): Promise<number> => {
+    const a = await pictureToScreen(app.page, width, 0, 0);
+    const b = await pictureToScreen(app.page, width, width, 0);
+    return (b.x - a.x) / width;
+  };
+  const zoomBox = (app: import('../fixtures').App) => app.page.getByRole('combobox', { name: 'Zoom' });
+
+  test('its zoom is told in its own pixels, and 100% shows one screen pixel each', async ({ app }) => {
+    // Given a page an inch wide, a 16 pixel picture is 4.5 points a pixel: the zoom must not read as if it were 0.75.
+    await openPicture(app, makePng(16, 12), 'tiny.png');
+    await app.idle();
+    const percent = async () => parseFloat((await zoomBox(app).inputValue()) || '0');
+    const scale = await shownScale(app, 16);
+    await expect.poll(async () => Math.abs((await percent()) - scale * 100)).toBeLessThan(scale * 100 * 0.02 + 1);
+    await zoomBox(app).fill('100%');
+    await zoomBox(app).press('Enter');
+    await app.idle();
+    await expect.poll(() => shownScale(app, 16)).toBeCloseTo(1, 1);
+    await expect(zoomBox(app)).toHaveValue('100%');
+  });
+
+  test('magnified, its pixels are sharp squares, not smoothed into each other', async ({ app }) => {
+    // Black on the left half, white on the right: smoothed, the edge between them would be a ramp of greys.
+    await openPicture(app, makePng(8, 8, (x) => (x < 4 ? [0, 0, 0, 255] : [255, 255, 255, 255])), 'pixels.png');
+    await app.idle();
+    expect(await shownScale(app, 8)).toBeGreaterThan(8);
+    const left = await pictureToScreen(app.page, 8, 2, 4);
+    const right = await pictureToScreen(app.page, 8, 6, 4);
+    const strip = await app.page.screenshot({ clip: { x: left.x, y: left.y, width: right.x - left.x, height: 1 } });
+    const greys = await app.page.evaluate(async (png) => {
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(png)], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(bitmap.width, 1);
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(bitmap, 0, 0);
+      const data = ctx.getImageData(0, 0, bitmap.width, 1).data;
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i]! > 30 && data[i]! < 225) n++;
+      return n;
+    }, [...strip]);
+    expect(greys).toBeLessThanOrEqual(2);
   });
 });

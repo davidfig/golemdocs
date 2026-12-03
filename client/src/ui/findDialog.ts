@@ -36,6 +36,8 @@ export interface FindHost {
   /** Selects the text of the comment at `index` (from 0). */
   goToComment(index: number): void;
   focusEditor(): void;
+  /** Whether the open document's text can be replaced (a PDF's can't: Find only). */
+  canReplace(): boolean;
 }
 
 const tabList = (): { tab: FindTab; label: string }[] => [
@@ -229,6 +231,10 @@ export class FindDialog {
   }
 
   private setTab(tab: FindTab): void {
+    // A document whose text can't be replaced (a PDF) has no Replace tab: Find takes its place.
+    const replaceable = this.host.canReplace();
+    if (tab === 'replace' && !replaceable) tab = 'find';
+    this.tabButtons.get('replace')!.hidden = !replaceable;
     this.tab = tab;
     this.findPane.hidden = tab === 'goTo';
     this.goToPane.hidden = tab !== 'goTo';

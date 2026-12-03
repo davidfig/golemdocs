@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': 'Vec&toriel',
   'vector.toolbar': 'Vectoriel',
+  'vector.detour.message': 'Modification d’un dessin de « {name} »',
   'vector.select': 'Sélectionner',
   'vector.rect': 'Rectangle',
   'vector.ellipse': 'Ellipse',
@@ -167,6 +168,7 @@ export const vector = {
   'vector.newLayer': 'Nouveau calque',
   'vector.newGroup': 'Nouveau groupe',
   'vector.layerDefault': 'Calque {number}',
+  'vector.pageBackground': "Page {number}",
   'vector.selectAfterPencil': 'Sélectionner après le crayon',
   'vector.showGuides': 'Afficher les repères',
   'vector.lockGuides': 'Verrouiller les repères',

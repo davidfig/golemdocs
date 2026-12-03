@@ -17,6 +17,8 @@ import { isGzip } from '../src/vector/gzip.ts';
 import { paintScene } from '../src/vector/paint.ts';
 import { sceneToPdf } from '../src/vector/pdfOut.ts';
 import { readSvg } from '../src/vector/svgRead.ts';
+import { isLocked, NAME_ATTR } from '../src/vector/edit.ts';
+import { hitTest, nodesInRect } from '../src/vector/hit.ts';
 import { strokeUnderFill } from '../src/vector/style.ts';
 import { FakeCanvas, FakeContext, installFakeCanvas } from './fakeCanvas.ts';
 import { pngBytes } from './pictures.ts';
@@ -145,9 +147,14 @@ test('a document becomes vector graphics: pages as groups, text as text at the l
   const paragraph = (children: Paragraph['children']): Paragraph => ({ kind: 'paragraph', properties: {}, children, attrs: {} });
   doc.body = [paragraph([run('Hello '), run('world', { bold: true, color: { val: 'FF0000' } })])];
   const scene = await documentToScene(doc, fonts!);
-  assert.equal(scene.children.length, 1);
+  // The page's white, locked so it can't be picked or dragged, then the page's content as a group over it.
+  assert.equal(scene.children.length, 2);
   assert.deepEqual([scene.width, scene.height], [816, 1056]);
-  const page = scene.children[0];
+  const [background, page] = scene.children;
+  assert.equal(background.kind, 'rect');
+  assert.equal(isLocked(background), true);
+  assert.equal(background.attrs[NAME_ATTR], 'Page 1');
+  assert.equal(hitTest(scene, { x: 400, y: 900 }), null, 'the blank part of the page picks nothing');
   assert.equal(page.kind, 'group');
   const texts = (page.kind === 'group' ? page.children : []).filter((n) => n.kind === 'text');
   assert.equal(texts.map((t) => (t.kind === 'text' ? t.runs.map((r) => r.text).join('') : '')).join('|'), 'Hello|world');
@@ -158,8 +165,16 @@ test('a document becomes vector graphics: pages as groups, text as text at the l
   assert.ok(texts[0].kind === 'text' && Math.abs(texts[0].x - 72) < 0.5);
   // And it is an SVG that reads back.
   const text = await documentToSvg(doc, fonts!);
-  assert.equal(readSvg(text).children.length, 1);
+  assert.equal(readSvg(text).children.length, 2);
+  assert.equal(isLocked(readSvg(text).children[0]), true, 'still locked when read back');
   assert.match(text, /font-family="'Calibri', 'Carlito', sans-serif"/);
+});
+
+test('a blank document becomes a drawing of just its locked white page: a band on it selects only what is drawn later', skip, async () => {
+  const scene = await documentToScene(await WordDocument.create(), fonts!);
+  assert.equal(scene.children.length, 1);
+  assert.equal(isLocked(scene.children[0]), true);
+  assert.deepEqual(nodesInRect(scene, { x: 0, y: 0, width: 816, height: 1056 }), []);
 });
 
 test('a gradient fill is a PDF shading drawn through the shape, with its stroke on top', async () => {

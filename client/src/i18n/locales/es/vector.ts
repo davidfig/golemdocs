@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': '&Vectorial',
   'vector.toolbar': 'Vectorial',
+  'vector.detour.message': 'Editando un dibujo de «{name}»',
   'vector.select': 'Seleccionar',
   'vector.rect': 'Rectángulo',
   'vector.ellipse': 'Elipse',
@@ -167,6 +168,7 @@ export const vector = {
   'vector.newLayer': 'Nueva capa',
   'vector.newGroup': 'Nuevo grupo',
   'vector.layerDefault': 'Capa {number}',
+  'vector.pageBackground': "Página {number}",
   'vector.selectAfterPencil': 'Seleccionar tras lápiz',
   'vector.showGuides': 'Mostrar guías',
   'vector.lockGuides': 'Bloquear guías',

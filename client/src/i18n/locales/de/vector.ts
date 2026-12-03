@@ -1,6 +1,7 @@
 export const vector = {
   'vector.menu': 'Vektor&grafik',
   'vector.toolbar': 'Vektorgrafik',
+  'vector.detour.message': 'Zeichnung in „{name}“ wird bearbeitet',
   'vector.select': 'Auswählen',
   'vector.rect': 'Rechteck',
   'vector.ellipse': 'Ellipse',
@@ -167,6 +168,7 @@ export const vector = {
   'vector.newLayer': 'Neue Ebene',
   'vector.newGroup': 'Neue Gruppe',
   'vector.layerDefault': 'Ebene {number}',
+  'vector.pageBackground': "Seite {number}",
   'vector.selectAfterPencil': 'Nach Stift auswählen',
   'vector.showGuides': 'Hilfslinien anzeigen',
   'vector.lockGuides': 'Hilfslinien sperren',

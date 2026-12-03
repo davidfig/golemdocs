@@ -79,7 +79,7 @@ import { SelectionHandles, type HandleEnd } from './ui/selectionHandles.ts';
 import { PictureFrame } from './ui/pictureFrame.ts';
 import { showPopupMenu, type PopupItem } from './ui/popupMenu.ts';
 import { inCaseOf, synonymsOf } from './spelling/thesaurus.ts';
-import { PictureDetourBar } from './ui/pictureDetourBar.ts';
+import { DetourBar } from './ui/detourBar.ts';
 import { showFolderShareDialog, showShareDialog } from './ui/shareDialog.ts';
 import { showSignInDialog } from './ui/signIn.ts';
 import { loadSite, site, siteUnknown } from './site.ts';
@@ -107,10 +107,10 @@ import { embedTitle, liveTitle, parseTagAddress } from '@golemdocs/docx';
 import { LoadingScreen } from './ui/loadingScreen.ts';
 import { savedViewMode, saveViewMode } from './ui/viewMode.ts';
 import { NothingOpenScreen } from './ui/nothingOpen.ts';
-import { AltTextPopover } from './ui/altTextPopover.ts';
+import { TextPopover } from './ui/textPopover.ts';
 import { showToast, type ToastKind } from './ui/toast.ts';
 import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop } from './document/arrange.ts';
-import { LayoutClient } from './layout/layoutClient.ts';
+import { LayoutClient, type PictureState } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
 import { FONT_BASE, selectionKey, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
@@ -198,14 +198,15 @@ import { PictureLayersPanel } from './ui/pictureLayersPanel.ts';
 import { samplePicture } from './formats/imageSample.ts';
 import { DEFAULT_DRAW_STYLE, paintOf } from './formats/imageDraw.ts';
 import type { DrawStyle, Shape } from './formats/imageDraw.ts';
-import { applyImageEdit, type ImageEdit } from './formats/imageEdit.ts';
+import { applyImageEdit, editShapes, movesShapes, type ImageEdit } from './formats/imageEdit.ts';
 import type { ChromeState, DocumentInfo, ImageOp, ListedDocument, SubscriptionState } from './ui/actions.ts';
 import { opensLink } from './ui/linkDialog.ts';
 import { LinkPopover, type LinkDraft } from './ui/linkPopover.ts';
 import { LiveCard } from './ui/liveCard.ts';
 import { droppedDocumentKey, isDocumentDrag } from './ui/documentDrag.ts';
 import { isFormat, type Format } from './formats/convert.ts';
-import { isZipName, sourceFromFile, stem, storedSource } from './formats/source.ts';
+import { isZipName, mayBeEncrypted, sourceFromFile, stem, storedSource } from './formats/source.ts';
+import { askPdfPassword } from './ui/pdfPassword.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
 import { sniffImage } from './formats/images.ts';
 import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
@@ -528,6 +529,35 @@ try {
 /** The pixel size of the open picture, found once per opening (and which are being looked up). */
 const pictureSizes = new WeakMap<object, { width: number; height: number }>();
 const pictureSizing = new WeakSet<object>();
+
+/** A picture's size in pixels, read from its file the first time it is asked for (null until then). */
+function pictureSize(s: DocumentSession): { width: number; height: number } | null {
+  const known = pictureSizes.get(s.doc);
+  if (known || pictureSizing.has(s.doc) || !s.loaded) return known ?? null;
+  const doc = s.doc;
+  pictureSizing.add(doc);
+  void s.channel
+    .convert(doc.kind as Format)
+    .then((bytes) => {
+      const size = sniffImage(bytes);
+      if (!size) return;
+      pictureSizes.set(doc, { width: size.width, height: size.height });
+      requestRender();
+    })
+    .catch(() => pictureSizing.delete(doc));
+  return null;
+}
+
+/**
+ * How much a picture's zoom is told bigger than its camera's: a picture's zoom is in its own pixels (100%: one CSS pixel each),
+ * whatever size its page was given (imageDoc.ts gives a tiny picture an inch, and shrinks a huge one to Word's largest page).
+ * 1 for anything else, or a picture whose size isn't known yet.
+ */
+function pictureZoomScale(s: DocumentSession = session): number {
+  const size = isPicture(s) ? pictureSize(s) : null;
+  const page = s.pages[0];
+  return size && page && size.width > 0 ? (page.width * CSS_PX_PER_POINT) / size.width : 1;
+}
 
 // View: Print layout or Flow, remembered in this browser for each kind of file (ui/viewMode.ts) and set again as each document
 // opens, in the pane it opens in (`DocumentView.mode`). The third view, the page grid, is `grid`: it is left when another document
@@ -865,7 +895,16 @@ function intoPane(ask: OpenAsk | undefined): void {
 }
 
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
-type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean };
+type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean };
+
+/** The PDF's bytes to open: as they are, or decrypted with the password asked for (null when the person gave up). */
+async function unlockPdf(name: string, bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (!mayBeEncrypted(bytes)) return bytes;
+  const { needsPassword, decryptPdf } = await import('./formats/pdfUnlock.ts');
+  if (!needsPassword(bytes)) return bytes;
+  loadingScreen.hide();
+  return askPdfPassword(name, (password) => decryptPdf(bytes, password));
+}
 
 /** Everything that starts a new document, before whatever shows it is asked for it: the old one is put away, the page's state is reset, and `session.doc` is the new one. */
 /** How many documents have begun opening (the automation API's `doc.open` waits for the next). */
@@ -901,6 +940,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   drawLayer.cancel();
   // A drawing that was changed comes back as the same drawing, with the editor's own copy still in front of it.
   if (!options.pictureEdit) {
+    if (session.embeddedDrawing) drawingDetourBar.update(null);
     session.embeddedDrawing = null;
     vector?.closeEmbedded();
     vector?.editor.close();
@@ -1008,6 +1048,20 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     if (text !== null) return openConversation(options, text);
   }
   intoPane(options.ask);
+  // A PDF locked with a password is asked for it, and opens decrypted (formats/pdfUnlock.ts); without it, nothing opens.
+  if (source.kind === 'pdf' && !options.pdfChecked) {
+    const latest = openTicket();
+    const bytes = new Uint8Array(source.bytes);
+    void unlockPdf(source.name, bytes).then(
+      (plain) => {
+        if (!latest()) return;
+        if (plain) open({ ...source, bytes: plain === bytes ? source.bytes : plain.slice().buffer }, { ...options, pdfChecked: true });
+        else setStatus(t('dialogs.pdfPassword.cancelled', { name: source.name }));
+      },
+      (e: unknown) => latest() && void reportOpenFailure((e as Error).message),
+    );
+    return;
+  }
   // An HTML file shows as the page it makes, as a document, or as its source, as it was last shown here (docs/html-pages.md §2).
   if (!options.asDocument && !options.pageChecked && isHtmlSource(source)) {
     const latest = openTicket();
@@ -4457,7 +4511,7 @@ const isDrawing = (s: DocumentSession = session): boolean => VECTOR_KINDS.includ
 /** The document a picture was taken from: where to open it again, which picture it was (paragraph and offset), and whether the picture was changed. */
 let pictureDetour: { source: string; name: string; at: { paragraph: number; offset: number }; edited: boolean } | null = null;
 /** An edited picture waiting for its document to open again, to be put in place of the old one. */
-const pictureDetourBar = new PictureDetourBar(
+const pictureDetourBar = new DetourBar(
   session.viewport,
   () => void finishPictureDetour(true),
   () => void finishPictureDetour(false),
@@ -4477,7 +4531,7 @@ async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Pr
     if (doc !== session.doc) return;
     const source = `local:${id}`;
     pictureDetour = { source, name: doc.name, at: picture.at, edited: false };
-    pictureDetourBar.update(doc.name);
+    pictureDetourBar.update(t('picture.detour.message', { name: doc.name }));
     open({ kind: 'image', name: `${t('picture.detour.fileName')}.${type === 'jpeg' ? 'jpg' : type === 'webp' ? 'webp' : 'png'}`, bytes: bytes.slice().buffer }, { detour: true });
   } catch (e) {
     pictureDetour = null;
@@ -4535,23 +4589,39 @@ async function loadPictureBase(): Promise<void> {
 /** The open picture as a file, of the type it is edited as. */
 const pictureBytes = (): Promise<Uint8Array> => session.channel.convert(session.doc.kind as Format);
 
-/** Opens a picture in place of the open one, and saves it soon. */
-function showPicture(bytes: Uint8Array): void {
-  open({ kind: 'image', name: session.doc.name, bytes: bytes.slice().buffer }, { grid: session.view.grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
+/** Opens a picture in place of the open one, with the shapes over it and the person's steps over those, and saves it soon. */
+function showPicture(state: PictureState): void {
+  open({ kind: 'image', name: session.doc.name, bytes: state.bytes.slice().buffer, ...(state.shapes.length && { shapes: state.shapes }) }, { grid: session.view.grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
+  if (state.history) session.channel.restoreLayerHistory(state.history);
   documentEdited();
 }
 
+/**
+ * Changes the picture. Turning, flipping, cropping, resizing and the canvas move the shapes drawn over it with it, so they stay
+ * layers; the colour changes (effects, Adjust) are made to the picture as it looks, shapes and all. Either way the picture as it was,
+ * with its layers and the steps over them, is kept for Undo.
+ */
 async function changePicture(edit: ImageEdit): Promise<void> {
   if (refuseWhileWatching()) return;
   const doc = session.doc;
   try {
-    const before = await pictureBytes();
-    const after = await applyImageEdit(before, edit);
+    const before = await session.channel.pictureState();
+    // A change of its own: what was undone over the shapes before it can't be redone after it.
+    if (before.history) before.history.redo = [];
+    let after: PictureState;
+    if (movesShapes(edit)) {
+      const size = sniffImage(before.bytes);
+      const edited = await applyImageEdit(before.bytes, edit);
+      after = { bytes: edited.bytes, shapes: size ? editShapes(before.shapes, edit, size.width, size.height) : before.shapes, history: null };
+    } else {
+      const flat = before.shapes.length ? (await applyImageEdit(before.bytes, { op: 'draw', shapes: before.shapes })).bytes : before.bytes;
+      after = { bytes: (await applyImageEdit(flat, edit)).bytes, shapes: [], history: null };
+    }
     if (doc !== session.doc) return; // another document was opened meanwhile
     session.pictureHistory.undo.push(before);
     if (session.pictureHistory.undo.length > PICTURE_HISTORY) session.pictureHistory.undo.shift();
     session.pictureHistory.redo = [];
-    showPicture(after.bytes);
+    showPicture(after);
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
   }
@@ -4560,7 +4630,8 @@ async function changePicture(edit: ImageEdit): Promise<void> {
 async function stepPicture(direction: 'undo' | 'redo'): Promise<void> {
   if (isPicture() && refuseWhileWatching()) return;
   if (isDrawing() || session.embeddedDrawing) return direction === 'undo' ? vector?.editor.undo() : vector?.editor.redo();
-  // What was drawn over the picture is stepped back over first; then the picture's own changes.
+  // What was drawn over the picture since its last change is stepped back over first; then that change (which puts back the
+  // shapes as they were, with the steps over them); and so on.
   if (isPicture() && (direction === 'undo' ? session.layerSteps.canUndo : session.layerSteps.canRedo)) return stepShapes(direction);
   const from = direction === 'undo' ? session.pictureHistory.undo : session.pictureHistory.redo;
   const to = direction === 'undo' ? session.pictureHistory.redo : session.pictureHistory.undo;
@@ -4568,7 +4639,7 @@ async function stepPicture(direction: 'undo' | 'redo'): Promise<void> {
   if (!target) return;
   const doc = session.doc;
   try {
-    const now = await pictureBytes();
+    const now = await session.channel.pictureState();
     if (doc !== session.doc) {
       from.push(target);
       return;
@@ -5909,7 +5980,7 @@ function render(): void {
     renamable: renamable(),
     kind: textView.active ? 'largetext' : active.embeddedDrawing ? 'svg' : active.doc.kind,
     pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!active.selectedPicture,
-    zoom: active.view.camera.zoom,
+    zoom: active.view.camera.zoom * pictureZoomScale(active),
     pagesPanel: paneOpen('pages'),
     filesPanel: paneOpen('files'),
     chatPanel: paneOpen(CHAT_PANE),
@@ -5977,6 +6048,7 @@ function drawView(session: DocumentSession): FrameStats {
   syncFocus(session);
   // The renderer is the app's: what it draws with is the session's, given on each draw (each pane's, once there are several).
   renderer.images = session.images;
+  if (session.images) session.images.pixelGrid = isPicture(session);
   renderer.blanks = session.view.gridState.blanks;
   renderer.focusBand = session.view.focusBand;
   renderer.flat = reflowing(session);
@@ -6191,7 +6263,11 @@ function press(e: Press): void {
   if (clicks === 2 && !session.embeddedDrawing && FORMATS[session.doc.kind].editable && !isDrawing()) {
     const image = hit.page.images.find((i) => i.svg && hit.x >= i.x && hit.x <= i.x + i.width && hit.y >= i.y && hit.y <= i.y + i.height);
     // A drawing embedded from another document is saved into that document, and this one reopened: that takes it out of a room.
-    if (image?.svg && !(image.embed !== undefined && sharedLive())) return void editEmbeddedDrawing(hit.page.id, image.svg, image.embed);
+    // The presses inside the drawing don't reach this count, so the run of clicks ends here: a double click soon after leaving it is a double click again.
+    if (image?.svg && !(image.embed !== undefined && sharedLive())) {
+      lastClick.count = 0;
+      return void editEmbeddedDrawing(hit.page.id, image.svg, image.embed);
+    }
   }
   // ...and on a picture, in the image editor: the click before it selected the picture.
   if (clicks === 2 && FORMATS[session.doc.kind].editable) {
@@ -6640,7 +6716,7 @@ function editLink(draft: LinkDraft, at: { clientX: number; clientY: number }): v
   });
 }
 /** The form for the selected picture's alt text, opened at a window point (from the keyboard: under the picture). */
-const altTextPopover = new AltTextPopover();
+const textPopover = new TextPopover();
 function editAltText(at?: { clientX: number; clientY: number }): void {
   const picture = session.selectedPicture;
   if (!picture) return reportError(t('a11y.alt.none'));
@@ -6648,7 +6724,7 @@ function editAltText(at?: { clientX: number; clientY: number }): void {
   const rect = session.surface.getBoundingClientRect();
   const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
   const place = at ?? (page ? { clientX: rect.left + (page.x + picture.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + picture.y + picture.height - session.view.camera.y) * scale - 14 } : { clientX: rect.left + 40, clientY: rect.top + 40 });
-  void altTextPopover.edit(picture.description ?? '', place).then((text) => {
+  void textPopover.edit({ title: t('a11y.alt.title'), field: t('a11y.alt.field'), label: t('a11y.alt.label'), hint: t('a11y.alt.hint') }, picture.description ?? '', place).then((text) => {
     if (text !== undefined && text !== (picture.description ?? '')) send({ kind: 'describePicture', text });
     focusInput();
   });
@@ -7145,6 +7221,7 @@ const chromeHost = createChromeHost({
     const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
     return { x: (page.x + caret.x - session.view.camera.x) * scale, y: (page.y + caret.y + caret.height / 2 - session.view.camera.y) * scale };
   },
+  zoomScale: () => pictureZoomScale(),
   pages: () => session.pages,
   bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
   open: (source, options) => {
@@ -7360,6 +7437,19 @@ const chromeHost = createChromeHost({
   annotating: () => session.annotating,
   setFormMode,
   author: commentAuthor,
+  editPdfNote: () => {
+    // At the selection (or the selected note), over the page; the note goes where the text it is on starts.
+    const note = session.lastSelection?.pdfNote;
+    const focus = session.selection.focus;
+    const page = focus && session.pagesById.get(focus.page);
+    const rect = session.surface.getBoundingClientRect();
+    const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+    const at = page ? { clientX: rect.left + (page.x + focus.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + focus.y + focus.height - session.view.camera.y) * scale } : { clientX: rect.left + 40, clientY: rect.top + 40 };
+    void textPopover.edit({ title: t('app.note.title'), field: t('app.note.field'), label: t('app.note.label') }, note ?? '', at).then((text) => {
+      if (text !== undefined && text !== note) send({ kind: 'annotate', annotation: 'note', text });
+      focusInput();
+    });
+  },
   startComment: () => {
     commentsPanel.startDraft();
     // The pane may only now have something to show: once it is drawn, the new box gets the keyboard.
@@ -7448,6 +7538,8 @@ const findDialog = new FindDialog(document.body, {
     if (comment) send({ kind: 'selectComment', id: comment.id });
   },
   focusEditor: focusInput,
+  // A PDF shown as its pages is found in, not replaced in.
+  canReplace: () => !session.annotating,
 });
 
 // File ▸ Properties.
@@ -8429,6 +8521,8 @@ Object.assign(firstSession().editors, { handles: selectionHandles, pointers: poi
 function showWatch(): void {
   const room = session.doc.room;
   watchBanner.update({ watching: room?.watching ?? false, holder: room?.holder ?? null, canTakeOver: room?.role !== 'viewer' && room?.mode !== 'offline' });
+  // A watched PDF can't be changed: its tools panel is put away rather than left over the page.
+  formLayer.setWatching(room?.watching ?? false);
 }
 // Cropping a picture (see ui/cropLayer.ts).
 const makeCropLayer = (viewport: HTMLElement, camera: Camera, of: () => DocumentSession): CropLayer => new CropLayer(viewport, { camera, page: () => of().pages[0] });
@@ -9720,9 +9814,11 @@ async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string):
       },
       leave: () => void leaveEmbeddedDrawing(),
     });
+    drawingDetourBar.update(t('vector.detour.message', { name: doc.name }));
     focusInput();
   } catch {
     session.embeddedDrawing = null;
+    drawingDetourBar.update(null);
     vector?.closeEmbedded();
   }
   requestRender();
@@ -9748,6 +9844,16 @@ async function saveEmbeddedDrawing(body: string, svg: string): Promise<boolean> 
 }
 
 let leavingDrawing: Promise<void> | null = null;
+
+/** Says a drawing of the document is being edited, with Done (the same as Escape or a press outside it) and Cancel (the drawing stays as it was). */
+const drawingDetourBar = new DetourBar(
+  session.viewport,
+  () => void leaveEmbeddedDrawing(),
+  () => {
+    if (session.embeddedDrawing) session.embeddedDrawing.latest = null;
+    void leaveEmbeddedDrawing();
+  },
+);
 
 /** Done with the embedded drawing: if it changed, the document gets the new version (and is opened again to show it, unless `reopen` is false: another document is opening). */
 function leaveEmbeddedDrawing(reopen = true): Promise<void> {
@@ -9783,6 +9889,7 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
     reportError((error as Error).message);
   } finally {
     session.embeddedDrawing = null;
+    drawingDetourBar.update(null);
     vectorSession.closeEmbedded();
     focusInput();
     requestRender();
@@ -9837,6 +9944,8 @@ firstSession().editors.draw = drawLayer;
 /** The shapes drawn over the picture changed (from `base`, when drawn here): the worker keeps them, and the picture is saved with them. */
 function changeShapes(shapes: Shape[], base?: Shape[]): void {
   session.channel.setShapes(shapes, base);
+  // Something new drawn after an undo of a change to the picture: that change can't be redone over it.
+  session.pictureHistory.redo = [];
   documentEdited();
 }
 
@@ -9925,11 +10034,11 @@ pagesPanel.attachMap(sheetMap.el);
 const mediaMap = new FlowMap(
   {
     draw: (piece, width, height) => mediaMapPixels(piece, width, height),
-    scrollTo: (top) => mediaView.seekTo(top),
-    scrollBy: (cssDy) => mediaView.seekTo(mediaView.currentTime + Math.sign(cssDy) * MEDIA_MAP_STEP_S),
+    scrollTo: (top) => (audioEditor ?? mediaView).seekTo(top),
+    scrollBy: (cssDy) => (audioEditor ?? mediaView).seekTo(mediaMapTime() + Math.sign(cssDy) * MEDIA_MAP_STEP_S),
     focusEditor: focusInput,
   },
-  { label: () => t('panels.pages.mediaMap'), valueText: () => spokenTime(mediaView.currentTime) },
+  { label: () => t('panels.pages.mediaMap'), valueText: () => spokenTime(mediaMapTime()) },
 );
 pagesPanel.attachMap(mediaMap.el);
 /** How far the arrow keys and the wheel over the media map move the play position. */
@@ -9939,9 +10048,22 @@ let mediaPieces: { key: string; pieces: MapPiece[] } | null = null;
 /** The hidden copy of the video its frames are taken from, for the file it was made for. */
 let frameStrip: { url: string; strip: FrameStrip } | null = null;
 
-function currentMediaPieces(): MapPiece[] {
+/** What the media map draws: the player's file, or while it is edited the sound as edited (its key changes with every edit). */
+function mediaMapSource(): { url: string; peaks: Float32Array | null; video: { width: number; height: number } | null; duration: number } | null {
+  if (audioEditor) {
+    const { peaks, version } = audioEditor.mapWave();
+    return { url: `edited:${version}`, peaks, video: null, duration: audioEditor.duration };
+  }
   const source = mediaView.mapSource;
-  const duration = mediaView.duration;
+  return source && { ...source, duration: mediaView.duration };
+}
+
+/** Where the media map's box is: the play position, or the editor's cursor. */
+const mediaMapTime = (): number => (audioEditor ?? mediaView).currentTime;
+
+function currentMediaPieces(): MapPiece[] {
+  const source = mediaMapSource();
+  const duration = source?.duration ?? 0;
   if (!source || !duration) return [];
   // Sound fits the panel's height, so its pieces follow the panel's size.
   const panel = { width: mediaMap.el.clientWidth, height: mediaMap.el.clientHeight };
@@ -9951,7 +10073,7 @@ function currentMediaPieces(): MapPiece[] {
 }
 
 function mediaMapPixels(piece: MapPiece, width: number, height: number): Uint8ClampedArray<ArrayBuffer> | null | undefined {
-  const source = mediaView.mapSource;
+  const source = mediaMapSource();
   if (!source) return null;
   if (source.video) {
     if (frameStrip?.url !== source.url) {
@@ -9965,7 +10087,7 @@ function mediaMapPixels(piece: MapPiece, width: number, height: number): Uint8Cl
   const colors = forced
     ? { page: forced.page, wave: forced.text, tick: forced.text }
     : { page: dark ? darkPageColor(0xffffff) : 0xffffff, wave: MEDIA_WAVE_RGB, tick: dark ? darkPageColor(0xa3abbf) : 0xa3abbf };
-  return drawSoundPiece(source.peaks, mediaView.duration, piece, width, height, colors);
+  return drawSoundPiece(source.peaks, source.duration, piece, width, height, colors);
 }
 /** The waveform's colour in the map: the player's own (viewer.ts, waveImage). */
 const MEDIA_WAVE_RGB = 0x5b8def;
@@ -10279,24 +10401,14 @@ function updateFooter(): void {
     // The page is the drawing's size at 96 dpi.
     picture = { width: Math.round((session.pages[0].width * 96) / 72), height: Math.round((session.pages[0].height * 96) / 72) };
   } else if (isPicture()) {
-    picture = pictureSizes.get(session.doc) ?? null;
-    if (!picture && !pictureSizing.has(session.doc)) {
-      const doc = session.doc;
-      pictureSizing.add(doc);
-      void pictureBytes().then((bytes) => {
-        const size = sniffImage(bytes);
-        if (!size) return;
-        pictureSizes.set(doc, { width: size.width, height: size.height });
-        requestRender();
-      });
-    }
+    picture = pictureSize(session);
   }
   const center = session.view.camera.toDocument(session.view.width / 2, session.view.height / 2);
   const here = reflowing() ? null : nearestPage(session.pages, center.x, center.y);
   footer.update({
     kind: session.doc.kind,
     page: here ? { current: session.pages.indexOf(here) + 1, count: session.pages.length } : null,
-    zoom: session.view.camera.zoom,
+    zoom: session.view.camera.zoom * pictureZoomScale(),
     // A book says how far through it the reader is, not how many words it has.
     words: isBook() ? null : session.footerWords,
     written: writtenForFooter(),
@@ -10365,7 +10477,7 @@ function syncPagesPanel(): void {
     pagesPanel.setVisible(true);
     flowMap.setVisible(false);
     mediaMap.setPages(currentMediaPieces());
-    mediaMap.setView(mediaView.currentTime, 0);
+    mediaMap.setView(mediaMapTime(), 0);
     return;
   }
   if (text) {
@@ -10930,7 +11042,7 @@ Object.defineProperties(window, {
   status: { get: () => status },
   room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
-  selectionState: { get: () => ({ caret: session.selection.caret, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, at: session.selection.at, fading: session.selection.fading }) },
+  selectionState: { get: () => ({ caret: session.selection.caret, focus: session.selection.focus, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, at: session.selection.at, fading: session.selection.fading }) },
 });
 
 // Back and Forward: the document and the Documents screen the address names.

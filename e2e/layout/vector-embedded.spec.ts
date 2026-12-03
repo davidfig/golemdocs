@@ -72,6 +72,28 @@ test.describe('a vector drawing inside a Word document', () => {
     await expect(layers(app)).toHaveCount(1, { timeout: 15_000 });
   });
 
+  test('a bar says a drawing is being edited: Done keeps what was drawn, Cancel drops it', async ({ app }) => {
+    await insertDrawing(app);
+    const bar = app.page.getByRole('status').filter({ hasText: /Editing a drawing in/ });
+    await expect(bar).toBeVisible();
+    await drawRectangle(app);
+    const area = await drawingArea(app);
+    await bar.getByRole('button', { name: 'Cancel' }).click();
+    await expect(app.page.getByRole('tree', { name: 'Layers' })).toBeHidden();
+    await expect(bar).toBeHidden();
+    await app.idle();
+    // Cancelled: the drawing is as it was, with nothing in it.
+    await app.page.mouse.dblclick((area.x0 + area.x1) / 2, (area.y0 + area.y1) / 2);
+    await expect(app.page.getByRole('tree', { name: 'Layers' })).toBeVisible({ timeout: 15_000 });
+    await expect(layers(app)).toHaveCount(0);
+    await drawRectangle(app);
+    await bar.getByRole('button', { name: 'Done' }).click();
+    await expect(app.page.getByRole('tree', { name: 'Layers' })).toBeHidden();
+    await app.idle();
+    await app.page.mouse.dblclick((area.x0 + area.x1) / 2, (area.y0 + area.y1) / 2);
+    await expect(layers(app)).toHaveCount(1, { timeout: 15_000 });
+  });
+
   test('Escape with nothing picked leaves the drawing', async ({ app }) => {
     await insertDrawing(app);
     await app.press('Escape');

@@ -622,7 +622,7 @@ test('undoing an inserted picture takes it out again', async () => {
 
 test('undo and redo walk back and forward through edits, and say whether they can', async () => {
   const doc = await openBlank();
-  await run(doc, { kind: 'insertText', text: 'one' });
+  await run(doc, { kind: 'insertText', text: 'One' }); // capitalised, so Enter's autocorrect has nothing to do
   await run(doc, { kind: 'insertParagraph' });
   const typed = await run(doc, { kind: 'insertText', text: 'two' });
   assert.equal(typed.canUndo, true);
@@ -636,10 +636,10 @@ test('undo and redo walk back and forward through edits, and say whether they ca
   assert.equal(empty.canUndo, false);
   assert.equal(await text(doc), '');
   await run(doc, { kind: 'redo' });
-  assert.equal(await text(doc), 'one');
+  assert.equal(await text(doc), 'One');
   await run(doc, { kind: 'redo' });
   await run(doc, { kind: 'redo' });
-  assert.equal(await text(doc), 'one\ntwo');
+  assert.equal(await text(doc), 'One\ntwo');
 });
 
 test('a new edit after an undo clears what could be redone', async () => {

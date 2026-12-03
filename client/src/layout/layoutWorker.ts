@@ -2581,6 +2581,9 @@ class OpenDocument {
     // Backspace right after a shortcut turned into formatting takes it back to the characters typed.
     const converted = this.converted;
     this.converted = null;
+    // Enter autocorrects only a word typed just before it, not text the caret was moved to.
+    const typedLast = this.typedLast;
+    this.typedLast = false;
     let edited: boolean;
     let after: void | Promise<void> = undefined;
     if (wire.kind === 'undo') edited = editor.undo().edited;
@@ -2599,7 +2602,7 @@ class OpenDocument {
       const rule = command.kind === 'insertParagraph' ? this.lineShortcut(editor) : command.kind === 'pointer' ? this.checkboxClick(editor, command) : null;
       // A #tag at the end of the line is finished by Enter too.
       if (!rule && command.kind === 'insertParagraph') {
-        this.correctBeforeEnter(editor);
+        if (typedLast) this.correctBeforeEnter(editor);
         this.tagBeforeEnter(editor);
       }
       if (rule) {
@@ -2609,7 +2612,10 @@ class OpenDocument {
         const result = editor.apply(command);
         edited = result.edited;
         if (command.kind === 'find' || command.kind === 'replaceAll') this.search = { found: result.found, replaced: result.replaced };
-        if (edited && command.kind === 'insertText') after = this.typedShortcut(editor, command.text) ?? this.pastedUrl(editor, command.text);
+        if (edited && command.kind === 'insertText') {
+          this.typedLast = true;
+          after = this.typedShortcut(editor, command.text) ?? this.pastedUrl(editor, command.text);
+        }
       }
     }
     // Edits send the selection once the changed pages are laid out.
@@ -2639,6 +2645,8 @@ class OpenDocument {
 
   /** The last shortcut turned into formatting: the edits to undo to get the typed characters back, and the caret then. */
   private converted: { steps: number; paragraph: number; offset: number } | null = null;
+  /** Whether the last command typed text (so Enter may autocorrect the word before it). */
+  private typedLast = false;
 
   /** What shortcuts may do here: the format can express headings, lists and marks, and the caret is in plain text. */
   private shortcutContext(editor: Editor, markdown = true): { profile: (typeof FORMATS)[DocumentKind]; line: LineContext; code: boolean; index: number; before: string } | null {

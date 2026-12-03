@@ -562,7 +562,7 @@ export class SheetEditorView {
       choices: this.content.list && !this.editing ? { ...this.active } : null,
       active: this.active,
       editing: this.editing,
-      copied: this.copied,
+      copied: this.shownCopy(),
       darkPages,
       forced,
     });
@@ -913,6 +913,11 @@ export class SheetEditorView {
   /** Edits sent and not answered yet: they can be undone already (the worker answers in order). */
   private inFlight = 0;
 
+  /** The copied range drawn with a dashed edge: only on the sheet it was copied from. */
+  private shownCopy(): CellRange | null {
+    return this.copied && this.copiedFrom?.sheet === this.sheetIndex ? this.copied : null;
+  }
+
   /** Asks the worker for an edit, then draws what it changed. */
   private async edit(op: EditOp): Promise<Changed | null> {
     if (this.readOnly || !this.worker) return null;
@@ -920,6 +925,8 @@ export class SheetEditorView {
     if (op.kind !== 'activeSheet') this.onState?.();
     try {
       const reply = await this.ask<Extract<FromWorker, { t: 'changed' }>>({ t: 'edit', id: this.id(), sheet: this.sheetIndex, op });
+      // An edit of the cells ends the copy (Excel's marching ants go away), unless it is the paste of it.
+      if (reply.changed.ranges.length && op.kind !== 'pasteCells') this.copied = null;
       this.applyChanged(reply.changed);
       // An edit that changed no cells (frozen panes, protection) still changed the workbook: it is saved.
       if (!reply.changed.ranges.length && !reply.changed.message && op.kind !== 'activeSheet') this.onEdit?.();
@@ -2628,7 +2635,12 @@ export class SheetEditorView {
       this.copied = range;
       this.copiedFrom = { sheet: this.sheetIndex, text: reply.text };
       this.deps.render();
-      if (cut) await this.edit({ kind: 'clear', ranges: [range], what: 'all' });
+      if (cut) {
+        await this.edit({ kind: 'clear', ranges: [range], what: 'all' });
+        // The cut's own clearing keeps the range marked, for its paste.
+        this.copied = range;
+        this.deps.render();
+      }
     } catch (e) {
       this.deps.notify(messageFor((e as Error).message));
     }
@@ -3212,6 +3224,7 @@ export class SheetEditorView {
       ranges: this.ranges,
       editing: this.editing,
       content: this.content,
+      copied: this.shownCopy(),
       info: this.info && {
         name: this.info.name,
         rows: this.info.rows,

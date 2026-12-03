@@ -11,6 +11,7 @@
 - Sorting with a whole column selected (click its letter, then Sheet › Sort A to Z or Z to A) sorts the rows of the whole table that column belongs to, so every row keeps its own cells. It used to reorder that column alone.
 - Double-clicking a cell right after clicking it no longer opens the editor with the previous cell's text, and text typed into a cell is no longer lost when it matches the cell you just left.
 - Sheet › Rename Sheet now turns the sheet's tab into a name field, as the tab's own menu does. It used to do nothing, and what you typed went into a cell.
+- The dashed edge around copied cells goes away once you change the sheet (typing, sorting, inserting rows), and is no longer drawn on other sheets. The copy can still be pasted on another sheet.
 
 ## 0.56.0 - 2026-12-03
 

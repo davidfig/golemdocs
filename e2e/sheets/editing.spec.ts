@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect, test } from '../files/fixtures';
+import { MOD, expect, test } from '../files/fixtures';
 import { dropFile, waitForOpen } from '../files/helpers';
 
 interface SheetState {
@@ -12,6 +12,7 @@ interface SheetState {
   active: { row: number; col: number };
   editing: unknown;
   content: { input: string };
+  copied: { r0: number; c0: number; r1: number; c1: number } | null;
   info: { name: string } | null;
   sheets: string[];
 }
@@ -161,4 +162,22 @@ test('Enter after typing across a row with Tab goes to the next row of the colum
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page)).active).toEqual({ row: 13, col: 8 });
+});
+
+test('the copied range’s dashed edge goes with the next edit, and is not drawn on another sheet (QA 4.08)', async ({ app, page }) => {
+  await open(app, page);
+  await clickCell(page, 1, 1);
+  await page.keyboard.press(`${MOD}+c`);
+  await expect.poll(async () => (await state(page)).copied).toEqual({ r0: 1, c0: 1, r1: 1, c1: 1 });
+  // Another sheet does not show it, and coming back does; the copy can still be pasted there.
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await expect.poll(async () => (await state(page)).info?.name).toBe('Data');
+  expect((await state(page)).copied).toBeNull();
+  await page.getByRole('tab', { name: 'Cases' }).click();
+  await expect.poll(async () => (await state(page)).copied).toEqual({ r0: 1, c0: 1, r1: 1, c1: 1 });
+  // Typing into a cell ends it.
+  await clickCell(page, 10, 6);
+  await page.keyboard.type('7');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await state(page)).copied).toBeNull();
 });

@@ -964,7 +964,9 @@ test('copying and pasting cells in a workbook moves their formulas; Paste Values
   await page.keyboard.press('Tab');
   await page.keyboard.type('=F2*10');
   await page.keyboard.press('Enter');
+  // Enter after the Tab went back to F, a row down.
   await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await state(page)).active).toEqual({ row: 1, col: 6 });
   await page.keyboard.press(`${MOD}+c`);
   await clickCell(page, 4, 6);

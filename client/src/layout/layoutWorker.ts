@@ -3134,7 +3134,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
       return await openPdf(entry, source, fonts, t0, { start, client: pdfClient, ...(carried && { version: version ?? null }) });
     }
     // A PDF edited as anything else is reflowed into a flowing document the first time.
-    let document = loaded.document ?? (await reflow(loaded.original!, loaded.extensions));
+    let document = loaded.document ?? (await reflow(loaded.original!, loaded.extensions, async () => editFontsFor(await fonts)));
     // Rooms share the document itself, so any format edited through it can be in one. A picture is the exception: its pixels are not
     // edited together, but the shapes drawn over it (its layers) are, in a room of their own kind.
     const layered = isLayeredFormat(entry.format);
@@ -3365,7 +3365,7 @@ async function exportAs(doc: number, request: number, to: Format): Promise<void>
     // A PDF whose text wasn't edited exports as the original, pages and all.
     await open.document?.fetchMissingMedia();
     if (to === 'pdf' && open.original && (!open.document || (open.pagesCurrent && !open.edited))) bytes = await annotatedPdf(open.original, currentExtensions(open), async () => editFontsFor(await fontsReady));
-    else bytes = await exportDocument(open.document ?? (await reflow(open.original!, currentExtensions(open))), open.extensions, to, await fontsReady);
+    else bytes = await exportDocument(open.document ?? (await reflow(open.original!, currentExtensions(open), async () => editFontsFor(await fontsReady))), open.extensions, to, await fontsReady);
     const buffer = bytes.slice().buffer;
     post({ type: 'saved', request, bytes: buffer }, [buffer]);
   } catch (e) {

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { WordDocument, type Paragraph, type Run } from '@golemdocs/docx';
-import { PageDrawing, PdfDocument, PasswordError, type PdfFont } from '../../pdf/src/index.ts';
+import { PageDrawing, PdfDocument, PasswordError, cellsOf, findBlocks, scanPage, textOf, type PdfFont } from '../../pdf/src/index.ts';
 import { pdfToDocument, wordFontFor } from '../src/formats/pdfImport.ts';
 
 const text = (p: Paragraph): string =>
@@ -347,4 +347,20 @@ test('a page whose text starts far down keeps it there, titles keep their weight
   assert.match(foot, /Page /);
   // Neither is in the body.
   assert.ok(!paragraphs(doc).some((p) => /Running title|Page \d/.test(text(p))));
+});
+
+test('text edited in place is read as edited, and what a redaction covers is not read at all', async () => {
+  const pdf = PdfDocument.create();
+  const font = pdf.standardFont('Helvetica');
+  pdf.addPage([612, 792]).draw().text('Secret agent name', 72, 700, { font, size: 12 }).text('Public notice', 72, 600, { font, size: 12 }).finish();
+  const bytes = await pdf.save();
+  const blocks = findBlocks(scanPage(PdfDocument.load(bytes).pages[0]).runs);
+  const notice = blocks.find((b) => textOf(cellsOf(b)).startsWith('Public'))!;
+  const edits = [
+    { id: 't', page: 0, kind: 'text' as const, runs: notice.runs.map((r) => r.id), text: 'Public notice EDITED' },
+    { id: 'r', page: 0, kind: 'redact' as const, box: [60, 690, 300, 715] as [number, number, number, number] },
+  ];
+  const all = paragraphs(await pdfToDocument(bytes, { edits })).map(text).join('\n');
+  assert.match(all, /Public notice EDITED/);
+  assert.doesNotMatch(all, /Secret|agent/);
 });

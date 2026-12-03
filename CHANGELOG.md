@@ -14,6 +14,7 @@
 - Recording audio now says it is waiting for the microphone while the browser asks for it, and Record (or R) cancels the wait, where the button only turned grey and stayed that way.
 - While you edit audio, the Overview's timeline now shows the sound as edited, after each cut, effect, undo or recording, and a press on it moves the editor's cursor there.
 - Screen readers no longer find a stale "laying out…" message left behind once a document has opened.
+- A PDF whose text you changed in Edit PDF now converts to Word (or any other format) with the text as you changed it, and text you redacted no longer comes through in the converted document.
 
 ## 0.56.0 - 2026-12-03
 

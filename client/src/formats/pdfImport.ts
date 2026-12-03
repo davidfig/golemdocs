@@ -16,16 +16,25 @@ import {
   type Style,
 } from '@golemdocs/docx';
 import { placedFrom, type Placed } from './pdfPlaced.ts';
-import { PdfDocument, analyzeDocument, type ReflowRunningLine, type PdfEdit, type ReflowBlock, type ReflowIndent, type ReflowSpacing, type ReflowListFormat, type ReflowMargins, type ReflowRun } from '@golemdocs/pdf';
+import { PdfDocument, analyzeDocument, applyEdits, type ApplyOptions, type ReflowRunningLine, type PdfEdit, type ReflowBlock, type ReflowIndent, type ReflowSpacing, type ReflowListFormat, type ReflowMargins, type ReflowRun } from '@golemdocs/pdf';
 
 export interface PdfImportOptions {
   /** User or owner password for encrypted PDFs. */
   password?: string;
   /** Start a new page where each PDF page began (default false: text reflows freely). */
   pageBreaks?: boolean;
-  /** The PDF's edits: the text boxes and pictures among them are placed on their pages, as floating drawings. */
+  /**
+   * The PDF's edits. Those made where something already was (text changed, things moved or deleted, redactions) are applied to
+   * the pages before they are read, so the text is the text as edited and nothing redacted comes through; the text boxes and
+   * pictures added are placed on their pages, as floating drawings.
+   */
   edits?: readonly PdfEdit[];
+  /** The fonts an edit's new characters are set in (`applyEdits`); without them, the nearest standard font. */
+  editOptions?: ApplyOptions;
 }
+
+/** Edits applied to the pages themselves before they are read (see `PdfImportOptions.edits`). */
+const IN_PLACE = new Set<PdfEdit['kind']>(['text', 'object', 'redact']);
 
 /** Word names of the families we ship (see client/public/fonts). */
 const MONO = /courier|mono|consolas|menlo|typewriter|cmtt|lucida ?console|inconsolata/i;
@@ -270,6 +279,8 @@ function addRunning(doc: WordDocument, running: { header: ReflowRunningLine[]; f
 /** Reflows a PDF into an editable document. Throws PdfError / PasswordError for unreadable or locked files. */
 export async function pdfToDocument(bytes: Uint8Array, options: PdfImportOptions = {}): Promise<WordDocument> {
   const pdf = PdfDocument.load(bytes, { password: options.password });
+  const inPlace = (options.edits ?? []).filter((e) => IN_PLACE.has(e.kind));
+  if (inPlace.length) applyEdits(pdf, inPlace, options.editOptions);
   const placed = placedFrom(pdf, options.edits ?? []);
   await Promise.all(placed.map((p) => p.prepare?.()));
   // Things placed on a page need the text to stay on its page too: each PDF page starts a Word page.

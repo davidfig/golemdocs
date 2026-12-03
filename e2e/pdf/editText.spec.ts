@@ -52,6 +52,17 @@ test.describe('Edit PDF: text', () => {
     expect(text).toContain('Second line of text');
   });
 
+  test('the document\'s text, as the automation API reads it, is the text as edited', async ({ app }) => {
+    await pick(app);
+    await app.page.keyboard.press('End');
+    await app.page.keyboard.type(' EDITED');
+    await clickOnPage(app.page, 0, 250, 280);
+    await expect(editor(app)).toBeHidden();
+    const text = () => app.page.evaluate(() => (window as unknown as { golem: { doc: { text(): Promise<string> } } }).golem.doc.text());
+    await expect.poll(text).toContain('Hello PDF world EDITED');
+    expect(await text()).toContain('Second line of text');
+  });
+
   test('inserting a word in the middle of a line keeps the characters around it', async ({ app }) => {
     await pick(app);
     await app.page.keyboard.press('End');

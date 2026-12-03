@@ -3299,6 +3299,15 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
   const undo = saved && (await getUndo(saved.info).catch(() => null));
   if (!latest()) return;
   if (!saved) {
+    // Encrypted, and locked (as reloading leaves it): it opens once unlocked, as from the list (docs/encrypted-folders.md).
+    const sealed = await getSaved(id, { sealed: true }).catch(() => null);
+    if (!latest()) return;
+    if (sealed?.info.encrypted && !isUnlocked()) {
+      openSource('none', 'replace');
+      // Unless something else was opened meanwhile.
+      if ((await showUnlock()) && new URLSearchParams(location.search).get('doc') === 'none') openSource(`local:${id}`, 'replace', ask);
+      return;
+    }
     // Gone (deleted, or Back to where it was): nothing is open in its place.
     openSource('none', 'replace', { notice: t('app.localGone') });
     return;

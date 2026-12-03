@@ -19,6 +19,7 @@
 - A FictionBook file downloaded and opened again keeps its bulleted and numbered lists, rather than turning them into paragraphs that start with “•” or a number.
 - A horizontal rule, paragraph borders and the bullets of a list (such as “–”) are kept when a document is saved as Rich Text Format and opened again.
 - A Word 97-2003 (.doc) file dropped on the window with other files, or imported in a folder or ZIP, becomes a Word document, as File › Import makes it, and is searched like one. Before, it stayed a .doc that Search All Documents tried to read again and again.
+- Reloading the page while an encrypted document is open asks for the key and opens it again. It used to say the document was no longer saved in this browser.
 - File › Convert To › PowerPoint Presentation now makes a deck from the document (a slide for each top-level heading); it only said it wasn’t available yet. A deck made this way, or with New, no longer says it is an Excel workbook.
 - The list beside the New button shows the types you made last, then every type in the same groups and order as File › Convert To, so Markdown and the other popular formats are near the top.
 - A Markdown reference link (`[text][1]` with `[1]: address "Title"`) keeps its title.

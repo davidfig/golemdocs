@@ -1,0 +1,117 @@
+// Entering and editing cells (docs/spreadsheets.md, "The editor"), and the sheet commands found wanting in the QA pass of
+// December 2026. The cells are drawn on the canvas, so the specs read the editor through `window.sheetEditor` (see main.ts).
+
+import type { Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, test } from '../files/fixtures';
+import { dropFile, waitForOpen } from '../files/helpers';
+
+interface SheetState {
+  loaded: boolean;
+  active: { row: number; col: number };
+  editing: unknown;
+  content: { input: string };
+  info: { name: string } | null;
+  sheets: string[];
+}
+
+interface SheetHooks {
+  state(): SheetState;
+  pointOf(r: number, c: number): { x: number; y: number } | null;
+  cell(r: number, c: number): Promise<{ input: string; display: string } | null>;
+}
+
+const state = (page: Page): Promise<SheetState> => page.evaluate(() => (window as unknown as { sheetEditor: SheetHooks }).sheetEditor.state());
+const cell = (page: Page, row: number, col: number) => page.evaluate(([r, c]) => (window as unknown as { sheetEditor: SheetHooks }).sheetEditor.cell(r, c), [row, col] as const);
+
+const workbook = () => ({ name: 'lookup.xlsx', buffer: readFileSync(resolve(process.cwd(), 'client/test/fixtures/sheets/oracle/lookup.xlsx')), mimeType: 'application/octet-stream' });
+
+async function open(app: Parameters<typeof waitForOpen>[0], page: Page): Promise<void> {
+  await app.goto('?doc=welcome');
+  await dropFile(page, workbook());
+  await waitForOpen(app, 'lookup.xlsx');
+  await expect.poll(async () => (await state(page)).loaded, { timeout: 20_000 }).toBe(true);
+}
+
+/** Where a cell's middle is on the page. */
+async function cellPoint(page: Page, row: number, col: number): Promise<{ x: number; y: number }> {
+  const at = await page.evaluate(([r, c]) => (window as unknown as { sheetEditor: SheetHooks }).sheetEditor.pointOf(r, c), [row, col] as const);
+  if (!at) throw new Error('no such cell on screen');
+  const box = (await page.locator('#canvas').boundingBox())!;
+  return { x: box.x + at.x, y: box.y + at.y };
+}
+
+async function clickCell(page: Page, row: number, col: number): Promise<void> {
+  const at = await cellPoint(page, row, col);
+  await page.mouse.click(at.x, at.y);
+}
+
+/**
+ * Holds back the page's requests for a cell's contents (`{ t: 'cell' }` to the sheet worker) by `ms`, as a busy worker would:
+ * the race of a double-click that comes before the clicked cell's contents.
+ */
+async function slowCellContents(page: Page, ms: number): Promise<void> {
+  await page.evaluate((delay) => {
+    const w = window as unknown as { __cellDelay?: number; __postMessage?: Worker['postMessage'] };
+    w.__cellDelay = delay;
+    if (w.__postMessage) return;
+    const post = Worker.prototype.postMessage;
+    w.__postMessage = post;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
+      const m = message as { t?: string; row?: unknown } | null;
+      const delay = w.__cellDelay ?? 0;
+      if (delay && m && m.t === 'cell' && typeof m.row === 'number') setTimeout(() => (post as (...a: unknown[]) => void).call(this, message, ...rest), delay);
+      else (post as (...a: unknown[]) => void).call(this, message, ...rest);
+    } as Worker['postMessage'];
+  }, ms);
+}
+
+test('a double-click before the cell’s contents have come edits that cell’s contents, never the last cell’s (QA 4.12)', async ({ app, page }) => {
+  await open(app, page);
+  // A sentence in one cell, and something in the cell that will be double-clicked.
+  await clickCell(page, 10, 6);
+  await page.keyboard.type('again and again');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await cell(page, 10, 6))?.input).toBe('again and again');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('abc');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await cell(page, 12, 6))?.input).toBe('abc');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await state(page)).content.input).toBe('again and again');
+
+  await slowCellContents(page, 600);
+  // An empty cell: what is typed is all it holds.
+  const empty = await cellPoint(page, 14, 7);
+  await page.mouse.dblclick(empty.x, empty.y);
+  await page.keyboard.type('twice');
+  await page.keyboard.press('Enter');
+  // A cell with something in it, ended before its contents came: what was typed goes after them.
+  const filled = await cellPoint(page, 12, 6);
+  await page.mouse.dblclick(filled.x, filled.y);
+  await page.keyboard.type('X');
+  await page.keyboard.press('Enter');
+  await slowCellContents(page, 0);
+  await expect.poll(async () => (await cell(page, 14, 7))?.input, { timeout: 10_000 }).toBe('twice');
+  await expect.poll(async () => (await cell(page, 12, 6))?.input, { timeout: 10_000 }).toBe('abcX');
+});
+
+test('the same text typed into the next cell before its contents have come is still entered (QA 4.12)', async ({ app, page }) => {
+  await open(app, page);
+  await clickCell(page, 10, 6);
+  await page.keyboard.type('same again');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await cell(page, 10, 6))?.input).toBe('same again');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await state(page)).content.input).toBe('same again');
+  await slowCellContents(page, 600);
+  await page.keyboard.press('ArrowDown');
+  // The editor's last contents are G11's; G12's have not come.
+  await page.keyboard.type('same again');
+  await page.keyboard.press('Enter');
+  await slowCellContents(page, 0);
+  await expect.poll(async () => (await cell(page, 11, 6))?.input, { timeout: 10_000 }).toBe('same again');
+});

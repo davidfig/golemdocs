@@ -209,7 +209,8 @@ export class SheetEditorView {
   /** The cell `content` is of (sheet:row:col): it comes a moment after the active cell changes. */
   private contentOf = '';
   /** The cell being edited, how editing began (typing over it, or F2 / a double click to change it), and its text. */
-  private editing: { row: number; col: number; mode: 'enter' | 'edit' } | null = null;
+  /** The cell being edited; `pending` while its contents (to edit) have not come from the worker yet. */
+  private editing: { row: number; col: number; mode: 'enter' | 'edit'; pending?: boolean } | null = null;
   private copied: CellRange | null = null;
   /** The sheet the copied range is on, and the text it put on the clipboard (to know a paste is of it). */
   private copiedFrom: { sheet: number; text: string } | null = null;
@@ -705,6 +706,7 @@ export class SheetEditorView {
     this.content = reply.content;
     this.contentOf = `${this.sheetIndex}:${at.row}:${at.col}`;
     if (!this.editing) this.formulaInput.value = reply.content.input;
+    else if (this.editing.pending && this.editing.row === at.row && this.editing.col === at.col) this.contentCame(reply.content);
     // A locked cell of a protected sheet can't be typed into from the formula bar either.
     this.placeEditor();
     this.formulaInput.readOnly = !!reply.content.locked;
@@ -766,9 +768,11 @@ export class SheetEditorView {
     if (this.readOnly || !this.book) return;
     // A locked cell of a protected sheet is not typed into (the worker refuses the edit too, if the content was late).
     if (this.content.locked && this.contentOf === `${this.sheetIndex}:${this.active.row}:${this.active.col}`) return this.deps.notify(t('sheet.sheetProtected'));
-    this.editing = { ...this.active, mode };
+    // Until the cell's contents come (a double-click right after the click that picked it), `content` is the last cell's.
+    const known = this.freshInput();
+    this.editing = { ...this.active, mode, pending: text === null && known === null };
     this.cellEditor.setAttribute('aria-label', t('a11y.sheet.editing', { cell: cellName(this.active.row, this.active.col) }));
-    const value = text ?? this.content.input;
+    const value = text ?? known ?? '';
     this.cellEditor.value = value;
     this.formulaInput.value = value;
     this.cellEditor.hidden = false;
@@ -777,6 +781,28 @@ export class SheetEditorView {
     this.cellEditor.setSelectionRange(value.length, value.length);
     this.renderer.rebuild(this.sheetIndex, single(this.active.row, this.active.col));
     this.deps.render();
+  }
+
+  /** The active cell's contents as typed, or null while they have not come from the worker yet. */
+  private freshInput(): string | null {
+    return this.contentOf === `${this.sheetIndex}:${this.active.row}:${this.active.col}` ? this.content.input : null;
+  }
+
+  /** The contents of a cell opened for editing before they came: put before whatever was typed meanwhile. */
+  private contentCame(content: CellContent): void {
+    const e = this.editing!;
+    e.pending = false;
+    if (content.locked) {
+      this.commitEdit(false);
+      this.deps.notify(t('sheet.sheetProtected'));
+      return;
+    }
+    const value = content.input + this.cellEditor.value;
+    const caret = content.input.length + (this.cellEditor.selectionStart ?? this.cellEditor.value.length);
+    this.cellEditor.value = value;
+    this.formulaInput.value = value;
+    this.cellEditor.setSelectionRange(caret, caret);
+    this.placeEditor();
   }
 
   /**
@@ -860,8 +886,18 @@ export class SheetEditorView {
     const text = this.cellEditor.value;
     this.cellEditor.hidden = true;
     this.renderer.rebuild(this.sheetIndex, single(e.row, e.col));
-    if (commit && text !== this.content.input) {
-      const range = fillSelection ? this.selection : single(e.row, e.col);
+    const range = fillSelection ? this.selection : single(e.row, e.col);
+    // What the cell holds now, if it has come (`content` may still be another cell's).
+    const before = !e.pending && this.contentOf === `${this.sheetIndex}:${e.row}:${e.col}` ? this.content.input : null;
+    if (commit && e.pending) {
+      // Ended before the cell's contents came: what was typed goes after them, as if they had been there.
+      const sheet = this.sheetIndex;
+      void this.ask<Extract<FromWorker, { t: 'cell' }>>({ t: 'cell', id: this.id(), sheet, row: e.row, col: e.col })
+        .then((reply) => {
+          if (text && sheet === this.sheetIndex) void this.edit({ kind: 'input', range, text: reply.content.input + text });
+        })
+        .catch(() => {});
+    } else if (commit && text !== before) {
       void this.edit({ kind: 'input', range, text });
     } else if (!commit) {
       this.formulaInput.value = this.content.input;
@@ -1198,7 +1234,9 @@ export class SheetEditorView {
     for (const editor of [this.cellEditor, this.formulaInput]) for (const type of ['input', 'keyup', 'click', 'focus']) editor.addEventListener(type, () => this.updateHint());
     this.formulaInput.addEventListener('focus', () => {
       if (!this.editing) {
-        this.editing = { ...this.active, mode: 'edit' };
+        const known = this.freshInput();
+        this.editing = { ...this.active, mode: 'edit', pending: known === null };
+        if (known === null) this.formulaInput.value = '';
         this.cellEditor.value = this.formulaInput.value;
       }
     });
@@ -1562,7 +1600,7 @@ export class SheetEditorView {
       // Ctrl/⌘-click adds a range or follows a link: never a double click that edits the cell.
       clicks = 1;
       const { row, col } = hit;
-      const known = row === this.active.row && col === this.active.col ? this.content.input : undefined;
+      const known = row === this.active.row && col === this.active.col ? (this.freshInput() ?? undefined) : undefined;
       void this.formulaLink(row, col, known).then((url) => {
         if (!url) return;
         if (this.ranges.length > 1) this.ranges.pop();
@@ -1921,7 +1959,7 @@ export class SheetEditorView {
    * give the focus back without the caret (keys then type nothing), so the focus is taken away and given again.
    */
   private afterCard(): void {
-    if (this.editing && this.formulaInput.value === this.content.input) this.commitEdit(false);
+    if (this.editing && this.formulaInput.value === (this.editing.pending ? '' : this.content.input)) this.commitEdit(false);
     (document.activeElement as HTMLElement | null)?.blur();
     this.focus();
   }

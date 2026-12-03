@@ -12,6 +12,7 @@
 - Pressing Enter now autocorrects the word before it, as a space does, so a paragraph of one word starts with a capital too.
 - A resolved comment's text is no longer marked in the document, unless the caret is in it.
 - The status bar's word count catches up as soon as you stop typing, rather than waiting for the spelling check to finish too.
+- Typing in Edit › Find selects the first match after the caret and stays on it while it still matches, rather than jumping ahead a match with each letter.
 
 ## 0.56.0 - 2026-12-03
 

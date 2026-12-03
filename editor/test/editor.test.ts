@@ -284,6 +284,19 @@ test('a comment with nothing selected goes on the word at the caret', skip, asyn
   assert.equal(editor.selectedText(), 'world');
 });
 
+test('typing the text to find keeps to the first match while it still matches', skip, async () => {
+  const { editor, apply } = await setup(['The cat sat on the mat. The Cat is a CAT. Concatenate cats.']);
+  await apply({ kind: 'move', to: 'documentEnd' });
+  const at = () => editor.ordered()[0].offset;
+  for (const text of ['c', 'ca', 'cat']) editor.apply({ kind: 'find', text, refine: true });
+  assert.equal(at(), 4, 'the first "cat", not the third');
+  assert.equal(editor.selectedText(), 'cat');
+  editor.apply({ kind: 'find', text: 'cat ' , refine: true });
+  assert.equal(at(), 4, 'still the same match');
+  editor.apply({ kind: 'find', text: 'cat' });
+  assert.equal(at(), 28, 'Find Next goes on to the next');
+});
+
 test('find selects each match in turn, wrapping around, forwards and backwards', skip, async () => {
   const { editor, apply } = await setup(['One fish, two fish', 'red FISH, blue fish']);
   const find = (backward = false, matchCase = false) => {

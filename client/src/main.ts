@@ -7316,7 +7316,7 @@ const chrome = mountChrome(document.getElementById('chrome')!, { host: chromeHos
 
 // Edit ▸ Find, Replace and Go To.
 const findDialog = new FindDialog(document.body, {
-  find: (query, backward) => send({ kind: 'find', ...query, backward }),
+  find: (query, backward, refine) => send({ kind: 'find', ...query, backward, ...(refine && { refine }) }),
   replace: (query, replacement) => {
     const put = replacementFor(session.selection.text, { text: query.text, caseSensitive: query.matchCase, wholeWord: query.wholeWord, regex: query.regex }, replacement);
     if (put !== null) send(put ? { kind: 'insertText', text: put } : { kind: 'delete', direction: 'backward' });

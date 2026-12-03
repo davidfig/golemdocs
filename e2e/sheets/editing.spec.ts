@@ -263,3 +263,16 @@ test('a formula that does not read is refused and stays in the cell to be put ri
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await cell(page, 11, 6))?.display).toBe('=1+');
 });
+
+test('a workbook offers none of a document’s views, ruler or formatting marks, which do nothing to its cells (QA 4.14)', async ({ app, page }) => {
+  await open(app, page);
+  await page.getByRole('menubar').getByRole('menuitem', { name: 'View', exact: true }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitemcheckbox', { name: /^Status Bar/ }).or(menu.getByRole('menuitem', { name: /^Zoom/ })).first()).toBeVisible();
+  for (const name of [/^Ruler/, /^Formatting Marks/, /^Flow/, /^Page Grid/, /^Print Layout/]) await expect(menu.getByRole('menuitemradio', { name }).or(menu.getByRole('menuitemcheckbox', { name }))).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await app.menu('View', 'Status Bar');
+  const footer = page.locator('#footer');
+  await expect(footer.getByRole('button', { name: 'Flow', exact: true })).toHaveCount(0);
+  await expect(footer.getByRole('button', { name: 'Page Grid', exact: true })).toHaveCount(0);
+});

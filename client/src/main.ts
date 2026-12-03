@@ -9976,7 +9976,12 @@ let panelCamera = '';
 // --- Status bar ------------------------------------------------------------------------
 
 const footer = new Footer(document.getElementById('footer')!, {
-  view: setViewMode,
+  // A deck's views are its slides and the Slide Sorter (its Page Grid); a workbook shows none.
+  view: (mode) => {
+    if (slidesView.active) {
+      if ((mode === 'grid') !== slidesView.sorter) chrome.registry.execute('slides.sorter');
+    } else if (!sheetView.active) setViewMode(mode);
+  },
   goTo: () => chrome.registry.execute('edit.goTo'),
   wordCount: () => chrome.registry.execute('tools.wordCount'),
   zoom: (anchor) => chrome.showZoomList(anchor),
@@ -10141,7 +10146,7 @@ function updateFooter(): void {
     // The sheet's size, as a CSV document's was shown.
     const size = sheetView.size;
     const words = size && { pages: 0, words: 0, charactersWithSpaces: 0, charactersWithoutSpaces: 0, paragraphs: 0, lines: 0, selection: false, table: size };
-    footer.update({ kind: session.doc.kind, page: null, zoom: session.view.camera.zoom, words, selection: null, picture: null, view: 'print', canFlow: false, text: null });
+    footer.update({ kind: session.doc.kind, page: null, zoom: session.view.camera.zoom, words, selection: null, picture: null, view: 'print', canFlow: false, text: null, noViews: true });
     return;
   }
   let picture = null;

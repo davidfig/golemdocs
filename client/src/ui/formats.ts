@@ -595,18 +595,20 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
     case 'downloadAll':
     case 'print':
     case 'printPreview':
-    case 'viewMode':
     case 'zoom':
     case 'zoomBy':
-    case 'toggleGrid':
     case 'togglePagesPanel':
     case 'toggleFilesPanel':
-    case 'toggleRuler':
-    case 'toggleCollapsePages':
     case 'toggleFooter':
     case 'toggleToolbars':
-    case 'toggleFormattingMarks':
       return true;
+    // A document's views: a workbook's grid and a deck's slides are laid out by their own editors, which show none of them.
+    case 'viewMode':
+    case 'toggleGrid':
+    case 'toggleRuler':
+    case 'toggleCollapsePages':
+    case 'toggleFormattingMarks':
+      return !profile.sheetEditor && !profile.slidesEditor;
     case 'setFormMode':
       return profile.kind === 'pdf';
     case 'toggleMarkdownSource':

@@ -6,6 +6,8 @@
 
 - Typing a table row by row in a sheet: after a run of Tabs, Enter goes to the next row of the column the run began in, as in Excel, instead of further to the right.
 
+- Workbooks and presentations no longer offer View › Print Layout, Flow, Page Grid, Ruler, Hide Space Between Pages and Formatting Marks, or the ¶ button, which did nothing to them. In a presentation, the status bar's Page Grid button opens the Slide Sorter and Print Layout goes back to the slides; a workbook's status bar has no view buttons.
+
 ### Fixed
 
 - Sorting with a whole column selected (click its letter, then Sheet › Sort A to Z or Z to A) sorts the rows of the whole table that column belongs to, so every row keeps its own cells. It used to reorder that column alone.

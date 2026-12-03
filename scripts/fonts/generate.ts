@@ -280,6 +280,13 @@ function writeRestCharset(dir: string): string {
   return file;
 }
 
+/** Writes a charset of ranges of code points (inclusive); its path. */
+function writeRangesCharset(dir: string, id: string, ranges: readonly (readonly [number, number])[]): string {
+  const file = path.join(dir, `${id}-charset.txt`);
+  writeFileSync(file, ranges.map(([from, to]) => `[0x${from.toString(16)}, 0x${to.toString(16)}]`).join(',\n') + '\n');
+  return file;
+}
+
 async function generateFace(tool: string, family: FamilySpec, face: FaceSpec, fontPath: string, embedPath?: string): Promise<ManifestFace> {
   const name = faceName(face);
   const dir = path.join(OUT, family.id);
@@ -301,7 +308,8 @@ async function generateFace(tool: string, family: FamilySpec, face: FaceSpec, fo
     writeFileSync(glyphs, mathGlyphSet(math, MATH_RANGES).join(', '));
     charset = ['-glyphset', glyphs];
   } else if (family.charset === 'rest') charset = ['-charset', writeRestCharset(tmp)];
-  else charset = ['-charset', family.charset ? path.join(HERE, 'charsets', family.charset) : CHARSET];
+  else if (Array.isArray(family.charset)) charset = ['-charset', writeRangesCharset(tmp, family.id, family.charset)];
+  else charset = ['-charset', typeof family.charset === 'string' ? path.join(HERE, 'charsets', family.charset) : CHARSET];
   const output = run(tool, [
     ...input,
     ...charset,

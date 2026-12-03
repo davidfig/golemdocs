@@ -4,6 +4,8 @@
 //
 // Every download is pinned by URL + sha256 so the atlases are reproducible.
 
+import { SCRIPTS_GROUP } from '../../layout/src/fonts/scripts.ts';
+
 /** msdf-atlas-gen is built from source at this commit (v1.4.0, msdfgen v1.13.0). */
 export const MSDF_ATLAS_GEN = {
   repo: 'https://github.com/Chlumsky/msdf-atlas-gen',
@@ -62,12 +64,12 @@ export interface FamilySpec {
   faces: FaceSpec[];
   /** Overrides ATLAS for this family. */
   atlas?: AtlasOverride;
-  /** A file in charsets/ (msdf-atlas-gen syntax) instead of the default charset.txt, or `rest`: every character charset.txt leaves out. */
-  charset?: string;
+  /** A file in charsets/ (msdf-atlas-gen syntax) instead of the default charset.txt, `rest`: every character charset.txt leaves out, or ranges of code points (inclusive). */
+  charset?: string | readonly (readonly [number, number])[];
   /**
    * An atlas page: never chosen by name, only used to draw characters the document's own font lacks (see
    * ManifestFamily.page in layout/src/fonts/fontTypes.ts). Not offered in the font list. `group` is a CJK
-   * language, or the id of the family whose extra characters the page holds.
+   * language, the id of the family whose extra characters the page holds, or SCRIPTS_GROUP (other scripts and symbols).
    */
   page?: { group: string; order: number };
   /** For the extra page of a family: that family's id, whose font files (for PDFs) the page's faces share. */
@@ -165,6 +167,72 @@ function withExtras(family: FamilySpec): FamilySpec[] {
       fontsOf: family.id,
     },
   ];
+}
+
+interface ScriptPage {
+  /** The font's folder in Google Fonts, its file there, and the sha256 of the file and of its OFL.txt. */
+  dir: string;
+  file: string;
+  sha256: string;
+  license: string;
+  /** A font split into several pages (a big symbol font), so one arrow doesn't fetch its whole atlas: which one, and its ranges. */
+  part?: number;
+  ranges?: readonly (readonly [number, number])[];
+}
+
+/**
+ * The script pages (SCRIPTS_GROUP): symbols, and the writing systems no family's font has (Arabic, Hebrew, Thai,
+ * the Indic scripts, Armenian...), each a Noto Sans font as a page holding every character it has beyond Latin
+ * (which the fallback family's core atlas always has). They are the last fallback before the CJK and emoji pages, for
+ * any run whatever its font, and each loads only for a document that uses one of its characters. Regular weight only:
+ * bold and italic are synthesized. Order decides which page draws a character two of them have: the symbol fonts first.
+ */
+const SCRIPT_PAGES: ScriptPage[] = [
+  { dir: 'notosansmath', file: 'NotoSansMath-Regular.ttf', sha256: '3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d', license: '403a95275b469061b7d4371c328e0ada3bc7d63328abe2e88aad5cd243b2fe21', part: 1, ranges: [[0x2000, 0x22ff]] },
+  { dir: 'notosansmath', file: 'NotoSansMath-Regular.ttf', sha256: '3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d', license: '403a95275b469061b7d4371c328e0ada3bc7d63328abe2e88aad5cd243b2fe21', part: 2, ranges: [[0x2300, 0x2bff]] },
+  { dir: 'notosansmath', file: 'NotoSansMath-Regular.ttf', sha256: '3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d', license: '403a95275b469061b7d4371c328e0ada3bc7d63328abe2e88aad5cd243b2fe21', part: 3, ranges: [[0x1d400, 0x1d7ff], [0x1ee00, 0x1eeff]] },
+  { dir: 'notosanssymbols', file: 'NotoSansSymbols%5Bwght%5D.ttf', sha256: 'f7e7e04b4a24b6c78893d50cbfd2b2f6cae49617ab047bfef668d252adb128f7', license: 'b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0' },
+  { dir: 'notosanssymbols2', file: 'NotoSansSymbols2-Regular.ttf', sha256: '7d5fb73b7ca67a6798101741f5d280a3d016a56a197afcd4199dbb57b4b82a21', license: 'b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0', part: 1, ranges: [[0x2000, 0x2bff]] },
+  { dir: 'notosanssymbols2', file: 'NotoSansSymbols2-Regular.ttf', sha256: '7d5fb73b7ca67a6798101741f5d280a3d016a56a197afcd4199dbb57b4b82a21', license: 'b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0', part: 2, ranges: [[0x2c00, 0xd7ff], [0xe000, 0x10ffff]] },
+  { dir: 'notosansarabic', file: 'NotoSansArabic%5Bwdth,wght%5D.ttf', sha256: '63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e', license: '07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96' },
+  { dir: 'notosanshebrew', file: 'NotoSansHebrew%5Bwdth,wght%5D.ttf', sha256: '7ef36a2c3593758cdb622e1bdef4f84523e92fbc3ccc667438dd80ff54c2de88', license: '9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47' },
+  { dir: 'notosansthai', file: 'NotoSansThai%5Bwdth,wght%5D.ttf', sha256: '5a1c559bb539583c8a1fd99d1c5b9491e5e14478c9cd2bd0970d5c3096cc9ef8', license: '2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0' },
+  { dir: 'notosanslao', file: 'NotoSansLao%5Bwdth,wght%5D.ttf', sha256: '9608b94603a82d09a8038946f9775242f99e3b3459b7f1e4d5b335b578cd7ab3', license: 'a42993999944845fb5af693ea678a372a053db1f0981d55e911dcfa9d330f279' },
+  { dir: 'notosanskhmer', file: 'NotoSansKhmer%5Bwdth,wght%5D.ttf', sha256: 'f37a8431a0c5d5ed2f81a767417546aca576a81fb7eff9c924d46aecf828f2ca', license: 'be0407f060aea48787ff9e75d8d3aedef70aef113b3ce9aca26fdaacd10b1870' },
+  { dir: 'notosansmyanmar', file: 'NotoSansMyanmar%5Bwdth,wght%5D.ttf', sha256: '7abbbfbe2514105d7ce94937aee3feb2ba89b73a256c8b77b5866bd9b83e32ec', license: '246a75859267af7da466823969d2e2b407ed8455ee5f74f4c8d63d8783be9b57' },
+  { dir: 'notosansdevanagari', file: 'NotoSansDevanagari%5Bwdth,wght%5D.ttf', sha256: '14ec4af41f27482216d1c2229f417ff9b1425e1babb014e57d1d40d03229853e', license: 'a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331' },
+  { dir: 'notosansbengali', file: 'NotoSansBengali%5Bwdth,wght%5D.ttf', sha256: 'dcd42978094e584a849c84a51450eeac40c8826057d566ea6d4b9627a403a05a', license: '754f0e221aa7d5a915489f3bf1f20fe53ddc35ab2834a4d91656d78f9622de70' },
+  { dir: 'notosansgurmukhi', file: 'NotoSansGurmukhi%5Bwdth,wght%5D.ttf', sha256: '1e6f728fa620e566f842d81e220265813faa12771214765d289c98e035adc5f2', license: '3f7451b7e2c8381be0c5712f7b0dd5c2d75fe787ae16a99f18b7fa45627a0fde' },
+  { dir: 'notosansgujarati', file: 'NotoSansGujarati%5Bwdth,wght%5D.ttf', sha256: '9901d8552f1dd5d2c50dbd4caa6f6e174e74e8264f06594ab259ae6e7b1ac428', license: 'c0b88977aa18b5e4fd05d646d560da89fde61b6581fa4507cb00dd90bd1bf7d4' },
+  { dir: 'notosanstamil', file: 'NotoSansTamil%5Bwdth,wght%5D.ttf', sha256: 'aa3a9b321f4b0bb2c40203ffbde9af89713227866e0e13f76e5b9eeea727cf88', license: 'f8ff8ce7d0a81bf8d5e121c635ef027250c531f2fd37d5988b8dd6e45f19d7f1' },
+  { dir: 'notosanstelugu', file: 'NotoSansTelugu%5Bwdth,wght%5D.ttf', sha256: 'e618af7bf999df192ed4f388eba2e563f2b5015034e9cbb317b5bd793bd7334d', license: '481c72a8f1b4f645a7e6b10326be41b2da2c15cb470ff48a07fab773eed00102' },
+  { dir: 'notosanskannada', file: 'NotoSansKannada%5Bwdth,wght%5D.ttf', sha256: 'cca4f3b3a8cb12fb261f1b43baf5d2f7f59d90fe123d41f0065ed3a183997ec9', license: '9d49a4e56df9b36403b139f48bf07fd87cc5e716cb3203c54b04b674adb16238' },
+  { dir: 'notosansmalayalam', file: 'NotoSansMalayalam%5Bwdth,wght%5D.ttf', sha256: '312e0e7c3cc15fa09eb42a8f749eeb246b593ed420e3c81aafe8d910c3a6fb56', license: '1df18163a0bf60f02131401ba1609df90051f40c4047684dda1c8a2e9586f7f2' },
+  { dir: 'notosanssinhala', file: 'NotoSansSinhala%5Bwdth,wght%5D.ttf', sha256: '9bd93e407a278075be403324063bc94a7e306c44de4df81214e932330c22eecf', license: '2d6f7c43bce61f4b1919379f901bc613484f5285f520b6d29bb7c1f31b17e841' },
+  { dir: 'notosansarmenian', file: 'NotoSansArmenian%5Bwdth,wght%5D.ttf', sha256: '0870908d8318435a5daf1cd280ae15063f990cd9ad60f3e94c734ce9e1ffef71', license: '0468358b316f69f405b55cadf8a8314e16e3610b8feaad96772bd5d968112d02' },
+  { dir: 'notosansgeorgian', file: 'NotoSansGeorgian%5Bwdth,wght%5D.ttf', sha256: 'dc591156f36842d38996c4a7a17fee9bb58e45da3e2cac7a31b7d33de700adb9', license: '8c02263c5d73d40544f9ed91e30c4e947407057a3cc430d7b786189aeceff6df' },
+  { dir: 'notosansethiopic', file: 'NotoSansEthiopic%5Bwdth,wght%5D.ttf', sha256: '0dbccc00b22d180ebd6a4bd8a733918a29e709fa6798023adc3e6cd40da65077', license: '72606b23f312cb25973958f2892d4d2c2012deabadbf0f763232624a9649fc69' },
+];
+
+/** Every character beyond Latin and its extensions (surrogates aside): what a script page holds unless it says. */
+const BEYOND_LATIN = [[0x250, 0xd7ff], [0xe000, 0x10ffff]] as const;
+
+function scriptPages(): FamilySpec[] {
+  return SCRIPT_PAGES.map(({ dir, file, sha256, license, part, ranges }, order) => {
+    const substitute = decodeURIComponent(file).replace(/(-Regular)?(\[.*\])?\.ttf$/, '').replace(/([a-z])([A-Z0-9])/g, '$1 $2');
+    return {
+      id: `${dir.replace('notosans', 'noto-sans-')}${part ? `-${part}` : ''}`,
+      wordName: `${substitute} (${part ?? 'page'})`,
+      substitute,
+      license: 'OFL-1.1',
+      licenseFile: gf(`${dir}/OFL.txt`, license),
+      faces: [{ weight: 400, italic: false, font: gf(`${dir}/${file}`, sha256), ...(file.includes('%5B') ? { variations: { wght: 400 } } : {}) }],
+      // The renderer reads only RGB, so no true-distance channel; a little smaller than the core atlases, as these are big.
+      atlas: { type: 'msdf' as const, size: 40, pxrange: 6 },
+      charset: ranges ?? BEYOND_LATIN,
+      page: { group: SCRIPTS_GROUP, order },
+    };
+  });
 }
 
 export const FAMILIES: FamilySpec[] = [
@@ -321,6 +389,7 @@ export const FAMILIES: FamilySpec[] = [
   ...cjkPages('ko', 'Noto Sans KR', 'notosanskr', 'NotoSansKR%5Bwght%5D.ttf', '194018e6b2b293a7964f037b25c0249ce1418bc9ab3c971060a03aa57861e252', 6),
   ...cjkPages('zh-Hans', 'Noto Sans SC', 'notosanssc', 'NotoSansSC%5Bwght%5D.ttf', 'a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da', 7),
   ...cjkPages('zh-Hant', 'Noto Sans TC', 'notosanstc', 'NotoSansTC%5Bwght%5D.ttf', '864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f', 5),
+  ...scriptPages(),
 ];
 
 

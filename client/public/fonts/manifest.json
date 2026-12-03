@@ -4627,6 +4627,1470 @@
       }
     },
     {
+      "id": "noto-sans-math-1",
+      "wordName": "Noto Sans Math (1)",
+      "substitute": "Noto Sans Math",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-math-1/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-math-1/regular.webp",
+          "layout": "noto-sans-math-1/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1069,
+              "descender": -423,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1069,
+              "descender": -423,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 3105,
+              "descent": 2550
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -175,
+              "thickness": 71
+            },
+            "strikeout": {
+              "size": 71,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 0,
+        "coverage": "noto-sans-math-1/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-math-2",
+      "wordName": "Noto Sans Math (2)",
+      "substitute": "Noto Sans Math",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-math-2/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-math-2/regular.webp",
+          "layout": "noto-sans-math-2/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1069,
+              "descender": -423,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1069,
+              "descender": -423,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 3105,
+              "descent": 2550
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -175,
+              "thickness": 71
+            },
+            "strikeout": {
+              "size": 71,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 1,
+        "coverage": "noto-sans-math-2/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-math-3",
+      "wordName": "Noto Sans Math (3)",
+      "substitute": "Noto Sans Math",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-math-3/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-math-3/regular.webp",
+          "layout": "noto-sans-math-3/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1069,
+              "descender": -423,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1069,
+              "descender": -423,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 3105,
+              "descent": 2550
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -175,
+              "thickness": 71
+            },
+            "strikeout": {
+              "size": 71,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 2,
+        "coverage": "noto-sans-math-3/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-symbols",
+      "wordName": "Noto Sans Symbols (page)",
+      "substitute": "Noto Sans Symbols",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-symbols/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-symbols/regular.webp",
+          "layout": "noto-sans-symbols/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1480,
+              "descender": -570,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1480,
+              "descender": -570,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1480,
+              "descent": 570
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 3,
+        "coverage": "noto-sans-symbols/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-symbols2-1",
+      "wordName": "Noto Sans Symbols 2 (1)",
+      "substitute": "Noto Sans Symbols 2",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-symbols2-1/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-symbols2-1/regular.webp",
+          "layout": "noto-sans-symbols2-1/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1069,
+              "descender": -630,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1069,
+              "descender": -630,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1069,
+              "descent": 630
+            },
+            "xHeight": 536,
+            "capHeight": 945,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 4,
+        "coverage": "noto-sans-symbols2-1/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-symbols2-2",
+      "wordName": "Noto Sans Symbols 2 (2)",
+      "substitute": "Noto Sans Symbols 2",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-symbols2-2/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-symbols2-2/regular.webp",
+          "layout": "noto-sans-symbols2-2/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1069,
+              "descender": -630,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1069,
+              "descender": -630,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1069,
+              "descent": 630
+            },
+            "xHeight": 536,
+            "capHeight": 945,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 5,
+        "coverage": "noto-sans-symbols2-2/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-arabic",
+      "wordName": "Noto Sans Arabic (page)",
+      "substitute": "Noto Sans Arabic",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-arabic/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-arabic/regular.webp",
+          "layout": "noto-sans-arabic/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1374,
+              "descender": -738,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1374,
+              "descender": -738,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1431,
+              "descent": 738
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 6,
+        "coverage": "noto-sans-arabic/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-hebrew",
+      "wordName": "Noto Sans Hebrew (page)",
+      "substitute": "Noto Sans Hebrew",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-hebrew/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-hebrew/regular.webp",
+          "layout": "noto-sans-hebrew/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1068,
+              "descender": -292,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1068,
+              "descender": -292,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1068,
+              "descent": 292
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 7,
+        "coverage": "noto-sans-hebrew/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-thai",
+      "wordName": "Noto Sans Thai (page)",
+      "substitute": "Noto Sans Thai",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-thai/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-thai/regular.webp",
+          "layout": "noto-sans-thai/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1061,
+              "descender": -450,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1061,
+              "descender": -450,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1061,
+              "descent": 450
+            },
+            "xHeight": 556,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 334
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 8,
+        "coverage": "noto-sans-thai/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-lao",
+      "wordName": "Noto Sans Lao (page)",
+      "substitute": "Noto Sans Lao",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-lao/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-lao/regular.webp",
+          "layout": "noto-sans-lao/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1183,
+              "descender": -462,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1183,
+              "descender": -462,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1183,
+              "descent": 462
+            },
+            "xHeight": 548,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 329
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 9,
+        "coverage": "noto-sans-lao/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-khmer",
+      "wordName": "Noto Sans Khmer (page)",
+      "substitute": "Noto Sans Khmer",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-khmer/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-khmer/regular.webp",
+          "layout": "noto-sans-khmer/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1069,
+              "descender": -293,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1069,
+              "descender": -293,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1155,
+              "descent": 707
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 10,
+        "coverage": "noto-sans-khmer/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-myanmar",
+      "wordName": "Noto Sans Myanmar (page)",
+      "substitute": "Noto Sans Myanmar",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-myanmar/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-myanmar/regular.webp",
+          "layout": "noto-sans-myanmar/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1324,
+              "descender": -860,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1324,
+              "descender": -860,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1324,
+              "descent": 860
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 11,
+        "coverage": "noto-sans-myanmar/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-devanagari",
+      "wordName": "Noto Sans Devanagari (page)",
+      "substitute": "Noto Sans Devanagari",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-devanagari/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-devanagari/regular.webp",
+          "layout": "noto-sans-devanagari/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 896,
+              "descender": -408,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 896,
+              "descender": -408,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1348,
+              "descent": 558
+            },
+            "xHeight": 536,
+            "capHeight": 622,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 12,
+        "coverage": "noto-sans-devanagari/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-bengali",
+      "wordName": "Noto Sans Bengali (page)",
+      "substitute": "Noto Sans Bengali",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-bengali/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-bengali/regular.webp",
+          "layout": "noto-sans-bengali/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 917,
+              "descender": -408,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 917,
+              "descender": -408,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 995,
+              "descent": 408
+            },
+            "xHeight": 536,
+            "capHeight": 622,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 13,
+        "coverage": "noto-sans-bengali/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-gurmukhi",
+      "wordName": "Noto Sans Gurmukhi (page)",
+      "substitute": "Noto Sans Gurmukhi",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-gurmukhi/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-gurmukhi/regular.webp",
+          "layout": "noto-sans-gurmukhi/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 896,
+              "descender": -408,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 896,
+              "descender": -408,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 896,
+              "descent": 408
+            },
+            "xHeight": 622,
+            "capHeight": 622,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 373
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 14,
+        "coverage": "noto-sans-gurmukhi/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-gujarati",
+      "wordName": "Noto Sans Gujarati (page)",
+      "substitute": "Noto Sans Gujarati",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-gujarati/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-gujarati/regular.webp",
+          "layout": "noto-sans-gujarati/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 896,
+              "descender": -408,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 896,
+              "descender": -408,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1076,
+              "descent": 408
+            },
+            "xHeight": 536,
+            "capHeight": 592,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 15,
+        "coverage": "noto-sans-gujarati/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-tamil",
+      "wordName": "Noto Sans Tamil (page)",
+      "substitute": "Noto Sans Tamil",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-tamil/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-tamil/regular.webp",
+          "layout": "noto-sans-tamil/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 870,
+              "descender": -370,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 870,
+              "descender": -370,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 870,
+              "descent": 370
+            },
+            "xHeight": 554,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 332
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 16,
+        "coverage": "noto-sans-tamil/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-telugu",
+      "wordName": "Noto Sans Telugu (page)",
+      "substitute": "Noto Sans Telugu",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-telugu/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-telugu/regular.webp",
+          "layout": "noto-sans-telugu/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 869,
+              "descender": -483,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 869,
+              "descender": -483,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 995,
+              "descent": 483
+            },
+            "xHeight": 500,
+            "capHeight": 620,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 300
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 17,
+        "coverage": "noto-sans-telugu/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-kannada",
+      "wordName": "Noto Sans Kannada (page)",
+      "substitute": "Noto Sans Kannada",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-kannada/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-kannada/regular.webp",
+          "layout": "noto-sans-kannada/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 809,
+              "descender": -540,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 809,
+              "descender": -540,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1105,
+              "descent": 540
+            },
+            "xHeight": 551,
+            "capHeight": 690,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 331
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 18,
+        "coverage": "noto-sans-kannada/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-malayalam",
+      "wordName": "Noto Sans Malayalam (page)",
+      "substitute": "Noto Sans Malayalam",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-malayalam/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-malayalam/regular.webp",
+          "layout": "noto-sans-malayalam/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 864,
+              "descender": -383,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 864,
+              "descender": -383,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 864,
+              "descent": 383
+            },
+            "xHeight": 554,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 332
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 19,
+        "coverage": "noto-sans-malayalam/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-sinhala",
+      "wordName": "Noto Sans Sinhala (page)",
+      "substitute": "Noto Sans Sinhala",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-sinhala/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-sinhala/regular.webp",
+          "layout": "noto-sans-sinhala/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1011,
+              "descender": -293,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1011,
+              "descender": -293,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1011,
+              "descent": 293
+            },
+            "xHeight": 536,
+            "capHeight": 612,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 20,
+        "coverage": "noto-sans-sinhala/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-armenian",
+      "wordName": "Noto Sans Armenian (page)",
+      "substitute": "Noto Sans Armenian",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-armenian/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-armenian/regular.webp",
+          "layout": "noto-sans-armenian/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1068,
+              "descender": -292,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1068,
+              "descender": -292,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1068,
+              "descent": 292
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 21,
+        "coverage": "noto-sans-armenian/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-georgian",
+      "wordName": "Noto Sans Georgian (page)",
+      "substitute": "Noto Sans Georgian",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-georgian/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-georgian/regular.webp",
+          "layout": "noto-sans-georgian/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1068,
+              "descender": -292,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1068,
+              "descender": -292,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1086,
+              "descent": 292
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 22,
+        "coverage": "noto-sans-georgian/coverage.json"
+      }
+    },
+    {
+      "id": "noto-sans-ethiopic",
+      "wordName": "Noto Sans Ethiopic (page)",
+      "substitute": "Noto Sans Ethiopic",
+      "license": "OFL-1.1",
+      "licenseFile": "noto-sans-ethiopic/LICENSE.txt",
+      "aliases": {},
+      "faces": [
+        {
+          "weight": 400,
+          "italic": false,
+          "atlas": "noto-sans-ethiopic/regular.webp",
+          "layout": "noto-sans-ethiopic/regular.json",
+          "metrics": {
+            "unitsPerEm": 1000,
+            "hhea": {
+              "ascender": 1069,
+              "descender": -293,
+              "lineGap": 0
+            },
+            "typo": {
+              "ascender": 1069,
+              "descender": -293,
+              "lineGap": 0,
+              "useTypoMetrics": true
+            },
+            "win": {
+              "ascent": 1069,
+              "descent": 293
+            },
+            "xHeight": 536,
+            "capHeight": 714,
+            "underline": {
+              "position": -100,
+              "thickness": 50
+            },
+            "strikeout": {
+              "size": 50,
+              "position": 322
+            },
+            "subscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 75
+            },
+            "superscript": {
+              "xSize": 650,
+              "ySize": 600,
+              "xOffset": 0,
+              "yOffset": 350
+            }
+          }
+        }
+      ],
+      "page": {
+        "group": "scripts",
+        "order": 23,
+        "coverage": "noto-sans-ethiopic/coverage.json"
+      }
+    },
+    {
       "id": "emoji-1",
       "wordName": "Noto Color Emoji (1)",
       "substitute": "Noto Color Emoji",

@@ -16,7 +16,9 @@ Golem Docs ships some material written by others. Each keeps its own license, an
 | `comic-sans-ms` | Comic Relief | SIL Open Font License 1.1 |
 | `jetbrains-mono` | JetBrains Mono | SIL Open Font License 1.1 |
 | `libertinus-math` | Libertinus Math | SIL Open Font License 1.1 |
-| `noto-sans-*` | Noto Sans CJK (Adobe Source Han) | SIL Open Font License 1.1 |
+| `noto-sans-jp-*`, `-kr-*`, `-sc-*`, `-tc-*` | Noto Sans CJK (Adobe Source Han) | SIL Open Font License 1.1 |
+| `noto-sans-math-*`, `noto-sans-symbols`, `noto-sans-symbols2-*` | Noto Sans Math, Noto Sans Symbols, Noto Sans Symbols 2 | SIL Open Font License 1.1 |
+| `noto-sans-arabic`, `-hebrew`, `-thai`, `-lao`, `-khmer`, `-myanmar`, `-devanagari`, `-bengali`, `-gurmukhi`, `-gujarati`, `-tamil`, `-telugu`, `-kannada`, `-malayalam`, `-sinhala`, `-armenian`, `-georgian`, `-ethiopic` | Noto Sans in each script (Noto Sans Arabic, Noto Sans Hebrew...) | SIL Open Font License 1.1 |
 
 The `-extra` folders hold more glyphs from the same fonts. The glyph atlases are generated from these fonts by `scripts/fonts`.
 

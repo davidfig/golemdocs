@@ -1,4 +1,5 @@
 import { expect, pickChoice, test } from '../fixtures';
+import { menuRow, openMenu } from '../shell/helpers';
 import { currentPicture, dialog, expectPicture, makePng, openPicture, pageBoxes, pictureToScreen, pixelAt, pngSize, type Rgba } from './helpers';
 
 /** Red on the left to blue on the right (120 × 60). */
@@ -23,6 +24,16 @@ test.describe('opening a picture as a document', () => {
     // Left is red, right is blue, as made.
     expect(red(pixelAt(img, 2, 30))).toBeGreaterThan(150);
     expect(red(pixelAt(img, 117, 30))).toBeLessThan(-150);
+  });
+
+  test('Edit has no Go To for a picture, where ⌘G is Group, and a document still has it', async ({ app }) => {
+    await openPicture(app, GRADIENT);
+    await openMenu(app, 'Edit');
+    await expect(menuRow(app.page, 'Go To…')).toHaveCount(0);
+    await app.page.keyboard.press('Escape');
+    await app.goto('?doc=welcome');
+    await openMenu(app, 'Edit');
+    await expect(menuRow(app.page, 'Go To…')).toHaveCount(1);
   });
 
   test('a picture is not text: typing does not change it', async ({ app }) => {

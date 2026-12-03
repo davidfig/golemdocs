@@ -1,5 +1,6 @@
 import { expect, pickChoice, test } from '../fixtures';
 import { importFile } from '../files/helpers';
+import { menuRow, openMenu } from '../shell/helpers';
 import { pageBoxes, penStroke } from './helpers';
 import type { App } from '../fixtures';
 
@@ -738,4 +739,10 @@ test.describe('converting a drawing', () => {
     await expect.poll(async () => (await currentSvg(app)).includes('<text'), { timeout: 30_000 }).toBe(true);
     expect(await currentSvg(app)).toContain('Hello');
   });
+});
+
+test('Edit has no Go To in a drawing, where ⌘G is Group', async ({ app }) => {
+  await openDrawing(app);
+  await openMenu(app, 'Edit');
+  await expect(menuRow(app.page, 'Go To…')).toHaveCount(0);
 });

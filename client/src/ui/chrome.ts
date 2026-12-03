@@ -404,7 +404,8 @@ export class Chrome {
       dialog('edit.find', t('chrome.edit.find'), 'find', { icon: 'find', shortcut: 'Mod+F' }),
       // A PDF shown as its pages is searched, not replaced in (its Find dialog has no Replace tab either).
       dialog('edit.replace', t('chrome.edit.replace'), 'replace', { shortcut: { other: 'Mod+H', mac: 'Ctrl+H' }, visible: (s) => s.kind !== 'pdf' }),
-      dialog('edit.goTo', t('chrome.edit.goTo'), 'goTo', { shortcut: 'Mod+G' }),
+      // A picture or a drawing is one page with no comments, and its ⌘G is Group: there is nowhere to go to.
+      dialog('edit.goTo', t('chrome.edit.goTo'), 'goTo', { shortcut: 'Mod+G', visible: (s) => !PICTURE_KINDS.includes(s.kind) && !VECTOR_KINDS.includes(s.kind) }),
       a('edit.nextHeading', t('a11y.nextHeading'), { kind: 'jump', to: 'heading', backward: false }, { shortcut: 'Mod+Alt+PageDown' }),
       a('edit.previousHeading', t('a11y.previousHeading'), { kind: 'jump', to: 'heading', backward: true }, { shortcut: 'Mod+Alt+PageUp' }),
       a('edit.nextTable', t('a11y.nextTable'), { kind: 'jump', to: 'table', backward: false }, { shortcut: 'Mod+Alt+Shift+PageDown' }),

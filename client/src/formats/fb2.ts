@@ -4,7 +4,7 @@
 // lines line breaks), tables and inline strong, emphasis, strikethrough, code, sub- and
 // superscripts and links; "* * *" subtitles are horizontal rules. Pictures and the description
 // (author, genre, cover) are left out. FictionBook has no lists or code blocks, so on the way out a
-// list item is a paragraph that starts with its bullet or number and a code block is paragraphs of
+// list item is a paragraph that starts with its bullet or number (read back as a list: `listsFromMarkers`) and a code block is paragraphs of
 // code; a heading 1 the document starts with (its only one) is the body's title.
 
 import type { XmlElement } from '@golemdocs/docx';
@@ -119,7 +119,92 @@ export function parseFb2(source: string): Node[] {
   const reader = new Fb2Reader();
   if (local(root) === 'FictionBook') reader.book(root);
   else reader.blocks([root], reader.out, 0);
-  return reader.out;
+  return listsFromMarkers(reader.out);
+}
+
+/** A paragraph that starts as a list item is written (`writeList`): four no-break spaces a level, then "•" or a number and a dot, then a no-break space. */
+const ITEM = /^((?:\u00a0{4})*)(•|(\d{1,9})\.)\u00a0/;
+
+/**
+ * Lists back from the paragraphs `writeList` makes of them, FictionBook having none of its own: a run of paragraphs that each
+ * start with a bullet or the next number becomes a list, nested by its indent. Numbers must follow on (1., 2., 3.), so a
+ * paragraph that happens to start with a year or a figure stays a paragraph.
+ */
+export function listsFromMarkers(nodes: readonly Node[]): Node[] {
+  const out: Node[] = [];
+  let i = 0;
+  while (i < nodes.length) {
+    const run = itemRun(nodes, i);
+    if (!run.length) {
+      const node = nodes[i++];
+      out.push(node);
+      continue;
+    }
+    out.push(...buildLists(run));
+    i += run.length;
+  }
+  return out;
+}
+
+interface MarkedItem {
+  depth: number;
+  ordered: boolean;
+  number: number;
+  spans: Span[];
+}
+
+/** A paragraph's list marker, if it starts with one. */
+function markerOf(node: Node): { depth: number; ordered: boolean; number: number; length: number } | null {
+  if (node.t !== 'para' || !node.spans.length) return null;
+  const m = ITEM.exec(node.spans[0].text);
+  return m && { depth: m[1].length / 4, ordered: m[3] !== undefined, number: m[3] === undefined ? 0 : Number(m[3]), length: m[0].length };
+}
+
+/** The paragraphs from `start` that are list items, as written (empty if the one at `start` isn't). */
+function itemRun(nodes: readonly Node[], start: number): MarkedItem[] {
+  const run: MarkedItem[] = [];
+  // The number each open level expects next (null: a bulleted level).
+  const next: (number | null)[] = [];
+  for (let i = start; i < nodes.length; i++) {
+    const marker = markerOf(nodes[i]);
+    if (!marker || marker.depth > next.length) break; // not an item, or deeper than one level below the one before
+    const { depth, ordered, number } = marker;
+    if (ordered && next[depth] !== number) {
+      // A numbered list starts at 1, or goes on to the next number in the paragraph after: "1812. The war began." isn't a list.
+      const after = i + 1 < nodes.length ? markerOf(nodes[i + 1]) : null;
+      if (number !== 1 && !(after?.ordered && after.depth === depth && after.number === number + 1)) break;
+    }
+    next.length = depth + 1;
+    next[depth] = ordered ? number + 1 : null;
+    const node = nodes[i] as Extract<Node, { t: 'para' }>;
+    const spans = [{ ...node.spans[0], text: node.spans[0].text.slice(marker.length) }, ...node.spans.slice(1)].filter((s, k) => k > 0 || s.text || s.br);
+    run.push({ depth, ordered, number, spans });
+  }
+  return run;
+}
+
+/** Nested lists from items in order, each level a list of its own kind. */
+function buildLists(items: readonly MarkedItem[]): Node[] {
+  const top: Node[] = [];
+  const stack: Extract<Node, { t: 'list' }>[] = [];
+  for (const item of items) {
+    stack.length = Math.min(stack.length, item.depth + 1);
+    let list: Extract<Node, { t: 'list' }> | undefined = stack[item.depth];
+    // A new list where the kind changes at this level (bullets after numbers).
+    if (list && list.ordered !== item.ordered) {
+      stack.length = item.depth;
+      list = undefined;
+    }
+    if (!list) {
+      list = { t: 'list', ordered: item.ordered, start: item.ordered ? item.number : 1, items: [] };
+      const parent = stack[item.depth - 1]?.items.at(-1);
+      if (parent) parent.children.push(list);
+      else top.push(list);
+      stack[item.depth] = list;
+    }
+    list.items.push({ spans: item.spans, children: [] });
+  }
+  return top;
 }
 
 // --- Writing -------------------------------------------------------------------------------------

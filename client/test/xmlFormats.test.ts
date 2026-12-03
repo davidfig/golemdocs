@@ -127,7 +127,20 @@ test('FictionBook: reads a windows-1251 book, its title, sections, poems, quotes
   assert.deepEqual(nodes[5], { t: 'quote', paras: [[{ text: 'Цитата' }], [{ text: 'Автор' }]] });
 });
 
-test('FictionBook: writes a valid book; lists and code become paragraphs', async () => {
+test('FictionBook: nested lists come back nested, and a paragraph that only starts with a number stays a paragraph', async () => {
+  const source = await markdownToDocument('- one\n  - nested a\n  - nested b\n- two\n\n1. first\n2. second\n');
+  const nodes = await read(fb2, str(await fb2.write(source, {}, fonts)));
+  assert.deepEqual(kinds(nodes), ['list', 'list']);
+  const bullets = nodes[0] as Extract<Node, { t: 'list' }>;
+  assert.equal(bullets.items.length, 2);
+  const nested = bullets.items[0].children[0] as Extract<Node, { t: 'list' }>;
+  assert.deepEqual(nested.items.map((i) => i.spans[0].text), ['nested a', 'nested b']);
+  assert.deepEqual((nodes[1] as Extract<Node, { t: 'list' }>).items.map((i) => i.spans[0].text), ['first', 'second']);
+  const prose = await read(fb2, '<FictionBook><body><section><p>1812. The war began.</p><p>It was cold.</p></section></body></FictionBook>');
+  assert.deepEqual(kinds(prose), ['para', 'para']);
+});
+
+test('FictionBook: writes a valid book; lists become marked paragraphs that read back as lists, code becomes paragraphs', async () => {
   const source = await markdownToDocument('# Story\n\nOnce.\n\n## One\n\n- a\n- b\n\n1. x\n\n```\ncode()\n```\n');
   source.properties.author = 'A. Writer';
   const file = str(await fb2.write(source, {}, fonts));
@@ -137,11 +150,10 @@ test('FictionBook: writes a valid book; lists and code become paragraphs', async
   // A section holds either sections or paragraphs: "Once." is in a section without a title.
   assert.match(file, /<section>\s*<p>Once\.<\/p>\s*<\/section>/);
   const nodes = await read(fb2, file);
-  assert.deepEqual(kinds(nodes), ['heading', 'para', 'heading', 'para', 'para', 'para', 'para']);
-  assert.deepEqual(
-    nodes.slice(3).map((n) => (n as { spans: { text: string }[] }).spans.map((s) => s.text).join('')),
-    ['• a', '• b', '1. x', 'code()'],
-  );
+  assert.match(file, /<p>•\u00a0a<\/p>/);
+  assert.deepEqual(kinds(nodes), ['heading', 'para', 'heading', 'list', 'list', 'para']);
+  assert.deepEqual(nodes[3], { t: 'list', ordered: false, start: 1, items: [{ spans: [{ text: 'a' }], children: [] }, { spans: [{ text: 'b' }], children: [] }] });
+  assert.deepEqual(nodes[4], { t: 'list', ordered: true, start: 1, items: [{ spans: [{ text: 'x' }], children: [] }] });
   // The same document gives the same file (its id is a hash of the text).
   assert.equal(str(await fb2.write(source, {}, fonts)), file);
 });

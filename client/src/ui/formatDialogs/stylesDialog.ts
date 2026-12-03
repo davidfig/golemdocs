@@ -38,6 +38,8 @@ function describe(style: StyleInfo, all: readonly StyleInfo[]): string {
 function showStyleEditor(style: StyleInfo | null, all: readonly StyleInfo[], current: StyleInfo | undefined, host: StylesHost): Promise<StyleEdit | undefined> {
   const name = h('input', { class: 'wm-input', attrs: { type: 'text', maxlength: '100', autocomplete: 'off', 'aria-label': t('format.styles.name') } });
   name.value = style?.name ?? '';
+  // Word's own styles keep their names (Word knows them by those names): only a person's own style can be renamed.
+  name.readOnly = !!style && !style.custom;
   const start = style ?? current;
   const look = {
     font: { ...(start?.font ?? {}) } as FontChoice,

@@ -192,7 +192,28 @@ export function tabStrip(panes: readonly (readonly [string, HTMLElement])[], fir
   };
   show(first);
   tabList(strip, panes.map(([, pane]) => pane));
+  // Every tab as tall as the tallest, so the dialog keeps its size (and its place on the screen) from tab to tab.
+  requestAnimationFrame(() => evenPaneHeights(panes.map(([, pane]) => pane)));
   return strip;
+}
+
+/** Gives panes shown one at a time the height of the tallest, once they are on the screen. */
+export function evenPaneHeights(panes: readonly HTMLElement[]): void {
+  if (!panes.length || !panes.every((pane) => pane.isConnected)) return;
+  const shown = panes.map((pane) => pane.hidden);
+  let tallest = 0;
+  for (const pane of panes) {
+    pane.hidden = false;
+    pane.style.minHeight = '';
+  }
+  for (const pane of panes) {
+    for (const other of panes) other.hidden = other !== pane;
+    tallest = Math.max(tallest, pane.getBoundingClientRect().height);
+  }
+  panes.forEach((pane, i) => {
+    pane.hidden = shown[i];
+    pane.style.minHeight = `${Math.ceil(tallest)}px`;
+  });
 }
 
 /**

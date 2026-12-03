@@ -68,6 +68,12 @@ test.describe('font and size boxes', () => {
     await setCombo(app.page, 'Font Size', 'huge');
     await expect(combo(app.page, 'Font Size')).toHaveValue('11');
     await expect.poll(() => app.page.evaluate(() => (window as unknown as { status: string }).status)).toMatch(/font size must be a number/i);
+    // It is said where it can be seen, for each kind of bad size.
+    for (const bad of ['0', '5000', 'abc']) {
+      await setCombo(app.page, 'Font Size', bad);
+      await expect(combo(app.page, 'Font Size')).toHaveValue('11');
+      await expect(app.page.locator('.wm-toast').last()).toContainText(/font size must be a number/i);
+    }
   });
 
   test('Escape in the size box leaves the size alone', async ({ app }) => {

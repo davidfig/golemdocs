@@ -270,6 +270,16 @@ test('a style is made, applied, changed for everything using it, and deleted, wi
   assert.ok(doc.styles.styles.some((s) => s.id === 'FinePrint'));
 });
 
+test('one of Word\'s own styles keeps its name when it is changed', skip, async () => {
+  const { apply, doc, format } = await setup(['one']);
+  await apply(selectAll);
+  await format({ kind: 'saveStyle', style: { id: 'Heading1', name: 'Main Title', type: 'paragraph', font: { size: 20 } } });
+  const heading = doc.styles.styles.find((s) => s.id === 'Heading1')!;
+  assert.equal(heading.name?.toLowerCase(), 'heading 1');
+  assert.ok(!doc.styles.styles.some((s) => s.name === 'Main Title'));
+  assert.equal(heading.runProperties?.size, 40, 'the change itself is kept');
+});
+
 test('deleting a style moves what was based on it, and a character style comes off its text', skip, async () => {
   const { apply, doc, format, runs } = await setup(['word']);
   await format({ kind: 'saveStyle', style: { name: 'Base', type: 'paragraph', basedOn: 'Normal', font: { size: 9 } } });

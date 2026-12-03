@@ -13,6 +13,10 @@
 - A resolved comment's text is no longer marked in the document, unless the caret is in it.
 - The status bar's word count catches up as soon as you stop typing, rather than waiting for the spelling check to finish too.
 - Typing in Edit › Find selects the first match after the caret and stays on it while it still matches, rather than jumping ahead a match with each letter.
+- Word's own styles (Heading 1, Normal and the rest) can no longer be renamed in Format › Styles › Modify, as in Word. Renaming one left both names in the list.
+- The Styles dialog's list and preview now fill its width.
+- Borders and Shading, Font and the other dialogs with tabs keep their size and place from tab to tab, and the Shading tab no longer shows the border buttons.
+- Screen readers now say a different name for every swatch of the Font Color and Highlight palettes (Sea Green, Sky Blue, Lavender…) rather than "Blue" eight times.
 
 ## 0.56.0 - 2026-12-03
 

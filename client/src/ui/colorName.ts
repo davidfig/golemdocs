@@ -50,3 +50,18 @@ export function colorName(hex: string): string {
   const color = t(HUE_NAMES[kind.hue]);
   return kind.tone ? t(kind.tone === 'dark' ? 'a11y.color.dark' : 'a11y.color.light', { color }) : color;
 }
+
+/** The colours of the classic 40-colour palette (which holds Word's highlight colours too), which have names of their own, as in Word. */
+const NAMED = new Set(['000000', '993300', '333300', '003300', '003366', '000080', '333399', '333333', '800000', 'ff6600', '808000', '008000', '008080', '0000ff', '666699', '808080', 'ff0000', 'ff9900', '99cc00', '339966', '33cccc', '3366ff', '800080', '969696', 'ff00ff', 'ffcc00', 'ffff00', '00ff00', '00ffff', '00ccff', '993366', 'c0c0c0', 'ff99cc', 'ffcc99', 'ffff99', 'ccffcc', 'ccffff', '99ccff', 'cc99ff', 'ffffff']);
+
+/** A swatch's name: the palette's own name for it ("Sea Green"), else what it looks like ("Dark blue"). */
+export function swatchName(hex: string): string {
+  const code = hex.trim().replace(/^#/, '').toLowerCase();
+  return NAMED.has(code) ? t(`a11y.palette.${code}` as MessageKey) : colorName(hex);
+}
+
+/** The names of a palette's swatches, each said differently: two that would sound the same also say their codes. */
+export function paletteNames(colors: readonly string[]): string[] {
+  const names = colors.map(swatchName);
+  return names.map((name, i) => (names.indexOf(name) !== names.lastIndexOf(name) ? `${name} (${colors[i].toUpperCase()})` : name));
+}

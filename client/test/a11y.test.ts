@@ -6,7 +6,8 @@ import { after, before, test } from 'node:test';
 import type { Paragraph } from '@golemdocs/docx';
 import { caretContext, CONTEXT_RADIUS, indexOfOffset, jumpTarget, readableText } from '../src/layout/a11y.ts';
 import { CaretMirror, linesContext, type MirrorTarget } from '../src/ui/caretMirror.ts';
-import { colorKind } from '../src/ui/colorName.ts';
+import { colorKind, paletteNames } from '../src/ui/colorName.ts';
+import { PALETTE } from '../src/ui/toolbar.ts';
 import { arrowEdit, resizedBox } from '../src/ui/shapeKeys.ts';
 import { foundSnippet, pageTurnMessage, selectionMessages } from '../src/screenReaderSupport.ts';
 import { bytes, posted, send, startWorker, stopWorker, waitFor } from './workerHarness.ts';
@@ -133,6 +134,13 @@ test('colours are named by hue and lightness for screen readers', () => {
   assert.deepEqual(colorKind('#000'), { hue: 'black', tone: null });
   assert.deepEqual(colorKind('#ffffff'), { hue: 'white', tone: null });
   assert.equal(colorKind('red'), null);
+});
+
+test('every swatch of a palette has a name of its own', () => {
+  const names = paletteNames(PALETTE.flat());
+  assert.equal(new Set(names).size, names.length);
+  assert.deepEqual(names.slice(0, 4), ['Black', 'Brown', 'Olive Green', 'Dark Green'], 'the palette’s own names, as in Word');
+  assert.deepEqual(paletteNames(['#123456', '#123457']), ['Dark Blue (#123456)', 'Dark Blue (#123457)'], 'colours of the document’s own that would sound the same say their codes');
 });
 
 test('a book\'s turned page is said as the status bar shows it: the page and how far through, or only how far in Flow', () => {

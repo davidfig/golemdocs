@@ -1797,6 +1797,7 @@ const PAGE_FIT_MARGIN_PX = 16;
 let keepCamera = false;
 
 function placeCamera(s: DocumentSession = session): void {
+  const first = !s.view.cameraPlaced;
   s.view.cameraPlaced = true;
   // A workbook places its own camera when it opens (openSheet): pages left from the last document, or a resize, must not move it.
   if ((s.editors.sheet ?? sheetView).active || (s.editors.slides ?? slidesView).active) return;
@@ -1824,8 +1825,10 @@ function placeCamera(s: DocumentSession = session): void {
     s.view.camera.fit(s.view.bounds, s.view.width, s.view.height, 32);
   } else {
     // Word's view: first page at 100%, centered, with a little gray above it. On a screen narrower
-    // than the page, zoomed out until the page's width fits.
-    s.view.camera.zoom = Math.min(1, Math.max(0.1, (s.view.width - PAGE_FIT_MARGIN_PX) / (s.view.bounds.width * CSS_PX_PER_POINT)));
+    // than the page, zoomed out until the page's width fits. Once placed, a page at 100% stays so when the view narrows (a
+    // panel opening beside it): only one zoomed out to fit follows the view's width.
+    const fit = Math.min(1, Math.max(0.1, (s.view.width - PAGE_FIT_MARGIN_PX) / (s.view.bounds.width * CSS_PX_PER_POINT)));
+    s.view.camera.zoom = first || s.view.camera.zoom < 1 ? fit : s.view.camera.zoom;
     const pointsPerCss = 1 / (s.view.camera.zoom * CSS_PX_PER_POINT);
     s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - (s.view.width / 2) * pointsPerCss;
     s.view.camera.y = s.view.bounds.y - 24 * pointsPerCss;
@@ -7038,6 +7041,14 @@ const chromeHost = createChromeHost({
   },
   loading: (name) => (name === null ? loadingScreen.hide() : showLoading(name)),
   view: () => session.view,
+  caretInView: () => {
+    // The document's own caret (the editors with views of their own keep theirs: they zoom about the middle).
+    const caret = session.selection.caret;
+    const page = caret && session.pagesById.get(caret.page);
+    if (!caret || !page || textView.active || sheetView.active || slidesView.active || mediaView.active) return null;
+    const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
+    return { x: (page.x + caret.x - session.view.camera.x) * scale, y: (page.y + caret.y + caret.height / 2 - session.view.camera.y) * scale };
+  },
   pages: () => session.pages,
   bounds: () => (textView.active ? textEngine.bounds() : sheetView.active ? sheetEngine.bounds() : slidesView.active ? slidesEngine.bounds() : session.view.bounds),
   open: (source) => {

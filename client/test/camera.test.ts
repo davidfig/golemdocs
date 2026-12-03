@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Camera, clampFlowAxis, CSS_PX_PER_POINT, zoomPercent } from '../src/view/camera.ts';
+import { Camera, clampFlowAxis, CSS_PX_PER_POINT, zoomAnchor, zoomPercent } from '../src/view/camera.ts';
 
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -293,4 +293,10 @@ test('Flow: with the typewriter line near the top, the first and last lines can 
   camera.y = 1e6;
   camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800, true, 2 / 3);
   assert.equal(camera.y, 3000 - view / 2, 'a line below the middle still lets the end come up to the middle when scrolling past the end');
+});
+
+test('a zoom keeps the caret where it is while it is in view, else the middle of the view', () => {
+  assert.deepEqual(zoomAnchor({ x: 120, y: 40 }, 800, 600), { x: 120, y: 40 });
+  assert.deepEqual(zoomAnchor({ x: 120, y: 900 }, 800, 600), { x: 400, y: 300 }, 'scrolled away from the caret');
+  assert.deepEqual(zoomAnchor(null, 800, 600), { x: 400, y: 300 });
 });

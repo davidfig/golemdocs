@@ -2,6 +2,14 @@
 export const CSS_PX_PER_POINT = 96 / 72;
 
 /** A zoom as the percentage shown: whole numbers, with a decimal below 10% (a sheet zooms out to 0.1%). */
+/**
+ * Where a zoom from a menu, a key or the zoom box is centred: on the caret while it is in view (as Word and Pages keep the selection
+ * in view), else on the middle of the view. All in CSS pixels from the view's top left.
+ */
+export function zoomAnchor(caret: { x: number; y: number } | null, width: number, height: number): { x: number; y: number } {
+  return caret && caret.x >= 0 && caret.x <= width && caret.y >= 0 && caret.y <= height ? caret : { x: width / 2, y: height / 2 };
+}
+
 export const zoomPercent = (zoom: number): number => (zoom >= 0.1 ? Math.round(zoom * 100) : Math.round(zoom * 1000) / 10);
 
 /**

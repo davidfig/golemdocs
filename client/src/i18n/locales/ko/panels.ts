@@ -95,6 +95,7 @@ export const panels: Partial<Messages> = {
   'panels.delete.list': '삭제할 항목',
   'panels.delete.note.one': '항목 {count}개가 영구적으로 삭제됩니다. 되돌릴 수 없습니다.',
   'panels.delete.note': '항목 {count}개가 영구적으로 삭제됩니다. 되돌릴 수 없습니다.',
+  'panels.delete.trashNote': '삭제한 문서는 휴지통으로 이동하며 30일 동안 보관되고 복원할 수 있습니다.',
   'panels.delete.titleDoc': '“{name}”을(를) 삭제하시겠습니까?',
   'panels.delete.titleFolder': '“{name}” 폴더를 삭제하시겠습니까?',
   'panels.delete.titleMany.one': '항목 {count}개를 삭제하시겠습니까?',

@@ -1599,7 +1599,7 @@ export class Dashboard {
   /** Asks, in a dialog listing all that would go, whether to delete these; if so, takes them off the screen and runs `run`. */
   private async deleteItems({ docs, folders }: { docs: LibraryEntry[]; folders: Folder[] }, run: (before: Listed, items: { docs: LibraryEntry[]; folders: Folder[] }) => Promise<void>): Promise<void> {
     const lines = deletionList(this.folders, this.entries, folders, docs);
-    if (!(await confirmDelete(deleteTitle(folders, docs, lines), lines))) return;
+    if (!(await confirmDelete(deleteTitle(folders, docs, lines), lines, { toTrash: true }))) return;
     // Gone from the screen at once; if it fails, the refresh below brings it back with the reason.
     const before = { folders: this.folders, entries: this.entries };
     // (A listing already on its way was asked for before the delete: the library drops it.)

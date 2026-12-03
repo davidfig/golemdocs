@@ -5,6 +5,7 @@
 ### Fixed
 
 - Spreadsheets and CSV files opened one right after another (importing several in a row, say) are all kept. Before, a workbook was lost if the next file opened within a second of it.
+- Deleting from the Files sidebar or File › Open now says that the documents go to the Trash, where they can be restored for 30 days. It used to say they were deleted permanently.
 
 ## 0.56.0 - 2026-12-03
 

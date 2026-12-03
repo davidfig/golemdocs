@@ -122,6 +122,7 @@ export const panels = {
   'panels.delete.list': 'Items to delete',
   'panels.delete.note.one': 'This permanently deletes {count} item. It can’t be undone.',
   'panels.delete.note': 'This permanently deletes {count} items. It can’t be undone.',
+  'panels.delete.trashNote': 'Deleted documents go to the Trash, where they’re kept for 30 days and can be restored.',
   'panels.delete.titleDoc': 'Delete “{name}”?',
   'panels.delete.titleFolder': 'Delete folder “{name}”?',
   'panels.delete.titleMany.one': 'Delete {count} item?',

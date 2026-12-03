@@ -121,6 +121,7 @@ export const panels: Catalog = {
   'panels.delete.note.few': 'Будут безвозвратно удалены {count} элемента. Это нельзя отменить.',
   'panels.delete.note.many': 'Будут безвозвратно удалены {count} элементов. Это нельзя отменить.',
   'panels.delete.note': 'Будут безвозвратно удалены {count} элементов. Это нельзя отменить.',
+  'panels.delete.trashNote': 'Удалённые документы попадают в Корзину: там они хранятся 30 дней, и их можно восстановить.',
   'panels.delete.titleDoc': 'Удалить «{name}»?',
   'panels.delete.titleFolder': 'Удалить папку «{name}»?',
   'panels.delete.titleMany.one': 'Удалить {count} элемент?',

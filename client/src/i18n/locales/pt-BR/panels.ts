@@ -99,6 +99,7 @@ export const panels: Partial<Messages> = {
   'panels.delete.list': 'Itens a excluir',
   'panels.delete.note.one': 'Isto exclui permanentemente {count} item. Não é possível desfazer.',
   'panels.delete.note': 'Isto exclui permanentemente {count} itens. Não é possível desfazer.',
+  'panels.delete.trashNote': 'Os documentos excluídos vão para a Lixeira, onde ficam por 30 dias e podem ser restaurados.',
   'panels.delete.titleDoc': 'Excluir “{name}”?',
   'panels.delete.titleFolder': 'Excluir a pasta “{name}”?',
   'panels.delete.titleMany.one': 'Excluir {count} item?',

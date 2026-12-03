@@ -95,6 +95,7 @@ export const panels: Partial<Messages> = {
   'panels.delete.list': '要刪除的項目',
   'panels.delete.note.one': '這會永久刪除 {count} 個項目，且無法復原。',
   'panels.delete.note': '這會永久刪除 {count} 個項目，且無法復原。',
+  'panels.delete.trashNote': '已刪除的文件會移到資源回收筒，在那裡保留 30 天，期間可以還原。',
   'panels.delete.titleDoc': '刪除「{name}」？',
   'panels.delete.titleFolder': '刪除資料夾「{name}」？',
   'panels.delete.titleMany.one': '刪除 {count} 個項目？',

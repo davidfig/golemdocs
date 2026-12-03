@@ -628,7 +628,7 @@ export class FilesPanel {
   /** Asks, in a dialog listing all that would go, whether to delete these; if so, runs `remove`. */
   private async ask(folders: Folder[], docs: LibraryEntry[], remove: (before: { folders: Folder[]; entries: LibraryEntry[] }) => Promise<void>): Promise<void> {
     const lines = deletionList(this.folders, this.entries, folders, docs);
-    if (await confirmDelete(deleteTitle(folders, docs, lines), lines)) {
+    if (await confirmDelete(deleteTitle(folders, docs, lines), lines, { toTrash: true })) {
       // Gone from the list at once; if it fails, the list fetched again brings it back with the reason.
       const before = { folders: this.folders, entries: this.entries };
       // (A listing already on its way was asked for before the delete: the library drops it.)

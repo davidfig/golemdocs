@@ -99,6 +99,7 @@ export const panels: Partial<Messages> = {
   'panels.delete.list': 'Elementi da eliminare',
   'panels.delete.note.one': 'Verrà eliminato definitivamente {count} elemento. L’operazione non può essere annullata.',
   'panels.delete.note': 'Verranno eliminati definitivamente {count} elementi. L’operazione non può essere annullata.',
+  'panels.delete.trashNote': 'I documenti eliminati vanno nel Cestino, dove restano per 30 giorni e si possono ripristinare.',
   'panels.delete.titleDoc': 'Eliminare “{name}”?',
   'panels.delete.titleFolder': 'Eliminare la cartella “{name}”?',
   'panels.delete.titleMany.one': 'Eliminare {count} elemento?',

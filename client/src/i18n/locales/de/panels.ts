@@ -99,6 +99,7 @@ export const panels: Partial<Messages> = {
   'panels.delete.list': 'Zu löschende Elemente',
   'panels.delete.note.one': 'Dadurch wird {count} Element endgültig gelöscht. Das lässt sich nicht rückgängig machen.',
   'panels.delete.note': 'Dadurch werden {count} Elemente endgültig gelöscht. Das lässt sich nicht rückgängig machen.',
+  'panels.delete.trashNote': 'Gelöschte Dokumente kommen in den Papierkorb. Dort bleiben sie 30 Tage erhalten und lassen sich wiederherstellen.',
   'panels.delete.titleDoc': '„{name}“ löschen?',
   'panels.delete.titleFolder': 'Ordner „{name}“ löschen?',
   'panels.delete.titleMany.one': '{count} Element löschen?',

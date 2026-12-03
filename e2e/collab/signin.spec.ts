@@ -101,7 +101,7 @@ test.describe('a guest (not signed in)', () => {
     await context.close();
   });
 
-  test('File > Share for a guest says to sign in to share', async ({ browser }) => {
+  test('File > Share for a guest says to sign in to share, with a button that does', async ({ browser }) => {
     const { context, page, app } = await guest(browser);
     await app.blank();
     await app.type('text');
@@ -109,6 +109,11 @@ test.describe('a guest (not signed in)', () => {
     const dialog = page.locator('dialog.wm-share');
     await expect(dialog.getByText('Sign in to share this document')).toBeVisible();
     await expect(dialog.getByLabel('Email address')).toHaveCount(0);
+    const signIn = dialog.getByRole('button', { name: 'Sign in…' });
+    await expect(signIn).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: 'Sign in' })).toBeVisible();
     await context.close();
   });
 
@@ -270,6 +275,18 @@ test.describe('signed in', () => {
     await expect(panel.getByRole('button', { name: 'Sign in…' })).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Sign out' })).toBeVisible();
     expect((await me(person.page))?.email).toBe(person.email);
+    await person.context.close();
+  });
+
+  test('an account that has sync without paying is not told it has no sync, and may still subscribe', async ({ browser }) => {
+    const person = await newPerson(browser, 'acct');
+    // The local server gives every account sync (as golemdocs.com does while it asks no one to pay).
+    expect(((await (await person.page.request.get('/api/subscription')).json()) as { active: boolean; sync: boolean })).toMatchObject({ active: false, sync: true });
+    await person.app.blank();
+    const panel = await openAccountPanel(person.page);
+    await expect(panel).toContainText(`Signed in as ${person.email}`);
+    await expect(panel).not.toContainText('sync subscription');
+    await expect(panel.getByRole('button', { name: 'Subscribe…' })).toBeVisible();
     await person.context.close();
   });
 

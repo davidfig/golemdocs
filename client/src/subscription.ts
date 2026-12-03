@@ -25,6 +25,12 @@ export interface Subscription {
   sync?: boolean;
 }
 
+/** What the account's plan means for the menus and the account button: paid, sync without paying, or neither. */
+export function planState(plan: Subscription): 'active' | 'included' | 'none' {
+  if (plan.active) return 'active';
+  return plan.sync ? 'included' : 'none';
+}
+
 /** The signed-in user's subscription; null when it can't be asked (signed out, offline, not set up). */
 export async function fetchSubscription(): Promise<Subscription | null> {
   try {

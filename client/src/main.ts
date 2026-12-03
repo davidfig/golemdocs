@@ -7,7 +7,7 @@ import { deskColor, onThemeChange, pagesDark, rereadTheme } from './ui/theme.ts'
 import { FrameMonitor, debugFlags, onDebugFlagsChange } from './debug.ts';
 import { currentUser, forgetLapsedAccount, lapsedAccount, remembered, signOut as signOutOfCloud, type User } from './auth.ts';
 import { createChromeHost } from './chromeHost.ts';
-import { CloudError, createInSharedFolder, deleteDocuments, documentUrl, downloadDocument, downloadIndex, folderViewUrl, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, renameCloudDocument, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
+import { CloudError, createInSharedFolder, deleteDocuments, downloadDocument, downloadIndex, folderViewUrl, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, renameCloudDocument, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
 import { CHUNK_MIN_FILE, chunkBytes } from './storage/chunker.ts';
 import { archiveFiles, zipDocuments } from './storage/archive.ts';
 import { ConvertWorker, startConvertWorker } from './desktop/convertClient.ts';
@@ -82,7 +82,7 @@ import { PictureDetourBar } from './ui/pictureDetourBar.ts';
 import { showFolderShareDialog, showShareDialog } from './ui/shareDialog.ts';
 import { showSignInDialog } from './ui/signIn.ts';
 import { loadSite, site, siteUnknown } from './site.ts';
-import { checkoutUrl, fetchSubscription, portalUrl, sellsSubscriptions, SubscriptionError, waitForSubscription, type Subscription } from './subscription.ts';
+import { checkoutUrl, fetchSubscription, planState, portalUrl, sellsSubscriptions, SubscriptionError, waitForSubscription, type Subscription } from './subscription.ts';
 import { Dashboard, type DashboardState } from './ui/dashboard.ts';
 import { opensFromCloud } from './ui/dashboardFormat.ts';
 import { narrow, showChoice, showConfirm } from './ui/popup.ts';
@@ -197,13 +197,13 @@ import { samplePicture } from './formats/imageSample.ts';
 import { DEFAULT_DRAW_STYLE, paintOf } from './formats/imageDraw.ts';
 import type { DrawStyle, Shape } from './formats/imageDraw.ts';
 import { applyImageEdit, type ImageEdit } from './formats/imageEdit.ts';
-import type { ChromeState, DocumentInfo, ImageOp, ListedDocument } from './ui/actions.ts';
+import type { ChromeState, DocumentInfo, ImageOp, ListedDocument, SubscriptionState } from './ui/actions.ts';
 import { opensLink } from './ui/linkDialog.ts';
 import { LinkPopover, type LinkDraft } from './ui/linkPopover.ts';
 import { LiveCard } from './ui/liveCard.ts';
 import { droppedDocumentKey, isDocumentDrag } from './ui/documentDrag.ts';
 import { isFormat, type Format } from './formats/convert.ts';
-import { isZipName, sourceFromFile, stem } from './formats/source.ts';
+import { isZipName, sourceFromFile, stem, storedSource } from './formats/source.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
 import { sniffImage } from './formats/images.ts';
 import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
@@ -1280,8 +1280,11 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     if (session.doc !== doc) return;
     if (!doc.shared && !cloudId) throw new Error('not in the account yet'); // tried again in a moment
     const ask: OpenAsk = { key: session.viewKey }; // back where it was
-    if (shared) open({ kind: 'docx-url', name: shared.name, url: documentUrl(shared.id) }, { shared, keepRoom: true, version: updatedAt, ask });
-    else if (cloudId) {
+    if (shared) {
+      const bytes = await downloadDocument(shared.id);
+      if (session.doc !== doc) return;
+      open(storedSource(shared.name, bytes), { shared, keepRoom: true, version: updatedAt, ask });
+    } else if (cloudId) {
       const { info, bytes } = await openFromCloud({ id: cloudId, name: doc.name, updatedAt }, account?.id);
       if (session.doc !== doc) return;
       const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
@@ -1610,7 +1613,8 @@ async function resumeAfterRoom(doc: OpenDocument): Promise<void> {
 
 /** What the status line says about the room. */
 function describeRoom(state: RoomState): string {
-  if (state.mode === 'offline') return t('app.roomConnectionLost');
+  // Offline, nobody else's edits arrive and nobody sees these: who was here last is not who is here now.
+  if (state.mode === 'offline' || !navigator.onLine) return t('app.roomConnectionLost');
   const others = state.people.length - 1;
   const parts: string[] = [];
   if (state.role === 'viewer') parts.push(t('app.roomViewOnly'));
@@ -2418,13 +2422,17 @@ function syncStatus(): SyncStatus {
   const shared = session.doc.shared;
   if (shared) {
     let state: DocumentSync;
-    if (shared.role === 'viewer' || (session.doc.room?.mode === 'shared' && !session.doc.room.unconfirmed)) state = 'saved';
+    if (shared.role === 'viewer') state = 'saved';
+    // Offline, edits are kept here (in the room's unconfirmed changes, or for the next upload) until the connection is back.
+    else if (!navigator.onLine) state = 'offline';
+    else if (session.doc.room?.mode === 'shared' && !session.doc.room.unconfirmed) state = 'saved';
     else if (session.doc.room?.mode === 'shared') state = 'saving';
     else if (shared.error) state = 'failed';
     else state = shared.uploading || shared.dirty ? 'saving' : 'saved';
     return { user, picture: account.picture, document: state, error: state === 'failed' ? shared.error : null };
   }
   if (id && uploads.failures.has(id)) document = 'failed';
+  else if (!navigator.onLine && (session.doc.room || info?.cloudId)) document = 'offline';
   else if (session.doc.room?.mode === 'shared') document = session.doc.room.unconfirmed ? 'saving' : 'saved';
   else if (!unsent) document = 'saved';
   else if (uploads.signedOut) document = 'signedOut';
@@ -2468,6 +2476,9 @@ function joinRoomOf(doc: OpenDocument, cloudId: string): void {
 async function upload(id: string): Promise<void> {
   // Someone else holds the open document: this copy is never sent over theirs (what it had is kept as a copy instead).
   if (id === session.doc.localId && (session.doc.room?.watching || session.doc.room?.catchingUp)) return keepWatchedEdits(session.doc);
+  // Edited together in its room (edits made offline, say, queued again once back): the room has them and the server saves it,
+  // and would refuse this upload (423). It is uploaded from here again once the room is down to one session.
+  if (openDocuments().some((d) => d.localId === id && d.room?.mode === 'shared')) return;
   const before = library.local.find((d) => d.id === id)?.name;
   const { doc, conflictCopy, merged } = await uploadToCloud(id, true, mergeHost);
   // A document made in this session gets its room once it is in the account (and one without a room, as it could not be reached, tries again).
@@ -2553,6 +2564,19 @@ function backOnline(): void {
 }
 
 window.addEventListener('online', backOnline);
+
+/** The browser went offline or came back: the room's part of the status line and the save indicator say so at once. */
+function connectionChanged(): void {
+  const room = session.doc.room;
+  if (room) {
+    const text = describeRoom(room);
+    if (text !== lastRoomText) notify(text || t('app.editingAlone'));
+    lastRoomText = text;
+  }
+  showSync();
+}
+window.addEventListener('offline', connectionChanged);
+window.addEventListener('online', connectionChanged);
 
 /** Tries the uploads that failed again, now (the button's Try again). */
 async function syncNow(): Promise<void> {
@@ -3001,10 +3025,10 @@ async function signIn(options: { dashboard?: boolean } = {}): Promise<void> {
 }
 
 /** Whether the signed-in user pays for sync (null: signed out, or it couldn't be asked). */
-let subscription: 'none' | 'active' | null = null;
+let subscription: SubscriptionState | null = null;
 
 function applyPlan(plan: Subscription | null): void {
-  subscription = plan ? (plan.active ? 'active' : 'none') : null;
+  subscription = plan ? planState(plan) : null;
   chrome.update({ subscription });
 }
 
@@ -4000,8 +4024,11 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
     // rather than the document's id. It takes this page's place in the history, so Back goes to where they chose it from.
     if (doc.role === 'viewer' && doc.viewToken) return location.replace(`/view?s=${encodeURIComponent(doc.viewToken)}`);
     setStatus(t('app.openingShared'));
-    worker.warm();
-    open({ kind: 'docx-url', name: doc.name, url: documentUrl(doc.id) }, { shared: doc, ask });
+    worker.warm(); // the fonts load while the document downloads
+    // Opened by what it is, as the owner's own copy is: a workbook in the grid, a deck in the slides editor, a text file in the text editor.
+    const bytes = await downloadDocument(doc.id);
+    if (!latest()) return;
+    open(storedSource(doc.name, bytes), { shared: doc, ask });
   } catch (e) {
     if (e instanceof CloudError && e.status === 401) showSignInDialog(returnTo({ doc: `shared:${id}` }));
     else void reportOpenFailure((e as Error).message, (message) => t('app.openSharedFailed', { message }));
@@ -4105,7 +4132,9 @@ async function share(): Promise<void> {
     info = library.local.find((d) => d.id === session.doc.localId);
   }
   const people = !account
-    ? { unavailable: !signedIn ? t('app.signInToShare') : sellsSubscriptions() ? t('app.subscribeToShare') : t('app.shareNotIncluded') }
+    ? !signedIn
+      ? { unavailable: t('app.signInToShare'), action: { label: t('dialogs.sync.signIn'), run: () => void signIn() } }
+      : { unavailable: sellsSubscriptions() ? t('app.subscribeToShare') : t('app.shareNotIncluded') }
     : session.doc.shared
       ? { unavailable: t('app.ownerOnlyShare') }
       : !info

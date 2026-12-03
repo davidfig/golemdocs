@@ -176,8 +176,8 @@ export async function showScriptsDialog(host: ScriptsDialogHost): Promise<void> 
       forget.disabled = !record.grant;
       runNow.disabled = !p.meta || record.off === true || !(p.meta.writes.length || p.meta.trigger);
       insert.disabled = !p.meta;
-    }
-    toggle.disabled = forget.disabled && !p;
+    } else runNow.disabled = insert.disabled = forget.disabled = true; // no scripts, or none picked
+    toggle.disabled = !p;
     const run = log[runs.index];
     undo.disabled = !run || !run.ok || run.undone === true || !run.changed?.length || !host.canUndo(run);
   }

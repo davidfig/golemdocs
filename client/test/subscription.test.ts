@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { checkoutUrl, fetchSubscription, portalUrl, sellsSubscriptions, SubscriptionError, waitForSubscription } from '../src/subscription.ts';
+import { checkoutUrl, fetchSubscription, planState, portalUrl, sellsSubscriptions, SubscriptionError, waitForSubscription } from '../src/subscription.ts';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -78,4 +78,11 @@ test('the subscription is sold on the website and in the desktop app, never in t
     delete g.__TAURI__;
     if (realNavigator) Object.defineProperty(globalThis, 'navigator', realNavigator);
   }
+});
+
+test('an account with sync it does not pay for is told apart from one without sync (an admin, or a server that asks no one to pay)', () => {
+  assert.equal(planState(plan(true)), 'active');
+  assert.equal(planState({ ...plan(false), sync: true }), 'included');
+  assert.equal(planState({ ...plan(false), sync: false }), 'none');
+  assert.equal(planState(plan(false)), 'none');
 });

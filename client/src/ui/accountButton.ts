@@ -118,6 +118,8 @@ export class AccountButton {
     // The phone apps say what the account has but offer nothing to buy or manage (sellsSubscriptions).
     const sells = sellsSubscriptions();
     if (this.subscription === 'active') panel.append(h('p', { text: t('dialogs.account.plan.active') }), ...(sells ? [run(t('dialogs.sync.manageSubscription'), { kind: 'manageSubscription' })] : []));
+    // Sync without paying (an admin, or while the server asks no one to): nothing here says they lack it, but it can still be bought.
+    else if (this.subscription === 'included') panel.append(...(sells ? [run(t('dialogs.sync.subscribe'), { kind: 'subscribe' })] : []));
     else if (this.subscription === 'none') panel.append(h('p', { text: sells ? t('dialogs.account.plan.none') : t('dialogs.account.plan.notIncluded') }), ...(sells ? [run(t('dialogs.sync.subscribe'), { kind: 'subscribe' }, true)] : []));
     panel.append(h('hr'), run(t('dialogs.sync.signOut'), { kind: 'signOut' }));
     return panel;

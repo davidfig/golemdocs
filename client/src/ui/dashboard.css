@@ -116,6 +116,11 @@ html.wm-titlebar .wm-dash-head {
   align-items: start;
 }
 
+/* Its display would otherwise outrank `hidden` (the Shared with me grid inside a folder, or in Trash). */
+.wm-dash-grid[hidden] {
+  display: none;
+}
+
 .wm-card {
   position: relative;
   display: flex;

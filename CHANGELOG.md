@@ -9,6 +9,15 @@
 - Korean in a spreadsheet cell, or in a document when the app is not in Korean, is now drawn, and so is Chinese or Japanese text the app's own language pages lack.
 - A character no font has is now drawn as a small box, so you can see something is there, rather than as nothing.
 - Left-to-right and right-to-left marks no longer show as stray marks in the text.
+- A plain text file, CSV file, workbook or deck someone shares with you as an editor now opens in its own editor, with its content, where it opened as an empty Word page. You can now type in a shared text file together, and a shared workbook or deck is edited by one of you at a time while the other watches.
+- Inside a folder someone shared with you, the Documents screen shows only what is in that folder. It also listed your Shared with me documents under it, and did the same in Trash.
+- When your computer goes offline in a document in your account, the save indicator says Offline and the status bar says the connection is lost, rather than still counting who is here. Your edits are kept and sent once you are back online.
+- File › Share, when you're not signed in, now has a Sign In button next to the message saying to sign in.
+- The account button no longer says you don't have a sync subscription when your account syncs without one. Subscribe is still there if you want to.
+- A setting you change on one computer (the status bar, the theme, spelling and the rest that follow your account) now shows on your other computers that are already open, when you come back to them, rather than only after they are reloaded.
+- A comment's time in the Comments pane now moves on from "Just now" as the minutes pass, even when nothing else changes. Before, a comment someone else added could say "Just now" for ever.
+- Tools › Scripts with no scripts no longer offers Run, Insert in Document, Turn Off and Forget Permission, which did nothing.
+- In the Files sidebar, the row under the pointer no longer looks the same as the open document's, which could make two documents look open at once. The open document's row is also bold now.
 
 ## 0.56.0 - 2026-12-03
 

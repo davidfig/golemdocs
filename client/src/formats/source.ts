@@ -98,6 +98,14 @@ export function sourceFromFile(name: string, bytes: ArrayBuffer): DocumentSource
   return null;
 }
 
+/**
+ * The source for a document kept in the account or this browser: opened by the kind its name and bytes say (a workbook in the
+ * spreadsheet editor, a text file in the text editor...), and as Word when neither says.
+ */
+export function storedSource(name: string, bytes: ArrayBuffer): DocumentSource {
+  return sourceFromFile(name, bytes) ?? { kind: 'docx', name, bytes };
+}
+
 /** Whether a file is a ZIP of documents, which is imported (into folders) rather than opened. */
 export const isZipName = (name: string): boolean => /\.zip$/i.test(name);
 

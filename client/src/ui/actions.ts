@@ -678,11 +678,11 @@ export interface ChromeState {
   slidesMaster?: boolean;
   /** Whether the open document is saved, for the button at the top right. */
   sync: SyncStatus;
-  /** The paid sync subscription: `active` (menus offer to manage it), `none` (they offer to subscribe), null while unknown. */
+  /** The paid sync subscription: `active` (menus offer to manage it), `none` (they offer to subscribe), `included` (sync without paying: an admin, or a server that asks no one to; they may still subscribe), null while unknown. */
   subscription: SubscriptionState | null;
 }
 
-export type SubscriptionState = 'none' | 'active';
+export type SubscriptionState = 'none' | 'active' | 'included';
 
 /**
  * Whether the open document is saved. Signed out (`guest`), or signed in without a subscription

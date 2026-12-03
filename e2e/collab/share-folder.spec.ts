@@ -149,3 +149,32 @@ test('a person with a folder shared view-only opens it from Shared with me, and 
   await owner.context.close();
   await reader.context.close();
 });
+
+test('inside a folder shared with them, a person sees only what is in it, not their Shared with me tiles', async ({ browser }) => {
+  const owner = await newPerson(browser, 'owner');
+  await owner.page.goto('/?doc=welcome');
+  await owner.app.ready();
+  const folderId = crypto.randomUUID();
+  expect((await owner.page.request.put(`/api/folders/${folderId}`, { data: { name: 'Team', parentId: null }, headers })).status()).toBe(201);
+  const doc = await owner.page.request.post(`/api/documents?name=${encodeURIComponent('Plan.md')}`, { data: Buffer.from('# Plan\n'), headers });
+  expect(doc.status(), await doc.text()).toBe(201);
+  const editor = await newPerson(browser, 'editor');
+  await editor.page.goto('/?doc=welcome');
+  await editor.app.ready();
+  expect((await owner.page.request.put(`/api/folders/${folderId}/shares`, { data: { email: editor.email, role: 'editor' }, headers })).ok()).toBe(true);
+  const { id } = (await doc.json()) as { id: string };
+  expect((await owner.page.request.put(`/api/documents/${id}/shares`, { data: { email: editor.email, role: 'editor' }, headers })).ok()).toBe(true);
+
+  await editor.app.menu('File', 'Open…');
+  const dashboard = editor.page.locator('.wm-dashboard');
+  const sharedTitle = dashboard.getByRole('heading', { name: 'Shared with me' });
+  await expect(sharedTitle).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: 'Open Plan.md' })).toBeVisible();
+  await dashboard.getByRole('button', { name: 'Open folder Team' }).click();
+  await expect(dashboard.getByText('This folder is empty.')).toBeVisible();
+  await expect(sharedTitle).toBeHidden();
+  await expect(dashboard.getByRole('button', { name: 'Open Plan.md' })).toBeHidden();
+  await expect(dashboard.getByRole('button', { name: 'Open folder Team' })).toBeHidden();
+  await owner.context.close();
+  await editor.context.close();
+});

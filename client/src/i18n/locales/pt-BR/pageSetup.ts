@@ -27,5 +27,8 @@ export const pageSetup: Partial<Messages> = {
   'pageSetup.applyForward': 'Deste ponto em diante',
   'pageSetup.unitIn': 'pol',
   'pageSetup.unitCm': 'cm',
-  'pageSetup.bad': 'A página deve ter pelo menos 1 polegada (2,5 cm) em cada direção, e as margens devem deixar espaço para o texto.',
+  'pageSetup.tooSmall': 'O papel deve ter pelo menos 1 polegada (2,5 cm) em cada direção: altere “{field}”.',
+  'pageSetup.negative': '“{field}” não pode ser menor que 0.',
+  'pageSetup.noRoomAcross': 'As margens esquerda e direita não deixam espaço para o texto: diminua a margem “{field}”.',
+  'pageSetup.noRoomDown': 'As margens superior e inferior não deixam espaço para o texto: diminua a margem “{field}”.',
 };

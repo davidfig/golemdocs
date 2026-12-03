@@ -2,7 +2,7 @@
 // A modal dialog with two tabs like the others' style; the editor sets them (see @golemdocs/editor setPage).
 // Sizes are shown in inches, or in centimetres in every language but English.
 
-import { getLocale, t } from '../i18n/index.ts';
+import { getLocale, t, type MessageKey } from '../i18n/index.ts';
 import { h, tabList } from './dom.ts';
 import { choiceButton } from './dropdown.ts';
 import { dialogTitleBar } from './popup.ts';
@@ -40,6 +40,17 @@ const SAME_PAPER = 8;
 /** Twips in the smallest page or text area, an inch. */
 const MIN = 1440;
 
+/** What is wrong with a page setup, and the field to fix: the first problem found, or null when the setup can be applied. */
+export function pageProblem(page: PageState): { field: Exclude<keyof PageState, 'landscape'>; message: MessageKey } | null {
+  for (const field of ['width', 'height'] as const) if (!Number.isFinite(page[field]) || page[field] < MIN) return { field, message: 'pageSetup.tooSmall' };
+  for (const field of ['top', 'bottom', 'left', 'right', 'gutter', 'header', 'footer'] as const) {
+    if (!Number.isFinite(page[field]) || page[field] < 0) return { field, message: 'pageSetup.negative' };
+  }
+  if (page.left + page.right + page.gutter > page.width - MIN) return { field: page.left >= page.right ? 'left' : 'right', message: 'pageSetup.noRoomAcross' };
+  if (page.top + page.bottom > page.height - MIN) return { field: page.top >= page.bottom ? 'top' : 'bottom', message: 'pageSetup.noRoomDown' };
+  return null;
+}
+
 const metric = (): boolean => getLocale() !== 'en';
 const perUnit = (): number => (metric() ? 1440 / 2.54 : 1440);
 const show = (twips: number): string => String(Math.round((twips / perUnit()) * 100) / 100);
@@ -49,7 +60,10 @@ export function showPageSetupDialog(current: PageState): Promise<PageChoice | un
   return new Promise((resolve) => {
     const unit = t(metric() ? 'pageSetup.unitCm' : 'pageSetup.unitIn');
     const numbers = new Map<string, HTMLInputElement>();
+    const labels = new Map<string, string>();
+    const fieldLabel = (id: string): string => labels.get(id) ?? id;
     const field = (id: string, label: string, twips: number): HTMLElement => {
+      labels.set(id, label.replace(/[:：]$/, ''));
       const input = h('input', { class: 'wm-input', attrs: { type: 'number', min: '0', step: '0.05', 'aria-label': label.replace(/[:：]$/, '') } });
       input.value = show(twips);
       numbers.set(id, input);
@@ -154,12 +168,11 @@ export function showPageSetupDialog(current: PageState): Promise<PageChoice | un
     // Keys stay in the dialog: the document's handlers listen on the window.
     dialog.addEventListener('keydown', (e) => e.stopPropagation());
     cancel.addEventListener('click', () => dialog.close());
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
+    const read = (): PageState => {
       // A named paper is written at its exact size, not at what its rounded boxes come to.
       const paper = PAPER.find(([name]) => name === size.value);
       const wide = twips('width') > twips('height');
-      const page: PageState = {
+      return {
         width: paper ? paper[wide ? 2 : 1] : twips('width'),
         height: paper ? paper[wide ? 1 : 2] : twips('height'),
         landscape: landscape.input.checked,
@@ -171,18 +184,27 @@ export function showPageSetupDialog(current: PageState): Promise<PageChoice | un
         header: twips('header'),
         footer: twips('footer'),
       };
-      const sizes = [page.width, page.height];
-      const margins = [page.top, page.bottom, page.left, page.right, page.gutter, page.header, page.footer];
-      const valid =
-        sizes.every((n) => Number.isFinite(n) && n >= MIN) &&
-        margins.every((n) => Number.isFinite(n) && n >= 0) &&
-        page.left + page.right + page.gutter <= page.width - MIN &&
-        page.top + page.bottom <= page.height - MIN;
-      if (!valid) {
-        message.textContent = t('pageSetup.bad');
+    };
+    /** Says what is wrong, if anything, and marks the field at fault; whether the values can be applied. */
+    const check = (): ReturnType<typeof pageProblem> => {
+      const problem = pageProblem(read());
+      for (const [id, input] of numbers) input.toggleAttribute('aria-invalid', id === problem?.field);
+      message.textContent = problem ? t(problem.message, { field: fieldLabel(problem.field) }) : '';
+      return problem;
+    };
+    // Once a problem has been shown, it follows the values: it goes as soon as they are right.
+    form.addEventListener('input', () => message.textContent && check());
+    form.addEventListener('change', () => message.textContent && check());
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const problem = check();
+      if (problem) {
+        // The field at fault, on its tab.
+        select(problem.field === 'width' || problem.field === 'height' ? 1 : 0);
+        numbers.get(problem.field)!.focus();
         return;
       }
-      result = { ...page, scope: scope.value as PageChoice['scope'] };
+      result = { ...read(), scope: scope.value as PageChoice['scope'] };
       dialog.close();
     });
     dialog.addEventListener('close', () => {

@@ -7,6 +7,7 @@
 - Cut and Copy work on a picture or an equation selected on its own: the Edit menu and toolbar buttons were greyed out. A copied equation pastes back as an equation.
 - A double click on an equation opens it in Edit Equation every time, and its right-click menu picks it and offers Edit Equation….
 - View › Zoom › All Pages on a long document no longer shrinks the pages to specks: it zooms out until a page is about an inch tall, around the page you are reading, and Page Width afterwards comes back to that page.
+- Page Setup says which field is wrong (and marks it) when it refuses the values, and the message goes as soon as they are right.
 - The keys of the Equation dialog have names a screen reader can say ("Fraction", "Square root") rather than their LaTeX.
 
 ## 0.56.0 - 2026-12-03

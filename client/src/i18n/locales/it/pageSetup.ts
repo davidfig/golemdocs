@@ -27,5 +27,8 @@ export const pageSetup: Partial<Messages> = {
   'pageSetup.applyForward': 'Da qui in poi',
   'pageSetup.unitIn': 'in',
   'pageSetup.unitCm': 'cm',
-  'pageSetup.bad': 'La pagina deve misurare almeno 1 pollice (2,5 cm) in ogni direzione e i margini devono lasciare spazio al testo.',
+  'pageSetup.tooSmall': 'La carta deve misurare almeno 1 pollice (2,5 cm) in ogni direzione: modifica «{field}».',
+  'pageSetup.negative': '«{field}» non può essere inferiore a 0.',
+  'pageSetup.noRoomAcross': 'I margini sinistro e destro non lasciano spazio al testo: riduci il margine «{field}».',
+  'pageSetup.noRoomDown': 'I margini superiore e inferiore non lasciano spazio al testo: riduci il margine «{field}».',
 };

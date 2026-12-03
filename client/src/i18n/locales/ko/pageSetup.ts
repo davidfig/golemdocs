@@ -27,5 +27,8 @@ export const pageSetup: Partial<Messages> = {
   'pageSetup.applyForward': '이 위치부터',
   'pageSetup.unitIn': '인치',
   'pageSetup.unitCm': 'cm',
-  'pageSetup.bad': '페이지는 가로세로 각각 1인치(2.5cm) 이상이어야 하며, 여백은 텍스트가 들어갈 공간을 남겨야 합니다.',
+  'pageSetup.tooSmall': '용지는 가로세로 각각 1인치(2.5cm) 이상이어야 합니다. \'{field}\'을(를) 바꾸세요.',
+  'pageSetup.negative': '\'{field}\'은(는) 0보다 작을 수 없습니다.',
+  'pageSetup.noRoomAcross': '왼쪽과 오른쪽 여백 때문에 텍스트가 들어갈 공간이 없습니다. \'{field}\' 여백을 줄이세요.',
+  'pageSetup.noRoomDown': '위쪽과 아래쪽 여백 때문에 텍스트가 들어갈 공간이 없습니다. \'{field}\' 여백을 줄이세요.',
 };

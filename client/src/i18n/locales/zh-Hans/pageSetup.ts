@@ -27,5 +27,8 @@ export const pageSetup: Partial<Messages> = {
   'pageSetup.applyForward': '从当前位置起',
   'pageSetup.unitIn': '英寸',
   'pageSetup.unitCm': '厘米',
-  'pageSetup.bad': '每个方向的页边距至少为 1 英寸（2.5 厘米），且必须为文本留出空间。',
+  'pageSetup.tooSmall': '纸张每个方向至少为 1 英寸（2.5 厘米）：请修改“{field}”。',
+  'pageSetup.negative': '“{field}”不能小于 0。',
+  'pageSetup.noRoomAcross': '左右页边距没有为文本留出空间：请减小“{field}”页边距。',
+  'pageSetup.noRoomDown': '上下页边距没有为文本留出空间：请减小“{field}”页边距。',
 };

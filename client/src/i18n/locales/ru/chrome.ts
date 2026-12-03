@@ -242,6 +242,7 @@ export const chrome: Catalog = {
   'chrome.control.sizeBox': 'Поле размера шрифта',
   'chrome.control.size': 'Размер шрифта',
   'chrome.control.badSize': 'Размер шрифта должен быть числом от 1 до 1638',
+  'chrome.control.fontSubstituted': 'Шрифта {font} здесь нет, поэтому текст показан похожим шрифтом. Название сохраняется для других приложений.',
   'chrome.perform.fontSize': 'Размер шрифта',
   'chrome.control.highlight': 'Цвет выделения текста',
   'chrome.control.noHighlight': 'Нет',

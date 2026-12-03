@@ -242,6 +242,7 @@ export const chrome: Partial<Messages> = {
   'chrome.control.sizeBox': 'Schriftgradfeld',
   'chrome.control.size': 'Schriftgrad',
   'chrome.control.badSize': 'Der Schriftgrad muss eine Zahl zwischen 1 und 1638 sein',
+  'chrome.control.fontSubstituted': '{font} ist hier nicht verfügbar, daher wird der Text in einer ähnlichen Schrift angezeigt. Der Name bleibt für andere Apps erhalten.',
   'chrome.perform.fontSize': 'Schriftgrad',
   'chrome.control.highlight': 'Texthervorhebungsfarbe',
   'chrome.control.noHighlight': 'Keine',

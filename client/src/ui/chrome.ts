@@ -1563,9 +1563,12 @@ export class Chrome {
             enabled: () => r.allows({ kind: 'setFont', family: 'Calibri' }),
             optionStyle: (font) => `font-family:${JSON.stringify(font)},system-ui;font-size:13px`,
             commit: (text) => {
-              const family = this.fonts.find((f) => f.toLowerCase() === text.toLowerCase()) ?? text;
+              const known = this.fonts.find((f) => f.toLowerCase() === text.toLowerCase());
+              const family = known ?? text;
               this.recentFonts = [family, ...this.recentFonts.filter((f) => f !== family)].slice(0, 3);
               r.perform({ kind: 'setFont', family }, t('chrome.perform.font'));
+              // A font that isn't here is kept, as Word keeps it (another app may have it), but it is said that it is shown in another.
+              if (!known && this.fonts.length) this.options.host.notify(t('chrome.control.fontSubstituted', { font: family }));
               return true;
             },
           },

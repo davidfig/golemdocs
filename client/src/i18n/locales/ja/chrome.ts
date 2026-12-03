@@ -242,6 +242,7 @@ export const chrome: Partial<Messages> = {
   'chrome.control.sizeBox': 'フォント サイズ ボックス',
   'chrome.control.size': 'フォント サイズ',
   'chrome.control.badSize': 'フォント サイズは 1 から 1638 までの数値で指定してください',
+  'chrome.control.fontSubstituted': '{font} はここでは使えないため、似たフォントで表示しています。フォント名は他のアプリのために保持されます。',
   'chrome.perform.fontSize': 'フォント サイズ',
   'chrome.control.highlight': '蛍光ペンの色',
   'chrome.control.noHighlight': 'なし',

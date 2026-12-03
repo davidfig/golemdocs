@@ -242,6 +242,7 @@ export const chrome: Partial<Messages> = {
   'chrome.control.sizeBox': '字号框',
   'chrome.control.size': '字号',
   'chrome.control.badSize': '字号必须是介于 1 到 1638 之间的数字',
+  'chrome.control.fontSubstituted': '此处没有 {font} 字体，因此文字以相似的字体显示。字体名称会保留，供其他应用使用。',
   'chrome.perform.fontSize': '字号',
   'chrome.control.highlight': '突出显示',
   'chrome.control.noHighlight': '无',

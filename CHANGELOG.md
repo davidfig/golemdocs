@@ -3,6 +3,7 @@
 ## 0.57.0 - Unreleased
 
 ### Fixed
+- Typing a font that isn't one of the app's fonts into the Font box now says that the text is shown in a similar one (the name is kept for other apps).
 
 - Tab at the start of a list item (or with whole items selected) moves it a level in, and Shift+Tab moves it a level out, as the Increase and Decrease Indent buttons do. Tab used to type a tab character after the number.
 - Deleting all the text a comment is on now deletes the comment too, as in Word. It used to stay behind, invisible, still counted in the Comments panel's title.

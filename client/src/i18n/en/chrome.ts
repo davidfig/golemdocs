@@ -240,6 +240,7 @@ export const chrome = {
   'chrome.control.sizeBox': 'Font Size Box',
   'chrome.control.size': 'Font Size',
   'chrome.control.badSize': 'The font size must be a number between 1 and 1638',
+  'chrome.control.fontSubstituted': '{font} isn’t one of the fonts here, so the text is shown in a similar one. The name is kept for other apps.',
   'chrome.perform.fontSize': 'Font Size',
   'chrome.control.highlight': 'Highlight',
   'chrome.control.noHighlight': 'None',

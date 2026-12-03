@@ -242,6 +242,7 @@ export const chrome: Partial<Messages> = {
   'chrome.control.sizeBox': '글꼴 크기 상자',
   'chrome.control.size': '글꼴 크기',
   'chrome.control.badSize': '글꼴 크기는 1에서 1638 사이의 숫자여야 합니다',
+  'chrome.control.fontSubstituted': '{font} 글꼴은 여기에 없어 비슷한 글꼴로 표시합니다. 글꼴 이름은 다른 앱을 위해 유지됩니다.',
   'chrome.perform.fontSize': '글꼴 크기',
   'chrome.control.highlight': '형광펜',
   'chrome.control.noHighlight': '없음',

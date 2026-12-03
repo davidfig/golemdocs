@@ -12,6 +12,7 @@
 - The floating PDF Tools panel now starts at the top right of the view instead of over the first words of the page, and it is put away while you are only watching a PDF that someone (or another of your devices) is editing.
 - A WAV file, or a new recording, no longer reads ".mp3" beside its name in the title bar: the format box shows the file's own extension.
 - Recording audio now says it is waiting for the microphone while the browser asks for it, and Record (or R) cancels the wait, where the button only turned grey and stayed that way.
+- While you edit audio, the Overview's timeline now shows the sound as edited, after each cut, effect, undo or recording, and a press on it moves the editor's cursor there.
 
 ## 0.56.0 - 2026-12-03
 

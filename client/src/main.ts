@@ -9854,11 +9854,11 @@ pagesPanel.attachMap(sheetMap.el);
 const mediaMap = new FlowMap(
   {
     draw: (piece, width, height) => mediaMapPixels(piece, width, height),
-    scrollTo: (top) => mediaView.seekTo(top),
-    scrollBy: (cssDy) => mediaView.seekTo(mediaView.currentTime + Math.sign(cssDy) * MEDIA_MAP_STEP_S),
+    scrollTo: (top) => (audioEditor ?? mediaView).seekTo(top),
+    scrollBy: (cssDy) => (audioEditor ?? mediaView).seekTo(mediaMapTime() + Math.sign(cssDy) * MEDIA_MAP_STEP_S),
     focusEditor: focusInput,
   },
-  { label: () => t('panels.pages.mediaMap'), valueText: () => spokenTime(mediaView.currentTime) },
+  { label: () => t('panels.pages.mediaMap'), valueText: () => spokenTime(mediaMapTime()) },
 );
 pagesPanel.attachMap(mediaMap.el);
 /** How far the arrow keys and the wheel over the media map move the play position. */
@@ -9868,9 +9868,22 @@ let mediaPieces: { key: string; pieces: MapPiece[] } | null = null;
 /** The hidden copy of the video its frames are taken from, for the file it was made for. */
 let frameStrip: { url: string; strip: FrameStrip } | null = null;
 
-function currentMediaPieces(): MapPiece[] {
+/** What the media map draws: the player's file, or while it is edited the sound as edited (its key changes with every edit). */
+function mediaMapSource(): { url: string; peaks: Float32Array | null; video: { width: number; height: number } | null; duration: number } | null {
+  if (audioEditor) {
+    const { peaks, version } = audioEditor.mapWave();
+    return { url: `edited:${version}`, peaks, video: null, duration: audioEditor.duration };
+  }
   const source = mediaView.mapSource;
-  const duration = mediaView.duration;
+  return source && { ...source, duration: mediaView.duration };
+}
+
+/** Where the media map's box is: the play position, or the editor's cursor. */
+const mediaMapTime = (): number => (audioEditor ?? mediaView).currentTime;
+
+function currentMediaPieces(): MapPiece[] {
+  const source = mediaMapSource();
+  const duration = source?.duration ?? 0;
   if (!source || !duration) return [];
   // Sound fits the panel's height, so its pieces follow the panel's size.
   const panel = { width: mediaMap.el.clientWidth, height: mediaMap.el.clientHeight };
@@ -9880,7 +9893,7 @@ function currentMediaPieces(): MapPiece[] {
 }
 
 function mediaMapPixels(piece: MapPiece, width: number, height: number): Uint8ClampedArray<ArrayBuffer> | null | undefined {
-  const source = mediaView.mapSource;
+  const source = mediaMapSource();
   if (!source) return null;
   if (source.video) {
     if (frameStrip?.url !== source.url) {
@@ -9894,7 +9907,7 @@ function mediaMapPixels(piece: MapPiece, width: number, height: number): Uint8Cl
   const colors = forced
     ? { page: forced.page, wave: forced.text, tick: forced.text }
     : { page: dark ? darkPageColor(0xffffff) : 0xffffff, wave: MEDIA_WAVE_RGB, tick: dark ? darkPageColor(0xa3abbf) : 0xa3abbf };
-  return drawSoundPiece(source.peaks, mediaView.duration, piece, width, height, colors);
+  return drawSoundPiece(source.peaks, source.duration, piece, width, height, colors);
 }
 /** The waveform's colour in the map: the player's own (viewer.ts, waveImage). */
 const MEDIA_WAVE_RGB = 0x5b8def;
@@ -10282,7 +10295,7 @@ function syncPagesPanel(): void {
     pagesPanel.setVisible(true);
     flowMap.setVisible(false);
     mediaMap.setPages(currentMediaPieces());
-    mediaMap.setView(mediaView.currentTime, 0);
+    mediaMap.setView(mediaMapTime(), 0);
     return;
   }
   if (text) {

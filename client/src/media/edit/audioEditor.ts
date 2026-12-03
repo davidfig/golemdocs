@@ -171,6 +171,8 @@ export class AudioEditor {
   /** The most frames a recording may have, and what it takes the place of (as it was when recording started). */
   private room = 0;
   private recordRange: Range | null = null;
+  /** The Overview's waveform, for the sound it was worked out from. */
+  private mapCache: { list: EditList; peaks: Float32Array; version: number } | null = null;
   /** What an effect's preview is playing. */
   private previewSound: Sound | null = null;
   private stopping: Promise<void> | null = null;
@@ -355,6 +357,18 @@ export class AudioEditor {
       for (let i = 0; i < out.length; i++) out[i] = Math.min(1, Math.max(out[i]!, high[i] || 0, -low[i]! || 0));
     }
     return out;
+  }
+
+  /** The waveform the Overview pane draws, with a number that changes whenever the sound does (an edit, an undo, a recording put in). */
+  mapWave(): { peaks: Float32Array; version: number } {
+    if (this.mapCache?.list !== this.list) this.mapCache = { list: this.list, peaks: this.peaks(), version: (this.mapCache?.version ?? 0) + 1 };
+    return this.mapCache;
+  }
+
+  /** Moves the cursor to `seconds` (a press on the Overview's map). */
+  seekTo(seconds: number): void {
+    if (this.holdsSelection) return;
+    this.moveTo(seconds * this.rate, false);
   }
 
   get readOnly(): boolean {

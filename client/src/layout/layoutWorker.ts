@@ -2391,15 +2391,17 @@ class OpenDocument {
         this.spell = { ...this.spell, live: live.source };
       }
     }
-    // No mistake: the word under the point, for the menu's synonyms.
-    if (hit && !this.spell.issue && select && !this.readOnly && FORMATS[this.format as DocumentKind]?.editable) {
-      const text = paragraphText(hit.paragraph);
+    // No mistake: the word under the point, for the menu's synonyms. Only a word really under it: a press in the margin or below
+    // the text (where the caret would go to the nearest place) offers none. The menu key asks about the word at the caret.
+    const under = caret ? hit : page ? editor.charUnder(page, x, y) : null;
+    if (under && !this.spell.issue && select && !this.readOnly && FORMATS[this.format as DocumentKind]?.editable) {
+      const text = paragraphText(under.paragraph);
       // A click on the right half of a word's last letter is at its end: the word before the point.
-      for (const offset of hit.offset > 0 ? [hit.offset, hit.offset - 1] : [hit.offset]) {
+      for (const offset of under.offset > 0 ? [under.offset, under.offset - 1] : [under.offset]) {
         const [from, to] = wordRange(text, offset);
         const word = text.slice(from, to);
         if (!/[\p{L}]/u.test(word)) continue;
-        this.spell = { ...this.spell, word: { text: word, paragraph: editor.paragraphs().indexOf(hit.paragraph), from, to } };
+        this.spell = { ...this.spell, word: { text: word, paragraph: editor.paragraphs().indexOf(under.paragraph), from, to } };
         break;
       }
     }

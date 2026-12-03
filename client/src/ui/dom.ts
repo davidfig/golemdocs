@@ -262,6 +262,9 @@ export function mnemonicLabel(label: string): { el: HTMLSpanElement; key: string
 
 export const stripMnemonic = (label: string) => label.replace(/&(.)/g, '$1');
 
+/** A menu bar label as a right-click menu shows it, so the two read the same: no access key, in either form ("&Rename…", "名前の変更(&R)…"). */
+export const menuText = (label: string) => stripMnemonic(label.replace(/\s*\(&.\)/g, ''));
+
 /** A modal dialog is open (a native one, or an overlay marked aria-modal): the keys are its, not the document's or a drawing's. */
 export const modalOpen = (): boolean => !!document.querySelector('dialog:modal, [aria-modal="true"]');
 

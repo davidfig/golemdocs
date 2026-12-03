@@ -14,7 +14,7 @@ import { t } from '../i18n/index.ts';
 import type { LibraryStore } from '../libraryStore.ts';
 import type { LibraryEntry } from '../sync.ts';
 import type { User } from '../auth.ts';
-import { chevronIcon, h, iconButton, isFileDrag, PADLOCK, PADLOCK_OPEN, smallIcon, toggleClass } from './dom.ts';
+import { chevronIcon, h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, smallIcon, toggleClass } from './dom.ts';
 import { setDocumentDrag } from './documentDrag.ts';
 import { fileIcon, setFileName, splitExtension } from './fileIcons.ts';
 import { renamedFileName } from '../documentName.ts';
@@ -571,7 +571,7 @@ export class FilesPanel {
       ...(this.host.isChat?.(entry) && this.host.openAsDocument ? [{ label: t('panels.files.openAsDocument'), run: () => this.host.openAsDocument!(entry) }] : toSide),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(entry.cloud && !entry.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.share(entry.cloud!.id, entry.cloud!.name) }] : []),
-      ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => this.startRename(`doc:${entry.key}`) }]),
+      ...(entry.locked ? [] : [{ label: menuText(t('chrome.file.rename')), run: () => this.startRename(`doc:${entry.key}`) }]),
       { label: t('panels.dashboard.move'), run: () => pickFolder(this.folders, t('panels.dashboard.moveTitle', { name: entry.name }), (id) => outOfReach(this.folders, { kind: 'doc', entry }, id), folderOf(entry, this.folders), (to) => void this.relocate({ kind: 'doc', entry }, to)) },
       // Encrypt… or Decrypt… (a locked document opens by being unlocked, so Open stands for Unlock…).
       ...(entry.locked ? [] : documentItems(entry)),
@@ -588,17 +588,17 @@ export class FilesPanel {
       { label: open ? t('panels.files.closeFolder') : t('panels.files.openFolder'), run: () => this.toggleFolder(folder.id) },
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(this.host.shareFolder && this.host.account() && !folder.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.shareFolder!(folder) }] : []),
-      { label: t('panels.dashboard.rename'), run: () => this.startRename(folder.id) },
+      { label: menuText(t('chrome.file.rename')), run: () => this.startRename(folder.id) },
       { label: t('panels.dashboard.move'), run: () => pickFolder(this.folders, t('panels.dashboard.moveTitle', { name: folder.name }), (id) => isInside(this.folders, id, folder.id) || outOfReach(this.folders, { kind: 'folder', folder }, id), folder.parentId, (to) => void this.relocate({ kind: 'folder', folder }, to)) },
       ...encryptionFolderItems(folder),
       deleteFolder,
       'separator',
       ...newMenuItems((kind) => this.host.newDocument(folder.id, kind)),
-      { label: t('panels.dashboard.newFolder'), run: () => void this.newFolder(folder.id) },
+      { label: menuText(t('chrome.file.newFolder')), run: () => void this.newFolder(folder.id) },
       ...this.newProjectItem(folder.id),
       'separator',
-      { label: t('panels.dashboard.import'), run: () => this.host.importFile(folder.id) },
-      { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(folder.id) },
+      { label: menuText(t('chrome.file.import')), run: () => this.host.importFile(folder.id) },
+      { label: menuText(t('chrome.file.importFolder')), run: () => this.host.importFolder(folder.id) },
       // Last, as in the list's own menu, so the rest stays in step with the folder's menu in File › Open.
       this.collapseItem(),
     ];
@@ -608,11 +608,11 @@ export class FilesPanel {
   private rootItems(): PopupItem[] {
     return [
       ...newMenuItems((kind) => this.host.newDocument(null, kind)),
-      { label: t('panels.dashboard.newFolder'), run: () => void this.newFolder(null) },
+      { label: menuText(t('chrome.file.newFolder')), run: () => void this.newFolder(null) },
       ...this.newProjectItem(null),
       'separator',
-      { label: t('panels.dashboard.import'), run: () => this.host.importFile(null) },
-      { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(null) },
+      { label: menuText(t('chrome.file.import')), run: () => this.host.importFile(null) },
+      { label: menuText(t('chrome.file.importFolder')), run: () => this.host.importFolder(null) },
       // With Import rather than alone (no group of one).
       this.collapseItem(),
     ];

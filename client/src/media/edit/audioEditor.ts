@@ -166,6 +166,8 @@ export class AudioEditor {
   private busy = false;
   private abort: AbortController | null = null;
   private recorder: Recorder | null = null;
+  /** Asking for the microphone, which may not answer (a permission prompt left open, or no device): Record again cancels. */
+  private waiting: AbortController | null = null;
   /** The most frames a recording may have, and what it takes the place of (as it was when recording started). */
   private room = 0;
   private recordRange: Range | null = null;
@@ -388,6 +390,7 @@ export class AudioEditor {
     if (this.closed) return;
     this.closed = true;
     this.abort?.abort();
+    this.waiting?.abort();
     // Left while recording (finishRecording wasn't asked for first): the microphone is let go of, and what it heard with it.
     const recorder = this.recorder;
     this.recorder = null;
@@ -706,6 +709,7 @@ export class AudioEditor {
   op(op: AudioOp): void {
     const { from, to } = this.selection;
     if (op === 'record' && this.recorder) return void this.finishRecording();
+    if (op === 'record' && this.waiting) return void this.waiting.abort();
     if ((CHANGES.has(op) && this.unchangeable) || (NEEDS_SELECTION.has(op) && !this.hasSelection)) return;
     switch (op) {
       case 'edit':
@@ -908,9 +912,12 @@ export class AudioEditor {
     this.busy = true;
     // What is recorded goes where the selection was now, whatever is pressed meanwhile (which can't move it: see `key`).
     this.recordRange = range;
+    const waiting = new AbortController();
+    this.waiting = waiting;
     this.changed();
+    announce(t('media.audio.waitingForMicrophone'));
     try {
-      const recorder = await Recorder.start(
+      const starting = Recorder.start(
         this.rate,
         this.channels,
         this.store,
@@ -927,11 +934,22 @@ export class AudioEditor {
         },
         () => void this.finishRecording(),
       );
-      if (this.closed) return void recorder.abandon();
+      const cancelled = new Promise<null>((resolve) => waiting.signal.addEventListener('abort', () => resolve(null)));
+      const recorder = await Promise.race([starting, cancelled]);
+      this.waiting = null;
+      if (!recorder || this.closed) {
+        // Cancelled while the microphone was being asked for: if it answers later, it is let go of at once.
+        void starting.then((late) => late.abandon(), () => undefined);
+        this.busy = false;
+        this.recordRange = null;
+        if (!this.closed) announce(t('media.audio.recordingCancelled'));
+        return this.closed ? undefined : this.changed();
+      }
       this.recorder = recorder;
       announce(t('media.audio.recording'));
     } catch (e) {
       const name = (e as Error).name;
+      this.waiting = null;
       this.busy = false;
       this.recordRange = null;
       this.hooks.notify(name === 'NotAllowedError' || name === 'SecurityError' ? t('media.audio.microphoneRefused') : t('media.audio.noMicrophone'));
@@ -1216,13 +1234,13 @@ export class AudioEditor {
     play.setAttribute('aria-label', label);
     play.title = tooltip(label, t('media.audio.space'));
     play.querySelector('.icon')!.innerHTML = playing ? ICONS.mediaPause! : ICONS.mediaPlay!;
-    for (const [op, button] of this.buttons) if (op !== 'playPause') button.disabled = (CHANGES.has(op) && this.unchangeable && !(op === 'record' && this.recorder)) || (NEEDS_SELECTION.has(op) && !this.hasSelection) || (op === 'save' && !this.unsaved);
+    for (const [op, button] of this.buttons) if (op !== 'playPause') button.disabled = (CHANGES.has(op) && this.unchangeable && !(op === 'record' && (this.recorder || this.waiting))) || (NEEDS_SELECTION.has(op) && !this.hasSelection) || (op === 'save' && !this.unsaved);
     this.buttons.get('spectrogram')!.setAttribute('aria-pressed', String(showSpectrogram));
     const record = this.buttons.get('record')!;
-    const recordLabel = t(this.recorder ? 'media.audio.stopRecording' : 'media.audio.record');
+    const recordLabel = t(this.recorder ? 'media.audio.stopRecording' : this.waiting ? 'media.audio.cancelRecording' : 'media.audio.record');
     record.setAttribute('aria-label', recordLabel);
     record.title = tooltip(recordLabel, 'R');
-    record.querySelector('.icon')!.innerHTML = ICONS[this.recorder ? 'audioStop' : 'audioRecord']!;
+    record.querySelector('.icon')!.innerHTML = ICONS[this.recorder || this.waiting ? 'audioStop' : 'audioRecord']!;
     this.wave.setAttribute('aria-valuemax', String(Math.round(this.duration)));
     this.wave.setAttribute('aria-valuenow', String(Math.round(this.selection.from / this.rate)));
     this.wave.setAttribute('aria-valuetext', this.spoken());
@@ -1303,6 +1321,10 @@ export class AudioEditor {
       c.fillStyle = color('--wm-media-played');
       c.fillRect(0, RULER, width * Math.min(1, this.recorder.level), 6);
       this.status.textContent = t('media.audio.recordingTime', { time: this.clock(this.recorder.frames) });
+      return;
+    }
+    if (this.waiting) {
+      this.status.textContent = t('media.audio.waitingForMicrophone');
       return;
     }
     const now = this.clock(this.player.playing ? this.player.frame : from);

@@ -11,6 +11,7 @@
 - Text and Speech Bubble on a picture, and Text in a drawing, no longer lose the first letters typed straight after the click, which left an empty layer and no bubble. Escape now keeps what you typed, as Enter does, instead of throwing it away, and so does picking another tool.
 - The floating PDF Tools panel now starts at the top right of the view instead of over the first words of the page, and it is put away while you are only watching a PDF that someone (or another of your devices) is editing.
 - A WAV file, or a new recording, no longer reads ".mp3" beside its name in the title bar: the format box shows the file's own extension.
+- Recording audio now says it is waiting for the microphone while the browser asks for it, and Record (or R) cancels the wait, where the button only turned grey and stayed that way.
 
 ## 0.56.0 - 2026-12-03
 

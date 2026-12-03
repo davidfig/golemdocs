@@ -12,6 +12,16 @@ test.describe('Autocorrect as you type', () => {
     await expect.poll(() => app.text()).toBe('He said “wait… it’s © 2026—ok” and ½ → done');
   });
 
+  test('Enter finishes a word too: a one-word paragraph starts with a capital', async ({ app }) => {
+    await app.blank();
+    await app.type('item a');
+    await app.press('Enter');
+    await app.type('after');
+    await app.press('Enter');
+    await app.type('text');
+    await expect.poll(() => app.text()).toBe('Item a\nAfter\ntext');
+  });
+
   test('Backspace right after a correction gives back what was typed', async ({ app }) => {
     await app.blank();
     // Reading the text moves the caret, which ends the chance to take a correction back: Backspace comes first.

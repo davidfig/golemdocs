@@ -84,7 +84,7 @@ import { fontShowcase, plainTextDocument } from './samples.ts';
 import { FormatReader } from './selectionFormat.ts';
 import { bookmarksOf, stylesOf } from './dialogFormats.ts';
 import { builtInStyles, formatCommand, type FormatAction } from './formatting.ts';
-import { AUTOCORRECT_DEFAULTS, AUTOCORRECT_KEYS, autoCorrect, ordinalAt, urlAt } from './autocorrect.ts';
+import { AUTOCORRECT_DEFAULTS, AUTOCORRECT_KEYS, autoCorrect, enterCorrection, ordinalAt, urlAt } from './autocorrect.ts';
 import { blockShortcut, inlineShortcut, lineShortcut, linkShortcut, tagShortcut, wikiLinkShortcut, type LineContext } from './autoformat.ts';
 import { FORMATS, formatAllows } from '../ui/formats.ts';
 import type { Action, DocumentInfo, DocumentKind, Mark } from '../ui/actions.ts';
@@ -2594,7 +2594,10 @@ class OpenDocument {
       } else command = wire as Command;
       const rule = command.kind === 'insertParagraph' ? this.lineShortcut(editor) : command.kind === 'pointer' ? this.checkboxClick(editor, command) : null;
       // A #tag at the end of the line is finished by Enter too.
-      if (!rule && command.kind === 'insertParagraph') this.tagBeforeEnter(editor);
+      if (!rule && command.kind === 'insertParagraph') {
+        this.correctBeforeEnter(editor);
+        this.tagBeforeEnter(editor);
+      }
       if (rule) {
         edited = true;
         after = rule;
@@ -2811,6 +2814,23 @@ class OpenDocument {
     const index = editor.paragraphs().indexOf(hit.paragraph);
     editor.apply({ kind: 'select', paragraph: index, from: 0, to: 0 });
     return this.formatSteps(editor, [{ kind: 'toggleList', list: hit.checked ? 'task' : 'taskDone', force: true }]).then(() => editor.setSelectionIds(selection));
+  }
+
+  /** Enter at the end of a word autocorrects it as a space would: "after" alone on its line becomes "After". */
+  private correctBeforeEnter(editor: Editor): void {
+    const rules = live.autoCorrect;
+    if (!AUTOCORRECT_KEYS.some((key) => rules[key])) return;
+    const context = this.shortcutContext(editor, false);
+    if (!context || context.code) return;
+    const [at] = editor.ordered();
+    const language = () => paragraphLanguageOf(at.paragraph, documentLanguageOf(editor), paragraphText(at.paragraph));
+    const fix = enterCorrection(context.before, rules, language, { custom: live.replacements, words: spelling.words });
+    if (!fix || !CORE_TEXT.test(fix.text) || this.formats?.read(...editor.ordered(), editor.paragraphs(), editor.pending).marks?.code) return;
+    const end = context.before.length;
+    editor.apply({ kind: 'select', paragraph: context.index, from: fix.from, to: fix.to });
+    editor.apply({ kind: 'insertText', text: fix.text });
+    const caret = end - (fix.to - fix.from) + fix.text.length;
+    editor.apply({ kind: 'select', paragraph: context.index, from: caret, to: caret });
   }
 
   /** Enter right after a #tag or a web address (not yet a link) makes it one, then the paragraph is split as usual. */

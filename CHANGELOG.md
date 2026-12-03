@@ -9,6 +9,7 @@
 - The button that posts a new comment now says Comment rather than Reply.
 - Format › Line Spacing lists 1.0, 2.0 and 3.0 rather than "1.", "2." and "3.".
 - The link card says Edit Hyperlink when it opens on a link that is already there.
+- Pressing Enter now autocorrects the word before it, as a space does, so a paragraph of one word starts with a capital too.
 
 ## 0.56.0 - 2026-12-03
 

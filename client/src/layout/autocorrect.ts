@@ -141,6 +141,17 @@ export function autoCorrect(before: string, typed: string, options: AutoCorrectO
   return wordCorrection(before.slice(0, -1), typed, options, language, lists);
 }
 
+/**
+ * Enter at the end of `before` finishes its last word as a space would (Word corrects on Enter too): a one-word paragraph gets its
+ * capital, "teh" its fix. Only words are changed; nothing is put in for the Enter itself.
+ */
+export function enterCorrection(before: string, options: AutoCorrectOptions, language: QuoteLanguage | (() => QuoteLanguage) = 'en', lists?: Replacements): Correction | null {
+  if (!before || /\s$/.test(before)) return null;
+  const fix = autoCorrect(`${before} `, ' ', options, language, lists);
+  // A word, not the dash of "word - word" (which waits for the word after it).
+  return fix && fix.to <= before.length && /[\p{L}\p{N}]/u.test(before.slice(fix.from, fix.to)) ? fix : null;
+}
+
 const FRACTIONS: Record<string, string> = { '1/2': '½', '1/4': '¼', '3/4': '¾' };
 
 /** A word was finished by `typed` (a space or punctuation); `text` is everything before it. */

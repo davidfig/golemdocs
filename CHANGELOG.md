@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.57.0 - Unreleased
+
+### Fixed
+
+- Spreadsheets and CSV files opened one right after another (importing several in a row, say) are all kept. Before, a workbook was lost if the next file opened within a second of it.
+
 ## 0.56.0 - 2026-12-03
 
 ### Changed

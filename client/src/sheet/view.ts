@@ -2,6 +2,7 @@
 // this keeps the camera's sheet geometry, the selection, the cell being edited, the formula bar, the sheet tabs and the
 // find bar, takes the keyboard and the mouse, and draws through SheetRenderer on the app's canvas and camera.
 
+import { finishSaves } from './closing.ts';
 import { t } from '../i18n/index.ts';
 import { clipboardLiveLink } from '../live/liveMarks.ts';
 import type { MessageKey } from '../i18n/index.ts';
@@ -186,6 +187,8 @@ export class SheetEditorView {
   private worker: Worker | null = null;
   private nextId = 1;
   private replies = new Map<number, (m: FromWorker) => void>();
+  /** The asks among `replies` that are saves: closing lets these finish (see `close`). */
+  private saves = new Set<number>();
   private book: BookInfo | null = null;
   private geometry: SheetGeometry | null = null;
   private sheetIndex = 0;
@@ -374,6 +377,7 @@ export class SheetEditorView {
         if ('id' in m) {
           const reply = this.replies.get(m.id);
           this.replies.delete(m.id);
+          this.saves.delete(m.id);
           reply?.(m);
         }
     }
@@ -406,10 +410,14 @@ export class SheetEditorView {
   }
 
   close(): void {
-    this.worker?.terminate();
-    this.worker = null;
-    for (const reply of this.replies.values()) reply({ t: 'error', id: 0, message: 'closed' });
+    // A save asked for just before another document opens (the one that keeps a workbook just imported, say) is still written:
+    // the worker is let go of once it has answered, rather than at once, which would lose that workbook.
+    const saves = new Map([...this.replies].filter(([id]) => this.saves.has(id)));
+    for (const [id, reply] of this.replies) if (!saves.has(id)) reply({ t: 'error', id: 0, message: 'closed' });
     this.replies.clear();
+    this.saves.clear();
+    if (this.worker) finishSaves(this.worker, saves);
+    this.worker = null;
     this.renderer.reset();
     if (this.savedMinZoom !== null) {
       this.deps.camera.minZoom = this.savedMinZoom;
@@ -504,7 +512,9 @@ export class SheetEditorView {
    */
   async save(): Promise<{ file: Uint8Array; stored: Uint8Array; image: Uint8Array; sha256: string }> {
     // A cell being typed into is left alone: what is saved is what was entered (an autosave must never end someone's typing).
-    const reply = await this.ask<Extract<FromWorker, { t: 'saved' }>>({ t: 'save', id: this.id() });
+    const id = this.id();
+    this.saves.add(id);
+    const reply = await this.ask<Extract<FromWorker, { t: 'saved' }>>({ t: 'save', id });
     if (reply.lossy && !this.lossNoted) {
       this.lossNoted = true;
       this.deps.notify(t('sheet.csvLossy', { format: reply.lossyFormat ?? 'CSV' }));

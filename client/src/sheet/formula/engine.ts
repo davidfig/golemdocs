@@ -1,7 +1,8 @@
 // The calculation engine (docs/spreadsheets.md, "The formula engine"): it knows which formulas read which cells, works out
 // what an edit makes out of date, and calculates those cells, writing their values into the grid as the file would hold
 // them. Formulas read cells through the engine (it is their Host), so a cell not yet up to date is calculated when read;
-// a cell reached again while it is being calculated is a circular reference, and gives 0 as Excel does.
+// a cell reached again while it is being calculated is a circular reference: it reads as 0 there, and the cell it is
+// calculated for gives 0, as Excel does, so it does not count up with each recalculation.
 //
 // Dependencies are kept per formula run, not per cell: a reference in a run filled down a million rows is one entry, and
 // the rows of the run that read a changed row are worked out from how the reference moves along the run.
@@ -101,6 +102,16 @@ export class Engine implements Host {
   private dirtyByColumn = new Map<number, Set<number>>();
   /** Cells being calculated (a cell reached again is a circular reference). */
   private computing = new Set<number>();
+  /** Cells read while they were being calculated: they give 0 once done. */
+  private circularHit = new Set<number>();
+  /** The cells of circular references found by the last recalculation (Excel warns of them), as keys. */
+  circular: number[] = [];
+
+  /** The first cell of a circular reference the last recalculation found, or null. */
+  circularCell(): { sheet: number; row: number; col: number } | null {
+    const key = this.circular[0];
+    return key === undefined ? null : { sheet: keySheet(key), row: keyRow(key), col: keyColumn(key) };
+  }
   private depth = 0;
   private spills = new Map<number, Spill>();
   /** Cells filled by a spill, to the anchor's key. */
@@ -226,6 +237,10 @@ export class Engine implements Host {
 
   value(sheet: number, row: number, col: number): Scalar {
     const key = cellKeyOf(sheet, row, col);
+    if (this.computing.has(key)) {
+      this.circularHit.add(key);
+      return 0;
+    }
     if (this.dirty.has(key)) {
       // Read from outside a calculation (a conditional format), a deep chain is worked on from its far end.
       if (this.depth === 0 && !this.computing.size) this.settle(key);
@@ -279,9 +294,18 @@ export class Engine implements Host {
       }
       const column = grid.columns[c];
       if (!column) continue;
+      // Cells of the range being calculated now: a circular reference, read as 0.
+      let mine: Set<number> | null = null;
+      for (const key of this.computing) {
+        if (keySheet(key) !== ref.sheet || keyColumn(key) !== c) continue;
+        const r = keyRow(key);
+        if (r < ref.r0 || r > ref.r1) continue;
+        (mine ??= new Set()).add(r);
+        this.circularHit.add(key);
+      }
       column.forEach(ref.r0, Math.min(ref.r1 + 1, MAX_ROWS), (row, kind, value) => {
         if (kind === Kind.Empty || kind === Kind.Blank) return;
-        fn(this.scalarOf(kind, value), row, c);
+        fn(mine?.has(row) ? 0 : this.scalarOf(kind, value), row, c);
       });
     }
   }
@@ -345,6 +369,10 @@ export class Engine implements Host {
     } finally {
       this.depth--;
       this.computing.delete(key);
+    }
+    if (this.circularHit.delete(key)) {
+      result = 0;
+      this.circular.push(key);
     }
     if (result instanceof ArrayValue) this.spill(sheet, row, col, run, result);
     else {
@@ -734,6 +762,8 @@ export class Engine implements Host {
   private start(changed: CellBox[]): Job {
     this.index();
     this.time = 0;
+    this.circular = [];
+    this.circularHit.clear();
     this.release(changed);
     for (const box of changed) {
       const grid = this.worksheet(box.sheet)?.grid;

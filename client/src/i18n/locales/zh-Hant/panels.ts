@@ -183,6 +183,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.label': '概覽',
   'panels.pages.list': '頁面',
   'panels.pages.page': '第 {number} 頁',
+  'panels.pages.pageHidden': '第 {number} 頁，已隱藏',
+  'panels.pages.numberHidden': '{number}（已隱藏）',
   'panels.pages.delete': '刪除第 {number} 頁',
   'panels.pages.map': '文件概覽',
   'panels.pages.textMap': '檔案概覽',

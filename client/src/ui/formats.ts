@@ -609,13 +609,14 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
     case 'toggleToolbars':
       return true;
     // Pages and the text on them: a picture, a drawing and a text file in the text editor have no pages to lay out
-    // another way, measure or space, and no paragraph marks to show.
+    // another way, measure or space, and no paragraph marks to show; a workbook's grid and a deck's slides are laid out
+    // by their own editors, which show none of them.
     case 'viewMode':
     case 'toggleGrid':
     case 'toggleRuler':
     case 'toggleCollapsePages':
     case 'toggleFormattingMarks':
-      return !profile.imageTools && !profile.vectorTools && !profile.textEditor;
+      return !profile.imageTools && !profile.vectorTools && !profile.textEditor && !profile.sheetEditor && !profile.slidesEditor;
     case 'setFormMode':
       return profile.kind === 'pdf';
     case 'toggleMarkdownSource':

@@ -130,6 +130,25 @@ test('a workbook answers 204 without logging a failure: the page makes its index
   assert.deepEqual(logged, []);
 });
 
+test('a deck answers 204 without logging a failure: the page makes its index from its slides and notes', async () => {
+  const pptx = await writeZip([
+    { name: 'ppt/presentation.xml', data: new TextEncoder().encode('<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>') },
+  ]);
+  const r = await w.call(OWNER, 'POST', '/api/documents?name=Deck.pptx', { body: pptx, type: 'application/octet-stream' });
+  const doc = (await r.json()) as any;
+  const logged: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args);
+  try {
+    const answer = await index(OWNER, doc.id);
+    assert.equal(answer.status, 204);
+    assert.equal(answer.headers.get('x-index-at'), null);
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(logged, []);
+});
+
 test('deleting a document deletes its index too', async () => {
   const doc = await create('Zebra crossing');
   await index(OWNER, doc.id);

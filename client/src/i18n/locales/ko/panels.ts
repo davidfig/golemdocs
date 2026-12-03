@@ -183,6 +183,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.label': '전체 보기',
   'panels.pages.list': '페이지',
   'panels.pages.page': '{number}페이지',
+  'panels.pages.pageHidden': '{number}페이지, 숨김',
+  'panels.pages.numberHidden': '{number} (숨김)',
   'panels.pages.delete': '{number}페이지 삭제',
   'panels.pages.map': '문서 전체 보기',
   'panels.pages.textMap': '파일 전체 보기',

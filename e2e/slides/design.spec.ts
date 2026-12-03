@@ -114,3 +114,15 @@ test("one slide's background is set, reset to the master's, and undone", async (
   slide = slideXml(file.bytes, 'Quarterly review');
   expect(slide).toContain('<p:bg>');
 });
+
+test('the Theme dialog names its Slides choice as a group of two radios, Light and Dark', async ({ app, page }) => {
+  await open(app, page);
+  await app.menu('Slide', 'Theme');
+  const theme = page.getByRole('dialog', { name: 'Theme' });
+  const group = theme.getByRole('radiogroup', { name: 'Slides', exact: true });
+  await expect(group).toBeVisible();
+  await expect(group.getByRole('radio', { name: 'Light', exact: true })).toBeVisible();
+  await expect(group.getByRole('radio', { name: 'Dark', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(theme).toBeHidden();
+});

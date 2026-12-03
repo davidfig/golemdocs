@@ -643,7 +643,12 @@ style a cell's style becomes, interned, so most cells share a few); whole column
 style and the cells in it that hold something, never a million empty cells. Sort (`sort` edit, `currentRegion`, Excel's
 order and header guess; formulas move with their rows, their relative references as if copied). Replace and Replace All in
 the find bar (`replace` edit: the contents as typed, entered again as if typed). Double-clicking a column header's edge
-fits the column (the worker sends each style's longest texts, the page measures them with the cells' fonts).
+fits the column (the worker sends each style's longest texts, the page measures them with the cells' fonts). A number or
+date typed into a column of the default width that would show as `####` widens it the same way (`fitNumbers`, only
+the column's numbers measured), as a `columnWidth` edit with `join`, which History folds into the edit before it, so one
+undo takes back both; a CSV or TSV file opened with no widths of its own has its columns fitted so, without counting as a
+change. `=TODAY()`, `=NOW()` and `=DATE()` give a General cell a date format (`formulaFormat`). A pivot laid out again (Refresh, its field list, a
+field's sort or filter) widens its columns for all their text, whatever their width, the same joined way (`pivotEdit`).
 
 **Conditional formatting** (`sheet/conditional.ts`): read from the XML around the cells (and from an image's copy of it),
 evaluated in the worker as tiles are built (`ConditionalPainter`: `cellIs`, formula rules and every rule type Excel writes a
@@ -856,8 +861,10 @@ calculated here, which Excel opens and recalculates to the same values).
   that are not plain ranges) are recalculated on every change. The index is rebuilt after an edit that changes formulas.
 - *Calculating*: dirty cells are calculated in order down each column; a cell read while dirty is calculated first, so the
   order needs no sort; a chain deeper than 400 is worked on from its far end instead of recursing (`Defer`), so a chain of
-  a million cells does not overflow the stack; a cell reached again while it is being calculated is a circular reference
-  and keeps its value.
+  a million cells does not overflow the stack; a cell reached again while it is being calculated is a circular reference:
+  it reads as 0 there and the cell gives 0 (Excel's result without iteration, the same on every recalculation); the
+  engine lists such cells (`circular`), and the worker warns of one made by a typed or pasted formula. The page refuses
+  a typed formula that does not parse (`refusesFormula`), as Excel does, and keeps the cell open.
 - *Spills*: a dynamic formula's array fills the cells to its right and below unless one holds something (`#SPILL!`); the
   engine remembers which cells each spill filled, takes them back when it shrinks or is blocked, and recalculates it when a
   cell in its range is typed into or cleared. A spilled formula is kept as the file keeps one (an array formula over its

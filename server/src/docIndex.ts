@@ -23,11 +23,12 @@ import { readDocument } from "./fileStore.ts";
 import { storedDocx } from "./stored.ts";
 import { indexKey } from "./keys.ts";
 
-/** Whether stored bytes are a workbook (a ZIP with xl/workbook.xml). */
-function isWorkbook(bytes: Uint8Array): boolean {
+/** Whether stored bytes are a workbook (a ZIP with xl/workbook.xml) or a deck (one with ppt/presentation.xml): the page indexes those itself. */
+function isWorkbookOrDeck(bytes: Uint8Array): boolean {
   if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
   try {
-    return ZipArchive.read(bytes).entries.has("xl/workbook.xml");
+    const { entries } = ZipArchive.read(bytes);
+    return entries.has("xl/workbook.xml") || entries.has("ppt/presentation.xml");
   } catch {
     return false;
   }
@@ -45,7 +46,7 @@ const headers = (size: number, at: number): Record<string, string> => ({
   "x-content-type-options": "nosniff",
 });
 
-/** The document is fine, but the page makes its index (a PDF, a picture, a workbook): nothing here, and no error for the browser to log. */
+/** The document is fine, but the page makes its index (a PDF, a picture, a workbook, a deck): nothing here, and no error for the browser to log. */
 const notForTheServer = (): Response =>
   new Response(null, {
     status: 204,
@@ -75,8 +76,9 @@ export async function documentIndex(
   if (!bytes) throw new HttpError(404, "document file is missing");
   if (bytes === "too-large")
     throw new HttpError(413, "document too large to index");
-  // A workbook's index is made by the page, from its active sheet as shown (number formats and all), as a PDF's is.
-  if (isWorkbook(bytes)) return notForTheServer();
+  // A workbook's index is made by the page, from its active sheet as shown (number formats and all), as a PDF's is; a deck's
+  // too, from its slides' text and notes (formats/docBytes.ts), with the slides reader the server does not have.
+  if (isWorkbookOrDeck(bytes)) return notForTheServer();
   let encoded: Uint8Array;
   try {
     // A plain text file is kept as it is: its lines are its paragraphs.

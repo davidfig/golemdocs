@@ -187,6 +187,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.label': 'Panoramica',
   'panels.pages.list': 'Pagine',
   'panels.pages.page': 'Pagina {number}',
+  'panels.pages.pageHidden': 'Pagina {number}, nascosta',
+  'panels.pages.numberHidden': '{number} (nascosta)',
   'panels.pages.delete': 'Elimina pagina {number}',
   'panels.pages.map': 'Panoramica del documento',
   'panels.pages.textMap': 'Panoramica del file',

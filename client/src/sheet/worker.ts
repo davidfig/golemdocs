@@ -13,7 +13,8 @@ import { delimitedWdoc, type SheetLayout } from '../formats/wdoc.ts';
 import { applySheetLayout, DELIMITED_BATCH, DelimitedLoad, sheetLayout, writeDelimitedSheet } from './delimited.ts';
 import type { DelimitedFormat, DelimitedKind } from './delimited.ts';
 import { printNames } from './print.ts';
-import { parseRange } from './refs.ts';
+import { parseRange, rangeName } from './refs.ts';
+import { quoteSheet } from './formula/move.ts';
 import type { CellRange } from './model/worksheet.ts';
 import { currentRegion } from './edit.ts';
 import { chartScene } from './charts/scene.ts';
@@ -266,10 +267,10 @@ async function recalculate(sheet: number, changed: Changed): Promise<void> {
 }
 
 /** For each style in a column, its few longest shown texts (by characters): what fitting the column's width must measure. */
-function columnTexts(sheet: Worksheet, col: number): [string, number][] {
+function columnTexts(sheet: Worksheet, col: number, numbers = false): [string, number][] {
   const byStyle = new Map<number, string[]>();
   sheet.grid.columns[col]?.forEach(0, sheet.grid.rows, (row, kind, value, style) => {
-    if (kind === Kind.Empty || kind === Kind.Blank) return;
+    if (kind === Kind.Empty || kind === Kind.Blank || (numbers && kind !== Kind.Number)) return;
     // Merged cells don't count, as in Excel.
     if (sheet.merges.some((m) => m.c0 !== m.c1 && m.c0 <= col && m.c1 >= col && m.r0 <= row && m.r1 >= row)) return;
     const text = displayText(book!, kind, value, style).text;
@@ -408,6 +409,12 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         painters = new Map();
         if (sheetsMoved(m.op.kind)) resetEngine(m.op.kind === 'deleteSheet');
         else await recalculate(m.sheet, changed);
+        // A formula typed or pasted that makes a circular reference is warned of, as Excel does.
+        const loop = m.op.kind === 'input' || m.op.kind === 'paste' || m.op.kind === 'pasteCells' || m.op.kind === 'fill' ? engine?.circularCell() : null;
+        if (loop && !changed.message) {
+          const at = rangeName({ r0: loop.row, c0: loop.col, r1: loop.row, c1: loop.col });
+          changed.message = `circular:${loop.sheet === m.sheet ? at : `${quoteSheet(book.sheets[loop.sheet].name)}!${at}`}`;
+        }
         changed.info = info(book);
         return post({ t: 'changed', id: m.id, changed });
       }
@@ -566,7 +573,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       case 'columnTexts': {
         const sheet = book.sheets[m.sheet];
-        return post({ t: 'columnTexts', id: m.id, texts: sheet && isWorksheet(sheet) ? columnTexts(sheet, m.col) : [] });
+        return post({ t: 'columnTexts', id: m.id, texts: sheet && isWorksheet(sheet) ? columnTexts(sheet, m.col, m.numbers) : [] });
       }
       case 'copy': {
         const sheet = book.sheets[m.sheet];

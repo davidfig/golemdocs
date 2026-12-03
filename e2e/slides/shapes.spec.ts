@@ -99,3 +99,24 @@ test("a shape's fill is set from its context menu", async ({ app, page }) => {
   await page.keyboard.press(`${MOD}+z`);
   await expect.poll(async () => await shape(page, 'Oval')).toBeUndefined();
 });
+
+test('Insert › Text Box then Escape with nothing typed leaves no text box, and nothing to undo for it', async ({ app, page }) => {
+  await open(app, page);
+  const before = (await state(page)).slides[0].shapes.map((s) => s.name);
+  const couldUndo = (await state(page)).canUndo;
+  for (let i = 0; i < 2; i++) {
+    await app.menu('Insert', 'Text Box');
+    await expect.poll(async () => (await state(page)).editing).not.toBeNull();
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await state(page)).editing).toBeNull();
+    await expect.poll(async () => (await state(page)).slides[0].shapes.map((s) => s.name)).toEqual(before);
+    expect((await state(page)).selected).toEqual([]);
+    expect((await state(page)).canUndo).toBe(couldUndo);
+  }
+  // A text box typed in stays.
+  await app.menu('Insert', 'Text Box');
+  await expect.poll(async () => (await state(page)).editing).not.toBeNull();
+  await page.keyboard.type('Kept');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await state(page)).slides[0].shapes.some((s) => s.text === 'Kept')).toBe(true);
+});

@@ -53,3 +53,14 @@ test('Next and Previous Heading and Table only where the format has them (QA 6.1
   assert.ok(formatAllows(FORMATS.docx, jump('table')));
   assert.ok(!formatAllows(FORMATS.opml, jump('table')));
 });
+
+test('a workbook and a deck offer none of a document’s views, rulers or formatting marks, which their editors do not show (4.14)', () => {
+  for (const kind of ['xlsx', 'csv', 'pptx'] as const) {
+    for (const action of [{ kind: 'viewMode', mode: 'flow' }, { kind: 'toggleGrid' }, { kind: 'toggleRuler' }, { kind: 'toggleCollapsePages' }, { kind: 'toggleFormattingMarks' }] as const) {
+      assert.equal(formatAllows(FORMATS[kind], action), false, `${kind} ${action.kind}`);
+    }
+    assert.ok(formatAllows(FORMATS[kind], { kind: 'zoomBy', factor: 1.25 } as never), `${kind} still zooms`);
+  }
+  assert.ok(formatAllows(FORMATS.docx, { kind: 'toggleRuler' }));
+  assert.ok(formatAllows(FORMATS.docx, { kind: 'viewMode', mode: 'flow' }));
+});

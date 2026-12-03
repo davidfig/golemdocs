@@ -16,6 +16,9 @@ import type { LinkDraft, LinkTarget } from '../ui/linkPopover.ts';
 import type { LinkChoice } from '../ui/linkDialog.ts';
 import { hyperlinkArgument, linkFromAddress } from './links.ts';
 import { FormulaHint } from './formulaHint.ts';
+import { FormulaSyntaxError, parseFormula } from './formula/parser.ts';
+import { expandStructured, toFileFormula } from './formula/fileNames.ts';
+import { parseInput } from './input.ts';
 import { askFunction } from './functionDialog.ts';
 import type { DrawingLayer } from './drawingLayer.ts';
 import { IMAGE_REL } from './drawings.ts';
@@ -119,6 +122,10 @@ const SHEET_MIN_ZOOM = 0.001;
 let mediaCount = 0;
 
 const single = (row: number, col: number): CellRange => ({ r0: row, c0: col, r1: row, c1: col });
+/** A column's width for its widest text: the text, its padding on both sides, and a little room, as Excel leaves. */
+const fitWidth = (text: number): number => Math.ceil(text + 2 * CELL_PAD + 3);
+/** The columns of a range edited, to fit to what was put in them (at most 32). */
+const columnsOf = (r: CellRange): number[] => range(r.c0, Math.min(r.c1, r.c0 + 31));
 const norm = (a: { row: number; col: number }, b: { row: number; col: number }): CellRange => ({ r0: Math.min(a.row, b.row), c0: Math.min(a.col, b.col), r1: Math.max(a.row, b.row), c1: Math.max(a.col, b.col) });
 
 /** The Sheet menu's number formats, as Excel's en-US codes. */
@@ -209,7 +216,12 @@ export class SheetEditorView {
   /** The cell `content` is of (sheet:row:col): it comes a moment after the active cell changes. */
   private contentOf = '';
   /** The cell being edited, how editing began (typing over it, or F2 / a double click to change it), and its text. */
-  private editing: { row: number; col: number; mode: 'enter' | 'edit' } | null = null;
+  /** The cell being edited; `pending` while its contents (to edit) have not come from the worker yet. */
+  /** A delimited file being opened with no column widths of its own: its numbers' columns are fitted once it is read. */
+  private fitOnOpen = false;
+  /** The column a run of Tabs began in, for the Enter that ends it (`move`); null once anything else moves the selection. */
+  private tabStart: number | null = null;
+  private editing: { row: number; col: number; mode: 'enter' | 'edit'; pending?: boolean } | null = null;
   private copied: CellRange | null = null;
   /** The sheet the copied range is on, and the text it put on the clipboard (to know a paste is of it). */
   private copiedFrom: { sheet: number; text: string } | null = null;
@@ -358,6 +370,11 @@ export class SheetEditorView {
         this.renderer.invalidate(this.sheetIndex);
         this.showTabs();
         this.deps.render();
+        if (this.fitOnOpen) {
+          this.fitOnOpen = false;
+          const cols = this.info?.cols ?? 0;
+          if (cols) void this.fitNumbers(range(0, Math.min(cols, 64) - 1), { opening: true });
+        }
         break;
       case 'image':
         this.onImage?.(new Uint8Array(m.bytes), m.sha256);
@@ -397,6 +414,8 @@ export class SheetEditorView {
     const buffer = bytes.slice().buffer;
     const imageBuffer = image ? image.slice().buffer : null;
     this.send({ t: 'open', name, bytes: buffer, image: imageBuffer, format, layout }, imageBuffer ? [buffer, imageBuffer] : [buffer]);
+    // A CSV or TSV file has no column widths until they are set here: its dates and long numbers are fitted once it is read.
+    this.fitOnOpen = !!format && !layout?.columns?.length;
     this.savedMinZoom = this.deps.camera.minZoom;
     this.deps.camera.minZoom = SHEET_MIN_ZOOM;
     this.el.hidden = false;
@@ -559,7 +578,7 @@ export class SheetEditorView {
       choices: this.content.list && !this.editing ? { ...this.active } : null,
       active: this.active,
       editing: this.editing,
-      copied: this.copied,
+      copied: this.shownCopy(),
       darkPages,
       forced,
     });
@@ -583,6 +602,7 @@ export class SheetEditorView {
   // --- The selection ---
 
   private select(row: number, col: number, extend = false, keepRanges = false): void {
+    this.tabStart = null;
     row = Math.max(0, Math.min(MAX_ROWS - 1, row));
     col = Math.max(0, Math.min(MAX_COLUMNS - 1, col));
     if (extend) {
@@ -705,11 +725,13 @@ export class SheetEditorView {
     this.content = reply.content;
     this.contentOf = `${this.sheetIndex}:${at.row}:${at.col}`;
     if (!this.editing) this.formulaInput.value = reply.content.input;
+    else if (this.editing.pending && this.editing.row === at.row && this.editing.col === at.col) this.contentCame(reply.content);
     // A locked cell of a protected sheet can't be typed into from the formula bar either.
     this.placeEditor();
     this.formulaInput.readOnly = !!reply.content.locked;
     const sel = this.selection;
-    this.nameBox.value = sel.r0 === sel.r1 && sel.c0 === sel.c1 ? `${columnName(at.col)}${at.row + 1}` : rangeName(sel);
+    // Not while a name is being typed into it (a late edit reloads the active cell).
+    if (document.activeElement !== this.nameBox) this.nameBox.value = sel.r0 === sel.r1 && sel.c0 === sel.c1 ? `${columnName(at.col)}${at.row + 1}` : rangeName(sel);
     void this.speak();
   }
 
@@ -766,9 +788,11 @@ export class SheetEditorView {
     if (this.readOnly || !this.book) return;
     // A locked cell of a protected sheet is not typed into (the worker refuses the edit too, if the content was late).
     if (this.content.locked && this.contentOf === `${this.sheetIndex}:${this.active.row}:${this.active.col}`) return this.deps.notify(t('sheet.sheetProtected'));
-    this.editing = { ...this.active, mode };
+    // Until the cell's contents come (a double-click right after the click that picked it), `content` is the last cell's.
+    const known = this.freshInput();
+    this.editing = { ...this.active, mode, pending: text === null && known === null };
     this.cellEditor.setAttribute('aria-label', t('a11y.sheet.editing', { cell: cellName(this.active.row, this.active.col) }));
-    const value = text ?? this.content.input;
+    const value = text ?? known ?? '';
     this.cellEditor.value = value;
     this.formulaInput.value = value;
     this.cellEditor.hidden = false;
@@ -777,6 +801,28 @@ export class SheetEditorView {
     this.cellEditor.setSelectionRange(value.length, value.length);
     this.renderer.rebuild(this.sheetIndex, single(this.active.row, this.active.col));
     this.deps.render();
+  }
+
+  /** The active cell's contents as typed, or null while they have not come from the worker yet. */
+  private freshInput(): string | null {
+    return this.contentOf === `${this.sheetIndex}:${this.active.row}:${this.active.col}` ? this.content.input : null;
+  }
+
+  /** The contents of a cell opened for editing before they came: put before whatever was typed meanwhile. */
+  private contentCame(content: CellContent): void {
+    const e = this.editing!;
+    e.pending = false;
+    if (content.locked) {
+      this.commitEdit(false);
+      this.deps.notify(t('sheet.sheetProtected'));
+      return;
+    }
+    const value = content.input + this.cellEditor.value;
+    const caret = content.input.length + (this.cellEditor.selectionStart ?? this.cellEditor.value.length);
+    this.cellEditor.value = value;
+    this.formulaInput.value = value;
+    this.cellEditor.setSelectionRange(caret, caret);
+    this.placeEditor();
   }
 
   /**
@@ -851,8 +897,29 @@ export class SheetEditorView {
     });
   }
 
+  /**
+   * Whether what is being entered is a formula that does not read (`=SUM(`, `=1+`): then it says so and editing goes on,
+   * as Excel refuses one, rather than entering text that shows #NAME?.
+   */
+  private refusesFormula(): boolean {
+    if (!this.editing) return false;
+    const parsed = parseInput(this.cellEditor.value);
+    if (parsed.kind !== 'formula') return false;
+    for (const text of [parsed.text, toFileFormula(expandStructured(parsed.text, null))]) {
+      try {
+        parseFormula(text);
+        return false;
+      } catch (e) {
+        if (!(e instanceof FormulaSyntaxError)) return false;
+      }
+    }
+    this.deps.notify(t('sheet.formulaProblem'));
+    if (document.activeElement !== this.formulaInput) this.cellEditor.focus({ preventScroll: true });
+    return true;
+  }
+
   /** Ends editing, keeping what was typed (`commit`) or not; then moves as Enter or Tab would. */
-  private commitEdit(commit = true, move?: { dRow: number; dCol: number }, fillSelection = false): void {
+  private commitEdit(commit = true, move?: { dRow: number; dCol: number; key?: 'tab' | 'enter' }, fillSelection = false): void {
     const e = this.editing;
     if (!e) return;
     this.editing = null;
@@ -860,13 +927,25 @@ export class SheetEditorView {
     const text = this.cellEditor.value;
     this.cellEditor.hidden = true;
     this.renderer.rebuild(this.sheetIndex, single(e.row, e.col));
-    if (commit && text !== this.content.input) {
-      const range = fillSelection ? this.selection : single(e.row, e.col);
-      void this.edit({ kind: 'input', range, text });
+    const range = fillSelection ? this.selection : single(e.row, e.col);
+    // What the cell holds now, if it has come (`content` may still be another cell's).
+    const before = !e.pending && this.contentOf === `${this.sheetIndex}:${e.row}:${e.col}` ? this.content.input : null;
+    if (commit && e.pending) {
+      // Ended before the cell's contents came: what was typed goes after them, as if they had been there.
+      const sheet = this.sheetIndex;
+      void this.ask<Extract<FromWorker, { t: 'cell' }>>({ t: 'cell', id: this.id(), sheet, row: e.row, col: e.col })
+        .then((reply) => {
+          if (text && sheet === this.sheetIndex) void this.edit({ kind: 'input', range, text: reply.content.input + text });
+        })
+        .catch(() => {});
+    } else if (commit && text !== before) {
+      void this.edit({ kind: 'input', range, text }).then((changed) => {
+        if (changed?.ranges.length) void this.fitNumbers(columnsOf(changed.ranges[0]));
+      });
     } else if (!commit) {
       this.formulaInput.value = this.content.input;
     }
-    if (move) this.move(move.dRow, move.dCol, false);
+    if (move) this.move(move.dRow, move.dCol, false, move.key);
     this.focus();
     this.deps.render();
   }
@@ -874,14 +953,22 @@ export class SheetEditorView {
   /** Edits sent and not answered yet: they can be undone already (the worker answers in order). */
   private inFlight = 0;
 
-  /** Asks the worker for an edit, then draws what it changed. */
-  private async edit(op: EditOp): Promise<Changed | null> {
+  /** The copied range drawn with a dashed edge: only on the sheet it was copied from. */
+  private shownCopy(): CellRange | null {
+    return this.copied && this.copiedFrom?.sheet === this.sheetIndex ? this.copied : null;
+  }
+
+  /** Asks the worker for an edit, then draws what it changed. `quiet`: not a change to the file (fitting a CSV just read). */
+  private async edit(op: EditOp, quiet = false): Promise<Changed | null> {
     if (this.readOnly || !this.worker) return null;
     this.inFlight++;
     if (op.kind !== 'activeSheet') this.onState?.();
     try {
       const reply = await this.ask<Extract<FromWorker, { t: 'changed' }>>({ t: 'edit', id: this.id(), sheet: this.sheetIndex, op });
-      this.applyChanged(reply.changed);
+      // An edit of the cells ends the copy (Excel's marching ants go away), unless it is the paste of it.
+      if (reply.changed.ranges.length && op.kind !== 'pasteCells') this.copied = null;
+      this.applyChanged(reply.changed, quiet);
+      if (quiet) return reply.changed;
       // An edit that changed no cells (frozen panes, protection) still changed the workbook: it is saved.
       if (!reply.changed.ranges.length && !reply.changed.message && op.kind !== 'activeSheet') this.onEdit?.();
       return reply.changed;
@@ -1002,7 +1089,7 @@ export class SheetEditorView {
   private pivotItems(pivot: number): PopupItem[] {
     return [
       { label: t('sheet.op.pivotFields'), run: () => void this.editPivotFields(pivot) },
-      { label: t('sheet.op.refreshPivots'), run: () => void this.edit({ kind: 'refreshPivots' }) },
+      { label: t('sheet.op.refreshPivots'), run: () => void this.pivotEdit({ kind: 'refreshPivots' }) },
     ];
   }
 
@@ -1050,7 +1137,15 @@ export class SheetEditorView {
     const choice = await askPivotFields(facts.names, facts.values, facts.choice);
     this.afterCard();
     if (!choice || JSON.stringify(choice) === JSON.stringify(facts.choice)) return;
-    void this.edit({ kind: 'pivotFields', index, choice });
+    void this.pivotEdit({ kind: 'pivotFields', index, choice });
+  }
+
+  /** An edit that lays a pivot table out again; its columns then fit what it shows. */
+  private async pivotEdit(op: EditOp): Promise<void> {
+    const changed = await this.edit(op);
+    if (!changed?.ranges.length || changed.message) return;
+    const cols = [...new Set(changed.ranges.flatMap((r) => columnsOf(r)))].sort((a, b) => a - b);
+    await this.fitNumbers(cols, { pivot: true });
   }
 
   /** Select Data: the chart's series and categories in a dialog. */
@@ -1089,7 +1184,7 @@ export class SheetEditorView {
     this.deps.render();
   }
 
-  private applyChanged(changed: Changed): void {
+  private applyChanged(changed: Changed, quiet = false): void {
     if (changed.message) this.deps.notify(messageFor(changed.message));
     if (changed.info) {
       this.book = changed.info;
@@ -1100,7 +1195,7 @@ export class SheetEditorView {
     }
     if (changed.ranges.length) {
       this.renderer.invalidate(this.sheetIndex, changed.ranges);
-      this.onEdit?.();
+      if (!quiet) this.onEdit?.();
     }
     for (const sheet of changed.elsewhere ?? []) this.renderer.invalidate(sheet);
     if (changed.select) {
@@ -1198,7 +1293,9 @@ export class SheetEditorView {
     for (const editor of [this.cellEditor, this.formulaInput]) for (const type of ['input', 'keyup', 'click', 'focus']) editor.addEventListener(type, () => this.updateHint());
     this.formulaInput.addEventListener('focus', () => {
       if (!this.editing) {
-        this.editing = { ...this.active, mode: 'edit' };
+        const known = this.freshInput();
+        this.editing = { ...this.active, mode: 'edit', pending: known === null };
+        if (known === null) this.formulaInput.value = '';
         this.cellEditor.value = this.formulaInput.value;
       }
     });
@@ -1215,6 +1312,11 @@ export class SheetEditorView {
         e.preventDefault();
         this.focus();
       }
+    });
+    // Left without going anywhere: it names the selection again.
+    this.nameBox.addEventListener('blur', () => {
+      const sel = this.selection;
+      this.nameBox.value = sel.r0 === sel.r1 && sel.c0 === sel.c1 ? `${columnName(this.active.col)}${this.active.row + 1}` : rangeName(sel);
     });
     this.tabList.addEventListener('keydown', (e) => this.tabKey(e));
     onContextMenu(this.tabList, (e) => {
@@ -1353,11 +1455,11 @@ export class SheetEditorView {
           else return false;
           return true;
         case 'Tab':
-          this.move(0, e.shiftKey ? -1 : 1, true);
+          this.move(0, e.shiftKey ? -1 : 1, true, 'tab');
           return true;
         case 'Enter':
           if (mod || e.altKey) return false;
-          this.move(e.shiftKey ? -1 : 1, 0, true);
+          this.move(e.shiftKey ? -1 : 1, 0, true, 'enter');
           return true;
         case 'F2':
           // Shift+F2: the cell's note, to read or change (Excel's).
@@ -1431,11 +1533,13 @@ export class SheetEditorView {
       case 'Enter':
         if (e.altKey || (IS_MAC && e.ctrlKey && !e.metaKey)) return; // a line break in the cell
         e.preventDefault();
-        this.commitEdit(true, mod ? undefined : { dRow: e.shiftKey ? -1 : 1, dCol: 0 }, mod);
+        if (this.refusesFormula()) return;
+        this.commitEdit(true, mod ? undefined : { dRow: e.shiftKey ? -1 : 1, dCol: 0, key: 'enter' }, mod);
         return;
       case 'Tab':
         e.preventDefault();
-        this.commitEdit(true, { dRow: 0, dCol: e.shiftKey ? -1 : 1 });
+        if (this.refusesFormula()) return;
+        this.commitEdit(true, { dRow: 0, dCol: e.shiftKey ? -1 : 1, key: 'tab' });
         return;
       case 'Escape':
         e.preventDefault();
@@ -1450,6 +1554,7 @@ export class SheetEditorView {
           e.preventDefault();
           const dRow = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
           const dCol = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+          if (this.refusesFormula()) return;
           this.commitEdit(true, { dRow, dCol });
         }
         return;
@@ -1461,13 +1566,20 @@ export class SheetEditorView {
   }
 
   /** Enter and Tab move within the selection when it is more than one cell, else to the next cell. */
-  private move(dRow: number, dCol: number, withinSelection: boolean): void {
+  /**
+   * Moves the active cell, within the selection or (one cell selected) out of it. `key` says Tab or Enter moved it:
+   * Enter after a run of Tabs goes down to the column the run began in (Excel's way of typing a table row by row).
+   */
+  private move(dRow: number, dCol: number, withinSelection: boolean, key?: 'tab' | 'enter'): void {
     const g = this.geometry;
     if (!g) return;
     const sel = this.selection;
     const many = withinSelection && (sel.r0 !== sel.r1 || sel.c0 !== sel.c1);
     if (!many) {
-      this.select(dRow ? g.step(g.rows, this.active.row, dRow) : this.active.row, dCol ? g.step(g.cols, this.active.col, dCol) : this.active.col);
+      const start = key === 'tab' ? (this.tabStart ?? this.active.col) : null;
+      const col = key === 'enter' && dRow > 0 && this.tabStart !== null ? this.tabStart : dCol ? g.step(g.cols, this.active.col, dCol) : this.active.col;
+      this.select(dRow ? g.step(g.rows, this.active.row, dRow) : this.active.row, col);
+      this.tabStart = start;
       return;
     }
     let { row, col } = this.active;
@@ -1562,7 +1674,7 @@ export class SheetEditorView {
       // Ctrl/⌘-click adds a range or follows a link: never a double click that edits the cell.
       clicks = 1;
       const { row, col } = hit;
-      const known = row === this.active.row && col === this.active.col ? this.content.input : undefined;
+      const known = row === this.active.row && col === this.active.col ? (this.freshInput() ?? undefined) : undefined;
       void this.formulaLink(row, col, known).then((url) => {
         if (!url) return;
         if (this.ranges.length > 1) this.ranges.pop();
@@ -1570,6 +1682,8 @@ export class SheetEditorView {
         this.deps.render();
       });
     }
+    // A click elsewhere enters what was typed, unless it is a formula that does not read (it stays to be put right).
+    if (this.editing && this.refusesFormula()) return;
     if (this.editing) this.commitEdit(true);
     this.focus();
     const g = this.geometry;
@@ -1799,24 +1913,50 @@ export class SheetEditorView {
     const cols = whole ? range(whole.c0, Math.min(whole.c1, whole.c0 + 256)) : [col];
     const widths: number[] = [];
     for (const c of cols) {
-      const reply = await this.ask<Extract<FromWorker, { t: 'columnTexts' }>>({ t: 'columnTexts', id: this.id(), sheet: this.sheetIndex, col: c }).catch(() => null);
-      if (!reply) return;
-      const missing = [...new Set(reply.texts.map(([, s]) => s))].filter((s) => !this.renderer.styleOf(s));
-      if (missing.length) {
-        const styles = await this.ask<Extract<FromWorker, { t: 'styles' }>>({ t: 'styles', id: this.id(), ids: missing }).catch(() => null);
-        for (const [i, style] of styles?.styles ?? []) this.renderer.rememberStyle(i, style);
-      }
-      let widest = 0;
-      for (const [text, s] of reply.texts) {
-        const style = this.renderer.styleOf(s);
-        const w = style ? this.renderer.textWidth(text, style) : null;
-        if (w !== null) widest = Math.max(widest, w);
-      }
+      const widest = await this.widestText(c, false);
+      if (widest === null) return;
       widths.push(widest);
     }
-    // Text, its padding on both sides, and a little room, as Excel leaves; an empty column goes back to the default width.
-    const sizes = widths.map((w) => (w ? Math.ceil(w + 2 * CELL_PAD + 3) : null));
+    // An empty column goes back to the default width.
+    const sizes = widths.map((w) => (w ? fitWidth(w) : null));
     for (let i = 0; i < cols.length; i++) void this.edit({ kind: 'columnWidth', cols: [cols[i]], size: sizes[i] });
+  }
+
+  /** The width of a column's widest shown text (only its numbers' and dates': `numbers`), or null if the worker is gone. */
+  private async widestText(col: number, numbers: boolean): Promise<number | null> {
+    const reply = await this.ask<Extract<FromWorker, { t: 'columnTexts' }>>({ t: 'columnTexts', id: this.id(), sheet: this.sheetIndex, col, numbers }).catch(() => null);
+    if (!reply) return null;
+    const missing = [...new Set(reply.texts.map(([, s]) => s))].filter((s) => !this.renderer.styleOf(s));
+    if (missing.length) {
+      const styles = await this.ask<Extract<FromWorker, { t: 'styles' }>>({ t: 'styles', id: this.id(), ids: missing }).catch(() => null);
+      for (const [i, style] of styles?.styles ?? []) this.renderer.rememberStyle(i, style);
+    }
+    let widest = 0;
+    for (const [text, s] of reply.texts) {
+      const style = this.renderer.styleOf(s);
+      const w = style ? this.renderer.textWidth(text, style) : null;
+      if (w !== null) widest = Math.max(widest, w);
+    }
+    return widest;
+  }
+
+  /**
+   * Widens columns of the default width whose numbers or dates would show as ####, as Excel does when one is typed: the
+   * widening is part of that edit (undone with it). `opening`: a CSV file just read, whose columns are fitted without
+   * counting as a change to it. `pivot`: the columns a pivot table was laid out in, widened for all their text, whatever
+   * their width (Excel's "autofit column widths on update").
+   */
+  private async fitNumbers(cols: number[], how: { opening?: boolean; pivot?: boolean } = {}): Promise<void> {
+    const sheet = this.sheetIndex;
+    for (const c of cols) {
+      const g = this.geometry;
+      if (!g || this.readOnly || sheet !== this.sheetIndex) return;
+      if ((g.cols.custom(c) && !how.pivot) || g.cols.hidden(c)) continue;
+      const widest = await this.widestText(c, !how.pivot);
+      if (widest === null || sheet !== this.sheetIndex) return;
+      const need = widest ? fitWidth(widest) : 0;
+      if (need > (this.geometry ?? g).cols.size(c)) await this.edit({ kind: 'columnWidth', cols: [c], size: need, join: true }, how.opening);
+    }
   }
 
   /** The sheet's AutoFilter, its tables' (`table` names a table's) and its pivots' field buttons (a cell each). */
@@ -1892,8 +2032,8 @@ export class SheetEditorView {
       clientX: canvas.left + x,
       clientY: canvas.top + y + 8,
       fields: pivot.fields.length > 1 ? { names: pivot.fields.map((f) => f.name), current: which, choose: (i) => void this.openPivotFilter(pivot, x, y, i) } : undefined,
-      sort: (descending) => void this.edit({ kind: 'pivotField', index: pivot.index, field, sort: descending ? 'descending' : 'ascending' }),
-      apply: (choice) => void this.edit({ kind: 'pivotField', index: pivot.index, field, shown: choice.values }),
+      sort: (descending) => void this.pivotEdit({ kind: 'pivotField', index: pivot.index, field, sort: descending ? 'descending' : 'ascending' }),
+      apply: (choice) => void this.pivotEdit({ kind: 'pivotField', index: pivot.index, field, shown: choice.values }),
       closed: () => this.focus(),
     });
   }
@@ -1921,7 +2061,7 @@ export class SheetEditorView {
    * give the focus back without the caret (keys then type nothing), so the focus is taken away and given again.
    */
   private afterCard(): void {
-    if (this.editing && this.formulaInput.value === this.content.input) this.commitEdit(false);
+    if (this.editing && this.formulaInput.value === (this.editing.pending ? '' : this.content.input)) this.commitEdit(false);
     (document.activeElement as HTMLElement | null)?.blur();
     this.focus();
   }
@@ -2580,7 +2720,12 @@ export class SheetEditorView {
       this.copied = range;
       this.copiedFrom = { sheet: this.sheetIndex, text: reply.text };
       this.deps.render();
-      if (cut) await this.edit({ kind: 'clear', ranges: [range], what: 'all' });
+      if (cut) {
+        await this.edit({ kind: 'clear', ranges: [range], what: 'all' });
+        // The cut's own clearing keeps the range marked, for its paste.
+        this.copied = range;
+        this.deps.render();
+      }
     } catch (e) {
       this.deps.notify(messageFor((e as Error).message));
     }
@@ -2756,7 +2901,11 @@ export class SheetEditorView {
     tab.replaceWith(field);
     field.focus();
     field.select();
+    let finished = false;
     const done = (keep: boolean) => {
+      // Taking the field away blurs it, which would end it a second time.
+      if (finished) return;
+      finished = true;
       field.remove();
       if (keep && field.value !== this.book?.sheets[index]?.name) void this.edit({ kind: 'renameSheet', sheet: index, name: field.value });
       this.showTabs();
@@ -2894,7 +3043,7 @@ export class SheetEditorView {
         void this.editNote();
         return;
       case 'refreshPivots':
-        void this.edit({ kind: 'refreshPivots' });
+        void this.pivotEdit({ kind: 'refreshPivots' });
         return;
       case 'insertPivot':
         void this.insertPivot(this.ranges.length === 1 ? sel : { r0: this.active.row, c0: this.active.col, r1: this.active.row, c1: this.active.col });
@@ -3160,6 +3309,7 @@ export class SheetEditorView {
       ranges: this.ranges,
       editing: this.editing,
       content: this.content,
+      copied: this.shownCopy(),
       info: this.info && {
         name: this.info.name,
         rows: this.info.rows,
@@ -3234,6 +3384,7 @@ async function writeClipboard(text: string, html: string): Promise<void> {
 /** The source of a live link on the clipboard: an element with `data-golem-live`, or text that is only `![[…]]` of an address only a live block can show. */
 function messageFor(code: string): string {
   if (code.startsWith('live:')) return t('live.readOnly', { source: code.slice(5) });
+  if (code.startsWith('circular:')) return t('sheet.circular', { cell: code.slice(9) });
   switch (code) {
     case 'empty':
     case 'tooLong':

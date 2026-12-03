@@ -3,8 +3,9 @@
 // presentation's `p:defaultTextStyle` for any other shape), the master's and layout's placeholder list styles, the shape's
 // own list style, then the paragraph's own properties. The reading itself is DrawingML's (drawingml/text.ts).
 
-import type { XmlElement } from '@golemdocs/docx';
-import type { Deck, DeckPart, SlidePart } from './deck.ts';
+import { el, type XmlElement } from '@golemdocs/docx';
+import { isSlidePart, type Deck, type DeckPart, type SlidePart } from './deck.ts';
+import { t } from '../i18n/index.ts';
 import { at, kid, kids } from './ooxml.ts';
 import { styleRef, type ResolvedShape } from './shapes.ts';
 import { bodySettings, readBody, type Paragraph, type TextBody, type TextContext as DrawingTextContext } from '../drawingml/text.ts';
@@ -72,9 +73,28 @@ export function shapeText(shape: ResolvedShape, tc: TextContext): TextBody {
   return { settings, paragraphs, element: txBody ?? null };
 }
 
-/** The prompt a placeholder shows while it is empty (its layout's text), for the editor. */
+/**
+ * The prompt a slide's empty title, subtitle or text placeholder shows, as PowerPoint words it ("Click to add title"); null for
+ * other kinds (a picture's, a chart's...), which show their layout's text. A layout and master's own text ("Click to edit Master
+ * title style") is the master view's prompt.
+ */
+function slidePrompt(type: string): string | null {
+  if (type === 'title' || type === 'ctrTitle') return t('slides.prompt.title');
+  if (type === 'subTitle') return t('slides.prompt.subtitle');
+  if (type === 'body' || type === 'obj') return t('slides.prompt.text');
+  return null;
+}
+
+/** The prompt a placeholder shows while it is empty, for the editor: on a slide, PowerPoint's wording or its layout's own (`hasCustomPrompt`); on a layout, its master's text. */
 export function promptText(shape: ResolvedShape, tc: TextContext): Paragraph[] | null {
   if (!shape.placeholder) return null;
+  const custom = at(shape.inherits[0], 'p:nvSpPr/p:nvPr/p:ph')?.attrs.hasCustomPrompt;
+  const wording = isSlidePart(shape.part) && custom !== '1' && custom !== 'true' ? slidePrompt(shape.placeholder.type) : null;
+  if (wording !== null) {
+    // One paragraph at the first level, with the shape's styles.
+    const txBody = el('p:txBody', {}, [el('a:bodyPr'), el('a:p', {}, [el('a:r', {}, [el('a:rPr', { lang: 'en-US' }), el('a:t', {}, [wording])])])]);
+    return readBody(txBody, styleSources(shape, tc.deck), bodySettings(shape), tc);
+  }
   for (const from of shape.inherits) {
     const txBody = kid(from, 'p:txBody');
     if (!txBody || !kids(txBody, 'a:p').some((p) => kids(p, 'a:r').length)) continue;

@@ -650,7 +650,8 @@ export class ShapeEditor<P> {
       case 'Escape': {
         const owner = edit.owner;
         this.leaveText();
-        this.selected = [owner];
+        // Still selected, unless the host dropped the shape on leaving its text (an empty new text box).
+        if (this.selected.includes(owner)) this.selected = [owner];
         this.host.redraw();
         return true;
       }

@@ -121,7 +121,7 @@ test('cells are formatted with the app’s formatting commands and the Sheet men
   await expect.poll(async () => (await state(page)).content.look?.bold).toBe(true);
   await app.menu('Sheet', 'Number Format', 'Percentage');
   await expect.poll(async () => (await state(page)).content.display).toBe('25.00%');
-  await app.menu('Sheet', 'Decrease Decimal');
+  await app.menu('Sheet', 'Number Format', 'Decrease Decimal');
   await expect.poll(async () => (await state(page)).content.display).toBe('25.0%');
   await page.keyboard.press(`${MOD}+z`);
   await expect.poll(async () => (await state(page)).content.display).toBe('25.00%');
@@ -537,7 +537,10 @@ test('Insert › PivotTable makes a pivot on a new sheet from the field list; it
   await page.getByRole('menuitem', { name: 'PivotTable Fields' }).click();
   await area(1, 'Columns')();
   await dialog.getByRole('button', { name: 'OK' }).click();
-  await clickCell(page, 3, 1);
+  // By name: the pivot's columns widen to fit it just after, which would move a click.
+  const nameBox = page.getByRole('textbox', { name: 'Name box' });
+  await nameBox.fill('B4');
+  await nameBox.press('Enter');
   await expect.poll(async () => (await state(page)).content.input).toBe('Pens');
 });
 
@@ -964,7 +967,9 @@ test('copying and pasting cells in a workbook moves their formulas; Paste Values
   await page.keyboard.press('Tab');
   await page.keyboard.type('=F2*10');
   await page.keyboard.press('Enter');
+  // Enter after the Tab went back to F, a row down.
   await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await state(page)).active).toEqual({ row: 1, col: 6 });
   await page.keyboard.press(`${MOD}+c`);
   await clickCell(page, 4, 6);
@@ -978,7 +983,7 @@ test('copying and pasting cells in a workbook moves their formulas; Paste Values
 test('rows inserted from the Sheet menu move the cells below', async ({ app, page }) => {
   await open(app, page);
   await clickCell(page, 2, 0);
-  await app.menu('Sheet', 'Insert Rows Above');
+  await app.menu('Sheet', 'Insert', 'Insert Rows Above');
   await clickCell(page, 3, 0);
   // The case that was in row 3 (its text in column A) is in row 4 now.
   await expect.poll(async () => (await state(page)).content.input).toBe('=VLOOKUP("APPLE",Data!C1:D5,2,FALSE)');

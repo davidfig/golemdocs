@@ -55,6 +55,28 @@
 - Zooming in or out from the keyboard, the View menu or the zoom box keeps the caret where it is, rather than leaving a blank part of the page on screen.
 - Opening the Comments pane (or another pane) beside a page shown at 100% no longer zooms it out.
 - A document's right-click menu now has Font…, Paragraph…, Bullets and Numbering, and Hyperlink… and Comment, as in Word, and offers Synonyms only for a word rather than a whole selection.
+### Changed
+
+- Typing a table row by row in a sheet: after a run of Tabs, Enter goes to the next row of the column the run began in, as in Excel, instead of further to the right.
+- Workbooks and presentations no longer offer View › Print Layout, Flow, Page Grid, Ruler, Hide Space Between Pages and Formatting Marks, or the ¶ button, which did nothing to them. In a presentation, the status bar's Page Grid button opens the Slide Sorter and Print Layout goes back to the slides; a workbook's status bar has no view buttons.
+- The Sheet menu fits on a laptop's screen: Insert, Delete, Clear, Hide and Unhide, Freeze, Merge and Alignment are now submenus, and Increase and Decrease Decimal are in Number Format.
+
+### Fixed
+
+- Sorting with a whole column selected (click its letter, then Sheet › Sort A to Z or Z to A) sorts the rows of the whole table that column belongs to, so every row keeps its own cells. It used to reorder that column alone.
+- Double-clicking a cell right after clicking it no longer opens the editor with the previous cell's text, and text typed into a cell is no longer lost when it matches the cell you just left.
+- Sheet › Rename Sheet now turns the sheet's tab into a name field, as the tab's own menu does. It used to do nothing, and what you typed went into a cell.
+- The dashed edge around copied cells goes away once you change the sheet (typing, sorting, inserting rows), and is no longer drawn on other sheets. The copy can still be pasted on another sheet.
+- A date or long number typed into a column of the standard width now widens the column to fit instead of showing `#######`, and Undo takes both back. A CSV file's date columns are wide enough for their dates when it opens. `=TODAY()`, `=NOW()` and `=DATE()` show a date rather than a serial number.
+- A pivot table's columns widen to fit its labels and values when it is refreshed or its fields change, as in Excel, so headings such as "Sum of Amount" are no longer cut off.
+- A circular reference (a formula that refers to its own cell, directly or through others) now shows 0 and says so when you enter it, as Excel does. It used to count up by one each time the sheet recalculated.
+- A formula that cannot be read, such as `=SUM(` or `=1+`, is no longer entered as text showing `#NAME?`: a message says what is wrong and the cell stays open to put it right. To type text that starts with =, put an apostrophe before it.
+- Opening or editing a PowerPoint presentation no longer logs a search-index error.
+- Slides: a hidden slide's "(hidden)" mark in Print Layout is no longer cut off; when the margin is too narrow it shows as a tag in the slide's corner.
+- Slides: Insert › Text Box followed by Escape (or clicking away) without typing no longer leaves an empty text box behind.
+- Slides: the Overview strip shows slides in their new order straight away after adding, duplicating, moving, deleting or undoing, and marks hidden slides "(hidden)", for screen readers too.
+- Screen readers now read a dialog's set of choice buttons as a named group of separate options: in Slide › Theme, "Slides" with "Light" and "Dark", where the first button used to be read as "SlidesLightDark".
+- Slides: empty placeholders on a slide now say "Click to add title" and "Click to add text" instead of the master's "Click to edit Master title style".
 
 ## 0.56.0 - 2026-12-03
 

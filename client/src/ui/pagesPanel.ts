@@ -25,6 +25,8 @@ import './pagesPanel.css';
 export interface PanelPage {
   readonly width: number;
   readonly height: number;
+  /** Left out of a show (a hidden slide): said beside its number and in its name. */
+  readonly hidden?: boolean;
 }
 
 export interface PagesPanelHost {
@@ -197,23 +199,56 @@ export class PagesPanel {
   }
 
   private update(pages: readonly PanelPage[]): void {
+    const count = this.pages.length;
     this.pages = pages;
-    // An item whose page changed (typing, a page moved) takes the page now in its place, keeping its old thumbnail until the new
-    // one is drawn.
+    // A page that moved to the place of another item (slides put in order, a page added or deleted before it) takes its picture
+    // along at once. It is copied first, since the item it was on may be about to take another page's.
+    const byPage = new Map<PanelPage, Item>();
+    for (const item of this.shown.values()) byPage.set(item.page, item);
+    const moved = new Map<Item, { picture: HTMLCanvasElement; stale: boolean }>();
+    for (const [index, item] of this.shown) {
+      const page = pages[index];
+      const from = page && page !== item.page ? byPage.get(page) : undefined;
+      if (!from || !from.canvas.width || !from.canvas.height) continue;
+      const picture = document.createElement('canvas');
+      picture.width = from.canvas.width;
+      picture.height = from.canvas.height;
+      picture.getContext('2d')?.drawImage(from.canvas, 0, 0);
+      moved.set(item, { picture, stale: from.stale });
+    }
+    // Pages put in order, added or deleted: an item whose page went elsewhere and whose new page has no picture yet is cleared
+    // rather than showing another page's, and the strip is drawn at once.
+    const reordered = moved.size > 0 || pages.length !== count;
+    const remaining = reordered ? new Set(pages) : null;
+    let cleared = false;
+    // Any other item whose page changed (typing) takes the page now in its place, keeping its old thumbnail until the new one
+    // is drawn.
     for (const [index, item] of this.shown) {
       const page = pages[index];
       if (!page) this.recycle(item);
       else if (page !== item.page) {
+        const was = item.page;
         item.page = page;
         item.stale = true;
+        const copy = moved.get(item);
+        if (copy) {
+          item.canvas.width = copy.picture.width;
+          item.canvas.height = copy.picture.height;
+          item.canvas.getContext('2d')?.drawImage(copy.picture, 0, 0);
+          item.stale = copy.stale;
+        } else if (remaining?.has(was)) {
+          item.canvas.width = item.canvas.width; // clears the picture of the page that went elsewhere
+          cleared = true;
+        }
         this.shape(item);
+        this.number(item, index);
       }
       if (page) item.el.setAttribute('aria-setsize', String(pages.length));
     }
     this.list.classList.toggle('wm-pages-single', pages.length < 2);
     if (this.current >= pages.length) this.current = -1;
     this.relayout();
-    this.schedule(REDRAW_DELAY, true);
+    this.schedule(moved.size || cleared ? 0 : REDRAW_DELAY, true);
   }
 
   /** Every thumbnail is drawn again (a font or picture they use has arrived since they were drawn). */
@@ -428,8 +463,9 @@ export class PagesPanel {
 
   private number(item: Item, index: number): void {
     item.index = index;
-    item.label.textContent = String(index + 1);
-    item.el.setAttribute('aria-label', t('panels.pages.page', { number: index + 1 }));
+    const hidden = item.page.hidden === true;
+    item.label.textContent = hidden ? t('panels.pages.numberHidden', { number: index + 1 }) : String(index + 1);
+    item.el.setAttribute('aria-label', t(hidden ? 'panels.pages.pageHidden' : 'panels.pages.page', { number: index + 1 }));
     item.el.setAttribute('aria-posinset', String(index + 1));
     item.el.setAttribute('aria-setsize', String(this.pages.length));
     item.remove.setAttribute('aria-label', t('panels.pages.delete', { number: index + 1 }));

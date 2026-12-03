@@ -68,6 +68,30 @@ test('placeholders take their place from the layout, and text styles from the ma
   assert.equal(plain.views.find((v) => v.shape.placeholder?.type === 'ctrTitle')?.text?.prompt, false);
 });
 
+test("a slide's empty placeholders prompt for the slide, the master view's for the master", async () => {
+  const deck = await Deck.read(await blankDeck());
+  const promptOf = (part: Parameters<typeof slideScene>[1], type: string, prompt = true) => {
+    const view = slideScene(deck, part, { measure: ROUGH_MEASURE, family: (f) => f.family, number: 1, prompts: true }).views.find((v) => v.shape.part === part && v.shape.placeholder?.type === type);
+    assert.equal(view?.text?.prompt, prompt, type);
+    return view!.text!.body.paragraphs.map((p) => p.runs.map((r) => r.text).join('')).join('\n');
+  };
+  // A title slide: its title and subtitle.
+  assert.equal(promptOf(deck.slides[0], 'ctrTitle'), 'Click to add title');
+  assert.equal(promptOf(deck.slides[0], 'subTitle'), 'Click to add subtitle');
+  // A Title and Content slide: one line asking for text, not the master's five levels.
+  const content = deck.layoutsOf(deck.masters[0]).find((l) => at(l.xml, 'p:cSld')?.attrs.name === 'Title and Content')!;
+  await addSlide(deck, content, 1, new Transaction(deck, 'add'));
+  assert.equal(promptOf(deck.slides[1], 'title'), 'Click to add title');
+  assert.equal(promptOf(deck.slides[1], 'obj'), 'Click to add text');
+  // A layout's own prompt (hasCustomPrompt) is kept.
+  const ph = at(kids(at(content.xml, 'p:cSld/p:spTree'), 'p:sp').find((e) => at(e, 'p:nvSpPr/p:nvPr/p:ph')?.attrs.type === 'title')!, 'p:nvSpPr/p:nvPr/p:ph')!;
+  ph.attrs.hasCustomPrompt = '1';
+  assert.equal(promptOf(deck.slides[1], 'title'), 'Click to edit Master title style');
+  delete ph.attrs.hasCustomPrompt;
+  // In the master view, a layout keeps the master's wording (its own text there).
+  assert.equal(promptOf(content, 'title', false), 'Click to edit Master title style');
+});
+
 test('scheme colours go through the colour map and their changes', () => {
   const ctx = { theme: defaultTheme(), map: DEFAULT_MAP };
   const tx1 = resolveColor(parseXml('<a:schemeClr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" val="tx1"/>'), ctx)!;

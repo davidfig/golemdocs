@@ -183,6 +183,8 @@ export const panels: Partial<Messages> = {
   'panels.pages.label': '全体表示',
   'panels.pages.list': 'ページ',
   'panels.pages.page': '{number} ページ',
+  'panels.pages.pageHidden': '{number} ページ、非表示',
+  'panels.pages.numberHidden': '{number} (非表示)',
   'panels.pages.delete': '{number} ページを削除',
   'panels.pages.map': '文書の全体表示',
   'panels.pages.textMap': 'ファイルの全体表示',

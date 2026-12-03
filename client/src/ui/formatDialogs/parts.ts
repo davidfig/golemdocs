@@ -105,8 +105,25 @@ export function numberInput(label: string, value: string, step = '1', min?: stri
   return input;
 }
 
-/** A label, its control, and what goes after it (a unit), on one line. */
-export const field = (label: string, control: HTMLElement, after?: string): HTMLElement => h('label', { class: 'wm-page-field' }, h('span', { text: label }), control, after === undefined ? null : h('span', { class: 'wm-page-unit', text: after }));
+/** What a `<label>` can name. */
+const LABELABLE = 'button, input:not([type="hidden"]), select, textarea, meter, output, progress';
+
+/**
+ * A label, its control, and what goes after it (a unit), on one line. A control of several buttons or inputs (a segmented
+ * choice, say) is not put in a `<label>`, which would give the whole label's text (its options' too) to the first of them as its
+ * name: the label names the group instead, unless the group already has a name of its own.
+ */
+export const field = (label: string, control: HTMLElement, after?: string): HTMLElement => {
+  const unit = after === undefined ? null : h('span', { class: 'wm-page-unit', text: after });
+  const several = (control.matches(LABELABLE) ? 1 : 0) + control.querySelectorAll(LABELABLE).length > 1;
+  if (!several) return h('label', { class: 'wm-page-field' }, h('span', { text: label }), control, unit);
+  const caption = h('span', { attrs: { id: uniqueId('wm-field') }, text: label });
+  if (!control.hasAttribute('aria-label') && !control.hasAttribute('aria-labelledby')) {
+    if (!control.hasAttribute('role')) control.setAttribute('role', 'group');
+    control.setAttribute('aria-labelledby', caption.id);
+  }
+  return h('div', { class: 'wm-page-field' }, caption, control, unit);
+};
 
 /**
  * Makes `group` (holding `role="radio"` buttons, such as a gallery of tiles) a radio group: one Tab stop on the chosen

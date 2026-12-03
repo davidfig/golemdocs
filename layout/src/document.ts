@@ -308,7 +308,7 @@ function addMissing(text: string, core: FaceMetrics, into: Set<number>): void {
 interface PagedText {
   /** CJK characters by language. */
   cjk: Map<CjkLang, Set<number>>;
-  /** Characters a run's font and the fallback font lack, by the id of each family whose extra page may hold them, then by style. */
+  /** Characters a run's font and the fallback font lack, by the id of the run's family, then by style: its extra page, the fallback family's or a script page may hold them. */
   extra: Map<string, Map<string, { style: FaceStyle; chars: Set<number> }>>;
   /** The styles each family is used in. */
   styles: Map<string, Map<string, FaceStyle>>;
@@ -324,7 +324,6 @@ interface PagedText {
 function pagedTextOf(doc: WordDocument, resolver: StyleResolver, fonts: FontSet): PagedText {
   const found: PagedText = { cjk: new Map(), extra: new Map(), styles: new Map(), emoji: new Set() };
   const ctx = { resolver, fonts };
-  const fallback = fonts.resolve({ font: FALLBACK_FAMILY }).family;
   const visit = (node: { kind: string; [key: string]: any }, paragraphStyle: string | undefined): void => {
     switch (node.kind) {
       case 'run': {
@@ -356,14 +355,12 @@ function pagedTextOf(doc: WordDocument, resolver: StyleResolver, fonts: FontSet)
         if (missing && fallbackCore) {
           for (const cp of missing) if (fallbackCore.has(cp)) missing.delete(cp);
           if (missing.size) {
-            for (const family of new Set([font.family, fallback])) {
-              let styles = found.extra.get(family.id);
-              if (!styles) found.extra.set(family.id, (styles = new Map()));
-              const key = styleKey(style);
-              const entry = styles.get(key) ?? { style, chars: new Set<number>() };
-              for (const cp of missing) entry.chars.add(cp);
-              styles.set(key, entry);
-            }
+            let styles = found.extra.get(font.family.id);
+            if (!styles) found.extra.set(font.family.id, (styles = new Map()));
+            const key = styleKey(style);
+            const entry = styles.get(key) ?? { style, chars: new Set<number>() };
+            for (const cp of missing) entry.chars.add(cp);
+            styles.set(key, entry);
           }
         }
         break;
@@ -530,9 +527,10 @@ class Superseded {}
 async function loadFonts(doc: WordDocument, resolver: StyleResolver, fonts: FontSet): Promise<ReturnType<typeof pagedTextOf>> {
   await fonts.ensure(facesFor(doc, resolver, fonts));
   const paged = pagedTextOf(doc, resolver, fonts);
+  const fallbackId = fonts.resolve({ font: FALLBACK_FAMILY }).family.id;
   await Promise.all([
     ...[...paged.cjk].map(([lang, chars]) => fonts.ensureCjk(lang, chars)),
-    ...[...paged.extra].flatMap(([group, styles]) => [...styles.values()].map(({ style, chars }) => fonts.ensurePages(group, chars, [style]))),
+    ...[...paged.extra].flatMap(([family, styles]) => [...styles.values()].map(({ style, chars }) => fonts.ensureFallbacks([family, fallbackId], chars, [style]))),
     fonts.ensureEmoji(paged.emoji),
   ]);
   if (hasMath(doc)) await fonts.ensureMath();
@@ -732,7 +730,7 @@ export class LayoutSession {
   /**
    * Loads the pages that draw the given text (typed, pasted or replaced in), before the edit is applied:
    * the CJK pages of the languages of the document and the app's, and the extra pages of the families the
-   * document uses, for characters their core atlases lack.
+   * document uses and the script pages, for characters their core atlases lack.
    */
   async ensurePages(text: string): Promise<void> {
     const loads: Promise<unknown>[] = [];
@@ -754,8 +752,7 @@ export class LayoutSession {
       addMissing(text, core, missing);
       if (fallbackCore) for (const cp of missing) if (fallbackCore.has(cp)) missing.delete(cp);
       if (!missing.size) continue;
-      loads.push(this.fonts.ensurePages(id, missing, styles));
-      if (id !== fallback.id) loads.push(this.fonts.ensurePages(fallback.id, missing, styles));
+      loads.push(this.fonts.ensureFallbacks([id, fallback.id], missing, styles));
     }
     await Promise.all(loads);
   }

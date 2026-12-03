@@ -3182,6 +3182,7 @@ export class SheetEditorView {
       locked: !!this.content.locked,
       hiddenRows: this.info?.rowSizes.hidden?.reduce((n, h) => n + (h ? 1 : 0), 0) ?? 0,
       emoji: this.renderer.emojiDrawn(),
+      glyphs: this.renderer.glyphsDrawn(),
     };
   }
 

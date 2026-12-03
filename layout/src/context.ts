@@ -153,7 +153,7 @@ export function runStyle(ctx: LayoutContext, props: RunProperties): RunStyle {
   const metrics = ctx.fonts.metrics(font.face);
   if (!metrics) throw new Error(`font ${font.key} used before it was loaded`);
 
-  // The run's own font, its extra characters, then the fallback family and its extra characters.
+  // The run's own font, its extra characters, then the fallback family and its extra characters, then the script pages.
   const fallbackFont = ctx.fonts.resolve({ font: FALLBACK_FAMILY, bold, italic });
   const fallbackMetrics = ctx.fonts.metrics(fallbackFont.face);
   const fallbacks: RunStyle['fallbacks'] = [];
@@ -165,6 +165,8 @@ export function runStyle(ctx: LayoutContext, props: RunProperties): RunStyle {
     fallbacks.push({ font: fallbackFont, metrics: fallbackMetrics });
     addPages(fallbackFont.family);
   }
+  // Symbols and the scripts no family has (Arabic, Hebrew, Thai...), whatever the run's font.
+  for (const page of ctx.fonts.scriptFonts(bold, italic)) fallbacks.push({ font: page, metrics: ctx.fonts.metrics(page.face)! });
   const cjkStart = fallbacks.length;
   for (const cjk of ctx.fonts.cjkFonts(cjkLangOf(ctx, props), bold, italic)) {
     fallbacks.push({ font: cjk, metrics: ctx.fonts.metrics(cjk.face)! });

@@ -357,6 +357,18 @@ export class SheetRenderer {
     return { glyphs, ready };
   }
 
+  /** How many glyphs the cell tiles built so far draw from each font (its folder, as `calibri` or `noto-sans-hebrew`), for tests. */
+  glyphsDrawn(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const entry of this.cellTiles.values()) {
+      for (const batch of entry.built?.text ?? []) {
+        const font = batch.face.key.split('/')[0];
+        out[font] = (out[font] ?? 0) + batch.count;
+      }
+    }
+    return out;
+  }
+
   /** Where a style puts one line of text in its cell: its vertical alignment and the line's height (points), or undefined while unknown. */
   textBand(index: number): TextBand | undefined {
     const style = this.styles.get(index);

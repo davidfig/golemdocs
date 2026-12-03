@@ -1,5 +1,15 @@
 # What’s New in Golem Docs
 
+## 0.57.0 - Unreleased
+
+### Fixed
+
+- Text in Arabic, Hebrew, Thai, Devanagari and the other Indian scripts, Armenian, Georgian, Ethiopic, Khmer, Lao and Myanmar is now drawn in documents, spreadsheet cells and large text files, where it was a blank gap. Each script's font is fetched only when a document uses it. The letters are drawn one by one for now: Arabic and Hebrew still run left to right, with Arabic letters unjoined.
+- Symbols such as ⇒ and the other arrows, maths operators and technical symbols are now drawn.
+- Korean in a spreadsheet cell, or in a document when the app is not in Korean, is now drawn, and so is Chinese or Japanese text the app's own language pages lack.
+- A character no font has is now drawn as a small box, so you can see something is there, rather than as nothing.
+- Left-to-right and right-to-left marks no longer show as stray marks in the text.
+
 ## 0.56.0 - 2026-12-03
 
 ### Changed

@@ -1109,3 +1109,20 @@ test('Mod+; inserts today\'s date, into a cell or the text being typed', async (
   await page.keyboard.press(`${MOD}+;`);
   await expect(page.locator('.wm-sheet-editor')).toHaveValue(`On ${today}`);
 });
+
+test('cells in every script are drawn, and a character no font has shows as a box', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  // Hebrew, Arabic, Chinese, Cyrillic, Greek, Thai, Japanese, Korean, Devanagari, Armenian, ⇒, and a Gothic letter no font has.
+  const cells = ['שלום', 'مرحبا', '你好世界', 'Привет', 'Ελληνικά', 'สวัสดี', 'こんにちは', '안녕', 'नमस्ते', 'Բարեւ', '⇒', '𐌰'];
+  await dropFile(page, { name: 'scripts.csv', buffer: Buffer.from(`Text\n${cells.join('\n')}\n`), mimeType: 'text/csv' });
+  await waitForOpen(app, 'scripts.csv');
+  await expect.poll(async () => (await state(page)).loaded, { timeout: 20_000 }).toBe(true);
+  const glyphs = async () => (await page.evaluate(() => (window as unknown as { sheetEditor: { state(): { glyphs: Record<string, number> } } }).sheetEditor.state().glyphs));
+  // One glyph for every character: none is left blank.
+  const characters = [...`Text${cells.join('')}`].length;
+  await expect.poll(async () => Object.values(await glyphs()).reduce((a, b) => a + b, 0), { timeout: 20_000 }).toBe(characters);
+  const fonts = Object.keys(await glyphs());
+  for (const page of ['noto-sans-hebrew', 'noto-sans-arabic', 'noto-sans-thai', 'noto-sans-devanagari', 'noto-sans-armenian', 'noto-sans-math-1']) expect(fonts).toContain(page);
+  // Hangul is drawn from the Korean pages whatever the app's language.
+  expect(fonts.some((f) => f.startsWith('noto-sans-kr-'))).toBe(true);
+});

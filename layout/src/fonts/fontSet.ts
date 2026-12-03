@@ -5,6 +5,7 @@
 import { FaceMetrics } from './faceMetrics.ts';
 import { CJK_SIBLINGS, type CjkLang } from './cjk.ts';
 import { EMOJI_GROUP } from './emoji.ts';
+import { SCRIPTS_GROUP } from './scripts.ts';
 import type { FontManifest, ManifestFace, ManifestFamily, MathData, MsdfLayout } from './fontTypes.ts';
 import type { layoutMath } from '../math/layout.ts';
 
@@ -259,6 +260,24 @@ export class FontSet {
       return !family;
     });
     await this.ensure([...needed].flatMap((family) => styles.map((style) => this.pick(family, undefined, { font: family.wordName, ...style }).face)));
+    return remaining;
+  }
+
+  /** The script pages whose metrics are loaded (symbols and the scripts no family has, see scripts.ts), styled like a request. */
+  scriptFonts(bold: boolean, italic: boolean): ResolvedFont[] {
+    return this.pageFonts(SCRIPTS_GROUP, bold, italic);
+  }
+
+  /**
+   * Loads what drawing characters a run's font lacks takes, trying in order the pages of each given family (the run's
+   * own, then the fallback family's) and then the script pages: the order a run's fallbacks are drawn from. Returns the
+   * characters no page has. CJK characters belong to `ensureCjk` and emoji to `ensureEmoji`: leave them out.
+   */
+  async ensureFallbacks(families: Iterable<string>, codePoints: Iterable<number>, styles?: readonly { bold: boolean; italic: boolean }[]): Promise<number[]> {
+    let remaining = [...codePoints];
+    for (const group of new Set(families)) if (remaining.length) remaining = await this.ensurePages(group, remaining, styles);
+    // The script pages have one face each: a style only changes what is synthesized.
+    if (remaining.length) remaining = await this.ensurePages(SCRIPTS_GROUP, remaining);
     return remaining;
   }
 

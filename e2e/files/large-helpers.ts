@@ -18,6 +18,7 @@ export interface LargeState {
   visible: { line: number; text: string }[];
   version: number;
   glyphs: number;
+  fonts: Record<string, number>;
   chunks: number;
   drawCalls: number;
   filtering: boolean;

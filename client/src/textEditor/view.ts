@@ -1216,6 +1216,7 @@ export class TextEditorView {
     visible: { line: number; text: string }[];
     version: number;
     glyphs: number;
+    fonts: Record<string, number>;
     chunks: number;
     drawCalls: number;
     filtering: boolean;
@@ -1251,6 +1252,7 @@ export class TextEditorView {
       visible,
       version: this.version,
       glyphs: this.lastFrame?.glyphs ?? 0,
+      fonts: this.lastFrame?.fonts ?? {},
       chunks: this.lastFrame?.chunks ?? 0,
       drawCalls: this.lastFrame?.drawCalls ?? 0,
       filtering: this.filtering,

@@ -5,12 +5,16 @@
 /** The languages we ship CJK fonts for. */
 export type CjkLang = 'ja' | 'zh-Hans' | 'zh-Hant' | 'ko';
 
-/** Languages whose glyph forms are close enough to fill in for each other's rarer characters. */
+/**
+ * The languages whose pages draw what a language's own pages lack, closest first: Chinese's two scripts fill in for
+ * each other's rarer characters, and every language ends with the rest, so Hangul in a Japanese or Chinese run (or
+ * kana in a Korean one) is still drawn, from the pages that have it.
+ */
 export const CJK_SIBLINGS: Readonly<Record<CjkLang, readonly CjkLang[]>> = {
-  ja: [],
-  ko: [],
-  'zh-Hans': ['zh-Hant'],
-  'zh-Hant': ['zh-Hans'],
+  ja: ['zh-Hans', 'zh-Hant', 'ko'],
+  ko: ['ja', 'zh-Hans', 'zh-Hant'],
+  'zh-Hans': ['zh-Hant', 'ja', 'ko'],
+  'zh-Hant': ['zh-Hans', 'ja', 'ko'],
 };
 
 /** Characters drawn from the CJK fonts when the run's own font lacks them. */

@@ -13,6 +13,7 @@ import type { SourceSpan } from './offsets.ts';
 import { layerKey } from './context.ts';
 import { cjkBreakBetween, isCjk } from './fonts/cjk.ts';
 import { emojiAt, emojiSequence, isInvisible } from './fonts/emoji.ts';
+import { MISSING_GLYPH, showsMissing } from './fonts/scripts.ts';
 import { emitMarks, formattingMarksOn } from './marks.ts';
 import type { MathLayout } from './math/layout.ts';
 import type { MathEquation } from '@golemdocs/docx';
@@ -174,6 +175,17 @@ function isBreakAfter(code: number, next: number): boolean {
 /** Letters and digits (a break after a dash needs one to follow, not punctuation). */
 function isWordChar(code: number): boolean {
   return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code >= 0xc0;
+}
+
+/** The box a character no font has is drawn as (MISSING_GLYPH), from the run's font or the first fallback with one. */
+function missingBox(style: RunStyle): { glyph: number; font: ResolvedFont; metrics: FaceMetrics } | undefined {
+  const own = style.metrics.glyph(MISSING_GLYPH);
+  if (own >= 0) return { glyph: own, font: style.font, metrics: style.metrics };
+  for (let f = 0; f < style.cjkStart; f++) {
+    const g = style.fallbacks[f].metrics.glyph(MISSING_GLYPH);
+    if (g >= 0) return { glyph: g, ...style.fallbacks[f] };
+  }
+  return undefined;
 }
 
 function isLower(code: number): boolean {
@@ -478,8 +490,10 @@ function layoutParagraphUncached(
     sizes[i] = size;
     let metrics = style.metrics;
     let face = fontOf(style.font, metrics);
-    let glyph = code < 0x20 || code === 0xfffc || code === 0xad ? -1 : metrics.glyph(code);
-    if (glyph < 0 && code > 0x20 && code !== 0xfffc && code !== 0xad) {
+    // Direction marks, joiners and the like are never drawn, even where a font has a glyph for them (Carlito draws its marks).
+    const unseen = code < 0x20 || code === 0xfffc || (code >= 0xad && isInvisible(code));
+    let glyph = unseen ? -1 : metrics.glyph(code);
+    if (glyph < 0 && !unseen && code > 0x20) {
       // Ordinary text never tries the CJK pages; a pictograph shown as text (☺ with no U+FE0F) tries the emoji pages last.
       const cjk = isCjk(code);
       const tries = cjk ? style.emojiStart : code >= 0xa9 ? style.fallbacks.length : style.cjkStart;
@@ -493,6 +507,15 @@ function layoutParagraphUncached(
           metrics = fallback.metrics;
           face = fontOf(fallback.font, metrics);
           break;
+        }
+      }
+      // No font has it: a box shows that something is there, rather than a blank gap.
+      if (glyph < 0 && showsMissing(code)) {
+        const box = missingBox(style);
+        if (box) {
+          glyph = box.glyph;
+          metrics = box.metrics;
+          face = fontOf(box.font, metrics);
         }
       }
     }

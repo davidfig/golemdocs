@@ -1,9 +1,9 @@
 // The fonts a big text file is drawn in, on the main thread (documents get theirs through the layout worker). JetBrains Mono
-// first; characters it lacks come from its extra page, then Calibri (and its pages), then the CJK pages, the order documents use
+// first; characters it lacks come from its extra page, then Calibri (and its pages), the script pages, then the CJK pages, the order documents use
 // for a run's fallbacks. What a file needs is fetched when its text first shows a character that is not loaded yet; until then the
 // character is left out and the renderer draws again when the font arrives.
 
-import { FALLBACK_FAMILY, FontSet, describeFace, emojiPageKey, emojiSequence, isCjk } from '@golemdocs/layout';
+import { FALLBACK_FAMILY, FontSet, MISSING_GLYPH, describeFace, emojiPageKey, emojiSequence, isCjk, isInvisible, showsMissing } from '@golemdocs/layout';
 import type { CjkLang, FaceMetrics, ResolvedFont } from '@golemdocs/layout';
 import type { AtlasLibrary, GpuFace } from '../webgl/text/gpuFace.ts';
 
@@ -69,16 +69,21 @@ export class MonoFonts {
   /** The loaded fonts to try for a character, in order. */
   private candidates(codePoint: number): ResolvedFont[] {
     const fallback = this.set.resolve({ font: FALLBACK_FAMILY });
-    const fonts = [this.base, ...this.set.pageFonts(this.base.family.id, false, false), fallback, ...this.set.pageFonts(fallback.family.id, false, false)];
+    const fonts = [this.base, ...this.set.pageFonts(this.base.family.id, false, false), fallback, ...this.set.pageFonts(fallback.family.id, false, false), ...this.set.scriptFonts(false, false)];
     if (isCjk(codePoint)) fonts.push(...this.set.cjkFonts(this.lang, false, false));
     return fonts;
   }
 
-  /** The glyph for a character, or null if no loaded font has it (it is then fetched, if any font could have it, and `version` goes up when it comes). */
+  /**
+   * The glyph for a character, or null if no loaded font has it (it is then fetched, if any font could have it, and `version`
+   * goes up when it comes); once none can, the white square of a missing character.
+   */
   glyph(codePoint: number): GlyphRef | null {
+    // Direction marks, joiners and the like are never drawn, even where a font has a glyph for them.
+    if (codePoint >= 0xad && isInvisible(codePoint)) return null;
     const hit = this.found.get(codePoint);
     if (hit) return hit;
-    if (this.lost.has(codePoint)) return null;
+    if (this.lost.has(codePoint)) return codePoint !== MISSING_GLYPH && showsMissing(codePoint) ? this.glyph(MISSING_GLYPH) : null;
     for (const font of this.candidates(codePoint)) {
       const ref = this.ref(font, codePoint);
       if (ref) {
@@ -131,19 +136,16 @@ export class MonoFonts {
     return null;
   }
 
-  /** Fetches what the characters asked for need: the extra page, then Calibri's, then the CJK pages. */
+  /** Fetches what the characters asked for need: the extra page, then Calibri's, then the script pages, then the CJK pages. */
   private async fetch(): Promise<void> {
     this.timer = 0;
     const wanted = [...this.queued];
     this.queued = new Set();
     try {
-      let rest = await this.set.ensurePages(this.base.family.id, wanted);
-      if (rest.length) {
-        const fallback = this.set.resolve({ font: FALLBACK_FAMILY });
-        await this.set.ensure([fallback.face]);
-        rest = await this.set.ensurePages(fallback.family.id, rest);
-      }
-      const cjk = rest.filter(isCjk);
+      const fallback = this.set.resolve({ font: FALLBACK_FAMILY });
+      await this.set.ensure([fallback.face]);
+      const cjk = wanted.filter(isCjk);
+      await this.set.ensureFallbacks([this.base.family.id, fallback.family.id], wanted.filter((cp) => !isCjk(cp)));
       if (cjk.length) await this.set.ensureCjk(this.lang, cjk);
     } catch (e) {
       console.warn('fonts for a large text file did not load', e);

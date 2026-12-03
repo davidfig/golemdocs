@@ -75,6 +75,8 @@ export interface LineFrame {
   /** Chunks drawn. */
   chunks: number;
   glyphs: number;
+  /** Glyphs in the chunks drawn, by the font folder of their atlas (`jetbrains-mono`, `noto-sans-hebrew`...), for tests. */
+  fonts: Record<string, number>;
   drawCalls: number;
   /** Chunks still to build: draw again. */
   pending: boolean;
@@ -264,7 +266,7 @@ export class LineRenderer {
   /** Draws the file as the camera sees it. Chunks that could not be built within the frame's budget are left for the next (`pending`). */
   draw(camera: Camera, state: DrawState): LineFrame {
     const { gl, scene } = this;
-    const frame: LineFrame = { chunks: 0, glyphs: 0, drawCalls: 0, pending: false };
+    const frame: LineFrame = { chunks: 0, glyphs: 0, fonts: {}, drawCalls: 0, pending: false };
     this.freeOverlays();
     const page = state.forced ? state.forced.page : state.darkPages ? DARK_PAGE_RGB : 0xffffff;
     const at = state.at;
@@ -391,6 +393,10 @@ export class LineRenderer {
     frame.drawCalls += this.rects.render(camera, gutters);
     if (underBatch) frame.drawCalls += this.rects.render(camera, [underBatch]);
     texts.sort((a, b) => a.face.id - b.face.id);
+    for (const batch of texts) {
+      const font = batch.face.key.split('/')[0];
+      frame.fonts[font] = (frame.fonts[font] ?? 0) + batch.count;
+    }
     const drawn = this.text.render(camera, texts);
     frame.drawCalls += drawn.drawCalls;
     frame.glyphs += drawn.glyphs;

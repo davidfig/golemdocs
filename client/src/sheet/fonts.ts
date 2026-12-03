@@ -1,9 +1,9 @@
 // The fonts cells are drawn in, on the page (as the large-text editor's are, textEditor/fonts.ts): a cell names a family,
 // bold and italic, and gets our substitute for it (Calibri for Calibri, Carlito-like metrics; Aptos, Arial...). A face is
-// fetched the first time a cell uses it; characters its font lacks come from its pages, then Calibri's, then the CJK pages,
+// fetched the first time a cell uses it; characters its font lacks come from its pages, then Calibri's, the script pages, then the CJK pages,
 // the order documents use. Until something arrives it is left out, and `version` goes up when it comes.
 
-import { FALLBACK_FAMILY, FontSet, describeFace, emojiPageKey, emojiSequence, isCjk } from '@golemdocs/layout';
+import { FALLBACK_FAMILY, FontSet, MISSING_GLYPH, describeFace, emojiPageKey, emojiSequence, isCjk, isInvisible, showsMissing } from '@golemdocs/layout';
 import type { CjkLang, FaceMetrics, ResolvedFont } from '@golemdocs/layout';
 import { FONT_BASE } from '../layout/protocol.ts';
 import type { AtlasLibrary, GpuFace } from '../webgl/text/gpuFace.ts';
@@ -31,6 +31,8 @@ export class CellFonts {
   private loading = new Set<string>();
   private asked = new Set<number>();
   private queued = new Set<number>();
+  /** Characters whose fonts are being fetched. */
+  private fetching = new Set<number>();
   private timer = 0;
 
   private constructor(
@@ -106,8 +108,13 @@ export class CellFonts {
     return { fontFamily: families.join(', '), fontWeight: (own ? font.syntheticBold : bold) ? '700' : '400', fontStyle: (own ? font.syntheticItalic : italic) ? 'italic' : 'normal' };
   }
 
-  /** A character in a font, falling back as documents do; null if no loaded font has it (it is fetched, if any could). */
+  /**
+   * A character in a font, falling back as documents do; null while it is fetched (if any font could have it), and the
+   * white square of a missing character once nothing that came has it.
+   */
   glyph(font: ResolvedFont, codePoint: number): CellGlyph | null {
+    // Direction marks, joiners and the like are never drawn, even where a font has a glyph for them.
+    if (codePoint >= 0xad && isInvisible(codePoint)) return null;
     const key = `${font.key}:${codePoint}`;
     const hit = this.found.get(key);
     if (hit !== undefined) return hit;
@@ -126,7 +133,10 @@ export class CellFonts {
       this.asked.add(codePoint);
       this.queued.add(codePoint);
       if (!this.timer) this.timer = window.setTimeout(() => void this.fetch(font), 0);
+      return null;
     }
+    // Asked for, and no font that came has it: a box shows something is there.
+    if (codePoint !== MISSING_GLYPH && !this.queued.has(codePoint) && !this.fetching.has(codePoint) && showsMissing(codePoint)) return this.glyph(font, MISSING_GLYPH);
     return null;
   }
 
@@ -169,7 +179,7 @@ export class CellFonts {
 
   private candidates(font: ResolvedFont, codePoint: number): ResolvedFont[] {
     const fallback = this.set.resolve({ font: FALLBACK_FAMILY });
-    const list = [font, ...this.set.pageFonts(font.family.id, false, false), fallback, ...this.set.pageFonts(fallback.family.id, false, false)];
+    const list = [font, ...this.set.pageFonts(font.family.id, false, false), fallback, ...this.set.pageFonts(fallback.family.id, false, false), ...this.set.scriptFonts(false, false)];
     if (isCjk(codePoint)) list.push(...this.set.cjkFonts(this.lang, false, false));
     return list;
   }
@@ -178,17 +188,18 @@ export class CellFonts {
     this.timer = 0;
     const wanted = [...this.queued];
     this.queued = new Set();
+    for (const cp of wanted) this.fetching.add(cp);
     try {
-      let rest = await this.set.ensurePages(font.family.id, wanted);
-      if (rest.length) {
-        const fallback = this.set.resolve({ font: FALLBACK_FAMILY });
-        rest = await this.set.ensurePages(fallback.family.id, rest);
-      }
-      const cjk = rest.filter(isCjk);
-      if (cjk.length) await this.set.ensureCjk(this.lang, cjk);
+      const fallback = this.set.resolve({ font: FALLBACK_FAMILY });
+      const cjk = wanted.filter(isCjk);
+      await Promise.all([
+        this.set.ensureFallbacks([font.family.id, fallback.family.id], wanted.filter((cp) => !isCjk(cp))),
+        cjk.length ? this.set.ensureCjk(this.lang, cjk) : undefined,
+      ]);
     } catch (e) {
       console.warn('fonts for cells did not load', e);
     }
+    for (const cp of wanted) this.fetching.delete(cp);
     // Characters still missing stay missing (not asked again); found ones are looked up afresh.
     for (const key of [...this.found.keys()]) if (this.found.get(key) === null) this.found.delete(key);
     this.loaded();

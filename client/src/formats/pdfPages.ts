@@ -372,7 +372,7 @@ export async function openPdfView(
   await fonts.ensure(wanted.keys());
   const fallback = choose(fallbackStyle);
 
-  // Characters the faces' core atlases lack are drawn from their extra pages: loaded now too.
+  // Characters the faces' core atlases lack are drawn from their extra pages or the script pages: loaded now too.
   const styleOf = new Map<string, FontStyle>();
   try {
     for (const style of collectFonts(doc)) styleOf.set(style.name, style);
@@ -383,17 +383,18 @@ export async function openPdfView(
         const missing = [...codePoints].filter((cp) => cp >= 0xa0 && !isCjk(cp) && !choice.metrics?.has(cp) && !fallback.metrics?.has(cp));
         if (!missing.length) return [];
         const styles = [{ bold: style.bold, italic: style.italic }];
-        return [...new Set([choice.resolved.family.id, fallback.resolved.family.id])].map((id) => fonts.ensurePages(id, missing, styles));
+        return [fonts.ensureFallbacks([choice.resolved.family.id, fallback.resolved.family.id], missing, styles)];
       }),
     );
   } catch (e) {
     warn(`could not load extra fonts (${(e as Error).message})`);
   }
 
-  /** The loaded page that has a character the run's face lacks: its family's extra page, the fallback family's, then a CJK page for East Asian text. */
+  /** The loaded page that has a character the run's face lacks: its family's extra page, the fallback family's, a script page, then a CJK page for East Asian text. */
   const pageFace = (run: GlyphRun, cp: number): { resolved: ResolvedFont; metrics: FaceMetrics; glyph: number } | undefined => {
     const style = styleOf.get(run.name) ?? fallbackStyle;
     const pages = [...new Set([choose(style).resolved.family.id, fallback.resolved.family.id])].flatMap((id) => fonts.pageFonts(id, style.bold, style.italic));
+    pages.push(...fonts.scriptFonts(style.bold, style.italic));
     if (isCjk(cp)) pages.push(...fonts.cjkFonts(cjkLangs.get(run.name) ?? cjkLangOf(fonts, run.name, [cp]), false, false));
     for (const resolved of pages) {
       const metrics = fonts.metrics(resolved.face);

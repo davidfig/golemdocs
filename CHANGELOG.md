@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.57.0 - Unreleased
+
+### Fixed
+
+- Turning, flipping, cropping or resizing a picture now keeps what you drew on it as layers, turned and moved with the picture. Colour effects such as Grayscale still paint the layers into the picture, but Undo now brings them back, along with every drawing step before it.
+
 ## 0.56.0 - 2026-12-03
 
 ### Changed

@@ -20,6 +20,12 @@ interface Step {
   inverse: ObjectOp[];
 }
 
+/** This person's undo and redo steps, kept while the document is opened again in place of itself (a picture turned or resized). */
+export interface ObjectHistory {
+  undo: Step[];
+  redo: Step[];
+}
+
 const HISTORY_LIMIT = 200;
 
 export class ObjectSync {
@@ -112,6 +118,18 @@ export class ObjectSync {
   reset(): void {
     this.undoSteps.length = 0;
     this.redoSteps.length = 0;
+    this.known = this.host.objects;
+  }
+
+  /** A copy of the undo and redo steps, to be put back with `restoreHistory`. */
+  history(): ObjectHistory {
+    return structuredClone({ undo: this.undoSteps, redo: this.redoSteps });
+  }
+
+  /** Puts back steps taken with `history` from the same lists (the document opened again as it was then). */
+  restoreHistory(history: ObjectHistory): void {
+    this.undoSteps.splice(0, this.undoSteps.length, ...history.undo);
+    this.redoSteps.splice(0, this.redoSteps.length, ...history.redo);
     this.known = this.host.objects;
   }
 

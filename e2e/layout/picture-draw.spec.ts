@@ -246,16 +246,51 @@ test.describe('editing a sketch', () => {
     await expectPicture(app, (i) => isReddish(pixelAt(i, 120, 40)));
   });
 
-  test('a shape drawn stays on the picture after the tools are put down, and Crop puts it into the picture', async ({ app }) => {
+  test('a shape drawn stays a layer when the picture is turned, and Undo steps back over the turn and then the drawing', async ({ app }) => {
+    type Shapes = { tool: string; points: { x: number; y: number }[] }[];
+    const shapes = () => app.page.evaluate(() => (window as unknown as { pictureShapes: Shapes }).pictureShapes);
+    const rectangle = async () => (await shapes()).find((s) => s.tool === 'rectangle')?.points ?? null;
     await start(app, 'Rectangle');
     await drag(app, [40, 40], [120, 100]);
     await done(app);
     // The rectangle, and the layer it was put in when the tool was picked.
-    await expect.poll(() => app.page.evaluate(() => (window as unknown as { pictureShapes: { tool: string }[] }).pictureShapes.map((s) => s.tool).sort())).toEqual(['group', 'rectangle']);
-    // A change to the picture itself takes the shapes into it: they are not layers any more.
+    await expect.poll(async () => (await shapes()).map((s) => s.tool).sort()).toEqual(['group', 'rectangle']);
+    const drawn = await rectangle();
+    // Turned with the picture (400 × 300 becomes 300 × 400: (x, y) goes to (300 - y, x)), still a layer.
     await app.menu('Picture', 'Rotate Right');
-    await expect.poll(() => app.page.evaluate(() => (window as unknown as { pictureShapes: unknown[] }).pictureShapes.length)).toBe(0);
-    await expectPicture(app, (i) => inked(i, 0, 0, i.width, i.height) > 0);
+    await expectPicture(app, (i) => i.width === H);
+    await expect.poll(async () => (await shapes()).map((s) => s.tool).sort()).toEqual(['group', 'rectangle']);
+    expect(await rectangle()).toEqual(drawn!.map((p) => ({ x: H - p.y, y: p.x })));
+    await expectPicture(app, (i) => inked(i, 0, 0, i.width, i.height) > 0 && inked(i, 0, 0, 150, i.height) === 0);
+    // Undo takes back the turn, with the layer where it was, and then the rectangle itself.
+    await app.menu('Edit', 'Undo');
+    await expectPicture(app, (i) => i.width === W);
+    await expect.poll(rectangle).toEqual(drawn);
+    await app.menu('Edit', 'Undo');
+    await expect.poll(rectangle).toBeNull();
+    await expectPicture(app, (i) => inked(i, 0, 0, W, H) === 0);
+    // And Redo does them again, in order.
+    await app.menu('Edit', 'Redo');
+    await expect.poll(rectangle).toEqual(drawn);
+    await app.menu('Edit', 'Redo');
+    await expectPicture(app, (i) => i.width === H);
+    await expect.poll(rectangle).toEqual(drawn!.map((p) => ({ x: H - p.y, y: p.x })));
+  });
+
+  test('a colour effect takes the shapes into the picture, and Undo brings the layers back', async ({ app }) => {
+    const tools = () => app.page.evaluate(() => (window as unknown as { pictureShapes: { tool: string }[] }).pictureShapes.map((s) => s.tool).sort());
+    await start(app, 'Rectangle');
+    await drag(app, [40, 40], [120, 100]);
+    await done(app);
+    await expect.poll(tools).toEqual(['group', 'rectangle']);
+    await app.menu('Picture', 'Grayscale');
+    await expect.poll(tools).toEqual([]);
+    await expectPicture(app, (i) => inked(i, 0, 0, W, H) > 0 && !isReddish(pixelAt(i, 40, 70)));
+    await app.menu('Edit', 'Undo');
+    await expect.poll(tools).toEqual(['group', 'rectangle']);
+    await expectPicture(app, (i) => isReddish(pixelAt(i, 40, 70)));
+    await app.menu('Edit', 'Undo');
+    await expect.poll(tools).not.toContain('rectangle');
   });
 
   test('the Line Thickness list makes thicker strokes', async ({ app }) => {

@@ -109,7 +109,7 @@ import { NothingOpenScreen } from './ui/nothingOpen.ts';
 import { AltTextPopover } from './ui/altTextPopover.ts';
 import { showToast } from './ui/toast.ts';
 import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop } from './document/arrange.ts';
-import { LayoutClient } from './layout/layoutClient.ts';
+import { LayoutClient, type PictureState } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
 import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
@@ -196,7 +196,7 @@ import { PictureLayersPanel } from './ui/pictureLayersPanel.ts';
 import { samplePicture } from './formats/imageSample.ts';
 import { DEFAULT_DRAW_STYLE, paintOf } from './formats/imageDraw.ts';
 import type { DrawStyle, Shape } from './formats/imageDraw.ts';
-import { applyImageEdit, type ImageEdit } from './formats/imageEdit.ts';
+import { applyImageEdit, editShapes, movesShapes, type ImageEdit } from './formats/imageEdit.ts';
 import type { ChromeState, DocumentInfo, ImageOp, ListedDocument } from './ui/actions.ts';
 import { opensLink } from './ui/linkDialog.ts';
 import { LinkPopover, type LinkDraft } from './ui/linkPopover.ts';
@@ -4449,23 +4449,39 @@ async function loadPictureBase(): Promise<void> {
 /** The open picture as a file, of the type it is edited as. */
 const pictureBytes = (): Promise<Uint8Array> => session.channel.convert(session.doc.kind as Format);
 
-/** Opens a picture in place of the open one, and saves it soon. */
-function showPicture(bytes: Uint8Array): void {
-  open({ kind: 'image', name: session.doc.name, bytes: bytes.slice().buffer }, { grid: session.view.grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
+/** Opens a picture in place of the open one, with the shapes over it and the person's steps over those, and saves it soon. */
+function showPicture(state: PictureState): void {
+  open({ kind: 'image', name: session.doc.name, bytes: state.bytes.slice().buffer, ...(state.shapes.length && { shapes: state.shapes }) }, { grid: session.view.grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
+  if (state.history) session.channel.restoreLayerHistory(state.history);
   documentEdited();
 }
 
+/**
+ * Changes the picture. Turning, flipping, cropping, resizing and the canvas move the shapes drawn over it with it, so they stay
+ * layers; the colour changes (effects, Adjust) are made to the picture as it looks, shapes and all. Either way the picture as it was,
+ * with its layers and the steps over them, is kept for Undo.
+ */
 async function changePicture(edit: ImageEdit): Promise<void> {
   if (refuseWhileWatching()) return;
   const doc = session.doc;
   try {
-    const before = await pictureBytes();
-    const after = await applyImageEdit(before, edit);
+    const before = await session.channel.pictureState();
+    // A change of its own: what was undone over the shapes before it can't be redone after it.
+    if (before.history) before.history.redo = [];
+    let after: PictureState;
+    if (movesShapes(edit)) {
+      const size = sniffImage(before.bytes);
+      const edited = await applyImageEdit(before.bytes, edit);
+      after = { bytes: edited.bytes, shapes: size ? editShapes(before.shapes, edit, size.width, size.height) : before.shapes, history: null };
+    } else {
+      const flat = before.shapes.length ? (await applyImageEdit(before.bytes, { op: 'draw', shapes: before.shapes })).bytes : before.bytes;
+      after = { bytes: (await applyImageEdit(flat, edit)).bytes, shapes: [], history: null };
+    }
     if (doc !== session.doc) return; // another document was opened meanwhile
     session.pictureHistory.undo.push(before);
     if (session.pictureHistory.undo.length > PICTURE_HISTORY) session.pictureHistory.undo.shift();
     session.pictureHistory.redo = [];
-    showPicture(after.bytes);
+    showPicture(after);
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
   }
@@ -4474,7 +4490,8 @@ async function changePicture(edit: ImageEdit): Promise<void> {
 async function stepPicture(direction: 'undo' | 'redo'): Promise<void> {
   if (isPicture() && refuseWhileWatching()) return;
   if (isDrawing() || session.embeddedDrawing) return direction === 'undo' ? vector?.editor.undo() : vector?.editor.redo();
-  // What was drawn over the picture is stepped back over first; then the picture's own changes.
+  // What was drawn over the picture since its last change is stepped back over first; then that change (which puts back the
+  // shapes as they were, with the steps over them); and so on.
   if (isPicture() && (direction === 'undo' ? session.layerSteps.canUndo : session.layerSteps.canRedo)) return stepShapes(direction);
   const from = direction === 'undo' ? session.pictureHistory.undo : session.pictureHistory.redo;
   const to = direction === 'undo' ? session.pictureHistory.redo : session.pictureHistory.undo;
@@ -4482,7 +4499,7 @@ async function stepPicture(direction: 'undo' | 'redo'): Promise<void> {
   if (!target) return;
   const doc = session.doc;
   try {
-    const now = await pictureBytes();
+    const now = await session.channel.pictureState();
     if (doc !== session.doc) {
       from.push(target);
       return;
@@ -9719,6 +9736,8 @@ firstSession().editors.draw = drawLayer;
 /** The shapes drawn over the picture changed (from `base`, when drawn here): the worker keeps them, and the picture is saved with them. */
 function changeShapes(shapes: Shape[], base?: Shape[]): void {
   session.channel.setShapes(shapes, base);
+  // Something new drawn after an undo of a change to the picture: that change can't be redone over it.
+  session.pictureHistory.redo = [];
   documentEdited();
 }
 

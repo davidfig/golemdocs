@@ -33,7 +33,7 @@ import type { VectorLayers } from './vectorLayers.ts';
 import type { Scene } from '../vector/model.ts';
 import { PictureLayers } from './pictureLayers.ts';
 import type { Shape } from '../formats/imageDraw.ts';
-import { ObjectSync } from './objectSync.ts';
+import { ObjectSync, type ObjectHistory } from './objectSync.ts';
 import { withSiteLinks } from '../site.ts';
 import { isWdoc, readWdoc, WDOC_VERSION, writeWdoc, type Extensions } from '../formats/wdoc.ts';
 import type { FormField } from '@golemdocs/pdf';
@@ -279,7 +279,8 @@ async function load(source: DocumentSource, fonts: FontSet): Promise<Loaded> {
       // A HEIC photo is read as a JPEG (the picture format's reader converts it).
       const lens: Format = type === 'jpeg' || type === 'webp' ? type : type === 'heic' ? 'jpeg' : 'png';
       const { document, extensions } = await importDocument(lens, new Uint8Array(source.bytes));
-      return flowing(source.name, document, lens, extensions);
+      // The shapes drawn over it, when it is the same picture opened again (turned, resized...) with its layers.
+      return flowing(source.name, document, lens, source.shapes?.length ? { ...extensions, img: { shapes: source.shapes } } : extensions);
     }
     case 'svg': {
       const lens: Format = /\.svgz$/i.test(source.name) ? 'svgz' : 'svg';
@@ -1751,6 +1752,19 @@ class OpenDocument {
     this.edited = true;
     this.keepLayers();
     this.postShapes();
+  }
+
+  /** The picture was opened again in place of itself (turned, resized, or an undo of that): this person's steps from then are put back. */
+  restoreLayerHistory(history: ObjectHistory): void {
+    if (!this.isSetUp) return this.later(() => this.setUp.then(() => this.restoreLayerHistory(history)));
+    if (!this.layers || !this.layerSync || this.readOnly) return;
+    this.layerSync.restoreHistory(history);
+    this.postShapes();
+  }
+
+  /** The picture's own file (without the shapes), its shapes, and this person's steps over them. */
+  pictureState(): { shapes: Shape[]; history: ObjectHistory | null } {
+    return { shapes: [...(this.layers?.shapes ?? [])], history: this.layerSync?.history() ?? null };
   }
 
   /** Changes to a drawing's nodes from the room. */
@@ -3352,6 +3366,20 @@ async function exportAs(doc: number, request: number, to: Format): Promise<void>
 }
 
 /** The open picture's own file, without the shapes drawn over it, answered like an export. */
+/** The open picture's own file with its shapes and this person's steps over them (see `restoreLayerHistory`). */
+async function pictureState(doc: number, request: number): Promise<void> {
+  try {
+    const open = openDoc(doc);
+    if (open?.doc !== doc || !open.document) throw new Error(t('app.documentNotOpen'));
+    const picture = await (await import('../formats/imageDoc.ts')).firstPicture(open.document);
+    if (!picture) throw new Error(t('app.notImage'));
+    const buffer = picture.image.bytes.slice().buffer;
+    post({ type: 'pictureState', request, bytes: buffer, ...open.pictureState() }, [buffer]);
+  } catch (e) {
+    post({ type: 'pictureState', request, bytes: null, shapes: [], history: null, error: (e as Error).message });
+  }
+}
+
 async function pictureBase(doc: number, request: number): Promise<void> {
   try {
     const open = openDoc(doc);
@@ -3643,6 +3671,12 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       break;
     case 'pictureBase':
       void pictureBase(message.doc, message.request);
+      break;
+    case 'pictureState':
+      void pictureState(message.doc, message.request);
+      break;
+    case 'restoreLayerHistory':
+      if (target) target.restoreLayerHistory(message.history);
       break;
     case 'refresh':
       void (target ? target.refresh(message.source, message.view, message.changes, message.undoable) : Promise.resolve(false))

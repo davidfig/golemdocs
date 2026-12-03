@@ -1613,7 +1613,8 @@ async function resumeAfterRoom(doc: OpenDocument): Promise<void> {
 
 /** What the status line says about the room. */
 function describeRoom(state: RoomState): string {
-  if (state.mode === 'offline') return t('app.roomConnectionLost');
+  // Offline, nobody else's edits arrive and nobody sees these: who was here last is not who is here now.
+  if (state.mode === 'offline' || !navigator.onLine) return t('app.roomConnectionLost');
   const others = state.people.length - 1;
   const parts: string[] = [];
   if (state.role === 'viewer') parts.push(t('app.roomViewOnly'));
@@ -2421,13 +2422,17 @@ function syncStatus(): SyncStatus {
   const shared = session.doc.shared;
   if (shared) {
     let state: DocumentSync;
-    if (shared.role === 'viewer' || (session.doc.room?.mode === 'shared' && !session.doc.room.unconfirmed)) state = 'saved';
+    if (shared.role === 'viewer') state = 'saved';
+    // Offline, edits are kept here (in the room's unconfirmed changes, or for the next upload) until the connection is back.
+    else if (!navigator.onLine) state = 'offline';
+    else if (session.doc.room?.mode === 'shared' && !session.doc.room.unconfirmed) state = 'saved';
     else if (session.doc.room?.mode === 'shared') state = 'saving';
     else if (shared.error) state = 'failed';
     else state = shared.uploading || shared.dirty ? 'saving' : 'saved';
     return { user, picture: account.picture, document: state, error: state === 'failed' ? shared.error : null };
   }
   if (id && uploads.failures.has(id)) document = 'failed';
+  else if (!navigator.onLine && (session.doc.room || info?.cloudId)) document = 'offline';
   else if (session.doc.room?.mode === 'shared') document = session.doc.room.unconfirmed ? 'saving' : 'saved';
   else if (!unsent) document = 'saved';
   else if (uploads.signedOut) document = 'signedOut';
@@ -2556,6 +2561,19 @@ function backOnline(): void {
 }
 
 window.addEventListener('online', backOnline);
+
+/** The browser went offline or came back: the room's part of the status line and the save indicator say so at once. */
+function connectionChanged(): void {
+  const room = session.doc.room;
+  if (room) {
+    const text = describeRoom(room);
+    if (text !== lastRoomText) notify(text || t('app.editingAlone'));
+    lastRoomText = text;
+  }
+  showSync();
+}
+window.addEventListener('offline', connectionChanged);
+window.addEventListener('online', connectionChanged);
 
 /** Tries the uploads that failed again, now (the button's Try again). */
 async function syncNow(): Promise<void> {

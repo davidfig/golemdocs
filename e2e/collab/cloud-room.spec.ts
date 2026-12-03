@@ -141,6 +141,22 @@ test.describe('a cloud document open on two devices', () => {
     await a.context.close();
   });
 
+  test('a device that goes offline says so, and says who is here again once it is back', async ({ browser }) => {
+    const { a, b } = await cloudPair(browser, ['base']);
+    await expect.poll(() => statusLine(b.page)).toContain('2 people here');
+    await b.context.setOffline(true);
+    await expect.poll(() => statusLine(b.page)).toContain('connection lost');
+    await expect(b.page.locator('.wm-sync')).toHaveText('Offline');
+    await b.app.focus();
+    await b.app.type('x');
+    await expect(b.page.locator('.wm-sync')).toHaveText('Offline');
+    await b.context.setOffline(false);
+    await expect.poll(() => statusLine(b.page)).toContain('2 people here');
+    await expect(b.page.locator('.wm-sync')).not.toHaveText('Offline');
+    await b.context.close();
+    await a.context.close();
+  });
+
   test('the server keeps what was typed in the room once everyone has left', async ({ browser }) => {
     const { a, b, doc } = await cloudPair(browser, ['kept']);
     await b.app.press(`${MOD}+End`);

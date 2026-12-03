@@ -9,6 +9,7 @@
 - After a reload with the window split, the document keeps the keyboard rather than the empty pane beside it, so the toolbars and zoom work straight away.
 - Insert › Date and Time writes the date and time the way the app's language does, rather than the browser's, and its year-month-day date is today's local date.
 - In a Windows contrast theme, the document's name and its format (".docx") no longer overlap in the title bar.
+- On a phone, the menu's File section has Import….
 
 ## 0.56.0 - 2026-12-03
 

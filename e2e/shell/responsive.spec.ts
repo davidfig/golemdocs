@@ -237,6 +237,22 @@ test.describe('phone menu drawer', () => {
     await expect.poll(() => page.evaluate(() => (window as unknown as { camera: { zoom: number } }).camera.zoom)).toBeCloseTo(2, 2);
   });
 
+  test('the File section has Import…, and All menus › File has every desktop File command (QA 6.19)', async ({ app, page }) => {
+    await page.setViewportSize(PHONE);
+    await app.goto('?doc=welcome');
+    await hamburger(page).click();
+    await expect(drawer(page).getByRole('menuitem', { name: /^Import…/ })).toBeVisible();
+    // Version History, Properties and Page Setup are under Tools; what the drawer leaves out is in All menus.
+    await expect(drawer(page).getByRole('menuitem', { name: /^Version History…/ })).toHaveCount(1);
+    await drawer(page).getByRole('menuitem', { name: /^All menus/ }).scrollIntoViewIfNeeded();
+    await drawer(page).getByRole('menuitem', { name: /^All menus/ }).click();
+    await drawer(page).getByRole('menuitem', { name: /^File/ }).click();
+    await expect(drawer(page).locator('.wm-drawer-title')).toHaveText('File');
+    for (const name of ['Import Folder…', 'Page Setup…', 'Properties', 'Version History…', 'Clear Local Data…']) {
+      await expect(drawer(page).getByRole('menuitem', { name: new RegExp(`^${name}`) })).toHaveCount(1);
+    }
+  });
+
   test('the close button, the backdrop and resizing the window all close it', async ({ app, page }) => {
     await page.setViewportSize(PHONE);
     await app.goto('?doc=welcome');

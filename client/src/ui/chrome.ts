@@ -866,6 +866,7 @@ export class Chrome {
       cmd('file.new'),
       cmd('file.open'),
       this.openRecentItem(),
+      cmd('file.import'),
       cmd('file.close'),
       cmd('file.rename'),
       cmd('file.share'),

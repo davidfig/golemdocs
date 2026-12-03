@@ -97,6 +97,8 @@ export interface DialogInfo {
   modal: boolean;
   fields: DialogField[];
   buttons: { label: string; disabled: boolean }[];
+  /** What the dialog says about its values (its alert or status line, "There is no page 999."), when it says something. */
+  messages: string[];
 }
 
 export interface AutomationState {
@@ -165,7 +167,7 @@ golem.doc.in(paneId)              the same calls, about the document in document
 golem.vault.store(path, text)     saves a document by its vault path ("Notes/Plan.md") as a script would, making its folders; its key
 golem.vault.folders()             every folder as a path from the top, with its id
 golem.selection()                 the selected text and the caret
-golem.dialogs()                   open dialogs and cards: title, fields (label, value), buttons
+golem.dialogs()                   open dialogs and cards: title, fields (label, value), buttons, messages
 golem.waitIdle(timeoutMs?)        resolves once the document is loaded, the layout worker has caught up and a frame is drawn
 golem.panes.list()                the panes in reading order: id, kind, title, group, active, visible, rect
 golem.panes.layout()              the layout tree (splits of groups of panes), as kept on this device
@@ -301,7 +303,11 @@ export function listDialogs(root: ParentNode = document): DialogInfo[] {
     const buttons = [...el.querySelectorAll('button, [role=button], input[type=button], input[type=submit]')]
       .filter((b) => nested(b) && visible(b) && b.getAttribute('role') !== 'tab' && !b.matches(FIELDS))
       .map((b) => ({ label: accessibleName(b), disabled: (b as HTMLButtonElement).disabled === true || b.getAttribute('aria-disabled') === 'true' }));
-    out.push({ title, modal: el instanceof HTMLDialogElement && el.matches(':modal'), fields, buttons });
+    const messages = [...el.querySelectorAll('[role=alert], [role=status]')]
+      .filter((m) => nested(m) && visible(m))
+      .map((m) => clean(m.textContent))
+      .filter(Boolean);
+    out.push({ title, modal: el instanceof HTMLDialogElement && el.matches(':modal'), fields, buttons, messages });
   }
   return out;
 }

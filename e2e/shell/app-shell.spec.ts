@@ -286,6 +286,35 @@ test.describe('toast messages', () => {
     await expect(toast).toBeHidden();
   });
 
+  test('information (the Full Screen hint) is a polite status in the theme\'s colours, not an error in red', async ({ app, page }) => {
+    await app.blank();
+    test.skip(!(await page.evaluate(() => document.fullscreenEnabled)), 'this browser cannot go full screen');
+    await choose(app, 'View', 'Full Screen');
+    const toast = page.locator('.wm-toast');
+    await expect(toast).toHaveText('Press Esc to leave full screen');
+    await expect(toast).toHaveAttribute('role', 'status');
+    const colors = await toast.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const probe = document.createElement('div');
+      probe.style.background = 'var(--wm-menu-bg)';
+      document.body.append(probe);
+      const menu = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return { background: style.backgroundColor, menu };
+    });
+    expect(colors.background).toBe(colors.menu);
+    expect(colors.background).not.toBe('rgb(198, 40, 40)');
+    // The browser's own exit stands in for Esc (the menu bar is hidden while full screen).
+    await page.evaluate(() => document.exitFullscreen());
+    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    // An error after it is red again, and an alert.
+    const chooser = page.waitForEvent('filechooser');
+    await choose(app, 'File', 'Import…');
+    await (await chooser).setFiles(badFile);
+    await expect(toast).toHaveAttribute('role', 'alert');
+    await expect.poll(() => toast.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(198, 40, 40)');
+  });
+
   test('a toast goes away by itself after a few seconds', async ({ app, page }) => {
     test.setTimeout(45_000);
     await app.blank();

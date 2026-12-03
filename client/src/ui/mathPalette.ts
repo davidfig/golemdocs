@@ -3,44 +3,47 @@
 // text is selected, it goes there instead.
 
 import { SYMBOLS } from '@golemdocs/docx';
+import type { MessageKey } from '../i18n/index.ts';
 
 export interface PaletteKey {
   /** What the key shows. */
   label: string;
   /** LaTeX to insert. */
   insert: string;
-  /** What it is, for the tooltip and screen readers: the command it inserts. */
+  /** The command it inserts, for the tooltip. */
   tip: string;
+  /** What a screen reader calls it: a structure's name ("Fraction"); a symbol key is named by its character, which screen readers read by name. */
+  name?: MessageKey;
 }
 
 export type PaletteId = 'structures' | 'greek' | 'operators' | 'relations' | 'arrows';
 
-const structure = (label: string, insert: string, tip = insert.replace('§', '').replace(/[{}]/g, '').trim()): PaletteKey => ({ label, insert, tip });
+const structure = (id: string, label: string, insert: string, tip: string): PaletteKey => ({ label, insert, tip, name: `math.key.${id}` as MessageKey });
 
 const STRUCTURES: PaletteKey[] = [
-  structure('a⁄b', '\\frac{§}{}', '\\frac'),
-  structure('xⁿ', '^{§}', '^'),
-  structure('xₙ', '_{§}', '_'),
-  structure('xₙⁿ', '_{§}^{}', '_ ^'),
-  structure('√', '\\sqrt{§}', '\\sqrt'),
-  structure('ⁿ√', '\\sqrt[§]{}', '\\sqrt[n]'),
-  structure('∑', '\\sum_{§}^{}', '\\sum'),
-  structure('∏', '\\prod_{§}^{}', '\\prod'),
-  structure('∫', '\\int_{§}^{}', '\\int'),
-  structure('∮', '\\oint_{§}', '\\oint'),
-  structure('lim', '\\lim_{§}', '\\lim'),
-  structure('(  )', '\\left(§\\right)', '\\left( \\right)'),
-  structure('[  ]', '\\left[§\\right]', '\\left[ \\right]'),
-  structure('{  }', '\\left\\{§\\right\\}', '\\left\\{ \\right\\}'),
-  structure('|  |', '\\left|§\\right|', '\\left| \\right|'),
-  structure('⟨  ⟩', '\\left\\langle §\\right\\rangle', '\\langle \\rangle'),
-  structure('(ⁿₖ)', '\\binom{§}{}', '\\binom'),
-  structure('x̂', '\\hat{§}', '\\hat'),
-  structure('x̄', '\\overline{§}', '\\overline'),
-  structure('x→', '\\vec{§}', '\\vec'),
-  structure('▦', '\\begin{pmatrix} § & \\\\ & \\end{pmatrix}', 'pmatrix'),
-  structure('{ ▤', '\\begin{cases} § & \\\\ & \\end{cases}', 'cases'),
-  structure('a=b', '\\begin{aligned} § &= \\\\ &= \\end{aligned}', 'aligned'),
+  structure('frac', 'a⁄b', '\\frac{§}{}', '\\frac'),
+  structure('sup', 'xⁿ', '^{§}', '^'),
+  structure('sub', 'xₙ', '_{§}', '_'),
+  structure('subsup', 'xₙⁿ', '_{§}^{}', '_ ^'),
+  structure('sqrt', '√', '\\sqrt{§}', '\\sqrt'),
+  structure('root', 'ⁿ√', '\\sqrt[§]{}', '\\sqrt[n]'),
+  structure('sum', '∑', '\\sum_{§}^{}', '\\sum'),
+  structure('prod', '∏', '\\prod_{§}^{}', '\\prod'),
+  structure('int', '∫', '\\int_{§}^{}', '\\int'),
+  structure('oint', '∮', '\\oint_{§}', '\\oint'),
+  structure('lim', 'lim', '\\lim_{§}', '\\lim'),
+  structure('parens', '(  )', '\\left(§\\right)', '\\left( \\right)'),
+  structure('brackets', '[  ]', '\\left[§\\right]', '\\left[ \\right]'),
+  structure('braces', '{  }', '\\left\\{§\\right\\}', '\\left\\{ \\right\\}'),
+  structure('abs', '|  |', '\\left|§\\right|', '\\left| \\right|'),
+  structure('angle', '⟨  ⟩', '\\left\\langle §\\right\\rangle', '\\langle \\rangle'),
+  structure('binom', '(ⁿₖ)', '\\binom{§}{}', '\\binom'),
+  structure('hat', 'x̂', '\\hat{§}', '\\hat'),
+  structure('bar', 'x̄', '\\overline{§}', '\\overline'),
+  structure('vec', 'x→', '\\vec{§}', '\\vec'),
+  structure('matrix', '▦', '\\begin{pmatrix} § & \\\\ & \\end{pmatrix}', 'pmatrix'),
+  structure('cases', '{ ▤', '\\begin{cases} § & \\\\ & \\end{cases}', 'cases'),
+  structure('aligned', 'a=b', '\\begin{aligned} § &= \\\\ &= \\end{aligned}', 'aligned'),
 ];
 
 const symbols = (names: string): PaletteKey[] =>

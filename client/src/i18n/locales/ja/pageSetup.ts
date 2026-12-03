@@ -27,5 +27,8 @@ export const pageSetup: Partial<Messages> = {
   'pageSetup.applyForward': 'これ以降',
   'pageSetup.unitIn': 'インチ',
   'pageSetup.unitCm': 'cm',
-  'pageSetup.bad': 'ページは縦横とも 1 インチ (2.5 cm) 以上で、余白は文字の入る余地を残す必要があります。',
+  'pageSetup.tooSmall': '用紙は縦横とも 1 インチ (2.5 cm) 以上にしてください:「{field}」を変更してください。',
+  'pageSetup.negative': '「{field}」は 0 未満にできません。',
+  'pageSetup.noRoomAcross': '左右の余白で文字の入る余地がありません:「{field}」の余白を小さくしてください。',
+  'pageSetup.noRoomDown': '上下の余白で文字の入る余地がありません:「{field}」の余白を小さくしてください。',
 };

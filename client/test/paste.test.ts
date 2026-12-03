@@ -66,3 +66,15 @@ test('spaces HTML had to write as non-breaking come back ordinary when the plain
   assert.equal(text(await htmlToPaste('<p>&nbsp;two</p>', doc)), ' two');
   assert.equal(text(await htmlToPaste('<p>&nbsp;two</p>', doc, 'something else')), ' two');
 });
+
+test('an equation copied on its own (no text, only its HTML) pastes back as the same equation', async () => {
+  const { documentToHtml } = await import('../src/formats/html.ts');
+  const { isMathInline, mathInline, parseLatex, readMathInline } = await import('@golemdocs/docx');
+  const equation = mathInline(parseLatex('mc^2').equation);
+  const source = await WordDocument.create();
+  source.body = [{ kind: 'paragraph', properties: {}, attrs: {}, children: [equation] }];
+  const pasted = await htmlToPaste(documentToHtml(source, undefined, { inlineIndents: true }), await WordDocument.create(), '');
+  assert.ok(pasted, 'something is pasted');
+  const found = paragraphsIn(pasted.blocks).flatMap((p) => p.children.filter(isMathInline).map(readMathInline));
+  assert.deepEqual(found, [readMathInline(equation)]);
+});

@@ -27,5 +27,8 @@ export const pageSetup: Catalog = {
   'pageSetup.applyForward': 'До конца документа',
   'pageSetup.unitIn': 'дюйм.',
   'pageSetup.unitCm': 'см',
-  'pageSetup.bad': 'Страница должна быть не меньше 1 дюйма (2,5 см) в каждом направлении, а поля должны оставлять место для текста.',
+  'pageSetup.tooSmall': 'Бумага должна быть не меньше 1 дюйма (2,5 см) в каждом направлении: измените «{field}».',
+  'pageSetup.negative': '«{field}» не может быть меньше 0.',
+  'pageSetup.noRoomAcross': 'Левое и правое поля не оставляют места для текста: уменьшите поле «{field}».',
+  'pageSetup.noRoomDown': 'Верхнее и нижнее поля не оставляют места для текста: уменьшите поле «{field}».',
 };

@@ -2561,6 +2561,11 @@ html.wm-titlebar .wm-corner {
   box-shadow: 0 0 0 3px var(--wm-accent-ring);
 }
 
+/* A field a form's message says is wrong: its border says so too (with the message, not colour alone). */
+.wm-input[aria-invalid]:not([aria-invalid='false']) {
+  border-color: var(--wm-error);
+}
+
 .wm-find-case {
   display: flex;
   align-items: center;

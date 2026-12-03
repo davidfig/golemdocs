@@ -101,16 +101,36 @@ test.describe('Page Setup dialog', () => {
   test('a page under an inch, or margins that leave no room for text, are refused with a message', async ({ app }) => {
     const dlg = await pageSetup(app, { width: 0.5 }, false);
     await dlg.getByRole('button', { name: 'OK' }).click();
-    await expect(dlg.getByRole('alert')).toContainText('at least 1 inch');
+    await expect(dlg.getByRole('alert')).toHaveText('The paper must be at least 1 inch (2.5 cm) each way: change the Width.');
     await expect(dlg).toBeVisible();
+    await expect(dlg.getByRole('spinbutton', { name: 'Width', exact: true })).toBeFocused();
     await setField(dlg, 'Width', 8.5);
+    await expect(dlg.getByRole('alert')).toHaveText('');
     await dlg.getByRole('tab', { name: 'Margins' }).click();
     await setField(dlg, 'Left', 4.5);
     await setField(dlg, 'Right', 4);
     await dlg.getByRole('button', { name: 'OK' }).click();
-    await expect(dlg.getByRole('alert')).toContainText('room for text');
+    await expect(dlg.getByRole('alert')).toHaveText('The left and right margins leave no room for text: make the Left margin smaller.');
+    await expect(dlg.getByRole('spinbutton', { name: 'Left', exact: true })).toHaveAttribute('aria-invalid', '');
     await dlg.getByRole('button', { name: 'Cancel' }).click();
     expect(await pageBoxes(app.page)).toEqual([{ width: 612, height: 792 }]);
+  });
+
+  test('the message names the field at fault and goes once the values are right', async ({ app }) => {
+    const dlg = await pageSetup(app, { top: -2, left: 99, right: 99 }, false);
+    await dlg.getByRole('button', { name: 'OK' }).click();
+    await expect(dlg.getByRole('alert')).toHaveText('Top can’t be less than 0.');
+    await setField(dlg, 'Top', 1.5);
+    await expect(dlg.getByRole('alert')).toContainText('make the Left margin smaller');
+    await setField(dlg, 'Left', 1.5);
+    await setField(dlg, 'Right', 1.5);
+    await expect(dlg.getByRole('alert')).toHaveText('');
+    await dlg.getByRole('radio', { name: 'Landscape' }).check();
+    await dlg.getByRole('tab', { name: 'Paper' }).click();
+    await expect(dlg.getByRole('alert')).toHaveText('');
+    await dlg.getByRole('button', { name: 'OK' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    expect(await pageBoxes(app.page)).toEqual([{ width: 792, height: 612 }]);
   });
 
   test('the change is one undo step', async ({ app }) => {

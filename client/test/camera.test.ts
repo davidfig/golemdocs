@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Camera, clampFlowAxis, CSS_PX_PER_POINT, zoomPercent } from '../src/view/camera.ts';
+import { Camera, clampFlowAxis, CSS_PX_PER_POINT, MIN_PAGE_CSS, zoomPercent } from '../src/view/camera.ts';
 
 const near = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
@@ -293,4 +293,46 @@ test('Flow: with the typewriter line near the top, the first and last lines can 
   camera.y = 1e6;
   camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800, true, 2 / 3);
   assert.equal(camera.y, 3000 - view / 2, 'a line below the middle still lets the end come up to the middle when scrolling past the end');
+});
+
+test('All Pages fits a short document whole, centered', () => {
+  const camera = new Camera();
+  const page = { x: 0, y: 0, width: 612, height: 792 };
+  const bounds = { x: 0, y: 0, width: 612, height: 3 * 792 + 40 };
+  camera.fitAll(bounds, page, 1200, 800);
+  const zoomY = (800 - 48) / (bounds.height * CSS_PX_PER_POINT);
+  assert.ok(Math.abs(camera.zoom - zoomY) < 1e-9, 'the three pages fit the height');
+  assert.ok(Math.abs(camera.toDocument(600, 400).y - bounds.height / 2) < 1e-6, 'centered on the document');
+});
+
+test('All Pages on a long document keeps pages legible and stays on the page being read', () => {
+  const camera = new Camera();
+  const gap = 20;
+  const page = (n: number) => ({ x: 0, y: n * (792 + gap), width: 612, height: 792 });
+  const bounds = { x: 0, y: 0, width: 612, height: 112 * (792 + gap) };
+  const reading = page(55);
+  camera.fitAll(bounds, reading, 1440, 800);
+  assert.ok(Math.abs(reading.height * camera.zoom * CSS_PX_PER_POINT - MIN_PAGE_CSS) < 1e-6, 'a page is as small as it gets, no smaller');
+  assert.ok(camera.zoom > camera.minZoom * 2, 'nowhere near 1%');
+  const middle = camera.toDocument(720, 400);
+  assert.ok(middle.y >= reading.y && middle.y <= reading.y + reading.height, 'page 56 is in the middle of the view');
+});
+
+test('clamp with top: pages shorter than the view sit at its top, not in the middle (a phone at page width)', () => {
+  const camera = new Camera();
+  camera.zoom = 0.46;
+  const page = { x: 0, y: 0, width: 612, height: 792 };
+  // 390 × 730 CSS px: the page is about 486 px tall.
+  camera.y = 300;
+  camera.clamp(page, 390, 730, 24, 24, true);
+  const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
+  near(camera.y, -24 * pointsPerCss);
+  // Without it (a picture, a drawing), it is centred.
+  camera.clamp(page, 390, 730, 24, 24);
+  assert.ok(camera.y < -100 * pointsPerCss, 'centred, far below the top');
+  // A page taller than the view scrolls as before, with or without.
+  camera.zoom = 2;
+  camera.y = 200;
+  camera.clamp(page, 390, 730, 24, 24, true);
+  near(camera.y, 200);
 });

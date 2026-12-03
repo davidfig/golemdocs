@@ -25,6 +25,16 @@ async function geometry(page: Page) {
   });
 }
 
+/** The number of the page at the middle of the view (1-based), or 0 if none is. */
+function middlePage(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const w = window as unknown as { pages: { y: number; height: number }[]; camera: { x: number; y: number; zoom: number } };
+    const canvas = document.getElementById('canvas')!;
+    const y = w.camera.y + canvas.clientHeight / 2 / (w.camera.zoom * (96 / 72));
+    return w.pages.findIndex((p) => y >= p.y - 20 && y <= p.y + p.height + 20) + 1;
+  });
+}
+
 test.describe('zoom from the View menu', () => {
   test('Actual Size is 100%, and the Zoom menu ticks the preset in use', async ({ app, page }) => {
     await blankReady(app);
@@ -80,6 +90,30 @@ test.describe('zoom from the View menu', () => {
     const whole = await zoom(page);
     await choose(app, 'View', 'Zoom', 'All Pages');
     await expectZoom(page, (z) => z < whole * 0.9, 'all pages zoom');
+  });
+
+  test('All Pages on a long document keeps pages legible and the place, and Page Width comes back to it', async ({ app, page }) => {
+    await blankReady(app);
+    // Forty pages, one word each.
+    for (let i = 1; i < 40; i++) {
+      await app.type(`p${i}`);
+      await app.press(`${MOD}+Enter`);
+    }
+    await expect.poll(() => app.page.evaluate(() => (window as unknown as { pages: unknown[] }).pages.length)).toBe(40);
+    await app.menu('Edit', 'Go To');
+    const number = page.getByRole('dialog').getByRole('textbox', { name: 'Item number' });
+    await number.fill('25');
+    await number.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => middlePage(page)).toBe(25);
+    await choose(app, 'View', 'Zoom', 'All Pages');
+    const g = await geometry(page);
+    // Each page is still about an inch tall (not a speck at 1%), and the page that was being read is still in the middle.
+    await expectZoom(page, (z) => z * g.page.height * CSS_PX_PER_POINT >= 90, 'all pages zoom');
+    expect(await middlePage(page)).toBe(25);
+    await choose(app, 'View', 'Zoom', 'Page Width');
+    await expectZoom(page, (z) => Math.abs(z - (g.view.width - 32) / (g.page.width * CSS_PX_PER_POINT)) < 0.01, 'page width zoom');
+    expect(await middlePage(page)).toBe(25);
   });
 
   test('the zoom box shows the current zoom and follows the menu', async ({ app, page }) => {

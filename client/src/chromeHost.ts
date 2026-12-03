@@ -3,6 +3,7 @@
 // (formatting, undo, tables…), add them to SUPPORTED and to perform(); the UI enables them.
 
 import type { WireCommand } from './layout/protocol.ts';
+import type { ToastKind } from './ui/toast.ts';
 import { FORMAT_ACTIONS, TABLE_EDITS, type FormatAction } from './layout/formatting.ts';
 import type { DocumentSource } from './layout/protocol.ts';
 import { WDOC_EXTENSION } from './formats/wdoc.ts';
@@ -198,7 +199,7 @@ export interface AppHooks {
   /** Edit › Copy as Live Link in a document: the part at the caret (a titled table, a bookmark, a section). */
   copyLiveLink(): Promise<void>;
   focusEditor(): void;
-  notify(message: string): void;
+  notify(message: string, kind?: ToastKind): void;
   toggleGrid(): void;
   /** Pull the pages panel out beside the document, or push it back. */
   togglePagesPanel(): void;
@@ -381,7 +382,8 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
     if (typeof to === 'number') {
       camera.zoomAt(width / 2, height / 2, to / camera.zoom);
     } else if (to === 'allPages') {
-      camera.fit(app.bounds(), width, height);
+      // A text file has no pages: its whole length is fitted.
+      camera.fitAll(app.bounds(), app.engine() ? null : currentPage(), width, height);
     } else if (app.engine()) {
       // A big text file has no pages: "page width" and "whole page" both fit its text to the window's width, from the left.
       const area = app.bounds();
@@ -395,12 +397,14 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
       if (to === 'wholePage') {
         camera.fit(page, width, height, 16);
       } else {
-        // Page width: fill the view with the page, keeping the top of the view where it was.
-        const top = camera.toDocument(0, 0).y;
+        // Page width: fill the view with the page, keeping the top of the view where it was, or, coming in from far out (All
+        // Pages), the middle: the top of a view of many pages is pages away from the one being read.
+        const before = camera.toDocument(0, 0).y;
+        const middle = camera.toDocument(width / 2, height / 2).y;
         camera.zoom = Math.min(Math.max((width - 32) / (page.width * CSS_PX_PER_POINT), camera.minZoom), camera.maxZoom);
         const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
         camera.x = page.x + page.width / 2 - (width / 2) * pointsPerCss;
-        camera.y = top;
+        camera.y = middle - before > page.height ? middle - (height / 2) * pointsPerCss : before;
       }
     }
     app.viewChanged();
@@ -500,7 +504,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           if (action.name === 'pasteSpecial') return app.showPasteSpecial();
           if (action.name === 'searchAll') return app.showSearchAll();
           if (action.name === 'find' || action.name === 'replace' || action.name === 'goTo') return app.showFind(action.name);
-          return app.notify(t('app.notAvailable', { name: action.name }));
+          return app.notify(t('app.notAvailable', { name: action.name }), 'info');
         case 'print':
         case 'printPreview':
           return app.print(action.kind === 'printPreview');
@@ -537,8 +541,10 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           if (app.engine()) return app.engine()!.cut();
           if (app.copyPicture(true)) return;
           const text = app.selectedText();
-          if (!text) return;
-          await writeClipboardRich(text, app.selectedHtml());
+          const html = app.selectedHtml();
+          // An equation on its own has no text: its HTML is what is copied.
+          if (!text && !html) return;
+          await writeClipboardRich(text, html);
           app.send({ kind: 'delete', direction: 'backward' });
           return;
         }
@@ -626,7 +632,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           if (!app.annotating()) return app.send({ kind: 'format', action });
           if (action.mark === 'underline') return app.send({ kind: 'annotate', annotation: 'underline' });
           if (action.mark === 'strikethrough') return app.send({ kind: 'annotate', annotation: 'strikeout' });
-          return app.notify(t('app.notAvailable', { name: action.mark }));
+          return app.notify(t('app.notAvailable', { name: action.mark }), 'info');
         case 'setFont':
         case 'setFontSize':
         case 'growFont':
@@ -670,7 +676,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           return;
         }
         default:
-          app.notify(t('app.notAvailable', { name: action.kind }));
+          app.notify(t('app.notAvailable', { name: action.kind }), 'info');
       }
     },
 

@@ -31,7 +31,7 @@ export function showMathDialog(current: MathEquation | null = null): Promise<Raw
     const show = (id: PaletteId) => {
       keys.replaceChildren(
         ...PALETTE[id].map((key) => {
-          const button = h('button', { class: `wm-math-key${id === 'structures' ? ' wide' : ''}`, text: key.label, title: key.tip, attrs: { type: 'button', 'aria-label': key.tip } });
+          const button = h('button', { class: `wm-math-key${id === 'structures' ? ' wide' : ''}`, text: key.label, title: key.name ? `${t(key.name)} (${key.tip})` : key.tip, attrs: { type: 'button', 'aria-label': key.name ? t(key.name) : key.label } });
           // Clicking a key must not take the caret out of the text box.
           button.addEventListener('mousedown', (e) => e.preventDefault());
           button.addEventListener('click', () => {

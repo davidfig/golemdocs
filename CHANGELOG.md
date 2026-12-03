@@ -28,6 +28,14 @@
 - Tools › Customize lists each command by its name, as the menus do, with what it does in its tip, and the names line up whether or not the command has an icon.
 - Menus leave out what does nothing for the open file: pictures, drawings and text files have no page views, ruler or formatting marks; Insert › Date and Time and Symbol are gone where nothing can be typed; text files have no Next or Previous Table. In a PDF, View › Status Bar sits with Ruler rather than with Fill In Form and Edit PDF.
 - The right-click menus in Files and on the Documents screen use the File menu's words (Rename…, Import…, Import Folder…, New Folder), and right-clicking an empty part of a page no longer offers Synonyms and Thesaurus for a word nearby.
+- Cut and Copy work on a picture or an equation selected on its own: the Edit menu and toolbar buttons were greyed out. A copied equation pastes back as an equation.
+- A double click on an equation opens it in Edit Equation every time, and its right-click menu picks it and offers Edit Equation….
+- View › Zoom › All Pages on a long document no longer shrinks the pages to specks: it zooms out until a page is about an inch tall, around the page you are reading, and Page Width afterwards comes back to that page.
+- Page Setup says which field is wrong (and marks it) when it refuses the values, and the message goes as soon as they are right.
+- Insert › Table and Split Cells say what sizes they take (and mark the field) when a number is out of range or missing, instead of doing nothing.
+- Messages that only inform (the Full Screen hint, a command that isn't available yet, someone reading elsewhere) appear in the theme's colours; only errors are red.
+- On a phone, or zoomed out, a document's pages start at the top of the window instead of floating in the middle with an empty band above them.
+- The keys of the Equation dialog have names a screen reader can say ("Fraction", "Square root") rather than their LaTeX.
 
 ## 0.56.0 - 2026-12-03
 

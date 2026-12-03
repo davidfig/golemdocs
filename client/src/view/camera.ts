@@ -4,6 +4,9 @@ export const CSS_PX_PER_POINT = 96 / 72;
 /** A zoom as the percentage shown: whole numbers, with a decimal below 10% (a sheet zooms out to 0.1%). */
 export const zoomPercent = (zoom: number): number => (zoom >= 0.1 ? Math.round(zoom * 100) : Math.round(zoom * 1000) / 10);
 
+/** The smallest a page is drawn by View › Zoom › All Pages, in CSS px tall: about an inch, still a page at a glance. */
+export const MIN_PAGE_CSS = 96;
+
 /**
  * Maps document space (points, y down) to the canvas. Changing it never touches glyph
  * buffers, only uniforms, which is what makes zoom and scroll cheap.
@@ -55,15 +58,35 @@ export class Camera {
   }
 
   /**
+   * View › Zoom › All Pages: fits every page in the view, unless that would make a page smaller than `minPageCss` CSS px tall (a
+   * long document would be a strip of specks). Then it zooms out only that far, around `around` (the page being read), so the view
+   * shows as many pages as fit and keeps the place.
+   */
+  fitAll(bounds: { x: number; y: number; width: number; height: number }, around: { x: number; y: number; width: number; height: number } | null, cssWidth: number, cssHeight: number, minPageCss = MIN_PAGE_CSS): void {
+    this.fit(bounds, cssWidth, cssHeight);
+    if (!around) return;
+    const smallest = Math.min(Math.max(minPageCss / (around.height * CSS_PX_PER_POINT), this.minZoom), this.maxZoom);
+    if (this.zoom >= smallest) return;
+    this.zoom = smallest;
+    const pointsPerCss = 1 / (this.zoom * CSS_PX_PER_POINT);
+    this.x = bounds.x + bounds.width / 2 - (cssWidth / 2) * pointsPerCss;
+    this.y = around.y + around.height / 2 - (cssHeight / 2) * pointsPerCss;
+  }
+
+  /**
    * Keeps the view over the document: per axis the view may extend at most `padding` CSS px past
    * `bounds` (`paddingX` sideways, if given), and a document smaller than the view is centered instead
-   * (unless `scrollPastEnd` lets the view run half a screen past the end, which then wins).
+   * (unless `scrollPastEnd` lets the view run half a screen past the end, which then wins). With `top`, pages shorter than the view
+   * sit at its top (below `padding`) rather than in the middle, as a document's do: on a phone, a page fitted to the width is far
+   * shorter than the screen, and centring it left a wide empty band under the toolbar.
    */
-  clamp(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number, padding = 24, paddingX = padding): void {
+  clamp(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number, padding = 24, paddingX = padding, top = false): void {
     if (bounds.width <= 0 || bounds.height <= 0) return;
     const pointsPerCss = 1 / (this.zoom * CSS_PX_PER_POINT);
     this.x = clampAxis(this.x, bounds.x, bounds.width, cssWidth * pointsPerCss, paddingX * pointsPerCss);
-    this.y = clampAxis(this.y, bounds.y, bounds.height, cssHeight * pointsPerCss, padding * pointsPerCss, this.scrollPastEnd ? 0.5 : 0);
+    const view = cssHeight * pointsPerCss;
+    const pad = padding * pointsPerCss;
+    this.y = top && axisRoom(bounds.height, view, pad) < 0 ? bounds.y - pad : clampAxis(this.y, bounds.y, bounds.height, view, pad, this.scrollPastEnd ? 0.5 : 0);
   }
 
   /**

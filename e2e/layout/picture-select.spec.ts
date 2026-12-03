@@ -159,6 +159,20 @@ test.describe('a picture in the text', () => {
     await expect(app.page.locator('.wm-detour').getByRole('button', { name: 'Done' })).toBeVisible();
   });
 
+  test('a picked picture can be copied and cut from the Edit menu and the toolbar', async ({ app, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await setUp(app);
+    const pic = await picture(app);
+    await app.page.mouse.click(pic.middle.x, pic.middle.y);
+    await expect(frame(app)).toBeVisible();
+    await expect(app.toolbarButton(/^Copy$/)).toBeEnabled();
+    await expect(app.toolbarButton(/^Cut$/)).toBeEnabled();
+    await app.menu('Edit', 'Copy');
+    await expect.poll(async () => app.page.evaluate(async () => (await navigator.clipboard.read()).flatMap((i) => i.types))).toContain('image/png');
+    await app.toolbarButton(/^Cut$/).click();
+    await expect.poll(async () => count((await docx(app)).xml, 'w:drawing')).toBe(0);
+  });
+
   test('Cut puts the picture on the clipboard and takes it out of the document', async ({ app, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await setUp(app);

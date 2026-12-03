@@ -27,5 +27,8 @@ export const pageSetup: Partial<Messages> = {
   'pageSetup.applyForward': 'Ab hier',
   'pageSetup.unitIn': 'in',
   'pageSetup.unitCm': 'cm',
-  'pageSetup.bad': 'Die Seite muss in jeder Richtung mindestens 1 Zoll (2,5 cm) groß sein, und die Ränder müssen Platz für Text lassen.',
+  'pageSetup.tooSmall': 'Das Papier muss in jeder Richtung mindestens 1 Zoll (2,5 cm) groß sein: Ändern Sie „{field}“.',
+  'pageSetup.negative': '„{field}“ darf nicht kleiner als 0 sein.',
+  'pageSetup.noRoomAcross': 'Der linke und der rechte Rand lassen keinen Platz für Text: Verkleinern Sie den Rand „{field}“.',
+  'pageSetup.noRoomDown': 'Der obere und der untere Rand lassen keinen Platz für Text: Verkleinern Sie den Rand „{field}“.',
 };

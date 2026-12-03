@@ -1,6 +1,6 @@
 import { expect, test } from '../fixtures';
 import type { App } from '../fixtures';
-import { caretOf, convertedText, count, dialog, docx, importFile } from './helpers';
+import { caretOf, convertedText, count, dialog, docx, importFile, screenPoint } from './helpers';
 
 const LATEX = 'Equation in LaTeX';
 
@@ -24,6 +24,17 @@ async function insertEquation(app: App, latex: string, display = false): Promise
   await app.focus();
 }
 
+/** With the caret just after an equation, the middle of the equation on the screen (the caret is left where it was). */
+async function equationMiddle(app: App): Promise<{ x: number; y: number }> {
+  const after = (await caretOf(app.page))!;
+  await app.press('ArrowLeft');
+  await expect.poll(async () => (await caretOf(app.page))?.x).not.toBe(after.x);
+  const before = (await caretOf(app.page))!;
+  await app.press('ArrowRight');
+  await expect.poll(async () => (await caretOf(app.page))?.x).toBe(after.x);
+  return screenPoint(app.page, 0, (before.x + after.x) / 2, after.y + after.height / 2);
+}
+
 /** With the caret just after an equation, selects it (Shift+Left) and waits for the selection to be the equation. */
 async function selectEquation(app: App): Promise<void> {
   await app.press('Shift+ArrowLeft');
@@ -39,7 +50,7 @@ test.describe('Insert ▸ Equation', () => {
     const dlg = await openEquation(app);
     await expect(dlg.getByRole('textbox', { name: LATEX })).toHaveValue('');
     await expect(dlg.getByRole('tab', { name: 'Structures' })).toHaveAttribute('aria-selected', 'true');
-    await expect(dlg.getByRole('button', { name: '\\frac', exact: true })).toBeVisible();
+    await expect(dlg.getByRole('button', { name: 'Fraction', exact: true })).toBeVisible();
     await dlg.getByRole('button', { name: 'Cancel' }).click();
     await expect(dlg).toHaveCount(0);
     await app.toolbarButton('Equation').click();
@@ -132,12 +143,12 @@ test.describe('the equation keys', () => {
   test('a structure key inserts its LaTeX and leaves the caret inside it', async ({ app }) => {
     const dlg = await openEquation(app);
     const box = dlg.getByRole('textbox', { name: LATEX });
-    await dlg.getByRole('button', { name: '\\frac', exact: true }).click();
+    await dlg.getByRole('button', { name: 'Fraction', exact: true }).click();
     await expect(box).toHaveValue('\\frac{}{}');
     await expect(box).toBeFocused();
     await app.page.keyboard.type('a');
     await expect(box).toHaveValue('\\frac{a}{}');
-    await dlg.getByRole('button', { name: '\\sqrt', exact: true }).click();
+    await dlg.getByRole('button', { name: 'Square root', exact: true }).click();
     await expect(box).toHaveValue('\\frac{a\\sqrt{}}{}');
     await dlg.getByRole('button', { name: 'Cancel' }).click();
   });
@@ -147,7 +158,7 @@ test.describe('the equation keys', () => {
     const box = dlg.getByRole('textbox', { name: LATEX });
     await box.fill('x+1');
     await box.selectText();
-    await dlg.getByRole('button', { name: '\\sqrt', exact: true }).click();
+    await dlg.getByRole('button', { name: 'Square root', exact: true }).click();
     await expect(box).toHaveValue('\\sqrt{x+1}');
     await dlg.getByRole('button', { name: 'Cancel' }).click();
   });
@@ -155,7 +166,7 @@ test.describe('the equation keys', () => {
   test('the Greek, Operators, Relations and Arrows tabs insert symbols', async ({ app }) => {
     const dlg = await openEquation(app);
     const box = dlg.getByRole('textbox', { name: LATEX });
-    for (const [tab, key] of [['Greek', '\\alpha'], ['Operators', '\\pm'], ['Relations', '\\leq'], ['Arrows', '\\rightarrow']] as const) {
+    for (const [tab, key] of [['Greek', 'α'], ['Operators', '±'], ['Relations', '≤'], ['Arrows', '→']] as const) {
       await dlg.getByRole('tab', { name: tab }).click();
       await expect(dlg.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
       await dlg.getByRole('button', { name: key, exact: true }).click();
@@ -210,6 +221,43 @@ test.describe('editing an existing equation', () => {
     await dlg.getByRole('button', { name: 'Update' }).click();
     await dlg.waitFor({ state: 'detached' });
     expect(count((await docx(app)).xml, 'm:oMathPara')).toBe(1);
+  });
+
+  test('a double click on the equation opens it for editing', async ({ app }) => {
+    const middle = await equationMiddle(app);
+    await app.page.mouse.dblclick(middle.x, middle.y);
+    const dlg = dialog(app, 'Edit Equation');
+    await expect(dlg).toBeVisible();
+    await expect(dlg.getByRole('textbox', { name: LATEX })).toHaveValue('mc^2');
+    await dlg.getByRole('button', { name: 'Cancel' }).click();
+  });
+
+  test('a right click on the equation picks it and offers Edit Equation', async ({ app }) => {
+    const middle = await equationMiddle(app);
+    await app.page.mouse.click(middle.x, middle.y, { button: 'right' });
+    const menu = app.page.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: 'Edit Equation…' })).toBeVisible();
+    // The equation is what is selected, so Cut and Copy act on it.
+    await expect(menu.getByRole('menuitem', { name: 'Copy' })).toBeEnabled();
+    await menu.getByRole('menuitem', { name: 'Edit Equation…' }).click();
+    await expect(dialog(app, 'Edit Equation').getByRole('textbox', { name: LATEX })).toHaveValue('mc^2');
+  });
+
+  test('a selected equation can be cut, copied and pasted from the Edit menu and the toolbar', async ({ app, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await selectEquation(app);
+    await expect(app.toolbarButton(/^Copy$/)).toBeEnabled();
+    await expect(app.toolbarButton(/^Cut$/)).toBeEnabled();
+    // Its HTML (the equation as MathML) is written a moment after the selection settles.
+    await expect.poll(async () => {
+      await app.menu('Edit', 'Copy');
+      return app.page.evaluate(async () => (await navigator.clipboard.read()).flatMap((i) => i.types));
+    }).toContain('text/html');
+    await app.menu('Edit', 'Cut');
+    await expect.poll(async () => count((await docx(app)).xml, 'm:oMath')).toBe(0);
+    await app.menu('Edit', 'Paste');
+    await expect.poll(async () => count((await docx(app)).xml, 'm:oMath')).toBe(1);
+    expect((await docx(app)).xml).toContain('<m:sSup>');
   });
 
   test('Cancel leaves the equation as it was', async ({ app }) => {

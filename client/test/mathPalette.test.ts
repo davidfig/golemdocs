@@ -32,3 +32,13 @@ test('symbol keys show their character, with the command as the tooltip', () => 
   assert.equal(pi.insert, '\\pi ');
   assert.equal(key('arrows', '\\rightarrow').label, '→');
 });
+
+test('a structure key has a name a screen reader can say, not its LaTeX', async () => {
+  const { en } = await import('../src/i18n/en/index.ts');
+  for (const k of PALETTE.structures) {
+    assert.ok(k.name, `${k.tip} has a name`);
+    const name = (en as Record<string, string>)[k.name];
+    assert.ok(name && !/\\|\^|_/.test(name), `${k.tip}: "${name}"`);
+  }
+  assert.equal((en as Record<string, string>)[key('structures', '\\frac').name!], 'Fraction');
+});

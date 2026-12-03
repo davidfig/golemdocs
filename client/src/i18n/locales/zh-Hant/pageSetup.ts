@@ -27,5 +27,8 @@ export const pageSetup: Partial<Messages> = {
   'pageSetup.applyForward': '從此處往後',
   'pageSetup.unitIn': '英吋',
   'pageSetup.unitCm': '公分',
-  'pageSetup.bad': '頁面各方向至少要有 1 英吋 (2.5 公分)，且邊界必須留有放文字的空間。',
+  'pageSetup.tooSmall': '紙張各方向至少要有 1 英吋 (2.5 公分)：請修改「{field}」。',
+  'pageSetup.negative': '「{field}」不能小於 0。',
+  'pageSetup.noRoomAcross': '左右邊界沒有留下放文字的空間：請縮小「{field}」邊界。',
+  'pageSetup.noRoomDown': '上下邊界沒有留下放文字的空間：請縮小「{field}」邊界。',
 };

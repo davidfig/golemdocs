@@ -65,6 +65,12 @@ test.describe('window.golem', () => {
     expect(dialog.fields.every((f) => f.label.length > 0)).toBe(true);
     expect(dialog.buttons.map((b) => b.label)).toContain('Close');
     expect(dialog.buttons.every((b) => b.label.length > 0)).toBe(true);
+    expect(dialog.messages).toEqual([]);
+    // What the dialog says about a value it refuses is read too (a page that is not there).
+    const number = app.page.getByRole('textbox', { name: 'Item number' });
+    await number.fill('999');
+    await number.press('Enter');
+    await expect.poll(async () => (await app.page.evaluate(() => window.golem.dialogs()))[0].messages).toEqual(['There is no page 999. The document has 1.']);
     await app.press('Escape');
     await expect.poll(() => app.page.evaluate(() => window.golem.dialogs().length)).toBe(0);
   });

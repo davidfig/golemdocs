@@ -88,7 +88,7 @@ async function changelogText(): Promise<string> {
   return (await import('../../../CHANGELOG.md?raw')).default;
 }
 import { CHANGE_MS } from '../webgl/overlayColors.ts';
-import { DICTIONARY_BASE, fontBaseOf, isPdfCommand, type LegalPage, type DocumentSource, type FromWorker, type LayoutUpdate, type RoomOptions, type SelectionUpdate, type SpellIssue, type TextMark, type ToWorker, type WireBox, type WireCommand, type WordStats, type WireField, type WirePickedObject, type WirePickedText } from './protocol.ts';
+import { DICTIONARY_BASE, fontBaseOf, isPdfCommand, selectionKey, type LegalPage, type DocumentSource, type FromWorker, type LayoutUpdate, type RoomOptions, type SelectionUpdate, type SpellIssue, type TextMark, type ToWorker, type WireBox, type WireCommand, type WordStats, type WireField, type WirePickedObject, type WirePickedText } from './protocol.ts';
 import { fontShowcase, plainTextDocument } from './samples.ts';
 import { FormatReader } from './selectionFormat.ts';
 import { bookmarksOf, stylesOf } from './dialogFormats.ts';
@@ -788,6 +788,7 @@ class OpenDocument {
       at: editor.selectionIndex(),
       reveal: this.reveal,
       text: editor.selectedText(CLIPBOARD_LIMIT),
+      selected: !editor.collapsed,
       format: this.formats!.read(...editor.ordered(), editor.paragraphs(), editor.pending),
       canUndo: this.canUndo(),
       canRedo: this.canRedo(),
@@ -830,7 +831,7 @@ class OpenDocument {
     this.commandAt = 0;
     this.waited = null;
     this.sendPresence();
-    this.scheduleSelectionHtml(editor, update.text);
+    this.scheduleSelectionHtml(editor, update);
     return update;
   }
 
@@ -987,20 +988,25 @@ class OpenDocument {
 
   private selectionHtmlTimer: ReturnType<typeof setTimeout> | undefined;
 
-  /** Once the selection has settled, sends it as HTML so a copy carries bold, italics and the rest (the writer loads only now). */
-  private scheduleSelectionHtml(editor: Editor, text: string): void {
+  /**
+   * Once the selection has settled, sends it as HTML so a copy carries bold, italics and the rest (the writer loads only now).
+   * A selection with no text (a picture or an equation) is sent too: its HTML is all a copy of it has.
+   */
+  private scheduleSelectionHtml(editor: Editor, update: SelectionUpdate): void {
     clearTimeout(this.selectionHtmlTimer);
-    if (!text || text.length > SELECTION_HTML_LIMIT) return;
+    const { text } = update;
+    if (!update.selected || text.length > SELECTION_HTML_LIMIT) return;
+    const key = selectionKey(update);
     this.selectionHtmlTimer = setTimeout(async () => {
       taskLog.begin('selection as HTML');
       const { document } = this;
       if (!document || this.closed || this.editor !== editor) return;
       const body = editor.selectedFragments();
-      if (body.length === 0 || editor.selectedText(CLIPBOARD_LIMIT) !== text) return;
+      if (body.length === 0 || selectionKey({ text: editor.selectedText(CLIPBOARD_LIMIT), at: editor.selectionIndex() }) !== key) return;
       try {
         const { documentToHtml } = await import('../formats/html.ts');
         const scratch = Object.assign(Object.create(Object.getPrototypeOf(document)), document, { body }) as WordDocument;
-        if (!this.closed && this.editor === editor) post({ type: 'selectionHtml', doc: this.doc, text, html: documentToHtml(scratch, undefined, { inlineIndents: true }) });
+        if (!this.closed && this.editor === editor) post({ type: 'selectionHtml', doc: this.doc, text: key, html: documentToHtml(scratch, undefined, { inlineIndents: true }) });
       } catch {
         // The copy carries plain text only.
       }
@@ -2391,10 +2397,16 @@ class OpenDocument {
         this.spell = { ...this.spell, live: live.source };
       }
     }
+    // On an equation: it is picked, whole, as a picture is, so the menu's Cut and Copy and Edit Equation act on it.
+    const math = page && !caret && select && !this.spell.issue ? editor.mathUnder(page, x, y) : null;
     // No mistake: the word under the point, for the menu's synonyms. Only a word really under it: a press in the margin or below
     // the text (where the caret would go to the nearest place) offers none. The menu key asks about the word at the caret.
-    const under = caret ? hit : page ? editor.charUnder(page, x, y) : null;
-    if (under && !this.spell.issue && select && !this.readOnly && FORMATS[this.format as DocumentKind]?.editable) {
+    const under = math ? null : caret ? hit : page ? editor.charUnder(page, x, y) : null;
+    if (math) {
+      editor.apply({ kind: 'select', paragraph: editor.paragraphs().indexOf(math.paragraph), from: math.offset, to: math.offset + 1 });
+      this.spell = { ...this.spell, word: undefined };
+    }
+    else if (under && !this.spell.issue && select && !this.readOnly && FORMATS[this.format as DocumentKind]?.editable) {
       const text = paragraphText(under.paragraph);
       // A click on the right half of a word's last letter is at its end: the word before the point.
       for (const offset of under.offset > 0 ? [under.offset, under.offset - 1] : [under.offset]) {

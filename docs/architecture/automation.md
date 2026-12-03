@@ -22,7 +22,7 @@ It lives in `client/src/automation.ts` and is installed by `main.ts` at start-up
 | `golem.panes.show(kind)` / `split(paneId, edge?, kind?)` / `move(paneId, target)` | Shows a kind where it was last (or its home); splits a pane, putting `kind` (or the pane itself) on that edge; moves a pane to `{ pane, edge?, index? }` (beside it, or stacked in its group at `index`) or `{ window: edge }` (along a side of the window) |
 | `golem.panes.focus(id)` / `close(id)` / `maximize(id?)` / `evenOut()` / `resize(id, by)` / `restore(layout)` | Focus, close, maximize (or restore), even out, move the divider after a pane (before it, for the last in its row or column) by `by` pixels, or set a whole layout |
 | `golem.selection()` | The selected text and the caret |
-| `golem.dialogs()` | The open dialogs and in-document cards (`dialog[open]`, `role="dialog"`): title, `modal`, fields (accessible name, type or role, value, checked) and buttons |
+| `golem.dialogs()` | The open dialogs and in-document cards (`dialog[open]`, `role="dialog"`): title, `modal`, fields (accessible name, type or role, value, checked), buttons, and `messages` (what its alert or status lines say, such as a value refused) |
 | `golem.waitIdle(timeoutMs?)` | Resolves once the document is loaded, the worker has handled every message sent so far, and two frames are drawn |
 
 ## How it works

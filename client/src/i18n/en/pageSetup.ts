@@ -25,5 +25,8 @@ export const pageSetup = {
   'pageSetup.applyForward': 'This point forward',
   'pageSetup.unitIn': 'in',
   'pageSetup.unitCm': 'cm',
-  'pageSetup.bad': 'The page must be at least 1 inch (2.5 cm) each way, and the margins must leave room for text.',
+  'pageSetup.tooSmall': 'The paper must be at least 1 inch (2.5 cm) each way: change the {field}.',
+  'pageSetup.negative': '{field} can’t be less than 0.',
+  'pageSetup.noRoomAcross': 'The left and right margins leave no room for text: make the {field} margin smaller.',
+  'pageSetup.noRoomDown': 'The top and bottom margins leave no room for text: make the {field} margin smaller.',
 } as const;

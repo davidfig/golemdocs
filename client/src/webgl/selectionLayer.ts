@@ -48,6 +48,8 @@ export class SelectionLayer {
   /** Other people's carets, as last received. */
   others: SelectionUpdate['remote'] = [];
   text = '';
+  /** Something is selected, not just a caret: a picture or an equation on its own counts, though it has no text. */
+  selected = false;
   /** Highlights over what a change made outside the app put in (page, x, y, width, height each), and when it came (performance.now()). */
   private changes: Float64Array | null = null;
   private changedAt = 0;
@@ -90,6 +92,7 @@ export class SelectionLayer {
     this.focus = selection.focus;
     this.at = selection.at ?? null;
     this.text = selection.text;
+    this.selected = selection.selected ?? selection.text.length > 0;
     this.others = selection.remote;
     // Other people's carets: a bar in their color with a small flag on top.
     const remoteByPage = new Map<number, { rect: number[]; color: number }[]>();
@@ -235,5 +238,6 @@ export class SelectionLayer {
     this.focus = null;
     this.at = null;
     this.text = '';
+    this.selected = false;
   }
 }

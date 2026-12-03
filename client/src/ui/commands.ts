@@ -229,7 +229,7 @@ export class CommandRegistry {
     const { host } = this.context;
     if (!formatAllows(FORMATS[this.context.state().kind], action)) return;
     if (!host.supports(action)) {
-      host.notify(t('menus.command.unavailable', { label }));
+      host.notify(t('menus.command.unavailable', { label }), 'info');
       return;
     }
     const result = host.perform(action);

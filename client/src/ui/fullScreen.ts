@@ -98,7 +98,7 @@ export function installFullScreen(): void {
   installed = true;
   document.addEventListener('fullscreenchange', () => {
     apply();
-    if (document.fullscreenElement) showToast(t('chrome.fullScreen.hint'));
+    if (document.fullscreenElement) showToast(t('chrome.fullScreen.hint'), 'info');
   });
   window.addEventListener(
     'keydown',

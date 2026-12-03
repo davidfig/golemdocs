@@ -107,12 +107,12 @@ import { LoadingScreen } from './ui/loadingScreen.ts';
 import { savedViewMode, saveViewMode } from './ui/viewMode.ts';
 import { NothingOpenScreen } from './ui/nothingOpen.ts';
 import { AltTextPopover } from './ui/altTextPopover.ts';
-import { showToast } from './ui/toast.ts';
+import { showToast, type ToastKind } from './ui/toast.ts';
 import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom, shownTop } from './document/arrange.ts';
 import { LayoutClient } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
-import { FONT_BASE, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
+import { FONT_BASE, selectionKey, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
 import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
 import { CSS_PX_PER_POINT, type Camera } from './view/camera.ts';
@@ -645,7 +645,7 @@ function startBook(key: string): void {
   void book.fromAccount().then((theirs) => {
     if (theirs && session.reading === book) {
       goToReading(theirs);
-      showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }));
+      showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }), 'info');
     }
     asked();
   }, asked);
@@ -780,7 +780,7 @@ function lookForLaterReading(): void {
   void book.fromAccount().then((theirs) => {
     if (!theirs || session.reading !== book) return;
     goToReading(theirs);
-    showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }));
+    showToast(t('app.readingElsewhere', { percent: readingPercent(theirs) }), 'info');
   });
 }
 window.addEventListener('focus', lookForLaterReading);
@@ -806,11 +806,11 @@ function setStatus(text: string): void {
   requestRender();
 }
 
-/** A message the person needs to see (something failed or can't be done): the status, and a toast. */
-function reportError(text: string): void {
+/** A message the person needs to see (something failed, or, as `info`, something to know): the status, and a toast. */
+function reportError(text: string, kind: ToastKind = 'error'): void {
   loadingScreen.hide();
   setStatus(text);
-  showToast(text);
+  showToast(text, kind);
 }
 
 /** The note offering a reload, once it is made. */
@@ -3073,7 +3073,7 @@ async function manageSubscription(): Promise<void> {
 async function afterCheckout(): Promise<void> {
   const paid = await waitForSubscription();
   await connect(Promise.resolve(signedIn)); // sync starts: their browser's documents move into the account
-  showToast(paid ? t('app.subscribed') : t('app.subscribePending'));
+  showToast(paid ? t('app.subscribed') : t('app.subscribePending'), 'info');
 }
 
 /**
@@ -5423,6 +5423,11 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
       { label: label('chrome.table.delete'), items: [item('table.deleteRows'), item('table.deleteColumns'), item('table.deleteTable')] },
     );
   }
+  // On an equation (the right click picked it): it is edited in the Equation dialog, as Insert › Equation does with it selected.
+  if (session.math && FORMATS[session.doc.kind].editable) {
+    // With the clipboard commands: a group of its own would hold only it.
+    items.splice(items.indexOf('separator'), 0, { label: t('math.editMenu'), run: () => void chromeHost.perform({ kind: 'insertMath' }) });
+  }
   // In a live block: it can be turned into ordinary content (docs/live-blocks.md §9).
   if (live) {
     items.push({ label: t('live.field.unlink'), run: () => session.channel.command({ kind: 'stopLive', source: live }) });
@@ -5440,7 +5445,7 @@ let blinkTimer = 0;
 /** The selection as HTML, once the layout worker has written it (it follows a moment after the selection settles). */
 let selectionHtml: { text: string; html: string } | null = null;
 function selectedHtml(): string | undefined {
-  return selectionHtml && selectionHtml.text === session.selection.text ? selectionHtml.html : undefined;
+  return selectionHtml && selectionHtml.text === selectionKey(session.selection) ? selectionHtml.html : undefined;
 }
 
 /** A selection the session has taken (`DocumentSession.takeSelection`): what shows it and what waited for it follow. */
@@ -5449,12 +5454,14 @@ function showSelection(update: SelectionUpdate): void {
   commentsPanel.update(update.comments, update.activeComment);
   liveCard.caretIn(update.live?.source ?? null, caretLineOnScreen());
   setSelectedPicture(update.picture ?? null);
-  if (editMathUntil > performance.now()) {
+  // A double click on an equation edits it. The first click's selection can arrive after the double click: only the one
+  // that picks the equation counts.
+  if (editMathUntil > performance.now() && session.math) {
     editMathUntil = 0;
-    if (session.math) chromeHost.perform({ kind: 'insertMath' });
+    chromeHost.perform({ kind: 'insertMath' });
   }
   updateCursor();
-  if (update.jumpMissed) showToast(t(update.jumpMissed === 'heading' ? 'a11y.noHeading' : 'a11y.noTable'));
+  if (update.jumpMissed) showToast(t(update.jumpMissed === 'heading' ? 'a11y.noHeading' : 'a11y.noTable'), 'info');
   if (update.search) findDialog.report(update.search);
   if (update.spell?.menu) {
     if (spellMenuAt?.caret) spellMenuAt = { ...spellMenuAt, ...caretPoint() };
@@ -5481,8 +5488,8 @@ function showSelection(update: SelectionUpdate): void {
   formLayer.update(update.fields ?? null);
   pdfTextLayer.update(update.pdfText ?? null);
   pdfTools.update(update.pdfText ?? null, update.pdfObject ?? null);
-  if (update.pdfNotice) showToast(t('chrome.pdfEdit.partialRedaction'));
-  if (update.pdfFontNotice) showToast(t('chrome.pdfEdit.fontSubstituted', { fonts: update.pdfFontNotice.join(', ') }));
+  if (update.pdfNotice) showToast(t('chrome.pdfEdit.partialRedaction'), 'info');
+  if (update.pdfFontNotice) showToast(t('chrome.pdfEdit.fontSubstituted', { fonts: update.pdfFontNotice.join(', ') }), 'info');
   if (editSent) {
     // Timed to the frame that shows it (the render asked for above runs first), from the oldest keystroke not yet answered.
     const sent = editSent;
@@ -5648,7 +5655,11 @@ function clampView(s: DocumentSession = session): void {
     if (renderer.flat) {
       if (s.view.pendingView) s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - width / (s.view.camera.zoom * CSS_PX_PER_POINT) / 2;
       else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd, typewriting(s) && typewriterFraction(flowOptions().typewriterAt)); // typewriter scrolling brings the first and last lines to its line too
-    } else if (!s.view.pendingView) s.view.camera.clamp(s.view.bounds, width, height); // a restored position may lie past the pages that have arrived so far
+    } else if (!s.view.pendingView) {
+      // A restored position may lie past the pages that have arrived so far. A document's pages start at the top of the view however
+      // few they are; a picture or a drawing is centred.
+      s.view.camera.clamp(s.view.bounds, width, height, undefined, undefined, !isPicture(s) && !isDrawing(s) && !s.view.grid);
+    }
   }
 }
 
@@ -6990,7 +7001,7 @@ attachTextInput(input, {
   copyHtml: selectedHtml,
   copyOther: (cut) => copySelectedPicture(cut),
   cut: () => {
-    if (session.selection.text) send({ kind: 'delete', direction: 'backward' });
+    if (hasDocumentSelection()) send({ kind: 'delete', direction: 'backward' });
   },
   paste: (clip) => {
     if (!bookRefuses()) pasteClipboard(clip);
@@ -7319,6 +7330,9 @@ const chromeHost = createChromeHost({
     ...corpusNames.map((name) => ({ id: `corpus:${name}`, label: name.replace(/&/g, '&&') })),
   ],
 });
+/** Whether the document has something selected, text or not: a picture or an equation on its own counts, so it can be cut and copied. */
+const hasDocumentSelection = (): boolean => session.selection.text.length > 0 || session.selection.selected || (!!session.selectedPicture && !textView.active);
+
 /**
  * What the open editor can undo and redo, and whether something is selected: read every frame, and again just before a command runs
  * (see ChromeOptions.liveState), because a key pressed right after an edit can arrive before the next frame.
@@ -7328,7 +7342,7 @@ function editingState(): Pick<ChromeState, 'canUndo' | 'canRedo' | 'hasSelection
   return {
     // Whether audio is being edited, so Select All and Paste work at once.
     media: mediaState(),
-    hasSelection: engine ? engine.hasSelection : session.selection.text.length > 0,
+    hasSelection: engine ? engine.hasSelection : hasDocumentSelection(),
     canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? session.vectorSteps.canUndo : isDrawing() || session.embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? session.layerSteps.canUndo || session.pictureHistory.undo.length > 0 : session.canUndo,
     canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? session.vectorSteps.canRedo : isDrawing() || session.embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? session.layerSteps.canRedo || session.pictureHistory.redo.length > 0 : session.canRedo,
   };

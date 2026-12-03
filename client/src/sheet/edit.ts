@@ -105,6 +105,7 @@ export class History {
   }
 
   apply(sheetIndex: number, op: EditOp): Changed {
+    if (op.kind === 'columnWidth' && op.join) return this.join(sheetIndex, op);
     const book = this.book;
     const sheet = book.sheets[sheetIndex];
     const before = snapshot(book, sheetIndex, op);
@@ -116,6 +117,25 @@ export class History {
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack = [];
     if (isWorksheet(sheet)) markDirty(sheet, op);
+    return changed;
+  }
+
+  /**
+   * A column widened to fit what the last edit put in it: part of that edit, undone with it. With no edit before it (a
+   * file just opened) it is part of the opening, and not undone. After an undo it is dropped: the edit it fits is gone.
+   */
+  private join(sheetIndex: number, op: Extract<EditOp, { kind: 'columnWidth' }>): Changed {
+    if (this.redoStack.length) return { ranges: [] };
+    const sheet = this.book.sheets[sheetIndex];
+    const prev = this.undoStack[this.undoStack.length - 1];
+    if (prev && (prev.sheet !== sheetIndex || !prev.before.sheet || !prev.after.sheet)) return { ranges: [] };
+    const before = snapshot(this.book, sheetIndex, op);
+    const changed = applyEdit(this.book, sheetIndex, op);
+    if (isWorksheet(sheet)) markDirty(sheet, op);
+    if (prev) {
+      prev.before.sheet!.sizes ??= before.sheet?.sizes;
+      prev.after.sheet!.sizes = snapshot(this.book, sheetIndex, op).sheet?.sizes;
+    }
     return changed;
   }
 
@@ -152,13 +172,14 @@ export class History {
 
 function afterRestore(book: Workbook, step: Step): Changed {
   const sheet = book.sheets[step.sheet];
-  if (sheet && isWorksheet(sheet)) markDirty(sheet, step.op);
+  if (sheet && isWorksheet(sheet)) markDirty(sheet, step.op, !!step.before.sheet?.sizes);
   book.dirty ||= !!step.before.sheets;
   return { ranges: [everything()], info: undefined, select: rangeOf(step.op) ?? undefined };
 }
 
-function markDirty(sheet: Worksheet, op: EditOp): void {
+function markDirty(sheet: Worksheet, op: EditOp, sizes = false): void {
   sheet.dirty.cells = true;
+  if (sizes) sheet.dirty.layout = true;
   if (op.kind !== 'input' && op.kind !== 'paste' && op.kind !== 'clear') sheet.dirty.layout = true;
 }
 
@@ -410,7 +431,8 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
           column.setFormulas(r0, r1, { text, originRow: r0, originCol: c0, kind: r1 > r0 || c1 > c0 ? 'shared' : 'normal', shared: -1, dynamic: true });
           // The table keeps a calculated column's formula, for rows inserted into it later (and for Excel).
           if (calculated && table) sheet.tables = sheet.tables.map((t) => (t === table ? withCalculated(t, c - t.range.c0, text) : t));
-          for (let r = r0; r <= r1; r++) grid.set(r, c, Kind.Blank, 0, column.style(r));
+          const implied = formulaFormat(parsed.text);
+          for (let r = r0; r <= r1; r++) grid.set(r, c, Kind.Blank, 0, implied ? impliedStyle(book, column.style(r), implied) : column.style(r));
           continue;
         }
         for (let r = r0; r <= r1; r++) setValue(book, grid, r, c, parsed);
@@ -1170,6 +1192,18 @@ function moveReferences(book: Workbook, change: Move, moveCells: () => void): vo
   moveScenarioCells(book, change);
   moveCharts(book, change);
   moveSparklines(book, change);
+}
+
+/** The number format a formula gives a General cell, as Excel does: a date for TODAY and DATE, a date and time for NOW. */
+export function formulaFormat(text: string): string | null {
+  const m = /^\s*(TODAY|NOW|DATE|DATEVALUE|EDATE|EOMONTH|WORKDAY)\s*\(/i.exec(text.replace(/^=/, ''));
+  if (!m) return null;
+  return m[1].toUpperCase() === 'NOW' ? 'm/d/yyyy h:mm' : 'm/d/yyyy';
+}
+
+/** A General style given a number format (any other format is kept). */
+function impliedStyle(book: Workbook, style: number, format: string): number {
+  return book.styles.format(style)?.numFmt === 0 ? book.styles.internFormat({ ...book.styles.format(style), numFmt: book.styles.formatId(format) }) : style;
 }
 
 /** Puts a value typed or pasted into a cell, giving a General cell the format the typing implied. */

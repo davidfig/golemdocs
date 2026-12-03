@@ -119,6 +119,10 @@ const SHEET_MIN_ZOOM = 0.001;
 let mediaCount = 0;
 
 const single = (row: number, col: number): CellRange => ({ r0: row, c0: col, r1: row, c1: col });
+/** A column's width for its widest text: the text, its padding on both sides, and a little room, as Excel leaves. */
+const fitWidth = (text: number): number => Math.ceil(text + 2 * CELL_PAD + 3);
+/** The columns of a range edited, to fit to what was put in them (at most 32). */
+const columnsOf = (r: CellRange): number[] => range(r.c0, Math.min(r.c1, r.c0 + 31));
 const norm = (a: { row: number; col: number }, b: { row: number; col: number }): CellRange => ({ r0: Math.min(a.row, b.row), c0: Math.min(a.col, b.col), r1: Math.max(a.row, b.row), c1: Math.max(a.col, b.col) });
 
 /** The Sheet menu's number formats, as Excel's en-US codes. */
@@ -210,6 +214,8 @@ export class SheetEditorView {
   private contentOf = '';
   /** The cell being edited, how editing began (typing over it, or F2 / a double click to change it), and its text. */
   /** The cell being edited; `pending` while its contents (to edit) have not come from the worker yet. */
+  /** A delimited file being opened with no column widths of its own: its numbers' columns are fitted once it is read. */
+  private fitOnOpen = false;
   /** The column a run of Tabs began in, for the Enter that ends it (`move`); null once anything else moves the selection. */
   private tabStart: number | null = null;
   private editing: { row: number; col: number; mode: 'enter' | 'edit'; pending?: boolean } | null = null;
@@ -361,6 +367,11 @@ export class SheetEditorView {
         this.renderer.invalidate(this.sheetIndex);
         this.showTabs();
         this.deps.render();
+        if (this.fitOnOpen) {
+          this.fitOnOpen = false;
+          const cols = this.info?.cols ?? 0;
+          if (cols) void this.fitNumbers(range(0, Math.min(cols, 64) - 1), true);
+        }
         break;
       case 'image':
         this.onImage?.(new Uint8Array(m.bytes), m.sha256);
@@ -400,6 +411,8 @@ export class SheetEditorView {
     const buffer = bytes.slice().buffer;
     const imageBuffer = image ? image.slice().buffer : null;
     this.send({ t: 'open', name, bytes: buffer, image: imageBuffer, format, layout }, imageBuffer ? [buffer, imageBuffer] : [buffer]);
+    // A CSV or TSV file has no column widths until they are set here: its dates and long numbers are fitted once it is read.
+    this.fitOnOpen = !!format && !layout?.columns?.length;
     this.savedMinZoom = this.deps.camera.minZoom;
     this.deps.camera.minZoom = SHEET_MIN_ZOOM;
     this.el.hidden = false;
@@ -901,7 +914,9 @@ export class SheetEditorView {
         })
         .catch(() => {});
     } else if (commit && text !== before) {
-      void this.edit({ kind: 'input', range, text });
+      void this.edit({ kind: 'input', range, text }).then((changed) => {
+        if (changed?.ranges.length) void this.fitNumbers(columnsOf(changed.ranges[0]));
+      });
     } else if (!commit) {
       this.formulaInput.value = this.content.input;
     }
@@ -918,8 +933,8 @@ export class SheetEditorView {
     return this.copied && this.copiedFrom?.sheet === this.sheetIndex ? this.copied : null;
   }
 
-  /** Asks the worker for an edit, then draws what it changed. */
-  private async edit(op: EditOp): Promise<Changed | null> {
+  /** Asks the worker for an edit, then draws what it changed. `quiet`: not a change to the file (fitting a CSV just read). */
+  private async edit(op: EditOp, quiet = false): Promise<Changed | null> {
     if (this.readOnly || !this.worker) return null;
     this.inFlight++;
     if (op.kind !== 'activeSheet') this.onState?.();
@@ -927,7 +942,8 @@ export class SheetEditorView {
       const reply = await this.ask<Extract<FromWorker, { t: 'changed' }>>({ t: 'edit', id: this.id(), sheet: this.sheetIndex, op });
       // An edit of the cells ends the copy (Excel's marching ants go away), unless it is the paste of it.
       if (reply.changed.ranges.length && op.kind !== 'pasteCells') this.copied = null;
-      this.applyChanged(reply.changed);
+      this.applyChanged(reply.changed, quiet);
+      if (quiet) return reply.changed;
       // An edit that changed no cells (frozen panes, protection) still changed the workbook: it is saved.
       if (!reply.changed.ranges.length && !reply.changed.message && op.kind !== 'activeSheet') this.onEdit?.();
       return reply.changed;
@@ -1135,7 +1151,7 @@ export class SheetEditorView {
     this.deps.render();
   }
 
-  private applyChanged(changed: Changed): void {
+  private applyChanged(changed: Changed, quiet = false): void {
     if (changed.message) this.deps.notify(messageFor(changed.message));
     if (changed.info) {
       this.book = changed.info;
@@ -1146,7 +1162,7 @@ export class SheetEditorView {
     }
     if (changed.ranges.length) {
       this.renderer.invalidate(this.sheetIndex, changed.ranges);
-      this.onEdit?.();
+      if (!quiet) this.onEdit?.();
     }
     for (const sheet of changed.elsewhere ?? []) this.renderer.invalidate(sheet);
     if (changed.select) {
@@ -1854,24 +1870,49 @@ export class SheetEditorView {
     const cols = whole ? range(whole.c0, Math.min(whole.c1, whole.c0 + 256)) : [col];
     const widths: number[] = [];
     for (const c of cols) {
-      const reply = await this.ask<Extract<FromWorker, { t: 'columnTexts' }>>({ t: 'columnTexts', id: this.id(), sheet: this.sheetIndex, col: c }).catch(() => null);
-      if (!reply) return;
-      const missing = [...new Set(reply.texts.map(([, s]) => s))].filter((s) => !this.renderer.styleOf(s));
-      if (missing.length) {
-        const styles = await this.ask<Extract<FromWorker, { t: 'styles' }>>({ t: 'styles', id: this.id(), ids: missing }).catch(() => null);
-        for (const [i, style] of styles?.styles ?? []) this.renderer.rememberStyle(i, style);
-      }
-      let widest = 0;
-      for (const [text, s] of reply.texts) {
-        const style = this.renderer.styleOf(s);
-        const w = style ? this.renderer.textWidth(text, style) : null;
-        if (w !== null) widest = Math.max(widest, w);
-      }
+      const widest = await this.widestText(c, false);
+      if (widest === null) return;
       widths.push(widest);
     }
-    // Text, its padding on both sides, and a little room, as Excel leaves; an empty column goes back to the default width.
-    const sizes = widths.map((w) => (w ? Math.ceil(w + 2 * CELL_PAD + 3) : null));
+    // An empty column goes back to the default width.
+    const sizes = widths.map((w) => (w ? fitWidth(w) : null));
     for (let i = 0; i < cols.length; i++) void this.edit({ kind: 'columnWidth', cols: [cols[i]], size: sizes[i] });
+  }
+
+  /** The width of a column's widest shown text (only its numbers' and dates': `numbers`), or null if the worker is gone. */
+  private async widestText(col: number, numbers: boolean): Promise<number | null> {
+    const reply = await this.ask<Extract<FromWorker, { t: 'columnTexts' }>>({ t: 'columnTexts', id: this.id(), sheet: this.sheetIndex, col, numbers }).catch(() => null);
+    if (!reply) return null;
+    const missing = [...new Set(reply.texts.map(([, s]) => s))].filter((s) => !this.renderer.styleOf(s));
+    if (missing.length) {
+      const styles = await this.ask<Extract<FromWorker, { t: 'styles' }>>({ t: 'styles', id: this.id(), ids: missing }).catch(() => null);
+      for (const [i, style] of styles?.styles ?? []) this.renderer.rememberStyle(i, style);
+    }
+    let widest = 0;
+    for (const [text, s] of reply.texts) {
+      const style = this.renderer.styleOf(s);
+      const w = style ? this.renderer.textWidth(text, style) : null;
+      if (w !== null) widest = Math.max(widest, w);
+    }
+    return widest;
+  }
+
+  /**
+   * Widens columns of the default width whose numbers or dates would show as ####, as Excel does when one is typed: the
+   * widening is part of that edit (undone with it). `opening`: a CSV file just read, whose columns are fitted without
+   * counting as a change to it.
+   */
+  private async fitNumbers(cols: number[], opening = false): Promise<void> {
+    const sheet = this.sheetIndex;
+    for (const c of cols) {
+      const g = this.geometry;
+      if (!g || this.readOnly || sheet !== this.sheetIndex) return;
+      if (g.cols.custom(c) || g.cols.hidden(c)) continue;
+      const widest = await this.widestText(c, true);
+      if (widest === null || sheet !== this.sheetIndex) return;
+      const need = widest ? fitWidth(widest) : 0;
+      if (need > (this.geometry ?? g).cols.size(c)) await this.edit({ kind: 'columnWidth', cols: [c], size: need, join: true }, opening);
+    }
   }
 
   /** The sheet's AutoFilter, its tables' (`table` names a table's) and its pivots' field buttons (a cell each). */

@@ -314,7 +314,8 @@ export type EditOp =
   | { kind: 'insertColumns'; at: number; count: number }
   | { kind: 'deleteColumns'; at: number; count: number }
   | { kind: 'rowHeight'; rows: number[]; size: number | null }
-  | { kind: 'columnWidth'; cols: number[]; size: number | null }
+  /** `join`: part of the edit before it (a column widened to fit a number typed), undone with it (History.join). */
+  | { kind: 'columnWidth'; cols: number[]; size: number | null; join?: boolean }
   | { kind: 'hideRows'; rows: number[]; hidden: boolean }
   | { kind: 'hideColumns'; cols: number[]; hidden: boolean }
   | { kind: 'freeze'; pane: Pane | null }
@@ -357,7 +358,7 @@ export type ToWorker =
   /** The source of the live range at a cell, for the menu's Stop Updating. */
   | { t: 'liveAt'; id: number; sheet: number; row: number; col: number }
   /** The longest texts shown in a column (with their styles), to fit its width to them. */
-  | { t: 'columnTexts'; id: number; sheet: number; col: number }
+  | { t: 'columnTexts'; id: number; sheet: number; col: number; numbers?: boolean }
   /** The values a column of the AutoFilter could show, and those it shows. */
   | { t: 'filterValues'; id: number; sheet: number; col: number; table?: string; pivot?: { index: number; field: number } }
   /** The choices a cell's list validation offers. */

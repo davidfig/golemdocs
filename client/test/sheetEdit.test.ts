@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Kind, MAX_ROWS } from '../src/sheet/model/column.ts';
 import { Workbook } from '../src/sheet/model/workbook.ts';
 import { Worksheet } from '../src/sheet/model/worksheet.ts';
-import { History, nextSheetName, sheetNameProblem } from '../src/sheet/edit.ts';
+import { History, formulaFormat, nextSheetName, sheetNameProblem } from '../src/sheet/edit.ts';
 import { changeDecimals, look } from '../src/sheet/format/styleChange.ts';
 import { parseInput } from '../src/sheet/input.ts';
 import { TileCache, cellTile, drawCells, overviewTile } from '../src/sheet/tiles.ts';
@@ -320,6 +320,41 @@ test('Sort with whole columns selected sorts every column of their data, so rows
   assert.deepEqual([1, 2, 3].map((r) => value(sheet, r, 2)), [99, 20, 5]);
   assert.deepEqual([1, 2, 3].map((r) => value(sheet, r, 0)), [2, 3, 1], 'the ids moved with their amounts');
   assert.deepEqual([1, 2, 3].map((r) => text(r, 1)), ['bob', 'cy', 'ann'], 'and the names');
+});
+
+test('a column widened to fit what was just typed is undone with it; with nothing before it, it is not undone (4.07)', () => {
+  const { sheet, history } = book();
+  const before = sheet.colSizes.size(0);
+  history.apply(0, { kind: 'input', range: { r0: 0, c0: 0, r1: 0, c1: 0 }, text: '2026-12-03' });
+  history.apply(0, { kind: 'columnWidth', cols: [0], size: 80, join: true });
+  assert.equal(sheet.colSizes.size(0), 80);
+  history.undo();
+  assert.equal(sheet.colSizes.size(0), before, 'the width goes back with the date');
+  assert.equal(kind(sheet, 0, 0), Kind.Empty);
+  assert.equal(history.canUndo, false, 'one step, not two');
+  history.redo();
+  assert.equal(sheet.colSizes.size(0), 80);
+  assert.equal(value(sheet, 0, 0), 46359);
+  // After an undo, a late fit for the edit undone is dropped.
+  history.undo();
+  history.apply(0, { kind: 'columnWidth', cols: [0], size: 90, join: true });
+  assert.equal(sheet.colSizes.size(0), before);
+  // A file just opened: fitted, and nothing to undo.
+  const fresh = book();
+  fresh.history.apply(0, { kind: 'columnWidth', cols: [2], size: 70, join: true });
+  assert.equal(fresh.sheet.colSizes.size(2), 70);
+  assert.equal(fresh.history.canUndo, false);
+});
+
+test('TODAY, NOW and DATE give a General cell a date format, as in Excel (4.07)', () => {
+  assert.equal(formulaFormat('TODAY()'), 'm/d/yyyy');
+  assert.equal(formulaFormat('=today()+7'), 'm/d/yyyy');
+  assert.equal(formulaFormat('NOW()'), 'm/d/yyyy h:mm');
+  assert.equal(formulaFormat('DATE(2026,1,2)'), 'm/d/yyyy');
+  assert.equal(formulaFormat('SUM(A1:A3)'), null);
+  const { book: b, sheet, history } = book();
+  history.apply(0, { kind: 'input', range: { r0: 0, c0: 0, r1: 0, c1: 0 }, text: '=TODAY()' });
+  assert.equal(b.styles.formatCode(b.styles.format(sheet.grid.columns[0]!.style(0)).numFmt), 'm/d/yyyy');
 });
 
 test('Replace changes contents as typed, values and formulas, and is undone as one edit', () => {

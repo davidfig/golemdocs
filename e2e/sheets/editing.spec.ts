@@ -181,3 +181,36 @@ test('the copied range’s dashed edge goes with the next edit, and is not drawn
   await page.keyboard.press('Enter');
   await expect.poll(async () => (await state(page)).copied).toBeNull();
 });
+
+const columnWidth = (page: Page, col: number) =>
+  page.evaluate((c) => (window as unknown as { sheetEditor: { columnEdge(c: number): { width: number } | null } }).sheetEditor.columnEdge(c)?.width ?? 0, col);
+
+test('a date typed into a column of the default width widens it to fit, undone with the date; TODAY() shows a date (QA 4.07)', async ({ app, page }) => {
+  await open(app, page);
+  const before = await columnWidth(page, 8);
+  await clickCell(page, 12, 8);
+  // (This workbook's default width is wide enough for a date alone; a date and time is not.)
+  await page.keyboard.type('2026-12-03 18:30');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => columnWidth(page, 8)).toBeGreaterThan(before);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(async () => (await cell(page, 12, 8))?.input).toBe('');
+  expect(await columnWidth(page, 8)).toBe(before);
+  // TODAY() takes a date format: what is shown has slashes, not a serial number.
+  await clickCell(page, 14, 9);
+  await page.keyboard.type('=TODAY()');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await cell(page, 14, 9))?.display).toMatch(/^\d{1,2}\/\d{1,2}\/\d{4}$/);
+});
+
+test('a CSV’s date column is wide enough for its dates when it opens (QA 4.11)', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  const text = 'id,name,date\r\n1,ann,2026-01-02\r\n2,bob,2026-11-30\r\n';
+  await dropFile(page, { name: 'dated.csv', buffer: Buffer.from(text), mimeType: 'text/csv' });
+  await waitForOpen(app, 'dated.csv');
+  await expect.poll(async () => (await state(page)).loaded, { timeout: 20_000 }).toBe(true);
+  const id = await columnWidth(page, 0);
+  await expect.poll(() => columnWidth(page, 2)).toBeGreaterThan(id);
+  // Fitting it is not a change to the file: there is nothing to undo.
+  expect((await page.evaluate(() => (window as unknown as { sheetEditor: { state(): { canUndo: boolean } } }).sheetEditor.state().canUndo))).toBe(false);
+});

@@ -12,6 +12,7 @@
 - Double-clicking a cell right after clicking it no longer opens the editor with the previous cell's text, and text typed into a cell is no longer lost when it matches the cell you just left.
 - Sheet › Rename Sheet now turns the sheet's tab into a name field, as the tab's own menu does. It used to do nothing, and what you typed went into a cell.
 - The dashed edge around copied cells goes away once you change the sheet (typing, sorting, inserting rows), and is no longer drawn on other sheets. The copy can still be pasted on another sheet.
+- A date or long number typed into a column of the standard width now widens the column to fit instead of showing `#######`, and Undo takes both back. A CSV file's date columns are wide enough for their dates when it opens. `=TODAY()`, `=NOW()` and `=DATE()` show a date rather than a serial number.
 
 ## 0.56.0 - 2026-12-03
 

@@ -266,10 +266,10 @@ async function recalculate(sheet: number, changed: Changed): Promise<void> {
 }
 
 /** For each style in a column, its few longest shown texts (by characters): what fitting the column's width must measure. */
-function columnTexts(sheet: Worksheet, col: number): [string, number][] {
+function columnTexts(sheet: Worksheet, col: number, numbers = false): [string, number][] {
   const byStyle = new Map<number, string[]>();
   sheet.grid.columns[col]?.forEach(0, sheet.grid.rows, (row, kind, value, style) => {
-    if (kind === Kind.Empty || kind === Kind.Blank) return;
+    if (kind === Kind.Empty || kind === Kind.Blank || (numbers && kind !== Kind.Number)) return;
     // Merged cells don't count, as in Excel.
     if (sheet.merges.some((m) => m.c0 !== m.c1 && m.c0 <= col && m.c1 >= col && m.r0 <= row && m.r1 >= row)) return;
     const text = displayText(book!, kind, value, style).text;
@@ -566,7 +566,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       case 'columnTexts': {
         const sheet = book.sheets[m.sheet];
-        return post({ t: 'columnTexts', id: m.id, texts: sheet && isWorksheet(sheet) ? columnTexts(sheet, m.col) : [] });
+        return post({ t: 'columnTexts', id: m.id, texts: sheet && isWorksheet(sheet) ? columnTexts(sheet, m.col, m.numbers) : [] });
       }
       case 'copy': {
         const sheet = book.sheets[m.sheet];

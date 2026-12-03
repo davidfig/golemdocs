@@ -643,7 +643,11 @@ style a cell's style becomes, interned, so most cells share a few); whole column
 style and the cells in it that hold something, never a million empty cells. Sort (`sort` edit, `currentRegion`, Excel's
 order and header guess; formulas move with their rows, their relative references as if copied). Replace and Replace All in
 the find bar (`replace` edit: the contents as typed, entered again as if typed). Double-clicking a column header's edge
-fits the column (the worker sends each style's longest texts, the page measures them with the cells' fonts).
+fits the column (the worker sends each style's longest texts, the page measures them with the cells' fonts). A number or
+date typed into a column of the default width that would show as `####` widens it the same way (`fitNumbers`, only
+the column's numbers measured), as a `columnWidth` edit with `join`, which History folds into the edit before it, so one
+undo takes back both; a CSV or TSV file opened with no widths of its own has its columns fitted so, without counting as a
+change. `=TODAY()`, `=NOW()` and `=DATE()` give a General cell a date format (`formulaFormat`).
 
 **Conditional formatting** (`sheet/conditional.ts`): read from the XML around the cells (and from an image's copy of it),
 evaluated in the worker as tiles are built (`ConditionalPainter`: `cellIs`, formula rules and every rule type Excel writes a

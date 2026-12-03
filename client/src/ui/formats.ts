@@ -674,6 +674,8 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       return false;
   }
   if ((profile.imageTools || profile.vectorTools) && (action.kind === 'undo' || action.kind === 'redo')) return true;
+  // A drawing cuts and pastes its shapes (vector/clipboard.ts); Copy is offered everywhere.
+  if (profile.vectorTools && (action.kind === 'cut' || action.kind === 'paste')) return true;
   if (!profile.editable) {
     if (!profile.annotations) return false;
     switch (action.kind) {

@@ -7035,7 +7035,7 @@ attachTextInput(input, {
   },
   copy: () => session.selection.text,
   copyHtml: selectedHtml,
-  copyOther: (cut) => copySelectedPicture(cut),
+  copyOther: (cut) => copyDrawing(cut) || copySelectedPicture(cut),
   cut: () => {
     if (session.selection.text) send({ kind: 'delete', direction: 'backward' });
   },
@@ -7066,7 +7066,22 @@ function pasteClipboard(clip: Clipboard, form: 'auto' | 'html' | 'text' = 'auto'
       else pasteFormatted(clip, form);
     });
   }
+  // SVG pasted into a drawing (what a drawing copies): its shapes.
+  if (drawingOpen() && clip.text && vector?.editor.paste(clip.text)) return;
   pasteFormatted(clip, form);
+}
+
+/** Whether a drawing is being edited, on its own or inside a document. */
+const drawingOpen = (): boolean => (isDrawing() || !!session.embeddedDrawing) && !!vector?.editor.active;
+
+/** Copy or Cut in a drawing: the picked shapes go on the clipboard as SVG (vector/clipboard.ts). Whether a drawing took it. */
+function copyDrawing(cut: boolean): boolean {
+  if (!drawingOpen()) return false;
+  const svg = vector!.editor.copy(cut);
+  // A text being typed in the drawing copies its own text; with nothing picked there is nothing to copy.
+  if (svg === null) return !vector!.editor.isTyping;
+  navigator.clipboard.writeText(svg).catch((e: Error) => reportError(t('picture.frame.copyFailed', { message: e.message })));
+  return true;
 }
 
 /** Pastes the clipboard as formatted text, or plain text where formatting can't go. */
@@ -7342,7 +7357,7 @@ const chromeHost = createChromeHost({
   },
   selectedText: () => session.selection.text,
   selectedHtml,
-  copyPicture: (cut) => !textView.active && copySelectedPicture(cut),
+  copyPicture: (cut) => copyDrawing(cut) || (!textView.active && copySelectedPicture(cut)),
   copyLiveLink: copyDocumentLiveLink,
   focusEditor: focusInput,
   notify: reportError,
@@ -7389,7 +7404,7 @@ function editingState(): Pick<ChromeState, 'canUndo' | 'canRedo' | 'hasSelection
   return {
     // Whether audio is being edited, so Select All and Paste work at once.
     media: mediaState(),
-    hasSelection: engine ? engine.hasSelection : session.selection.text.length > 0,
+    hasSelection: engine ? engine.hasSelection : drawingOpen() ? (vector?.editor.selection.length ?? 0) > 0 : session.selection.text.length > 0,
     canUndo: engine ? engine.canUndo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? session.vectorSteps.canUndo : isDrawing() || session.embeddedDrawing ? (vector?.editor.canUndo ?? false) : isPicture() ? session.layerSteps.canUndo || session.pictureHistory.undo.length > 0 : session.canUndo,
     canRedo: engine ? engine.canRedo : isDrawing() && sharedLive() && isVectorFormat(session.doc.kind as Format) ? session.vectorSteps.canRedo : isDrawing() || session.embeddedDrawing ? (vector?.editor.canRedo ?? false) : isPicture() ? session.layerSteps.canRedo || session.pictureHistory.redo.length > 0 : session.canRedo,
   };

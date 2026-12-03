@@ -106,3 +106,14 @@ test('a job the worker could not do fails alone; a worker that dies fails what i
   assert.ok(log.includes('terminate'));
   client.stop();
 });
+
+test('a Word 97-2003 file kept as it came is indexed by its text; one that cannot be read is an empty index', async () => {
+  const doc = readFileSync(join(import.meta.dirname, 'fixtures/word97.doc'));
+  const index = await indexFromBytes(doc.buffer.slice(doc.byteOffset, doc.byteOffset + doc.byteLength) as ArrayBuffer);
+  assert.ok(index.n > 0);
+  assert.ok(searchIndex(index, parseQuery('Apple')));
+  // Its header, then nothing it can read: not an error tried again at every pass.
+  const broken = new Uint8Array(1024);
+  broken.set(doc.subarray(0, 512));
+  assert.equal((await indexFromBytes(broken.buffer)).n, 0);
+});

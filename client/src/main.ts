@@ -15,6 +15,7 @@ import { EditJournal, hasJournal, holdPage, journalDocuments, journalsSupported,
 import { droppedFromFiles, pickedFolder, takeDropped, type Dropped } from './storage/droppedFiles.ts';
 import { incomingBridge, watchIncoming } from './desktop/incoming.ts';
 import { importFiles, readZipFiles, sameBytes, type ZipContents } from './storage/zipImport.ts';
+import { isCfb } from './formats/cfb.ts';
 import { showProgress } from './ui/progressToast.ts';
 import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
@@ -2715,6 +2716,16 @@ function nameList(names: readonly string[], shown = 5): string {
  * Imports documents (a ZIP's, or files dropped together) into their folders, made as needed, or the
  * ones here with the same names; `name` is what they came in, for the progress card.
  */
+/** A Word 97-2003 file as a .docx of the same name; null if it can't be read (an encrypted one is kept as it is). */
+async function legacyAsDocx(name: string, bytes: Uint8Array): Promise<{ name: string; bytes: Uint8Array } | null> {
+  try {
+    const { docToDocument } = await import('./formats/docImport.ts');
+    return { name: `${stem(name)}.docx`, bytes: await (await docToDocument(bytes)).write() };
+  } catch {
+    return null;
+  }
+}
+
 async function importDocuments(name: string, read: (signal: AbortSignal, onProgress: (done: number, total: number) => void) => Promise<ZipContents>): Promise<void> {
   const root = newDocumentFolder;
   newDocumentFolder = null;
@@ -2754,7 +2765,9 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
       showSync();
     };
     // A picture is kept as the PNG it opens as (GIF, BMP and SVG); null if it can't be read.
+    // A Word 97-2003 file becomes the Word document it opens as, as File › Import makes it.
     const kept = async (name: string, bytes: Uint8Array): Promise<{ name: string; bytes: Uint8Array } | null> => {
+      if (/\.doc$/i.test(name) && isCfb(bytes)) return (await legacyAsDocx(name, bytes)) ?? { name, bytes };
       if (sourceFromFile(name, new ArrayBuffer(0))?.kind !== 'image') return { name, bytes };
       try {
         return await toPng(name, bytes);

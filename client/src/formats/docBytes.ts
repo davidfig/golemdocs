@@ -3,6 +3,7 @@
 
 import { LIVE_PREFIX, WordDocument, ZipArchive, isPlainText, linkTitle, liveTitle, paragraphSegments, textSegments, type Segment } from '@golemdocs/docx';
 import { isWdoc, readWdoc } from './wdoc.ts';
+import { isCfb } from './cfb.ts';
 import { fileLiveFields } from '../live/pdfFileTags.ts';
 
 /** Whether stored bytes are a workbook (a ZIP with xl/workbook.xml): kept as the .xlsx itself, edited in the spreadsheet editor. */
@@ -69,6 +70,12 @@ export async function segmentsFromBytes(bytes: ArrayBuffer): Promise<Segment[] |
   if (isDeck(bytes)) {
     const { deckIndexed } = await import('./handlers/pptx.ts');
     return (await deckIndexed(new Uint8Array(bytes))).map((text) => ({ text }));
+  }
+  // A Word 97-2003 file (one dropped or imported in a folder is kept as it came): its text, or none if it can't be read (an
+  // encrypted one), rather than an error tried again at every pass.
+  if (isCfb(new Uint8Array(bytes))) {
+    const { docToDocument } = await import('./docImport.ts');
+    return docToDocument(new Uint8Array(bytes)).then(paragraphSegments, () => []);
   }
   let live: string[] = [];
   if (isWdoc(bytes)) {

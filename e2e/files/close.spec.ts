@@ -15,7 +15,7 @@ test('File › Close saves the document and leaves nothing open', async ({ app, 
   await expect(page).toHaveURL(/doc=none/);
   // Only what needs no document can be done: the document's own commands are off, Close too.
   const file = await menuContents(app, 'File');
-  expect(file!.disabled).toEqual(expect.arrayContaining(['Close', 'Share…', 'Download', 'Rename…']));
+  expect(file!.disabled).toEqual(expect.arrayContaining(['Close', 'Share…', 'Download', 'Rename']));
   expect(file!.disabled).not.toContain('New');
   // With nothing open there is no name, format or save state to show.
   await expect(page.getByRole('button', { name: 'Document format', exact: true })).toBeHidden();

@@ -26,9 +26,13 @@ interface Placed {
   local?: { folderId?: string | null } | null;
 }
 
+/** Names in the order people expect: numbers by their value (Document2 before Document10), as a file manager sorts them. */
+const NATURAL = new Intl.Collator(undefined, { numeric: true });
+export const naturalCompare = (a: string, b: string): number => NATURAL.compare(a, b);
+
 /** Folders by name, so the order doesn't jump around as they are used. */
 function byName(a: Folder, b: Folder): number {
-  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  return naturalCompare(a.name, b.name) || a.id.localeCompare(b.id);
 }
 
 /** The folders directly inside `parentId` (null: the top level). */
@@ -125,7 +129,7 @@ export function treeRows<T extends Placed & { name: string }>(folders: readonly 
       rows.push({ kind: 'folder', folder, depth, open });
       if (open) walk(folder.id, depth + 1);
     }
-    const files = itemsIn(items, folders, parentId).sort((a, b) => a.name.localeCompare(b.name));
+    const files = itemsIn(items, folders, parentId).sort((a, b) => naturalCompare(a.name, b.name));
     for (const item of files) rows.push({ kind: 'file', item, depth });
   };
   walk(null, 0);

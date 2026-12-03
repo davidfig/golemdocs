@@ -4,7 +4,7 @@
 
 import { isTextName } from '../formats/textFiles.ts';
 
-export type FileKind = 'chat' | 'doc' | 'md' | 'txt' | 'code' | 'pdf' | 'html' | 'epub' | 'sheet' | 'tex' | 'markup' | 'eml' | 'notebook' | 'image' | 'vector' | 'slides';
+export type FileKind = 'chat' | 'doc' | 'md' | 'txt' | 'code' | 'pdf' | 'html' | 'epub' | 'sheet' | 'tex' | 'markup' | 'eml' | 'notebook' | 'image' | 'vector' | 'slides' | 'audio' | 'video';
 
 const BY_EXTENSION: Record<string, FileKind> = {
   md: 'md', markdown: 'md',
@@ -12,12 +12,14 @@ const BY_EXTENSION: Record<string, FileKind> = {
   pdf: 'pdf',
   html: 'html', htm: 'html', xhtml: 'html', mhtml: 'html', mht: 'html',
   epub: 'epub',
-  csv: 'sheet', tsv: 'sheet', tab: 'sheet',
+  csv: 'sheet', tsv: 'sheet', tab: 'sheet', xlsx: 'sheet', xlsm: 'sheet', xltx: 'sheet', xltm: 'sheet', xls: 'sheet', ods: 'sheet',
   tex: 'tex', latex: 'tex',
   adoc: 'markup', asciidoc: 'markup', asc: 'markup', rst: 'markup', rest: 'markup', org: 'markup', wiki: 'markup', mediawiki: 'markup', textile: 'markup',
   eml: 'eml',
   ipynb: 'notebook',
-  png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', bmp: 'image',
+  png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', bmp: 'image', heic: 'image', heif: 'image', avif: 'image', tif: 'image', tiff: 'image',
+  mp3: 'audio', m4a: 'audio', aac: 'audio', wav: 'audio', ogg: 'audio', oga: 'audio', opus: 'audio', flac: 'audio',
+  mp4: 'video', m4v: 'video', mov: 'video', webm: 'video', mkv: 'video', ogv: 'video',
   svg: 'vector', svgz: 'vector',
   pptx: 'slides', pptm: 'slides', potx: 'slides', potm: 'slides', ppsx: 'slides', ppsm: 'slides',
 };
@@ -56,6 +58,9 @@ const DRAWINGS: Record<FileKind, { fill: string; body: string }> = {
   notebook: { fill: '#f5a623', body: `<path d="M6.5 7.5h4M6.5 9.5h4M6.5 11.5h4" stroke="${WHITE}"/><path d="M5 7.5v0M5 9.5v0M5 11.5v0" stroke="${WHITE}" stroke-width="1.6"/>` },
   vector: { fill: '#e6dcff', body: `<path d="M5 12.6C5.6 8.6 8.6 11.8 11 7.6" stroke="#7a52e0" stroke-width="1.2"/><rect x="3.9" y="11.5" width="2.2" height="2.2" rx=".4" fill="${WHITE}" stroke-width=".9"/><rect x="9.9" y="6.5" width="2.2" height="2.2" rx=".4" fill="${WHITE}" stroke-width=".9"/>` },
   slides: { fill: '#ff8a3d', body: `<rect x="4.6" y="7.4" width="6.8" height="4.6" rx=".6" fill="${WHITE}" stroke-width="1"/><path d="M8 12v1.4" stroke="${WHITE}" stroke-width="1.1"/>` },
+  // Audio: a note; video: a play button (media/mediaFiles.ts has the extensions the app plays).
+  audio: { fill: '#ff8fab', body: `<path d="M7 12V7.6l3.6-.9v4.4" stroke="${WHITE}" stroke-width="1.1"/><circle cx="6.1" cy="12" r="1" fill="${WHITE}" stroke="${WHITE}" stroke-width=".8"/><circle cx="9.7" cy="11.1" r="1" fill="${WHITE}" stroke="${WHITE}" stroke-width=".8"/>` },
+  video: { fill: '#6c7a96', body: `<path d="M6.6 7.6v4.4l3.6-2.2z" fill="${WHITE}" stroke="${WHITE}" stroke-width="1"/>` },
   image: { fill: SKY, body: `<circle cx="10.3" cy="8" r="1" fill="#ffc93c" stroke-width=".8"/><path d="M4.8 12.5l2.4-3 1.8 2 1.2-1.3 1.3 2.3z" fill="#4cc38a" stroke-width="1"/>` },
 };
 

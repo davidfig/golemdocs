@@ -337,7 +337,7 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.needKey': 'Drücken Sie eine Buchstaben-, Ziffern- oder Symboltaste (auf Wunsch mit Strg, Alt, ⌘ oder Umschalt).',
   'chrome.shortcuts.search': 'Befehle suchen',
   'chrome.shortcuts.noMatch': 'Keine passenden Befehle.',
-  'chrome.file.rename': '&Umbenennen…',
+  'chrome.file.rename': '&Umbenennen',
   'chrome.file.rename.tip': 'Den Namen dieses Dokuments ändern',
   'chrome.title.label': 'Dokumentname',
   'chrome.title.tip': 'Zum Umbenennen klicken',

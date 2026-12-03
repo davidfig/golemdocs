@@ -571,6 +571,7 @@ export class FilesPanel {
       ...(this.host.isChat?.(entry) && this.host.openAsDocument ? [{ label: t('panels.files.openAsDocument'), run: () => this.host.openAsDocument!(entry) }] : toSide),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(entry.cloud && !entry.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.share(entry.cloud!.id, entry.cloud!.name) }] : []),
+      'separator',
       ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => this.startRename(`doc:${entry.key}`) }]),
       { label: t('panels.dashboard.move'), run: () => pickFolder(this.folders, t('panels.dashboard.moveTitle', { name: entry.name }), (id) => outOfReach(this.folders, { kind: 'doc', entry }, id), folderOf(entry, this.folders), (to) => void this.relocate({ kind: 'doc', entry }, to)) },
       // Encrypt… or Decrypt… (a locked document opens by being unlocked, so Open stands for Unlock…).
@@ -588,6 +589,7 @@ export class FilesPanel {
       { label: open ? t('panels.files.closeFolder') : t('panels.files.openFolder'), run: () => this.toggleFolder(folder.id) },
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(this.host.shareFolder && this.host.account() && !folder.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.shareFolder!(folder) }] : []),
+      'separator',
       { label: t('panels.dashboard.rename'), run: () => this.startRename(folder.id) },
       { label: t('panels.dashboard.move'), run: () => pickFolder(this.folders, t('panels.dashboard.moveTitle', { name: folder.name }), (id) => isInside(this.folders, id, folder.id) || outOfReach(this.folders, { kind: 'folder', folder }, id), folder.parentId, (to) => void this.relocate({ kind: 'folder', folder }, to)) },
       ...encryptionFolderItems(folder),

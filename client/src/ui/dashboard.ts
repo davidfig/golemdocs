@@ -1110,6 +1110,7 @@ export class Dashboard {
         : toSide()),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
+      'separator',
       ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => rename.click() }]),
       { label: t('panels.dashboard.move'), run: () => move.click() },
       // Encrypt… or Decrypt… (a locked document opens by being unlocked, so Open stands for Unlock…).
@@ -1172,6 +1173,7 @@ export class Dashboard {
       { label: t('panels.files.openFolder'), run: () => open.click() },
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
+      'separator',
       { label: t('panels.dashboard.rename'), run: () => rename.click() },
       { label: t('panels.dashboard.move'), run: () => move.click() },
       ...encryptionFolderItems(folder),

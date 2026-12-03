@@ -337,7 +337,7 @@ export const chrome: Catalog = {
   'chrome.shortcuts.needKey': 'Нажмите клавишу с буквой, цифрой или символом (при желании вместе с Ctrl, Alt, ⌘ или Shift).',
   'chrome.shortcuts.search': 'Поиск команд',
   'chrome.shortcuts.noMatch': 'Подходящих команд нет.',
-  'chrome.file.rename': '&Переименовать…',
+  'chrome.file.rename': '&Переименовать',
   'chrome.file.rename.tip': 'Изменить имя этого документа',
   'chrome.title.label': 'Имя документа',
   'chrome.title.tip': 'Нажмите, чтобы переименовать',

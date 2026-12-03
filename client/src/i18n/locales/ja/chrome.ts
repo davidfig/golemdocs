@@ -337,7 +337,7 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.needKey': '文字、数字、記号のキーを押してください（Ctrl、Alt、⌘、Shift との組み合わせも可）。',
   'chrome.shortcuts.search': 'コマンドを検索',
   'chrome.shortcuts.noMatch': '一致するコマンドはありません。',
-  'chrome.file.rename': '名前の変更(&R)…',
+  'chrome.file.rename': '名前の変更(&R)',
   'chrome.file.rename.tip': 'このドキュメントの名前を変更します',
   'chrome.title.label': 'ドキュメント名',
   'chrome.title.tip': 'クリックして名前を変更',

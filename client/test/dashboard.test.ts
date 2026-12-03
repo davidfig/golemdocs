@@ -216,3 +216,14 @@ test('treeRows lists folders before documents, and only looks inside the folders
   assert.deepEqual(shape(['a']), ['0-a', '1+a1', '1 in-a', '0+b', '0 gone', '0 top']);
   assert.deepEqual(shape(['a', 'a1']), ['0-a', '1-a1', '2 in-a1', '1 in-a', '0+b', '0 gone', '0 top']);
 });
+
+test('treeRows sorts names with numbers by their value: Document2 before Document10', () => {
+  const at = (id: string, name: string): Folder => ({ id, name, parentId: null, createdAt: 0, updatedAt: 0 });
+  const doc = (name: string) => ({ name, cloud: { folderId: null } });
+  const items = ['Document10.docx', 'Document2.docx', 'Document1.docx', 'Document11.svg'].map(doc);
+  const rows = treeRows([at('f10', 'Folder 10'), at('f9', 'Folder 9')], items, new Set());
+  assert.deepEqual(
+    rows.map((r) => (r.kind === 'folder' ? r.folder.name : r.item.name)),
+    ['Folder 9', 'Folder 10', 'Document1.docx', 'Document2.docx', 'Document10.docx', 'Document11.svg'],
+  );
+});

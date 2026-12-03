@@ -337,7 +337,7 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.needKey': '请按一个字母、数字或符号键（也可同时按 Ctrl、Alt、⌘ 或 Shift）。',
   'chrome.shortcuts.search': '搜索命令',
   'chrome.shortcuts.noMatch': '没有匹配的命令。',
-  'chrome.file.rename': '重命名(&R)…',
+  'chrome.file.rename': '重命名(&R)',
   'chrome.file.rename.tip': '更改此文档的名称',
   'chrome.title.label': '文档名称',
   'chrome.title.tip': '单击以重命名',

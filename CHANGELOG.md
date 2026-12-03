@@ -11,6 +11,9 @@
 - New › PNG, JPEG, WebP, SVG or Compressed SVG no longer leaves an empty Word document in your files beside the picture or drawing it makes.
 - New no longer gives a document a name already in use: after a reload it went back to Document1, so several documents could share a name.
 - Opening a PDF, picture, drawing or book no longer makes New (and the "New Document" button when nothing is open) make one of those next, and New’s list of types no longer starts with picture formats while a picture is open. When nothing is open, the button names the type it makes if that isn’t a Word document (New CSV, say).
+- Excel workbooks have the green spreadsheet icon in Files and File › Open, and audio and video files have icons of their own, instead of the Word document's.
+- Files and File › Open sort names with numbers by their value, so Document2 comes before Document10.
+- A document's right-click menu in Files and File › Open is split into groups: opening and sharing it, then Rename, Move, Encrypt and Delete. File › Rename no longer has an ellipsis, since it renames in place.
 
 ## 0.56.0 - 2026-12-03
 

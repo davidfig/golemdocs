@@ -278,6 +278,11 @@ test('a document is renamed from its menu, keeping its extension', async ({ app,
   }
   await app.menu('Window', 'Files Sidebar');
   await row(page, 'alpha').click({ button: 'right' });
+  // Grouped: opening it, then changing it (Rename, Move, Encrypt and Delete), with a divider between.
+  const menu = page.locator('.wm-popup-menu').first();
+  const entries = await menu.locator(':scope > [role=menuitem], :scope > [role=separator]').evaluateAll((els) => els.map((el) => (el.getAttribute('role') === 'separator' ? '|' : (el.textContent ?? '').trim())));
+  expect(entries.slice(entries.indexOf('|'))).toEqual(['|', 'Rename', 'Move…', 'Encrypt…', 'Delete']);
+  expect(entries[0]).toBe('Open');
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   const field = page.locator('.wm-files-rename');
   await expect(field).toBeFocused();

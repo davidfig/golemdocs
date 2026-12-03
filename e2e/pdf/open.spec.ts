@@ -1,5 +1,5 @@
 import { expect, test } from '../fixtures';
-import { makePdf, modeButton, openPdf, pageBoxes, pageCount, settle, zoomOf } from './helpers';
+import { makePdf, modeButton, openPdf, pageBoxes, pageCount, pointOnPage, settle, zoomOf } from './helpers';
 
 const threePages = () =>
   makePdf({
@@ -17,6 +17,22 @@ test.describe('opening a PDF', () => {
     await expect(app.page.getByRole('button', { name: 'Document format', exact: true })).toHaveAccessibleDescription('PDF');
     await expect(modeButton(app.page, 'Fill In')).toHaveAttribute('aria-checked', 'true');
     await expect(modeButton(app.page, 'Edit PDF')).toHaveAttribute('aria-checked', 'false');
+  });
+
+  test('the PDF Tools panel starts at the top right, clear of where the page\'s text begins', async ({ app }) => {
+    await app.goto('?doc=welcome');
+    const chooser = app.page.waitForEvent('filechooser');
+    await app.menu('File', 'Import…');
+    await (await chooser).setFiles({ name: 'sample.pdf', mimeType: 'application/pdf', buffer: threePages() });
+    await app.page.waitForFunction(() => (window as unknown as { loaded: boolean }).loaded === true && (window as unknown as { pages: unknown[] }).pages.length > 0, null, { timeout: 30_000 });
+    const palette = app.page.locator('.wm-forms-palette');
+    await expect(palette).toBeVisible();
+    await settle(app.page);
+    const box = (await palette.boundingBox())!;
+    const text = await pointOnPage(app.page, 0, 40, 60);
+    expect(text.x < box.x || text.x > box.x + box.width || text.y < box.y || text.y > box.y + box.height).toBe(true);
+    const view = (await app.page.locator('#canvas').boundingBox())!;
+    expect(view.x + view.width - (box.x + box.width)).toBeLessThan(40);
   });
 
   test('pages are stacked top to bottom at their own size', async ({ app }) => {

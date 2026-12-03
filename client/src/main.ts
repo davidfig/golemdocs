@@ -8354,6 +8354,8 @@ Object.assign(firstSession().editors, { handles: selectionHandles, pointers: poi
 function showWatch(): void {
   const room = session.doc.room;
   watchBanner.update({ watching: room?.watching ?? false, holder: room?.holder ?? null, canTakeOver: room?.role !== 'viewer' && room?.mode !== 'offline' });
+  // A watched PDF can't be changed: its tools panel is put away rather than left over the page.
+  formLayer.setWatching(room?.watching ?? false);
 }
 // Cropping a picture (see ui/cropLayer.ts).
 const makeCropLayer = (viewport: HTMLElement, camera: Camera, of: () => DocumentSession): CropLayer => new CropLayer(viewport, { camera, page: () => of().pages[0] });

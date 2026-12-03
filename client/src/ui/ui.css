@@ -1641,6 +1641,13 @@ html.wm-titlebar .wm-corner {
   user-select: none;
 }
 
+/* Every row keeps the room of an icon, with one or not, so the names line up. */
+.wm-crow > .icon,
+.wm-crow > .wm-crow-sep {
+  flex: none;
+  width: 20px;
+}
+
 .wm-crow > span:last-child {
   min-width: 0;
   overflow: hidden;

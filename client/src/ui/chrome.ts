@@ -2272,9 +2272,10 @@ export class Chrome {
     const byCategory = new Map<string, CatalogItem[]>();
     for (const command of this.registry.all()) {
       if (command.id === 'view.customizeToolbars' || command.id === 'view.toolbars') continue;
-      const { label, category } = this.commandInfo(command, command.tooltip ?? command.plainLabel);
+      // Listed by name, as in the menus; what it does is its row's tip.
+      const { label, category } = this.commandInfo(command, command.plainLabel);
       if (!byCategory.has(category)) byCategory.set(category, []);
-      byCategory.get(category)!.push({ id: command.id, label, category });
+      byCategory.get(category)!.push({ id: command.id, label, ...(command.tooltip && { tip: command.tooltip }), category });
     }
     for (const [id, c] of this.controls) byCategory.get(c.category)?.unshift({ id, label: c.label, category: c.category });
     for (const list of byCategory.values()) items.push(...list);

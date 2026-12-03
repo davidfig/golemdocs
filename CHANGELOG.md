@@ -11,6 +11,7 @@
 - In a Windows contrast theme, the document's name and its format (".docx") no longer overlap in the title bar.
 - On a phone, the menu's File section has Import….
 - The welcome document no longer underlines its headings as misspelled in German and other languages, and a paragraph of Spanish is no longer checked as Portuguese because the two share many short words.
+- Tools › Customize lists each command by its name, as the menus do, with what it does in its tip, and the names line up whether or not the command has an icon.
 
 ## 0.56.0 - 2026-12-03
 

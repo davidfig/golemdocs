@@ -35,6 +35,13 @@ test.describe('opening a PDF', () => {
     expect(view.x + view.width - (box.x + box.width)).toBeLessThan(40);
   });
 
+  test('once it is open, nothing about laying it out is left in a live region for a screen reader', async ({ app }) => {
+    await openPdf(app, threePages());
+    await expect(app.page.locator('.wm-loading')).toBeHidden();
+    const live = await app.page.locator('[aria-live], [role="status"]').allTextContents();
+    expect(live.filter((text) => text.includes('laying out'))).toEqual([]);
+  });
+
   test('pages are stacked top to bottom at their own size', async ({ app }) => {
     await openPdf(app, makePdf({ width: 300, height: 500, pages: [[{ text: 'A', x: 40, y: 400 }], [{ text: 'B', x: 40, y: 400 }]] }));
     const [a, b] = await pageBoxes(app.page);

@@ -43,9 +43,23 @@ test.describe('inserting tables', () => {
   test('Cancel and a size that is out of range insert nothing', async ({ app }) => {
     await app.menu('Insert', 'Table…');
     const dlg = dialog(app, 'Insert Table');
-    await dlg.getByRole('spinbutton', { name: 'Number of rows' }).fill('9999');
-    await dlg.getByRole('button', { name: 'OK' }).click();
-    await expect(dlg).toBeVisible();
+    const rows = dlg.getByRole('spinbutton', { name: 'Number of rows' });
+    const columns = dlg.getByRole('spinbutton', { name: 'Number of columns' });
+    const message = dlg.getByRole('alert');
+    // Each refusal says what is allowed, and marks the field at fault.
+    for (const [field, value] of [[rows, '9999'], [rows, '-1'], [columns, '0'], [columns, '100'], [columns, '']] as const) {
+      await rows.fill('2');
+      await columns.fill('5');
+      await expect(message).toHaveText('');
+      await field.fill(value);
+      await dlg.getByRole('button', { name: 'OK' }).click();
+      await expect(message).toHaveText('Choose 1 to 500 rows and 1 to 63 columns.');
+      await expect(field).toHaveAttribute('aria-invalid', '');
+      await expect(dlg).toBeVisible();
+    }
+    // Put right, the message goes.
+    await columns.fill('3');
+    await expect(message).toHaveText('');
     await dlg.getByRole('button', { name: 'Cancel' }).click();
     await expect(dlg).toHaveCount(0);
     expect(tables((await docx(app)).xml)).toHaveLength(0);

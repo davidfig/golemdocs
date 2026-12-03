@@ -20,6 +20,14 @@ export const showTableDialog = (initial: TableSize = { rows: 2, columns: 5 }): P
 /** Asks how many columns and rows to split the cell into. */
 export const showSplitDialog = (): Promise<TableSize | undefined> => askSize(t('table.splitTitle'), { rows: 1, columns: 2 });
 
+/** Whether a field's text is a whole number from 1 to `max` (an empty field is not). */
+const whole = (text: string, max: number): boolean => /^\s*\d+\s*$/.test(text) && Number(text) >= 1 && Number(text) <= max;
+
+/** The table size the fields say, or null when either is out of range or not a whole number. */
+export function sizeIn(rows: string, columns: string): TableSize | null {
+  return whole(rows, MAX_ROWS) && whole(columns, MAX_COLUMNS) ? { rows: Number(rows), columns: Number(columns) } : null;
+}
+
 function askSize(title: string, initial: TableSize): Promise<TableSize | undefined> {
   return new Promise((resolve) => {
     const number = (label: string, value: number, max: number) => {
@@ -34,7 +42,8 @@ function askSize(title: string, initial: TableSize): Promise<TableSize | undefin
     const cancel = h('button', { class: 'wm-button', text: t('table.cancel'), attrs: { type: 'button' } });
     const form = h(
       'form',
-      { attrs: { method: 'dialog' } },
+      // The browser's own check of min and max would stop the form quietly (or with a bubble a headless page never shows): the submit handler says what is allowed.
+      { attrs: { method: 'dialog', novalidate: '' } },
       h('div', { class: 'wm-dialog-body wm-link-body' }, h('label', { text: t('table.columns') }), columns, h('label', { text: t('table.rows') }), rows, message),
       h('div', { class: 'wm-dialog-buttons' }, h('span', { class: 'wm-link-actions' }, ok, cancel)),
     );
@@ -44,12 +53,21 @@ function askSize(title: string, initial: TableSize): Promise<TableSize | undefin
     // Keys stay in the dialog: the document's handlers listen on the window.
     dialog.addEventListener('keydown', (e) => e.stopPropagation());
     cancel.addEventListener('click', () => dialog.close());
+    /** Says what is allowed if a field is out of it (and marks that field); the size when both are right. */
+    const check = (): TableSize | null => {
+      const size = sizeIn(rows.value, columns.value);
+      rows.toggleAttribute('aria-invalid', !size && !whole(rows.value, MAX_ROWS));
+      columns.toggleAttribute('aria-invalid', !size && !whole(columns.value, MAX_COLUMNS));
+      message.textContent = size ? '' : t('table.badSize', { maxRows: MAX_ROWS, maxColumns: MAX_COLUMNS });
+      return size;
+    };
+    // Once shown, the message follows the values: it goes as soon as they are right.
+    form.addEventListener('input', () => message.textContent && check());
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const size = { rows: Number(rows.value), columns: Number(columns.value) };
-      const whole = (n: number, max: number) => Number.isInteger(n) && n >= 1 && n <= max;
-      if (!whole(size.rows, MAX_ROWS) || !whole(size.columns, MAX_COLUMNS)) {
-        message.textContent = t('table.badSize', { maxRows: MAX_ROWS, maxColumns: MAX_COLUMNS });
+      const size = check();
+      if (!size) {
+        (whole(columns.value, MAX_COLUMNS) ? rows : columns).select();
         return;
       }
       result = size;

@@ -157,6 +157,23 @@ test.describe('a cloud document open on two devices', () => {
     await a.context.close();
   });
 
+  test('edits made offline in a shared room come back through the room, with no upload the server refuses', async ({ browser }) => {
+    const { a, b } = await cloudPair(browser, ['base']);
+    const refused: string[] = [];
+    for (const app of [a, b]) app.page.on('response', (r) => r.status() === 423 && refused.push(`${r.request().method()} ${r.url()}`));
+    await b.context.setOffline(true);
+    await b.app.focus();
+    await b.app.press(`${MOD}+End`);
+    await b.app.type(' offline');
+    await b.page.waitForTimeout(1500); // saved in this browser meanwhile, with edits the room hasn't confirmed
+    await b.context.setOffline(false);
+    await expect.poll(() => a.app.text(), { timeout: 30_000 }).toBe('base offline');
+    await b.page.waitForTimeout(3000); // what would upload once back online has had its chance
+    expect(refused).toEqual([]);
+    await b.context.close();
+    await a.context.close();
+  });
+
   test('the server keeps what was typed in the room once everyone has left', async ({ browser }) => {
     const { a, b, doc } = await cloudPair(browser, ['kept']);
     await b.app.press(`${MOD}+End`);

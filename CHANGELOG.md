@@ -8,7 +8,7 @@
 - A double click on an equation opens it in Edit Equation every time, and its right-click menu picks it and offers Edit Equation….
 - View › Zoom › All Pages on a long document no longer shrinks the pages to specks: it zooms out until a page is about an inch tall, around the page you are reading, and Page Width afterwards comes back to that page.
 - Page Setup says which field is wrong (and marks it) when it refuses the values, and the message goes as soon as they are right.
-- Insert › Table and Split Cells say what sizes they take (and mark the field) when a number is out of range or missing, instead of doing nothing; an empty field no longer quietly becomes 5 columns.
+- Insert › Table and Split Cells say what sizes they take (and mark the field) when a number is out of range or missing, instead of doing nothing.
 - The keys of the Equation dialog have names a screen reader can say ("Fraction", "Square root") rather than their LaTeX.
 
 ## 0.56.0 - 2026-12-03

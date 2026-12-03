@@ -10567,7 +10567,14 @@ function makePaneSession(id: string): DocumentSession {
       // Brought back, it doesn't keep the keyboard the open gave it: that stays with the first pane, as before the restart.
       void nextDocumentReady(60_000).then(() => session.id === id && activate(firstSession()));
     });
-  else queueMicrotask(() => paneSessions.has(id) && !openRequests.has(id) && openSource('none', 'none', { pane: id }));
+  else
+    queueMicrotask(() => {
+      if (!paneSessions.has(id) || openRequests.has(id)) return;
+      const before = session;
+      openSource('none', 'none', { pane: id });
+      // An empty pane brought back after a restart doesn't take the keyboard from the document (a new split already has it).
+      if (before !== s && session.id === id && paneSessions.has(before.id)) activate(paneSessions.get(before.id)!, { focus: false });
+    });
   return s;
 }
 

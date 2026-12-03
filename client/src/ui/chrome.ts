@@ -28,6 +28,7 @@ import { h, isFormField, modalOpen, segmented } from './dom.ts';
 import { zoomPercent } from '../view/camera.ts';
 import { sameValue } from './sameValue.ts';
 import { format, getLocale, setLocale, t, type MessageKey } from '../i18n/index.ts';
+import { dateTimeChoices } from './dateTimeChoices.ts';
 import { LOCALES } from '../i18n/locales.ts';
 import { sellsSubscriptions } from '../subscription.ts';
 import { site, siteLink } from '../site.ts';
@@ -865,6 +866,7 @@ export class Chrome {
       cmd('file.new'),
       cmd('file.open'),
       this.openRecentItem(),
+      cmd('file.import'),
       cmd('file.close'),
       cmd('file.rename'),
       cmd('file.share'),
@@ -941,6 +943,7 @@ export class Chrome {
     const isAdmin = () => this.options.isAdmin?.() ?? false;
     const host = this.options.host;
     const r = this.registry;
+    const canType = () => r.availableFor({ kind: 'insertText', text: '' });
     const insertText = (text: string, label: string, hint?: string): MenuItem => ({
       type: 'item',
       label,
@@ -1037,15 +1040,15 @@ export class Chrome {
           sub(t('chrome.view.toolbars'), [cmd('view.toolbars'), sep, cmd('view.toolbar.standard'), cmd('view.toolbar.formatting'), sep, cmd('view.toolbarsOneRow'), cmd('view.customizeToolbars')]),
           sub(t('chrome.view.colorScheme'), [...SCHEMES.map(({ id }) => cmd(`view.theme.${id}`)), sep, cmd('view.darkMode'), cmd('view.darkPages'), cmd('view.matchSystem')]),
           sep,
+          // What shows around and on the pages: Status Bar stays here whatever else a kind hides.
           cmd('view.ruler'),
           cmd('view.collapsePages'),
           cmd('view.formattingMarks'),
+          cmd('slides.notes'),
+          cmd('view.footer'),
           sep,
           cmd('view.fillForm'),
           cmd('view.editForm'),
-          sep,
-          cmd('slides.notes'),
-          cmd('view.footer'),
           sep,
           sub(
             t('chrome.view.zoom'),
@@ -1084,17 +1087,9 @@ export class Chrome {
           sep,
           sub(t('chrome.insert.break'), [cmd('insert.pageBreak'), cmd('insert.columnBreak'), cmd('insert.lineBreak'), sep, cmd('insert.sectionNext'), cmd('insert.sectionContinuous')], 'pageBreak'),
           cmd('insert.pageNumbers'),
-          sub(t('chrome.insert.dateTime'), () => {
-            const now = new Date();
-            return [
-              insertText(now.toLocaleDateString(undefined, { dateStyle: 'long' }), now.toLocaleDateString(undefined, { dateStyle: 'long' })),
-              insertText(now.toLocaleDateString(undefined, { dateStyle: 'full' }), now.toLocaleDateString(undefined, { dateStyle: 'full' })),
-              insertText(now.toLocaleDateString(), now.toLocaleDateString()),
-              insertText(now.toISOString().slice(0, 10), now.toISOString().slice(0, 10)),
-              insertText(now.toLocaleTimeString(undefined, { timeStyle: 'short' }), now.toLocaleTimeString(undefined, { timeStyle: 'short' })),
-            ];
-          }),
-          sub(t('chrome.insert.symbol'), () => symbols().map(([c, name]) => insertText(c, `${c}   ${name}`)), 'symbol'),
+          // Built when opened: left out where text can't be typed (a picture, a drawing, a PDF's own pages).
+          sub(t('chrome.insert.dateTime'), () => dateTimeChoices(new Date(), getLocale()).map((text) => insertText(text, text)), undefined, canType),
+          sub(t('chrome.insert.symbol'), () => symbols().map(([c, name]) => insertText(c, `${c}   ${name}`)), 'symbol', canType),
           sep,
           cmd('insert.comment'),
           cmd('insert.footnote'),
@@ -2279,9 +2274,10 @@ export class Chrome {
     const byCategory = new Map<string, CatalogItem[]>();
     for (const command of this.registry.all()) {
       if (command.id === 'view.customizeToolbars' || command.id === 'view.toolbars') continue;
-      const { label, category } = this.commandInfo(command, command.tooltip ?? command.plainLabel);
+      // Listed by name, as in the menus; what it does is its row's tip.
+      const { label, category } = this.commandInfo(command, command.plainLabel);
       if (!byCategory.has(category)) byCategory.set(category, []);
-      byCategory.get(category)!.push({ id: command.id, label, category });
+      byCategory.get(category)!.push({ id: command.id, label, ...(command.tooltip && { tip: command.tooltip }), category });
     }
     for (const [id, c] of this.controls) byCategory.get(c.category)?.unshift({ id, label: c.label, category: c.category });
     for (const list of byCategory.values()) items.push(...list);

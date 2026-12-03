@@ -10,7 +10,10 @@ import { SEPARATOR, cloneLayout, toolbarTitle, type ToolbarLayout } from './tool
 
 export interface CatalogItem {
   id: string;
+  /** Its name, as in the menus. */
   label: string;
+  /** What it does, shown when the pointer rests on its row (its toolbar tip); the name when it has none. */
+  tip?: string;
   category: string;
 }
 
@@ -36,6 +39,7 @@ export function showCustomize(options: CustomizeOptions): void {
   let drag: Drag | null = null;
 
   const labelOf = new Map(options.catalog.map((item) => [item.id, item.label]));
+  const tipOf = new Map(options.catalog.map((item) => [item.id, item.tip ?? item.label]));
   const categories = [ALL, ...new Set(options.catalog.map((item) => item.category))];
   const items = () => layout[current].items;
 
@@ -120,7 +124,7 @@ export function showCustomize(options: CustomizeOptions): void {
   };
 
   // --- Rendering ---
-  const row = (id: string, text: string) => h('div', { class: 'wm-crow', title: text, attrs: { role: 'option', 'aria-selected': 'false' } }, id === SEPARATOR ? h('span', { class: 'wm-crow-sep' }) : options.icon(id), h('span', { text }));
+  const row = (id: string, text: string) => h('div', { class: 'wm-crow', title: tipOf.get(id) ?? text, attrs: { role: 'option', 'aria-selected': 'false' } }, id === SEPARATOR ? h('span', { class: 'wm-crow-sep' }) : options.icon(id), h('span', { text }));
 
   const renderCatalog = () => {
     catalogList.replaceChildren();

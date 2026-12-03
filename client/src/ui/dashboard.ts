@@ -20,7 +20,7 @@ import type { User } from '../auth.ts';
 import { formatSize, matchesSearch, relativeTime, syncBadge } from './dashboardFormat.ts';
 import { t } from '../i18n/index.ts';
 import { Thumbnails } from './dashboardThumbnails.ts';
-import { h, iconButton, isFileDrag, PADLOCK, PADLOCK_OPEN, segmented, smallIcon } from './dom.ts';
+import { h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, segmented, smallIcon } from './dom.ts';
 import { takeDropped, type Dropped } from '../storage/droppedFiles.ts';
 import { fileIcon, setFileName, splitExtension } from './fileIcons.ts';
 import { renamedFileName } from '../documentName.ts';
@@ -243,7 +243,7 @@ export class Dashboard {
         const at = this.sharedAt;
         if (at.share.role !== 'editor') return;
         showPopupMenu(
-          [...newMenuItems((kind) => this.newShared(at, kind)), 'separator', { label: t('panels.dashboard.import'), run: () => void this.importShared(at) }],
+          [...newMenuItems((kind) => this.newShared(at, kind)), 'separator', { label: menuText(t('chrome.file.import')), run: () => void this.importShared(at) }],
           e.clientX,
           e.clientY,
           t('panels.dashboard.newBlank'),
@@ -258,10 +258,10 @@ export class Dashboard {
             this.host.newDocument(folderId, kind);
           }),
           // As the Files pane's menu has them (filesPanel.ts, rootItems and folderItems): New Folder with the new documents.
-          { label: t('panels.dashboard.newFolder'), run: () => this.newFolderButton.click() },
+          { label: menuText(t('chrome.file.newFolder')), run: () => this.newFolderButton.click() },
           'separator',
-          { label: t('panels.dashboard.import'), run: () => this.host.importFile(folderId) },
-          { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(folderId) },
+          { label: menuText(t('chrome.file.import')), run: () => this.host.importFile(folderId) },
+          { label: menuText(t('chrome.file.importFolder')), run: () => this.host.importFolder(folderId) },
         ],
         e.clientX,
         e.clientY,
@@ -1110,7 +1110,7 @@ export class Dashboard {
         : toSide()),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
-      ...(entry.locked ? [] : [{ label: t('panels.dashboard.rename'), run: () => rename.click() }]),
+      ...(entry.locked ? [] : [{ label: menuText(t('chrome.file.rename')), run: () => rename.click() }]),
       { label: t('panels.dashboard.move'), run: () => move.click() },
       // Encrypt… or Decrypt… (a locked document opens by being unlocked, so Open stands for Unlock…).
       ...(entry.locked ? [] : documentItems(entry)),
@@ -1172,7 +1172,7 @@ export class Dashboard {
       { label: t('panels.files.openFolder'), run: () => open.click() },
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
-      { label: t('panels.dashboard.rename'), run: () => rename.click() },
+      { label: menuText(t('chrome.file.rename')), run: () => rename.click() },
       { label: t('panels.dashboard.move'), run: () => move.click() },
       ...encryptionFolderItems(folder),
       deleteFolder,
@@ -1182,7 +1182,7 @@ export class Dashboard {
         this.host.newDocument(folder.id, kind);
       }),
       {
-        label: t('panels.dashboard.newFolder'),
+        label: menuText(t('chrome.file.newFolder')),
         run: () =>
           void this.run(async () => {
             const made = await createFolder(this.host.account() !== null, t('panels.dashboard.newFolderName'), folder.id);
@@ -1194,8 +1194,8 @@ export class Dashboard {
           }, false),
       },
       'separator',
-      { label: t('panels.dashboard.import'), run: () => this.host.importFile(folder.id) },
-      { label: t('panels.dashboard.importFolder'), run: () => this.host.importFolder(folder.id) },
+      { label: menuText(t('chrome.file.import')), run: () => this.host.importFile(folder.id) },
+      { label: menuText(t('chrome.file.importFolder')), run: () => this.host.importFolder(folder.id) },
     ], folder.name);
     this.makeDraggable(card, { kind: 'folder', folder });
     this.makeDropTarget(card, folder.id);

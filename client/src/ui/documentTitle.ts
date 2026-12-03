@@ -16,8 +16,6 @@ const MIN_WIDTH = 72;
 const PADDING = 6 + 2 + 1;
 /** While renaming, the field is never narrower than this, so it stays easy to see and click even with the name erased. */
 const EDIT_MIN = 48;
-/** How far the format chip tucks under the end of the name's field (ui.css, `.wm-doctitle-meta`'s negative margin). */
-const META_TUCK = 4;
 /** The people editing together: each avatar's diameter, how far the next starts, and the gap after the title. */
 const AVATAR = 18;
 const STEP = 12;
@@ -160,7 +158,10 @@ export class DocumentTitle {
     const textWidth = Math.ceil(this.measure.getBoundingClientRect().width) + PADDING;
     const titleWidth = Math.min(nameRoom, this.editing ? Math.max(EDIT_MIN, textWidth) : textWidth);
     const shown = this.showPeople(nameRoom - Math.min(titleWidth, TITLE_MIN) - PEOPLE_GAP);
-    const beside = metaWidth - META_TUCK + (shown ? PEOPLE_GAP + shown : 0);
+    // How far the format chip tucks under the end of the name's field (ui.css, `.wm-doctitle-meta`'s negative margin), or the gap
+    // between them where both are boxed (a contrast theme).
+    const tuck = -(parseFloat(getComputedStyle(this.meta).marginLeft) || 0);
+    const beside = metaWidth - tuck + (shown ? PEOPLE_GAP + shown : 0);
     let width = Math.min(room, titleWidth + beside);
     this.el.style.width = `${width}px`;
     // The field has the last word: if its text still overflows (the span measured it short), widen by what is cut off.

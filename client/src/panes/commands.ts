@@ -14,7 +14,10 @@ export function paneCommands(panes: () => PaneSystem | null): CommandSpec[] {
     id,
     label,
     run: () => p()?.toggle(kind),
-    checked: () => !!p()?.has(kind),
+    // Ticked only while it is on the screen; with nothing to show for this document (no comments, not a drawing) it is greyed out,
+    // since showing it would show nothing (it stays in the layout, and appears once there is).
+    checked: () => !!p()?.showing(kind),
+    enabled: () => !!p()?.showing(kind) || !!p()?.canShow(kind),
     takesKeyboard: true,
   });
   return [

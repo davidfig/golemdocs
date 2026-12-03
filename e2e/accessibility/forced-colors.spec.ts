@@ -47,4 +47,16 @@ test.describe('Forced colours', () => {
     await app.page.emulateMedia(DARK_FORCED);
     await expect.poll(async () => mostlyDark(await shot())).toBe(true);
   });
+
+  test('the document’s name and its format chip each keep their own room (QA 6.18)', async ({ app, page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await app.goto('?doc=welcome');
+    const name = page.locator('.wm-doctitle-input');
+    const chip = page.locator('.wm-format-chip');
+    await expect(name).toHaveValue('Welcome to Golem Docs');
+    await expect(chip).toBeVisible();
+    await expect.poll(async () => (await chip.boundingBox())!.x - ((await name.boundingBox())!.x + (await name.boundingBox())!.width)).toBeGreaterThanOrEqual(2);
+    // The whole name still shows, not cut short.
+    expect(await name.evaluate((el: HTMLInputElement) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
 });

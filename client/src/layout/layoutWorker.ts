@@ -63,17 +63,26 @@ async function addWelcomeIcon(document: WordDocument): Promise<void> {
   }
 }
 
-async function welcomeText(): Promise<string> {
-  const load = WELCOMES[`./welcome/${getLocale()}.md`] ?? WELCOMES['./welcome/en.md'];
-  return load();
+/**
+ * The app's own texts (the welcome document, the legal pages) say which language they are written in, so that a short paragraph
+ * (a heading) whose words don't show its language is checked in it, not in the English a blank document declares.
+ */
+function inLanguage(document: WordDocument, tag: string): void {
+  const run = document.styles.defaultRunProperties;
+  document.styles.defaultRunProperties = { ...run, lang: { ...run?.lang, val: tag } };
 }
+
+/** An app text in the interface language if there is one, else English, and which it is. */
+async function appText(texts: Record<string, () => Promise<string>>, path: (locale: string) => string): Promise<{ text: string; language: string }> {
+  const language = texts[path(getLocale())] ? getLocale() : 'en';
+  return { text: await texts[path(language)](), language };
+}
+
+const welcomeText = () => appText(WELCOMES, (locale) => `./welcome/${locale}.md`);
 
 /** The privacy policy or terms (`legal/<page>/<locale>.md`), else English. Each is its own small chunk. */
 const LEGAL = import.meta.glob<string>('./legal/*/*.md', { query: '?raw', import: 'default' });
-async function legalText(page: LegalPage): Promise<string> {
-  const load = LEGAL[`./legal/${page}/${getLocale()}.md`] ?? LEGAL[`./legal/${page}/en.md`];
-  return load();
-}
+const legalText = (page: LegalPage) => appText(LEGAL, (locale) => `./legal/${page}/${locale}.md`);
 /** CHANGELOG.md at the repository root (English only), its own chunk since it grows with every change. */
 async function changelogText(): Promise<string> {
   return (await import('../../../CHANGELOG.md?raw')).default;
@@ -331,12 +340,16 @@ async function load(source: DocumentSource, fonts: FontSet): Promise<Loaded> {
       return flowing('Fonts', await fontShowcase(fonts));
     case 'welcome': {
       // Written in Markdown for easy editing, then opened as an ordinary (Word) document.
-      const { document, extensions } = await importDocument('md', new TextEncoder().encode(withSiteLinks(await welcomeText(), source.links ?? {})));
+      const welcome = await welcomeText();
+      const { document, extensions } = await importDocument('md', new TextEncoder().encode(withSiteLinks(welcome.text, source.links ?? {})));
+      inLanguage(document, welcome.language);
       await addWelcomeIcon(document);
       return flowing(t('app.welcomeName'), document, 'docx', extensions);
     }
     case 'legal': {
-      const { document, extensions } = await importDocument('md', new TextEncoder().encode(await legalText(source.page)));
+      const legal = await legalText(source.page);
+      const { document, extensions } = await importDocument('md', new TextEncoder().encode(legal.text));
+      inLanguage(document, legal.language);
       await addWelcomeIcon(document);
       return flowing(t(source.page === 'privacy' ? 'app.privacyName' : 'app.termsName'), document, 'docx', extensions);
     }
@@ -2378,15 +2391,17 @@ class OpenDocument {
         this.spell = { ...this.spell, live: live.source };
       }
     }
-    // No mistake: the word under the point, for the menu's synonyms.
-    if (hit && !this.spell.issue && select && !this.readOnly && FORMATS[this.format as DocumentKind]?.editable) {
-      const text = paragraphText(hit.paragraph);
+    // No mistake: the word under the point, for the menu's synonyms. Only a word really under it: a press in the margin or below
+    // the text (where the caret would go to the nearest place) offers none. The menu key asks about the word at the caret.
+    const under = caret ? hit : page ? editor.charUnder(page, x, y) : null;
+    if (under && !this.spell.issue && select && !this.readOnly && FORMATS[this.format as DocumentKind]?.editable) {
+      const text = paragraphText(under.paragraph);
       // A click on the right half of a word's last letter is at its end: the word before the point.
-      for (const offset of hit.offset > 0 ? [hit.offset, hit.offset - 1] : [hit.offset]) {
+      for (const offset of under.offset > 0 ? [under.offset, under.offset - 1] : [under.offset]) {
         const [from, to] = wordRange(text, offset);
         const word = text.slice(from, to);
         if (!/[\p{L}]/u.test(word)) continue;
-        this.spell = { ...this.spell, word: { text: word, paragraph: editor.paragraphs().indexOf(hit.paragraph), from, to } };
+        this.spell = { ...this.spell, word: { text: word, paragraph: editor.paragraphs().indexOf(under.paragraph), from, to } };
         break;
       }
     }

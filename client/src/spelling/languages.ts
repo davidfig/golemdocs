@@ -47,7 +47,7 @@ const MIN_WORDS = 3;
  * are languages with no dictionary) and, for Latin script, by counting the common words of each
  * language. Null when there is too little text, or no language stands out.
  */
-export function detectLanguage(text: string): SpellLanguage | Unchecked | null {
+export function detectLanguage(text: string, prefer?: SpellLanguage | Unchecked): SpellLanguage | Unchecked | null {
   const sample = text.slice(0, SAMPLE);
   let latin = 0;
   let cyrillic = 0;
@@ -66,6 +66,10 @@ export function detectLanguage(text: string): SpellLanguage | Unchecked | null {
   const words = new Set(sample.toLowerCase().match(/[\p{L}']+/gu) ?? []);
   const scores = (Object.keys(WORDS) as (keyof typeof WORDS)[]).map((code) => ({ code, score: [...words].reduce((n, w) => n + (WORDS[code].has(w) ? 1 : 0), 0) })).sort((a, b) => b.score - a.score);
   const [best, next] = scores;
+  // Text in a document of a language that shares many short words with another (Spanish and Portuguese, say) stays in the
+  // document's language unless its words point clearly elsewhere: twice as many of the other's.
+  const preferred = scores.find((s) => s.code === prefer);
+  if (preferred && preferred.score >= MIN_WORDS && best.score < preferred.score * 2) return preferred.code;
   // One language has to stand out: a clear lead, and more than a stray word or two, however short the text. A paragraph
   // just begun ("Make a list") is left to its document's language, rather than flagging its English words as Portuguese.
   return best.score >= MIN_WORDS && best.score >= next.score * 1.3 ? best.code : null;
@@ -81,5 +85,5 @@ export function documentLanguage(declared: string | undefined, sample: () => str
 
 /** The language of one paragraph: what its text declares, else what its words say, else the document's. */
 export function paragraphLanguage(declared: string | undefined, text: string, document: SpellLanguage | Unchecked): SpellLanguage | Unchecked {
-  return languageOfTag(declared) ?? detectLanguage(text) ?? document;
+  return languageOfTag(declared) ?? detectLanguage(text, document) ?? document;
 }

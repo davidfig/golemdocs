@@ -31,6 +31,23 @@ test.describe('Customize Toolbars', () => {
     }
   });
 
+  test('the commands are listed by name, as in the menus, with what they do as the tip, and their names line up (QA 6.13)', async ({ app, page }) => {
+    await app.blank();
+    await open(app);
+    const rows = commands(page).getByRole('option');
+    const names = await rows.allTextContents();
+    expect(names).toContain('Close');
+    expect(names).toContain('Import');
+    expect(names.some((n) => n.startsWith('Close this document'))).toBe(false);
+    // The tip says what it does.
+    const close = commands(page).getByRole('option', { name: 'Close', exact: true }).first();
+    await close.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Close this document');
+    // Rows with and without an icon start their names at the same place.
+    const lefts = await commands(page).locator('.wm-crow > span:last-child').evaluateAll((els) => [...new Set(els.slice(0, 20).map((e) => Math.round(e.getBoundingClientRect().left)))]);
+    expect(lefts).toHaveLength(1);
+  });
+
   test('opens from View ▸ Toolbars and from Tools, and Close returns the keyboard to the document', async ({ app, page }) => {
     await app.blank();
     await open(app);
@@ -59,13 +76,13 @@ test.describe('Customize Toolbars', () => {
     await app.blank();
     await expect(app.toolbarButton('Open')).toBeVisible();
     await open(app);
-    await onToolbar(page).filter({ hasText: /^See all your documents$/ }).click();
+    await onToolbar(page).filter({ hasText: /^Open$/ }).click();
     await dialog(page).getByRole('button', { name: '‹ Remove' }).click();
     await expect(app.toolbarButton('Open')).toHaveCount(0);
-    await expect(onToolbar(page).filter({ hasText: /^See all your documents$/ })).toHaveCount(0);
+    await expect(onToolbar(page).filter({ hasText: /^Open$/ })).toHaveCount(0);
     await dialog(page).getByRole('button', { name: 'Reset Toolbar' }).click();
     await expect(app.toolbarButton('Open')).toBeVisible();
-    await expect(onToolbar(page).filter({ hasText: /^See all your documents$/ })).toHaveCount(1);
+    await expect(onToolbar(page).filter({ hasText: /^Open$/ })).toHaveCount(1);
   });
 
   test('adding a command puts a button on the toolbar; commands already there cannot be added twice', async ({ app, page }) => {
@@ -110,7 +127,7 @@ test.describe('Customize Toolbars', () => {
     await open(app);
     const before = await buttonNames(standard(page));
     expect(before.slice(0, 2)).toEqual(['New', 'Open']);
-    await onToolbar(page).filter({ hasText: /^See all your documents$/ }).click();
+    await onToolbar(page).filter({ hasText: /^Open$/ }).click();
     await dialog(page).getByRole('button', { name: 'Move Up' }).click();
     await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Open', 'New']);
     await expect(dialog(page).getByRole('button', { name: 'Move Up' })).toBeDisabled(); // at the top
@@ -143,7 +160,7 @@ test.describe('Customize Toolbars', () => {
   test('dragging a row within the list reorders it', async ({ app, page }) => {
     await app.blank();
     await open(app);
-    await onToolbar(page).filter({ hasText: /^See all your documents$/ }).dragTo(onToolbar(page).filter({ hasText: /^New Blank Document$/ }), { targetPosition: { x: 20, y: 2 } });
+    await onToolbar(page).filter({ hasText: /^Open$/ }).dragTo(onToolbar(page).filter({ hasText: /^New$/ }), { targetPosition: { x: 20, y: 2 } });
     await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Open', 'New']);
   });
 
@@ -168,7 +185,7 @@ test.describe('Customize Toolbars', () => {
   test('changes are saved in this browser and survive a reload; a fresh profile has the defaults', async ({ app, page }) => {
     await app.blank();
     await open(app);
-    await onToolbar(page).filter({ hasText: /^See all your documents$/ }).click();
+    await onToolbar(page).filter({ hasText: /^Open$/ }).click();
     await dialog(page).getByRole('button', { name: '‹ Remove' }).click();
     await commands(page).getByRole('option', { name: /^Find/ }).first().dblclick();
     await closeButton(page).click();

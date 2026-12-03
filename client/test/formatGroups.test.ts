@@ -25,3 +25,31 @@ test('Markdown takes comments, which it keeps as CriticMarkup', () => {
   assert.ok(formatAllows(FORMATS.md, { kind: 'insertComment' }));
   assert.ok(!formatAllows(FORMATS.txt, { kind: 'insertComment' }));
 });
+
+test('every kind of file has Version History, Trash and Options, whatever its editor (QA 6.04)', () => {
+  for (const kind of ['docx', 'md', 'txt', 'largetext', 'xlsx', 'csv', 'pptx', 'png', 'svg', 'pdf'] as const) {
+    for (const name of ['versionHistory', 'trash', 'options', 'searchAll'] as const) {
+      assert.ok(formatAllows(FORMATS[kind], { kind: 'dialog', name }), `${kind} lacks ${name}`);
+    }
+  }
+});
+
+test('pictures, drawings and the text editor offer no page views, ruler, page gaps or formatting marks (QA 6.15)', () => {
+  const pageCommands = [{ kind: 'viewMode', mode: 'print' }, { kind: 'toggleGrid' }, { kind: 'toggleRuler' }, { kind: 'toggleCollapsePages' }, { kind: 'toggleFormattingMarks' }] as const;
+  for (const kind of ['png', 'svg', 'largetext'] as const) for (const action of pageCommands) assert.ok(!formatAllows(FORMATS[kind], action), `${kind}: ${action.kind}`);
+  for (const kind of ['docx', 'md', 'pdf'] as const) for (const action of pageCommands) assert.ok(formatAllows(FORMATS[kind], action), `${kind}: ${action.kind}`);
+  // Nothing can be typed into them, so Insert › Date and Time and Symbol have nothing to do.
+  for (const kind of ['png', 'svg', 'pdf'] as const) assert.ok(!formatAllows(FORMATS[kind], { kind: 'insertText', text: '' }), kind);
+});
+
+test('Next and Previous Heading and Table only where the format has them (QA 6.15)', () => {
+  const jump = (to: 'heading' | 'table') => ({ kind: 'jump', to, backward: false }) as const;
+  for (const kind of ['largetext', 'txt'] as const) {
+    assert.ok(!formatAllows(FORMATS[kind], jump('table')), kind);
+    assert.ok(!formatAllows(FORMATS[kind], jump('heading')), kind);
+  }
+  assert.ok(formatAllows(FORMATS.md, jump('heading')));
+  assert.ok(formatAllows(FORMATS.md, jump('table')));
+  assert.ok(formatAllows(FORMATS.docx, jump('table')));
+  assert.ok(!formatAllows(FORMATS.opml, jump('table')));
+});

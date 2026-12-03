@@ -1641,6 +1641,13 @@ html.wm-titlebar .wm-corner {
   user-select: none;
 }
 
+/* Every row keeps the room of an icon, with one or not, so the names line up. */
+.wm-crow > .icon,
+.wm-crow > .wm-crow-sep {
+  flex: none;
+  width: 20px;
+}
+
 .wm-crow > span:last-child {
   min-width: 0;
   overflow: hidden;
@@ -1778,6 +1785,12 @@ html.wm-titlebar .wm-corner {
    transparent, so the field's box still shows whole on hover and while renaming). documentTitle.ts counts this (META_TUCK). */
 .wm-doctitle-input:not([hidden]) + .wm-doctitle-meta {
   margin-left: -4px;
+}
+/* A contrast theme boxes the field and the chip: tucked, the boxes would overlap and cut off the chip's text. A gap instead. */
+@media (forced-colors: active) {
+  .wm-doctitle-input:not([hidden]) + .wm-doctitle-meta {
+    margin-left: 3px;
+  }
 }
 
 /* ".docx ▾": the format, as the name's extension (greyed like the extensions in the file lists), boxed only on hover. It

@@ -18,6 +18,16 @@
 - A comment's time in the Comments pane now moves on from "Just now" as the minutes pass, even when nothing else changes. Before, a comment someone else added could say "Just now" for ever.
 - Tools › Scripts with no scripts no longer offers Run, Insert in Document, Turn Off and Forget Permission, which did nothing.
 - In the Files sidebar, the row under the pointer no longer looks the same as the open document's, which could make two documents look open at once. The open document's row is also bold now.
+- Spreadsheets and text files have File › Version History and Trash, and Tools › Options, like every other kind of file, and their File menu is grouped the same way.
+- The Window menu no longer ticks Comments and Layers when their panes aren't showing; with no comments, or outside a picture or drawing, they are greyed out instead of doing nothing.
+- After a reload with the window split, the document keeps the keyboard rather than the empty pane beside it, so the toolbars and zoom work straight away.
+- Insert › Date and Time writes the date and time the way the app's language does, rather than the browser's, and its year-month-day date is today's local date.
+- In a Windows contrast theme, the document's name and its format (".docx") no longer overlap in the title bar.
+- On a phone, the menu's File section has Import….
+- The welcome document no longer underlines its headings as misspelled in German and other languages, and a paragraph of Spanish is no longer checked as Portuguese because the two share many short words.
+- Tools › Customize lists each command by its name, as the menus do, with what it does in its tip, and the names line up whether or not the command has an icon.
+- Menus leave out what does nothing for the open file: pictures, drawings and text files have no page views, ruler or formatting marks; Insert › Date and Time and Symbol are gone where nothing can be typed; text files have no Next or Previous Table. In a PDF, View › Status Bar sits with Ruler rather than with Fill In Form and Edit PDF.
+- The right-click menus in Files and on the Documents screen use the File menu's words (Rename…, Import…, Import Folder…, New Folder), and right-clicking an empty part of a page no longer offers Synonyms and Thesaurus for a word nearby.
 
 ## 0.56.0 - 2026-12-03
 

@@ -2,6 +2,7 @@ import type { Messages } from '../../index.ts';
 
 export const link: Partial<Messages> = {
   'link.title': 'ハイパーリンクの挿入',
+  'link.editTitle': 'ハイパーリンクの編集',
   'link.textLabel': '表示文字列',
   'link.textField': '表示文字列：',
   'link.addressField': 'アドレス：',

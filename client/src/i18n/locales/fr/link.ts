@@ -2,6 +2,7 @@ import type { Messages } from '../../index.ts';
 
 export const link: Partial<Messages> = {
   'link.title': 'Insérer un lien hypertexte',
+  'link.editTitle': 'Modifier le lien hypertexte',
   'link.textLabel': 'Texte à afficher',
   'link.textField': 'Texte à afficher :',
   'link.addressField': 'Adresse :',

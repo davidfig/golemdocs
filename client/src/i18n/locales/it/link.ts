@@ -2,6 +2,7 @@ import type { Messages } from '../../index.ts';
 
 export const link: Partial<Messages> = {
   'link.title': 'Inserisci collegamento ipertestuale',
+  'link.editTitle': 'Modifica collegamento ipertestuale',
   'link.textLabel': 'Testo da visualizzare',
   'link.textField': 'Testo da visualizzare:',
   'link.addressField': 'Indirizzo:',

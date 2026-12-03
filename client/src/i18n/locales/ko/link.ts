@@ -2,6 +2,7 @@ import type { Messages } from '../../index.ts';
 
 export const link: Partial<Messages> = {
   'link.title': '하이퍼링크 삽입',
+  'link.editTitle': '하이퍼링크 편집',
   'link.textLabel': '표시할 텍스트',
   'link.textField': '표시할 텍스트:',
   'link.addressField': '주소:',

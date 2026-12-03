@@ -72,7 +72,7 @@ test.describe('alignment', () => {
 });
 
 test.describe('line spacing', () => {
-  for (const [item, line] of [['1.5', '360'], ['2.', '480'], ['1.15', '276'], ['2.5', '600'], ['3.', '720']] as const) {
+  for (const [item, line] of [['1.5', '360'], ['2.0', '480'], ['1.15', '276'], ['2.5', '600'], ['3.0', '720'], ['1.0', '240']] as const) {
     test(`Format ▸ Line Spacing ▸ ${item} sets w:line=${line}`, async ({ app }) => {
       await app.blank();
       await app.type('spaced');
@@ -89,7 +89,7 @@ test.describe('line spacing', () => {
     await expect.poll(pageCount).toBeGreaterThanOrEqual(1);
     const before = await pageCount();
     await app.press(`${DOC}+a`);
-    await app.menu('Format', 'Line Spacing', '2.');
+    await app.menu('Format', 'Line Spacing', '2.0');
     await expect.poll(pageCount).toBeGreaterThan(before);
   });
 });

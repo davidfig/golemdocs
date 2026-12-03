@@ -7,6 +7,8 @@
 - Tab at the start of a list item (or with whole items selected) moves it a level in, and Shift+Tab moves it a level out, as the Increase and Decrease Indent buttons do. Tab used to type a tab character after the number.
 - Deleting all the text a comment is on now deletes the comment too, as in Word. It used to stay behind, invisible, still counted in the Comments panel's title.
 - The button that posts a new comment now says Comment rather than Reply.
+- Format › Line Spacing lists 1.0, 2.0 and 3.0 rather than "1.", "2." and "3.".
+- The link card says Edit Hyperlink when it opens on a link that is already there.
 
 ## 0.56.0 - 2026-12-03
 

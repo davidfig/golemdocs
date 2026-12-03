@@ -10,7 +10,7 @@ import { colorName } from './colorName.ts';
 import { ICONS, iconElement } from './icons.ts';
 import { closePopup, narrow, openPopup, popupOpenFor } from './popup.ts';
 import { toolbarTitle } from './toolbarLayout.ts';
-import { lastNewKind, newKindIconElement, newKindLabel, newKindOrder } from './newKinds.ts';
+import { lastNewKind, newKindIconElement, newKindLabel, newKindList } from './newKinds.ts';
 import { searchFilter } from './searchFilter.ts';
 import { toolbarKeys } from './focusRegions.ts';
 
@@ -240,7 +240,11 @@ export function newButton(registry: CommandRegistry): Control {
   const listKinds = () => {
     if (popupOpenFor(el)) return closePopup();
     const list = h('div', { class: 'wm-list', attrs: { role: 'listbox', 'aria-label': command.plainLabel } });
-    for (const kind of newKindOrder()) {
+    for (const kind of newKindList()) {
+      if (kind === 'separator') {
+        list.append(h('div', { class: 'wm-sep', attrs: { role: 'separator' } }));
+        continue;
+      }
       const row = h('div', { class: 'wm-option wm-new-kind', attrs: { role: 'option' } }, newKindIconElement(kind), h('span', { text: newKindLabel(kind) }));
       row.addEventListener('pointerenter', () => {
         list.querySelector('.active')?.classList.remove('active');

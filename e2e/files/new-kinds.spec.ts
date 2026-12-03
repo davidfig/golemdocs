@@ -58,3 +58,17 @@ test('after a picture is opened, New still makes a document; after a CSV, the em
   await app.menu('File', 'Close');
   await expect(make).toHaveText('New CSV (Comma-Separated) (.csv)');
 });
+
+test('New’s list has one option per type, the popular ones first, grouped as Convert To groups them', async ({ app, page }) => {
+  await app.blank();
+  await page.getByRole('button', { name: 'New options' }).click();
+  const list = page.getByRole('listbox', { name: 'New' });
+  const options = (await list.getByRole('option').allTextContents()).map((s) => s.trim());
+  // Every option is a type (nothing else, such as a stray number), each once.
+  for (const option of options) expect(option).toMatch(/\(\.\w+\)$/);
+  expect(new Set(options).size).toBe(options.length);
+  // Word was just made (File › New), so it is first; then the popular formats as Convert To lists them.
+  expect(options.slice(0, 5)).toEqual(['Word Document (.docx)', 'PDF (.pdf)', 'Web Page (.html)', 'Markdown (.md)', 'Plain Text (.txt)']);
+  expect(await list.getByRole('separator').count()).toBeGreaterThan(3);
+  await list.screenshot({ path: test.info().outputPath('new-list.png') });
+});

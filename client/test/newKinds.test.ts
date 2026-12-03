@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { NEW_KINDS, RECENT_NEW_KINDS, blankSource, lastNewKind, newKindIcon, newKindOrder, newMenuItems, recentNewKinds, rememberNewKind, rememberOpenedKind, untitledNumber } from '../src/ui/newKinds.ts';
+import { NEW_KINDS, RECENT_NEW_KINDS, blankSource, lastNewKind, newKindIcon, newKindOrder, newMenuItems, recentNewKinds, rememberNewKind, rememberOpenedKind, untitledNumber, newKindList } from '../src/ui/newKinds.ts';
 import { fileIconSvg } from '../src/ui/fileIcons.ts';
 
 const store = new Map<string, string>();
@@ -97,4 +97,21 @@ test('opening a picture, drawing, PDF or book does not make New make one; openin
   // Made with New, a picture is remembered as any type is.
   rememberNewKind('png');
   assert.equal(lastNewKind(), 'png');
+});
+
+test('New’s list is the types used last, then every other type in Convert To’s groups and order', () => {
+  const plain = newKindList();
+  // Nothing used yet: Convert To's order, starting with the popular formats.
+  assert.deepEqual(plain.slice(0, 5), ['docx', 'pdf', 'html', 'md', 'txt']);
+  assert.equal(plain[5], 'separator');
+  assert.equal(plain.filter((k) => k !== 'separator').length, NEW_KINDS.length);
+  for (const kind of ['svg', 'png', 'csv']) rememberNewKind(kind as 'svg');
+  const used = newKindList();
+  assert.deepEqual(used.slice(0, 4), ['csv', 'png', 'svg', 'separator']);
+  // Each type once, and no group of one.
+  const kinds = used.filter((k) => k !== 'separator');
+  assert.equal(new Set(kinds).size, kinds.length);
+  assert.equal(kinds.length, NEW_KINDS.length);
+  const groups = used.join(',').split('separator').map((g) => g.split(',').filter(Boolean));
+  for (const group of groups) assert.ok(group.length > 1, group.join());
 });

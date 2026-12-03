@@ -5,7 +5,8 @@ import type { DocumentSource } from '../layout/protocol.ts';
 import { sourceFromFile } from '../formats/source.ts';
 import type { DocumentKind } from './actions.ts';
 import type { PopupItem } from './popupMenu.ts';
-import { CONVERT_ORDER, FORMATS } from './formats.ts';
+import { CONVERT_ORDER, FORMATS, convertTargets, formatGroup } from './formats.ts';
+import { tidyGroups } from './menuGroups.ts';
 import { fileIconSvg, fileKind } from './fileIcons.ts';
 import { t } from '../i18n/index.ts';
 
@@ -31,6 +32,25 @@ function stored(): DocumentKind[] {
 export function newKindOrder(): DocumentKind[] {
   const used = stored();
   return [...used, ...NEW_KINDS.filter((k) => !used.includes(k))].filter((k, i, all) => all.indexOf(k) === i);
+}
+
+/**
+ * New's list of types (the toolbar's): the ones used last, then every other type in the groups and order Convert To lists them
+ * in ('separator' between groups), so a type is where it is in that menu.
+ */
+export function newKindList(): (DocumentKind | 'separator')[] {
+  const recent = stored().slice(0, RECENT_NEW_KINDS);
+  const list: (DocumentKind | 'separator')[] = [...recent];
+  let group: string | null = null;
+  for (const kind of convertTargets('docx')) {
+    if (!NEW_KINDS.includes(kind) || recent.includes(kind)) continue;
+    if (formatGroup(kind) !== group) {
+      group = formatGroup(kind);
+      list.push('separator');
+    }
+    list.push(kind);
+  }
+  return tidyGroups(list);
 }
 
 /** The type New makes: the one used last. */

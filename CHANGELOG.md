@@ -17,6 +17,7 @@
 - Importing a ZIP or a folder names the files it skipped because they can’t be opened, rather than only counting them.
 - A PDF made by Print, Print Preview or Download is titled by the document’s name when the document has no title of its own, rather than by its first line.
 - File › Convert To › PowerPoint Presentation now makes a deck from the document (a slide for each top-level heading); it only said it wasn’t available yet. A deck made this way, or with New, no longer says it is an Excel workbook.
+- The list beside the New button shows the types you made last, then every type in the same groups and order as File › Convert To, so Markdown and the other popular formats are near the top.
 
 ## 0.56.0 - 2026-12-03
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Kind } from '../src/sheet/model/column.ts';
+import { Kind, MAX_ROWS } from '../src/sheet/model/column.ts';
 import { Workbook } from '../src/sheet/model/workbook.ts';
 import { Worksheet } from '../src/sheet/model/worksheet.ts';
 import { History, nextSheetName, sheetNameProblem } from '../src/sheet/edit.ts';
@@ -309,6 +309,17 @@ test('Sort orders the rows of the block around a cell, keeps its header, and mov
   history.undo();
   history.undo();
   assert.equal(text(1, 0), 'cherry');
+});
+
+test('Sort with whole columns selected sorts every column of their data, so rows stay together (4.10)', () => {
+  const { book: b, sheet, history } = book();
+  history.apply(0, { kind: 'paste', at: { row: 0, col: 0 }, rows: [['id', 'name', 'amount'], ['1', 'ann', '5'], ['2', 'bob', '99'], ['3', 'cy', '20']] });
+  history.apply(0, { kind: 'sort', range: { r0: 0, c0: 2, r1: MAX_ROWS - 1, c1: 2 }, keys: [{ col: 2, descending: true }], header: null });
+  const text = (r: number, c: number) => b.strings.get(sheet.grid.columns[c]!.value(r));
+  assert.equal(text(0, 2), 'amount', 'the header stays');
+  assert.deepEqual([1, 2, 3].map((r) => value(sheet, r, 2)), [99, 20, 5]);
+  assert.deepEqual([1, 2, 3].map((r) => value(sheet, r, 0)), [2, 3, 1], 'the ids moved with their amounts');
+  assert.deepEqual([1, 2, 3].map((r) => text(r, 1)), ['bob', 'cy', 'ann'], 'and the names');
 });
 
 test('Replace changes contents as typed, values and formulas, and is undone as one edit', () => {

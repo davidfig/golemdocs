@@ -797,6 +797,51 @@ export function currentRegion(grid: Grid, row: number, col: number): CellRange {
   return { r0, c0, r1, c1 };
 }
 
+/**
+ * The cells a sort reorders. One cell: the block around it. Whole columns: the block of data they are part of, every
+ * column of it, so a row's cells stay together (Excel's "expand the selection"). Any other range: just it.
+ */
+export function sortRegion(grid: Grid, range: CellRange): CellRange {
+  if (range.r0 === range.r1 && range.c0 === range.c1) return currentRegion(grid, range.r0, range.c0);
+  const clamped = { ...range, r1: Math.min(range.r1, Math.max(grid.rows - 1, range.r0)) };
+  if (range.r0 !== 0 || range.r1 < MAX_ROWS - 1) return clamped;
+  // Linear in the cells looked at (currentRegion grows a row at a time, too slow for a column of 100,000 rows).
+  const filled = (r: number, c: number) => (grid.columns[c]?.kind(r) ?? Kind.Empty) !== Kind.Empty;
+  const extent = (c: number): [number, number] | null => {
+    let first = -1;
+    let last = -1;
+    for (let r = 0; r < grid.rows; r++) {
+      if (!filled(r, c)) continue;
+      if (first < 0) first = r;
+      last = r;
+    }
+    return first < 0 ? null : [first, last];
+  };
+  const hasIn = (c: number, r0: number, r1: number) => {
+    if (c < 0 || c >= grid.cols) return false;
+    for (let r = r0; r <= r1; r++) if (filled(r, c)) return true;
+    return false;
+  };
+  let r0 = Infinity;
+  let r1 = -1;
+  const take = (c: number) => {
+    const e = extent(c);
+    if (e) [r0, r1] = [Math.min(r0, e[0]), Math.max(r1, e[1])];
+  };
+  const c1Max = Math.min(range.c1, Math.max(grid.cols - 1, range.c0));
+  for (let c = range.c0; c <= c1Max; c++) take(c);
+  if (r1 < 0) return clamped;
+  let c0 = range.c0;
+  let c1 = c1Max;
+  // Grow sideways while the column next to the block holds data in its rows.
+  for (let grew = true; grew; ) {
+    grew = false;
+    if (hasIn(c0 - 1, r0, r1)) (take(--c0), (grew = true));
+    if (hasIn(c1 + 1, r0, r1)) (take(++c1), (grew = true));
+  }
+  return { r0, c0, r1, c1 };
+}
+
 /** Excel's sort order: numbers, then text (any case), then logicals, then errors; empty cells always last. */
 function sortKey(book: Workbook, kind: Kind, value: number): [number, number | string] {
   switch (kind) {
@@ -816,8 +861,7 @@ function sortKey(book: Workbook, kind: Kind, value: number): [number, number | s
 /** Sort: the rows of a range reordered by key columns; formulas move with their rows, their relative references as if copied. */
 function sortRows(book: Workbook, sheet: Worksheet, op: Extract<EditOp, { kind: 'sort' }>): Changed {
   const grid = sheet.grid;
-  const single = op.range.r0 === op.range.r1 && op.range.c0 === op.range.c1;
-  const r = single ? currentRegion(grid, op.range.r0, op.range.c0) : { ...op.range, r1: Math.min(op.range.r1, Math.max(grid.rows - 1, op.range.r0)) };
+  const r = sortRegion(grid, op.range);
   if ((r.r1 - r.r0 + 1) * (r.c1 - r.c0 + 1) > MAX_FILL) return { ranges: [], message: 'too many cells' };
   // A header: the first row is all text where the row under it is not, or its look differs (bold) from the row under it.
   const header =

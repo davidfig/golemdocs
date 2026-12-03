@@ -21,7 +21,6 @@ export const history: Partial<Messages> = {
   'history.renameField': 'バージョン名',
   'history.renameOk': 'OK',
   'history.renameCancel': 'キャンセル',
-  'history.rowLabel': '{when} のバージョン',
   'history.rowName': '{when} のバージョン（{where}）',
   'history.actionLabel': '{action}：{version}',
   'history.accountUnreachable': 'アカウントに保存されているバージョンを読み込めませんでした。',

@@ -21,7 +21,6 @@ export const history: Partial<Messages> = {
   'history.renameField': 'Название версии',
   'history.renameOk': 'OK',
   'history.renameCancel': 'Отмена',
-  'history.rowLabel': 'Версия от {when}',
   'history.rowName': 'Версия от {when} ({where})',
   'history.actionLabel': '{action}: {version}',
   'history.accountUnreachable': 'Не удалось загрузить версии, хранящиеся в вашей учётной записи.',

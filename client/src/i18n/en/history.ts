@@ -19,7 +19,6 @@ export const history = {
   'history.renameField': 'Version name',
   'history.renameOk': 'OK',
   'history.renameCancel': 'Cancel',
-  'history.rowLabel': 'Version from {when}',
   'history.rowName': 'Version from {when} ({where})',
   'history.actionLabel': '{action}: {version}',
   'history.accountUnreachable': 'The versions kept in your account could not be loaded.',

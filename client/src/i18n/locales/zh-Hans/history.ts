@@ -21,7 +21,6 @@ export const history: Partial<Messages> = {
   'history.renameField': '版本名称',
   'history.renameOk': '确定',
   'history.renameCancel': '取消',
-  'history.rowLabel': '{when} 的版本',
   'history.rowName': '{when} 的版本（{where}）',
   'history.actionLabel': '{action}：{version}',
   'history.accountUnreachable': '无法加载保存在你账户中的版本。',

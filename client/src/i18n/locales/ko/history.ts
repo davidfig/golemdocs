@@ -21,7 +21,6 @@ export const history: Partial<Messages> = {
   'history.renameField': '버전 이름',
   'history.renameOk': '확인',
   'history.renameCancel': '취소',
-  'history.rowLabel': '{when}의 버전',
   'history.rowName': '{when}의 버전({where})',
   'history.actionLabel': '{action}: {version}',
   'history.accountUnreachable': '계정에 보관된 버전을 불러오지 못했습니다.',

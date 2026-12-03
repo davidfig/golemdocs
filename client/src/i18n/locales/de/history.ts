@@ -21,7 +21,6 @@ export const history: Partial<Messages> = {
   'history.renameField': 'Name der Version',
   'history.renameOk': 'OK',
   'history.renameCancel': 'Abbrechen',
-  'history.rowLabel': 'Version vom {when}',
   'history.rowName': 'Version vom {when} ({where})',
   'history.actionLabel': '{action}: {version}',
   'history.accountUnreachable': 'Die in Ihrem Konto gespeicherten Versionen konnten nicht geladen werden.',

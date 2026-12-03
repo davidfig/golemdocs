@@ -142,6 +142,13 @@ test('images become link placeholders and export back as images', async () => {
   assert.equal(documentToMarkdown(doc), 'see ![the alt](pic.png "t") and ![](b.png)\n');
 });
 
+test('a reference link keeps the title of its definition', async () => {
+  const doc = await markdownToDocument('See [the paper][1] and [plain][2].\n\n[1]: https://x.example/p "The Title"\n[2]: https://x.example/q\n');
+  const links = paragraphs(doc)[0].children.filter((c): c is Hyperlink => c.kind === 'hyperlink');
+  assert.deepEqual(links.map((l) => [l.url, l.attrs['w:tooltip']]), [['https://x.example/p', 'The Title'], ['https://x.example/q', undefined]]);
+  assert.match(documentToMarkdown(doc), /\[the paper\]\(https:\/\/x\.example\/p "The Title"\)/);
+});
+
 test('link and image titles and destinations round-trip as written', async () => {
   // A blog's interactive scene is named in an image's title, so dropping it loses the scene.
   const md =

@@ -41,6 +41,19 @@ test.describe('comments panel', () => {
     expect(await app.text()).toBe('alpha beta');
   });
 
+  test('a comment\'s time moves on from Just now as minutes pass, without anything else happening', async ({ app, page }) => {
+    await page.clock.install();
+    await app.blank();
+    await app.type('alpha beta gamma');
+    await app.press('Home');
+    await selectForward(app, 5);
+    await addComment(app, 'timed note');
+    const time = card(page, 'timed note').locator('time');
+    await expect(time).toHaveText('Just now');
+    await page.clock.fastForward('03:00');
+    await expect(time).toHaveText('3 minutes ago');
+  });
+
   test('the new comment box has the keyboard, so typing goes into the comment', async ({ app, page }) => {
     await app.blank();
     await app.type('alpha beta');

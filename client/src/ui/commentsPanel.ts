@@ -76,6 +76,17 @@ export class CommentsPanel {
     this.el.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLTextAreaElement) e.stopPropagation();
     });
+    // "Just now" becomes "2 minutes ago" as time passes, without redrawing the cards (and what is being typed in them).
+    window.setInterval(() => this.refreshTimes(), TIMES_MS);
+  }
+
+  /** Says again how long ago each comment shown was written. */
+  refreshTimes(now = Date.now()): void {
+    if (this.el.hidden) return;
+    for (const time of this.list.querySelectorAll<HTMLTimeElement>('time[datetime]')) {
+      const when = relativeTime(Date.parse(time.dateTime), now);
+      if (when && time.textContent !== when) time.textContent = when;
+    }
   }
 
   /** Its pane's title, with how many comments there are. */
@@ -401,6 +412,9 @@ export class CommentsPanel {
 }
 
 /** What a redraw depends on: the comments and the open thread. */
+/** How often the comments' times are said again. */
+const TIMES_MS = 30_000;
+
 function renderKey(comments: readonly CommentInfo[], active: string | null): string {
   return JSON.stringify([comments.map(({ id, author, initials, date, text, parentId, resolved }) => [id, author, initials, date, text, parentId, resolved]), active]);
 }

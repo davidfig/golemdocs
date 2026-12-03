@@ -10,6 +10,7 @@
 - File › Share, when you're not signed in, now has a Sign In button next to the message saying to sign in.
 - The account button no longer says you don't have a sync subscription when your account syncs without one. Subscribe is still there if you want to.
 - A setting you change on one computer (the status bar, the theme, spelling and the rest that follow your account) now shows on your other computers that are already open, when you come back to them, rather than only after they are reloaded.
+- A comment's time in the Comments pane now moves on from "Just now" as the minutes pass, even when nothing else changes. Before, a comment someone else added could say "Just now" for ever.
 
 ## 0.56.0 - 2026-12-03
 

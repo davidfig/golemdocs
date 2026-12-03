@@ -9,6 +9,7 @@
 - When your computer goes offline in a document in your account, the save indicator says Offline and the status bar says the connection is lost, rather than still counting who is here. Your edits are kept and sent once you are back online.
 - File › Share, when you're not signed in, now has a Sign In button next to the message saying to sign in.
 - The account button no longer says you don't have a sync subscription when your account syncs without one. Subscribe is still there if you want to.
+- A setting you change on one computer (the status bar, the theme, spelling and the rest that follow your account) now shows on your other computers that are already open, when you come back to them, rather than only after they are reloaded.
 
 ## 0.56.0 - 2026-12-03
 

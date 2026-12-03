@@ -54,6 +54,24 @@ test('a setting made on one computer is there on the next, and the status bar is
   await person.context.close();
 });
 
+test('a setting changed on one computer reaches another that is already open, once it comes back to the front', async ({ browser }) => {
+  const person = await newPerson(browser, 'open');
+  await person.app.blank();
+  await expect(person.page.locator('#footer')).toBeVisible();
+  const second = await another(browser, person.email);
+  await second.page.goto('/?doc=welcome');
+  await second.app.ready();
+  await expect(second.page.locator('#footer')).toBeVisible();
+
+  await person.app.menu('View', 'Status Bar');
+  await expect.poll(async () => (await cloud(person.page, 'desktop'))['word.footer']?.value, { timeout: 15_000 }).toBe('off');
+  // The second computer's window comes back to the front: it asks the account, and shows the change without a reload.
+  await second.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(second.page.locator('#footer')).toBeHidden({ timeout: 15_000 });
+  await second.context.close();
+  await person.context.close();
+});
+
 test('settings from the account show at once, without loading the page again, and are not sent back changed', async ({ browser }) => {
   const person = await newPerson(browser, 'noreload');
   await person.app.blank();

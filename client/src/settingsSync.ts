@@ -6,7 +6,8 @@
 // On load the account's settings are compared with this browser's (`planSync`): what the account has
 // that this browser hasn't changed since the last sync is applied, and the page is told which keys came
 // down so it can show them (`SETTING_APPLIED` in main.ts) without loading again; what this browser changed
-// is sent. Later changes are sent as they happen.
+// is sent. Later changes are sent as they happen, and what another device changes is taken while the page is open
+// (as it comes back to the front, and every 30 s while it is shown), the same way.
 
 export type Profile = 'desktop' | 'mobile';
 
@@ -174,40 +175,52 @@ export const serverSettings: SettingsApi = {
 };
 
 const WATCH_MS = 2000;
+/** How often an open page asks the account for settings changed on another device (and whenever it comes back to the front). */
+const PULL_MS = 30_000;
 
 /**
- * Brings this browser and the account's settings together for `user`, then keeps sending what changes here.
+ * One round with the account: what it has that this browser hasn't changed since `base` is put in browser storage, and what this
+ * browser changed is sent. Returns the new base and the keys taken from the account. Throws when the account can't be reached.
+ */
+async function reconcile(user: string, profile: Profile, base: Values | null, api: SettingsApi): Promise<{ base: Values; applied: SyncedKey[] }> {
+  const cloud: Values = {};
+  for (const [key, entry] of Object.entries(await api.get(profile))) cloud[key] = entry.value;
+  const local = readLocal();
+  const plan = planSync(local, base, cloud);
+  if (Object.keys(plan.push).length) await api.put(profile, plan.push);
+  const next: Values = { ...local, ...plan.push };
+  const applied: SyncedKey[] = [];
+  for (const [key, value] of Object.entries(plan.apply)) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      next[key] = value;
+      applied.push(key as SyncedKey);
+    } catch {
+      // Storage blocked: nothing can be kept here.
+    }
+  }
+  writeMeta(user, profile, next);
+  return { base: next, applied };
+}
+
+/**
+ * Brings this browser and the account's settings together for `user`, then keeps sending what changes here, and keeps taking
+ * what another device changed (each time the page comes back to the front, and every so often while it is shown).
  * Settings taken from the account are in browser storage by the time `applied` hears their keys: it shows them.
  */
 export async function syncSettings(user: string, options: { api?: SettingsApi; profile?: Profile; applied: (keys: SyncedKey[]) => void; watchChanges?: boolean }): Promise<void> {
   const api = options.api ?? serverSettings;
   const profile = options.profile ?? settingsProfile();
-  let base: Values;
-  const applied: SyncedKey[] = [];
+  let round: { base: Values; applied: SyncedKey[] };
   try {
-    const cloud: Values = {};
-    for (const [key, entry] of Object.entries(await api.get(profile))) cloud[key] = entry.value;
-    const local = readLocal();
-    const plan = planSync(local, readMeta(user, profile), cloud);
-    if (Object.keys(plan.push).length) await api.put(profile, plan.push);
-    base = { ...local, ...plan.push };
-    for (const [key, value] of Object.entries(plan.apply)) {
-      try {
-        if (value === null) localStorage.removeItem(key);
-        else localStorage.setItem(key, value);
-        base[key] = value;
-        applied.push(key as SyncedKey);
-      } catch {
-        // Storage blocked: nothing can be kept here.
-      }
-    }
-    writeMeta(user, profile, base);
+    round = await reconcile(user, profile, readMeta(user, profile), api);
   } catch {
     return; // Offline or the account is unreachable: this browser's settings stand until the next load.
   }
-  if (options.watchChanges ?? true) watch(user, profile, base, api);
+  if (options.watchChanges ?? true) watch({ user, profile, base: round.base, api, sending: false, applied: options.applied });
   // Last, and outside the `try`: trouble showing a setting is not the account being out of reach.
-  if (applied.length) options.applied(applied);
+  if (round.applied.length) options.applied(round.applied);
 }
 
 interface Watch {
@@ -215,16 +228,20 @@ interface Watch {
   profile: Profile;
   base: Values;
   api: SettingsApi;
+  /** A send or a pull is under way: the next waits for the following tick. */
   sending: boolean;
+  applied: (keys: SyncedKey[]) => void;
 }
 
 let watched: Watch | null = null;
 let watching: number | undefined;
+let pulling: number | undefined;
 let listening = false;
 
 /** Stops sending (signed out, or no longer syncing). */
 export function stopSettingsSync(): void {
   window.clearInterval(watching);
+  window.clearInterval(pulling);
   watched = null;
 }
 
@@ -244,12 +261,35 @@ async function send(watch: Watch): Promise<void> {
   }
 }
 
-/** Sends a setting changed here, soon after, and as the page is left. */
-function watch(user: string, profile: Profile, base: Values, api: SettingsApi): void {
+/** Takes what another device changed in the account (and sends what changed here meanwhile), and shows it. */
+export function pullSettings(): Promise<void> {
+  return watched ? pull(watched) : Promise.resolve();
+}
+
+async function pull(watch: Watch): Promise<void> {
+  if (watch.sending) return;
+  watch.sending = true;
+  let applied: SyncedKey[] = [];
+  try {
+    const round = await reconcile(watch.user, watch.profile, watch.base, watch.api);
+    watch.base = round.base;
+    applied = round.applied;
+  } catch {
+    // Offline: tried again later.
+  } finally {
+    watch.sending = false;
+  }
+  if (applied.length && watched === watch) watch.applied(applied);
+}
+
+/** Sends a setting changed here soon after, and as the page is left; takes one changed elsewhere as the page comes back, and every so often. */
+function watch(mine: Watch): void {
   stopSettingsSync();
-  const mine: Watch = { user, profile, base, api, sending: false };
   watched = mine;
   watching = window.setInterval(() => void send(mine), WATCH_MS);
+  pulling = window.setInterval(() => {
+    if (document.visibilityState === 'visible') void pull(mine);
+  }, PULL_MS);
   if (listening) return;
   listening = true;
   const leaving = (): void => {
@@ -257,6 +297,8 @@ function watch(user: string, profile: Profile, base: Values, api: SettingsApi): 
   };
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') leaving();
+    else void pullSettings();
   });
+  window.addEventListener('focus', () => void pullSettings());
   window.addEventListener('pagehide', leaving);
 }

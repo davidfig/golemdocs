@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { changedSince, planSync, SYNCED_KEYS, syncSettings, type Profile, type SettingsApi, type Values } from '../src/settingsSync.ts';
+import { changedSince, planSync, pullSettings, stopSettingsSync, SYNCED_KEYS, syncSettings, type Profile, type SettingsApi, type Values } from '../src/settingsSync.ts';
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -144,4 +144,32 @@ test('an account that cannot be reached leaves this browser\'s settings alone', 
   await syncSettings('u1', { api, profile: 'desktop', watchChanges: false, applied: () => void applied++ });
   assert.equal(store.get('word.ruler'), 'on');
   assert.equal(applied, 0);
+});
+
+test('an open page takes a setting another device changed, and still sends its own', async () => {
+  // Timers and page events the watch sets up: none fire by themselves here, so pulling is asked for directly.
+  const g = globalThis as { window?: unknown; document?: unknown };
+  const before = { window: g.window, document: g.document };
+  g.window = { setInterval: () => 1, clearInterval: () => {}, addEventListener: () => {} };
+  g.document = { visibilityState: 'visible', addEventListener: () => {} };
+  try {
+    const api = fakeAccount({ desktop: { 'word.footer': 'on' } });
+    const heard: string[][] = [];
+    await syncSettings('u1', { api, profile: 'desktop', applied: (keys) => void heard.push(keys) });
+    assert.deepEqual(heard, [['word.footer']]);
+    // Another device turns the status bar off; this one changes its ruler meanwhile.
+    api.data.desktop['word.footer'] = 'off';
+    store.set('word.ruler', 'on');
+    await pullSettings();
+    assert.equal(store.get('word.footer'), 'off');
+    assert.deepEqual(heard[1], ['word.footer']);
+    assert.equal(api.data.desktop['word.ruler'], 'on');
+    // Nothing new: nothing to show.
+    await pullSettings();
+    assert.equal(heard.length, 2);
+  } finally {
+    stopSettingsSync();
+    g.window = before.window;
+    g.document = before.document;
+  }
 });

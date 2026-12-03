@@ -56,6 +56,8 @@ export const sheet = {
   'sheet.filter.ok': '确定',
   'sheet.filter.cancel': '取消',
   'sheet.invalidValue': '此单元格不允许输入该值。',
+  'sheet.circular': '{cell} 中的公式直接或通过其他单元格引用了自身所在的单元格（循环引用），因此显示为 0。',
+  'sheet.formulaProblem': '此公式有问题，因此未输入。请检查括号以及每个符号后面的内容。要输入以 = 开头的文本，请在前面加一个撇号 (\')。',
   'sheet.choices': '选项',
   'sheet.pasteSpecial': '选择性粘贴',
   'sheet.op.pasteValues': '粘贴值',

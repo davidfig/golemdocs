@@ -56,6 +56,8 @@ export const sheet = {
   'sheet.filter.ok': '확인',
   'sheet.filter.cancel': '취소',
   'sheet.invalidValue': '이 셀에는 해당 값을 입력할 수 없습니다.',
+  'sheet.circular': '{cell}의 수식이 직접 또는 다른 셀을 통해 자기 셀을 참조하므로(순환 참조) 0으로 표시됩니다.',
+  'sheet.formulaProblem': '이 수식에 문제가 있어 입력되지 않았습니다. 괄호와 각 기호 뒤에 오는 내용을 확인하세요. =로 시작하는 텍스트를 입력하려면 앞에 아포스트로피(\')를 붙이세요.',
   'sheet.choices': '선택 항목',
   'sheet.pasteSpecial': '선택하여 붙여넣기',
   'sheet.op.pasteValues': '값 붙여넣기',

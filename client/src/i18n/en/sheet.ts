@@ -56,6 +56,8 @@ export const sheet = {
   'sheet.filter.ok': 'OK',
   'sheet.filter.cancel': 'Cancel',
   'sheet.invalidValue': 'That value is not one this cell allows.',
+  'sheet.circular': 'The formula in {cell} refers to its own cell, directly or through other cells (a circular reference), so it shows 0.',
+  'sheet.formulaProblem': 'There’s a problem with this formula, so it was not entered. Check its brackets and what follows each sign. To type text that starts with =, put an apostrophe (\') before it.',
   'sheet.choices': 'Choices',
   'sheet.pasteSpecial': 'Paste Special',
   'sheet.op.pasteValues': 'Paste Values',

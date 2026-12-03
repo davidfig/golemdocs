@@ -14,6 +14,8 @@
 - The dashed edge around copied cells goes away once you change the sheet (typing, sorting, inserting rows), and is no longer drawn on other sheets. The copy can still be pasted on another sheet.
 - A date or long number typed into a column of the standard width now widens the column to fit instead of showing `#######`, and Undo takes both back. A CSV file's date columns are wide enough for their dates when it opens. `=TODAY()`, `=NOW()` and `=DATE()` show a date rather than a serial number.
 - A pivot table's columns widen to fit its labels and values when it is refreshed or its fields change, as in Excel, so headings such as "Sum of Amount" are no longer cut off.
+- A circular reference (a formula that refers to its own cell, directly or through others) now shows 0 and says so when you enter it, as Excel does. It used to count up by one each time the sheet recalculated.
+- A formula that cannot be read, such as `=SUM(` or `=1+`, is no longer entered as text showing `#NAME?`: a message says what is wrong and the cell stays open to put it right. To type text that starts with =, put an apostrophe before it.
 
 ## 0.56.0 - 2026-12-03
 

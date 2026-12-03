@@ -56,6 +56,8 @@ export const sheet = {
   'sheet.filter.ok': 'OK',
   'sheet.filter.cancel': 'キャンセル',
   'sheet.invalidValue': 'このセルにはその値を入力できません。',
+  'sheet.circular': '{cell} の数式は、直接または他のセルを通じて自分自身のセルを参照しています (循環参照)。そのため 0 と表示されます。',
+  'sheet.formulaProblem': 'この数式には問題があるため、入力されませんでした。かっこと各記号の後に続く内容を確認してください。= で始まる文字列を入力するには、先頭にアポストロフィ (\') を付けてください。',
   'sheet.choices': '選択肢',
   'sheet.pasteSpecial': '形式を選択して貼り付け',
   'sheet.op.pasteValues': '値の貼り付け',

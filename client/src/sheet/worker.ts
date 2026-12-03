@@ -13,7 +13,8 @@ import { delimitedWdoc, type SheetLayout } from '../formats/wdoc.ts';
 import { applySheetLayout, DELIMITED_BATCH, DelimitedLoad, sheetLayout, writeDelimitedSheet } from './delimited.ts';
 import type { DelimitedFormat, DelimitedKind } from './delimited.ts';
 import { printNames } from './print.ts';
-import { parseRange } from './refs.ts';
+import { parseRange, rangeName } from './refs.ts';
+import { quoteSheet } from './formula/move.ts';
 import type { CellRange } from './model/worksheet.ts';
 import { currentRegion } from './edit.ts';
 import { chartScene } from './charts/scene.ts';
@@ -408,6 +409,12 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         painters = new Map();
         if (sheetsMoved(m.op.kind)) resetEngine(m.op.kind === 'deleteSheet');
         else await recalculate(m.sheet, changed);
+        // A formula typed or pasted that makes a circular reference is warned of, as Excel does.
+        const loop = m.op.kind === 'input' || m.op.kind === 'paste' || m.op.kind === 'pasteCells' || m.op.kind === 'fill' ? engine?.circularCell() : null;
+        if (loop && !changed.message) {
+          const at = rangeName({ r0: loop.row, c0: loop.col, r1: loop.row, c1: loop.col });
+          changed.message = `circular:${loop.sheet === m.sheet ? at : `${quoteSheet(book.sheets[loop.sheet].name)}!${at}`}`;
+        }
         changed.info = info(book);
         return post({ t: 'changed', id: m.id, changed });
       }

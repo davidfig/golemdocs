@@ -16,6 +16,9 @@ import type { LinkDraft, LinkTarget } from '../ui/linkPopover.ts';
 import type { LinkChoice } from '../ui/linkDialog.ts';
 import { hyperlinkArgument, linkFromAddress } from './links.ts';
 import { FormulaHint } from './formulaHint.ts';
+import { FormulaSyntaxError, parseFormula } from './formula/parser.ts';
+import { expandStructured, toFileFormula } from './formula/fileNames.ts';
+import { parseInput } from './input.ts';
 import { askFunction } from './functionDialog.ts';
 import type { DrawingLayer } from './drawingLayer.ts';
 import { IMAGE_REL } from './drawings.ts';
@@ -894,6 +897,27 @@ export class SheetEditorView {
     });
   }
 
+  /**
+   * Whether what is being entered is a formula that does not read (`=SUM(`, `=1+`): then it says so and editing goes on,
+   * as Excel refuses one, rather than entering text that shows #NAME?.
+   */
+  private refusesFormula(): boolean {
+    if (!this.editing) return false;
+    const parsed = parseInput(this.cellEditor.value);
+    if (parsed.kind !== 'formula') return false;
+    for (const text of [parsed.text, toFileFormula(expandStructured(parsed.text, null))]) {
+      try {
+        parseFormula(text);
+        return false;
+      } catch (e) {
+        if (!(e instanceof FormulaSyntaxError)) return false;
+      }
+    }
+    this.deps.notify(t('sheet.formulaProblem'));
+    if (document.activeElement !== this.formulaInput) this.cellEditor.focus({ preventScroll: true });
+    return true;
+  }
+
   /** Ends editing, keeping what was typed (`commit`) or not; then moves as Enter or Tab would. */
   private commitEdit(commit = true, move?: { dRow: number; dCol: number; key?: 'tab' | 'enter' }, fillSelection = false): void {
     const e = this.editing;
@@ -1509,10 +1533,12 @@ export class SheetEditorView {
       case 'Enter':
         if (e.altKey || (IS_MAC && e.ctrlKey && !e.metaKey)) return; // a line break in the cell
         e.preventDefault();
+        if (this.refusesFormula()) return;
         this.commitEdit(true, mod ? undefined : { dRow: e.shiftKey ? -1 : 1, dCol: 0, key: 'enter' }, mod);
         return;
       case 'Tab':
         e.preventDefault();
+        if (this.refusesFormula()) return;
         this.commitEdit(true, { dRow: 0, dCol: e.shiftKey ? -1 : 1, key: 'tab' });
         return;
       case 'Escape':
@@ -1528,6 +1554,7 @@ export class SheetEditorView {
           e.preventDefault();
           const dRow = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
           const dCol = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+          if (this.refusesFormula()) return;
           this.commitEdit(true, { dRow, dCol });
         }
         return;
@@ -1655,6 +1682,8 @@ export class SheetEditorView {
         this.deps.render();
       });
     }
+    // A click elsewhere enters what was typed, unless it is a formula that does not read (it stays to be put right).
+    if (this.editing && this.refusesFormula()) return;
     if (this.editing) this.commitEdit(true);
     this.focus();
     const g = this.geometry;
@@ -3354,6 +3383,7 @@ async function writeClipboard(text: string, html: string): Promise<void> {
 /** The source of a live link on the clipboard: an element with `data-golem-live`, or text that is only `![[…]]` of an address only a live block can show. */
 function messageFor(code: string): string {
   if (code.startsWith('live:')) return t('live.readOnly', { source: code.slice(5) });
+  if (code.startsWith('circular:')) return t('sheet.circular', { cell: code.slice(9) });
   switch (code) {
     case 'empty':
     case 'tooLong':

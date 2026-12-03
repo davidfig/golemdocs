@@ -56,6 +56,8 @@ export const sheet = {
   'sheet.filter.ok': 'OK',
   'sheet.filter.cancel': 'Annuler',
   'sheet.invalidValue': 'Cette cellule n’accepte pas cette valeur.',
+  'sheet.circular': 'La formule de {cell} fait référence à sa propre cellule, directement ou par d’autres cellules (une référence circulaire) : elle affiche donc 0.',
+  'sheet.formulaProblem': 'Cette formule comporte une erreur et n’a pas été saisie. Vérifiez ses parenthèses et ce qui suit chaque signe. Pour saisir un texte commençant par =, faites-le précéder d’une apostrophe (\').',
   'sheet.choices': 'Choix',
   'sheet.pasteSpecial': 'Collage spécial',
   'sheet.op.pasteValues': 'Coller les valeurs',

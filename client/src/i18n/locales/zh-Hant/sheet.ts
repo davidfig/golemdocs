@@ -56,6 +56,8 @@ export const sheet = {
   'sheet.filter.ok': '確定',
   'sheet.filter.cancel': '取消',
   'sheet.invalidValue': '此儲存格不允許輸入該值。',
+  'sheet.circular': '{cell} 中的公式直接或透過其他儲存格參照了自己所在的儲存格（循環參照），因此顯示為 0。',
+  'sheet.formulaProblem': '此公式有問題，因此未輸入。請檢查括號以及每個符號後面的內容。若要輸入以 = 開頭的文字，請在前面加上撇號 (\')。',
   'sheet.choices': '選項',
   'sheet.pasteSpecial': '選擇性貼上',
   'sheet.op.pasteValues': '貼上值',

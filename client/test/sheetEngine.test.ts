@@ -190,6 +190,29 @@ test('a circular reference gives 0 and does not hang', () => {
   assert.equal(typeof s.get('B1'), 'number');
 });
 
+test('a circular reference gives 0 every time, not one more on each recalculation, and is reported (4.04)', () => {
+  const s = sheet();
+  s.type('A9', '=A9+1');
+  assert.equal(s.get('A9'), 0);
+  assert.deepEqual(s.engine.circular.length, 1);
+  s.type('C1', '5');
+  s.engine.recalculateAll();
+  assert.equal(s.get('A9'), 0, 'still 0 after other recalculations');
+  s.type('B9', '=C9');
+  s.type('C9', '=B9');
+  assert.equal(s.get('B9'), 0);
+  assert.equal(s.get('C9'), 0);
+  assert.ok(s.engine.circular.length > 0);
+  // A sum over a range holding its own cell.
+  s.type('D1', '2');
+  s.type('D3', '=SUM(D1:D3)');
+  assert.equal(s.get('D3'), 0);
+  // Nothing circular: nothing reported.
+  s.type('E1', '=D1*2');
+  assert.equal(s.get('E1'), 4);
+  assert.deepEqual(s.engine.circular, []);
+});
+
 test('volatile functions recalculate on every change', () => {
   const s = sheet();
   s.type('A1', '=RAND()');

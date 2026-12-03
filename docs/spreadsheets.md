@@ -861,8 +861,10 @@ calculated here, which Excel opens and recalculates to the same values).
   that are not plain ranges) are recalculated on every change. The index is rebuilt after an edit that changes formulas.
 - *Calculating*: dirty cells are calculated in order down each column; a cell read while dirty is calculated first, so the
   order needs no sort; a chain deeper than 400 is worked on from its far end instead of recursing (`Defer`), so a chain of
-  a million cells does not overflow the stack; a cell reached again while it is being calculated is a circular reference
-  and keeps its value.
+  a million cells does not overflow the stack; a cell reached again while it is being calculated is a circular reference:
+  it reads as 0 there and the cell gives 0 (Excel's result without iteration, the same on every recalculation); the
+  engine lists such cells (`circular`), and the worker warns of one made by a typed or pasted formula. The page refuses
+  a typed formula that does not parse (`refusesFormula`), as Excel does, and keeps the cell open.
 - *Spills*: a dynamic formula's array fills the cells to its right and below unless one holds something (`#SPILL!`); the
   engine remembers which cells each spill filled, takes them back when it shrinks or is blocked, and recalculates it when a
   cell in its range is typed into or cleared. A spilled formula is kept as the file keeps one (an array formula over its

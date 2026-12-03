@@ -56,6 +56,8 @@ export const sheet = {
   'sheet.filter.ok': 'OK',
   'sheet.filter.cancel': 'Abbrechen',
   'sheet.invalidValue': 'Dieser Wert ist in dieser Zelle nicht zulässig.',
+  'sheet.circular': 'Die Formel in {cell} bezieht sich direkt oder über andere Zellen auf ihre eigene Zelle (ein Zirkelbezug) und zeigt daher 0.',
+  'sheet.formulaProblem': 'Diese Formel enthält einen Fehler und wurde nicht eingegeben. Prüfen Sie die Klammern und was auf jedes Zeichen folgt. Um Text einzugeben, der mit = beginnt, stellen Sie ein Apostroph (\') voran.',
   'sheet.choices': 'Auswahl',
   'sheet.pasteSpecial': 'Inhalte einfügen',
   'sheet.op.pasteValues': 'Werte einfügen',

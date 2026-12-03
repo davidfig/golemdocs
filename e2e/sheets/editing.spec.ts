@@ -229,3 +229,37 @@ test('a pivot table’s columns fit its labels once it is refreshed (QA 4.09)', 
   const widths = await Promise.all([0, 1, 2].map((c) => columnWidth(page, c)));
   widths.forEach((w, i) => expect(w).toBeGreaterThanOrEqual(before[i]));
 });
+
+test('a circular reference shows 0, stays 0 as the sheet recalculates, and is warned of (QA 4.04)', async ({ app, page }) => {
+  await open(app, page);
+  await clickCell(page, 8, 6);
+  await page.keyboard.type('=G9+1');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('The formula in G9 refers to its own cell').first()).toBeVisible();
+  await expect.poll(async () => (await cell(page, 8, 6))?.display).toBe('0');
+  // Other edits recalculate the sheet: it does not count up.
+  for (const text of ['1', '2']) {
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+  }
+  await app.menu('Sheet', 'Sort A to Z');
+  await expect.poll(async () => (await cell(page, 8, 6))?.display).toBe('0');
+});
+
+test('a formula that does not read is refused and stays in the cell to be put right (QA 4.05)', async ({ app, page }) => {
+  await open(app, page);
+  await clickCell(page, 10, 6);
+  await page.keyboard.type('=SUM(');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('There’s a problem with this formula').first()).toBeVisible();
+  expect((await state(page)).editing).not.toBeNull();
+  expect((await cell(page, 10, 6))?.input).toBe('');
+  // Put right, it goes in.
+  await page.keyboard.type('1,2)');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await cell(page, 10, 6))?.display).toBe('3');
+  // Text that starts with = after an apostrophe is text.
+  await page.keyboard.type("'=1+");
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await cell(page, 11, 6))?.display).toBe('=1+');
+});

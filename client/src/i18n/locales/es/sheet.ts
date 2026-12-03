@@ -56,6 +56,8 @@ export const sheet = {
   'sheet.filter.ok': 'Aceptar',
   'sheet.filter.cancel': 'Cancelar',
   'sheet.invalidValue': 'Esta celda no admite ese valor.',
+  'sheet.circular': 'La fórmula de {cell} hace referencia a su propia celda, directamente o a través de otras celdas (una referencia circular), por lo que muestra 0.',
+  'sheet.formulaProblem': 'Esta fórmula tiene un problema y no se ha introducido. Revise los paréntesis y lo que sigue a cada signo. Para escribir un texto que empiece por =, ponga antes un apóstrofo (\').',
   'sheet.choices': 'Opciones',
   'sheet.pasteSpecial': 'Pegado especial',
   'sheet.op.pasteValues': 'Pegar valores',

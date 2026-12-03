@@ -82,7 +82,7 @@ import { PictureDetourBar } from './ui/pictureDetourBar.ts';
 import { showFolderShareDialog, showShareDialog } from './ui/shareDialog.ts';
 import { showSignInDialog } from './ui/signIn.ts';
 import { loadSite, site, siteUnknown } from './site.ts';
-import { checkoutUrl, fetchSubscription, portalUrl, sellsSubscriptions, SubscriptionError, waitForSubscription, type Subscription } from './subscription.ts';
+import { checkoutUrl, fetchSubscription, planState, portalUrl, sellsSubscriptions, SubscriptionError, waitForSubscription, type Subscription } from './subscription.ts';
 import { Dashboard, type DashboardState } from './ui/dashboard.ts';
 import { opensFromCloud } from './ui/dashboardFormat.ts';
 import { narrow, showChoice, showConfirm } from './ui/popup.ts';
@@ -197,7 +197,7 @@ import { samplePicture } from './formats/imageSample.ts';
 import { DEFAULT_DRAW_STYLE, paintOf } from './formats/imageDraw.ts';
 import type { DrawStyle, Shape } from './formats/imageDraw.ts';
 import { applyImageEdit, type ImageEdit } from './formats/imageEdit.ts';
-import type { ChromeState, DocumentInfo, ImageOp, ListedDocument } from './ui/actions.ts';
+import type { ChromeState, DocumentInfo, ImageOp, ListedDocument, SubscriptionState } from './ui/actions.ts';
 import { opensLink } from './ui/linkDialog.ts';
 import { LinkPopover, type LinkDraft } from './ui/linkPopover.ts';
 import { LiveCard } from './ui/liveCard.ts';
@@ -3022,10 +3022,10 @@ async function signIn(options: { dashboard?: boolean } = {}): Promise<void> {
 }
 
 /** Whether the signed-in user pays for sync (null: signed out, or it couldn't be asked). */
-let subscription: 'none' | 'active' | null = null;
+let subscription: SubscriptionState | null = null;
 
 function applyPlan(plan: Subscription | null): void {
-  subscription = plan ? (plan.active ? 'active' : 'none') : null;
+  subscription = plan ? planState(plan) : null;
   chrome.update({ subscription });
 }
 

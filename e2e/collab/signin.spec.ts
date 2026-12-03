@@ -278,6 +278,18 @@ test.describe('signed in', () => {
     await person.context.close();
   });
 
+  test('an account that has sync without paying is not told it has no sync, and may still subscribe', async ({ browser }) => {
+    const person = await newPerson(browser, 'acct');
+    // The local server gives every account sync (as golemdocs.com does while it asks no one to pay).
+    expect(((await (await person.page.request.get('/api/subscription')).json()) as { active: boolean; sync: boolean })).toMatchObject({ active: false, sync: true });
+    await person.app.blank();
+    const panel = await openAccountPanel(person.page);
+    await expect(panel).toContainText(`Signed in as ${person.email}`);
+    await expect(panel).not.toContainText('sync subscription');
+    await expect(panel.getByRole('button', { name: 'Subscribe…' })).toBeVisible();
+    await person.context.close();
+  });
+
   test('the dashboard lists the account\'s documents, with no account controls', async ({ browser }) => {
     const person = await newPerson(browser, 'acct');
     await person.app.blank();

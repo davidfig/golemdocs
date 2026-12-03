@@ -8,6 +8,7 @@ import { RelayCore, type RelayPeer } from '../../server/src/relayCore.ts';
 import { LlmError, type LlmBridge, type LlmProvider, type WebPage } from '../src/desktop/bridge.ts';
 import { MAX_CALLS, RelayHost } from '../src/chat/relay/host.ts';
 import { RelayRemote } from '../src/chat/relay/remote.ts';
+import { withRelay } from '../src/chat/relay/combined.ts';
 import { Joiner, pieces, type CallMessage } from '../src/chat/relay/protocol.ts';
 import type { RelayConnect, RelaySocket } from '../src/chat/relay/connection.ts';
 
@@ -223,5 +224,59 @@ test('the computer offers its models again when they change, and the browser hea
   assert.deepEqual((await remote.providers()).map((p) => p.label), ['Jan on Office Mac', 'Claude on Office Mac']);
   assert.equal(changes(), 2);
   host.close();
+  remote.close();
+});
+
+test('the desktop app lists its own models, then the other computers’, never itself, and sends each call its own way', async () => {
+  const lender = shell();
+  const net = relay();
+  const office = new RelayHost({ device: 'mac', name: 'Studio Mac', bridge: lender.bridge, connect: net.connect, retryMs: [5] });
+  // This computer lends its models too; its own remote leaves them out.
+  const local = shell({ providers: async () => [{ ...JAN, id: 'p9', label: 'Ollama' }] });
+  const self = new RelayHost({ device: 'laptop', name: 'Laptop', bridge: local.bridge, connect: net.connect, retryMs: [5] });
+  const remote = new RelayRemote({ connect: net.connect, retryMs: [5], exclude: 'laptop' });
+  const both = withRelay(local.bridge, remote);
+  await tick();
+  await tick();
+  assert.deepEqual((await both.providers()).map((p) => [p.id, p.label]), [['p9', 'Ollama'], ['mac:p1', 'Jan on Studio Mac']]);
+
+  assert.equal(await both.stream('p9', 'here', 'a', () => {}), 200);
+  assert.equal(await both.stream('mac:p1', 'there', 'b', () => {}), 200);
+  assert.deepEqual(local.calls.stream, ['here']);
+  assert.deepEqual(lender.calls.stream, ['there']);
+  assert.deepEqual(await both.models('mac:p1'), { data: [{ id: 'p1-model' }] });
+  assert.deepEqual(await both.models('p9'), { data: [{ id: 'p9-model' }] });
+  await assert.rejects(both.remove('mac:p1'), LlmError);
+  await both.cancel('a');
+  assert.deepEqual(local.calls.cancelled, ['a']);
+  office.close();
+  self.close();
+  remote.close();
+});
+
+test('stopping a relayed reply in the desktop app stops it on the computer that runs it', async () => {
+  const lender = shell({ stream: () => new Promise<number>(() => {}) });
+  const { remote, host } = await pair(lender.bridge);
+  const local = shell();
+  const both = withRelay(local.bridge, remote);
+  await both.providers();
+  const reply = both.stream('mac:p1', '{}', 'c1', () => {});
+  await tick();
+  await both.cancel('c1');
+  await assert.rejects(reply, LlmError);
+  await tick();
+  assert.equal(lender.calls.cancelled.length, 1);
+  assert.deepEqual(local.calls.cancelled, []);
+  host.close();
+  remote.close();
+});
+
+test('with the relay out of reach, the desktop app still lists its own models', async () => {
+  const silent: RelayConnect = () => ({ readyState: 0, addEventListener: () => {}, send: () => {}, close: () => {} }) as unknown as RelaySocket;
+  const remote = new RelayRemote({ connect: silent, retryMs: [1000] });
+  const local = shell();
+  const started = Date.now();
+  assert.deepEqual((await withRelay(local.bridge, remote).providers()).map((p) => p.id), ['p1']);
+  assert.ok(Date.now() - started < 3000);
   remote.close();
 });

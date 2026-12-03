@@ -30,6 +30,8 @@ export interface RemoteOptions {
   retryMs?: readonly number[];
   /** Hears when the computers lending their models change (the chat reads its models again). */
   changed?: () => void;
+  /** This computer's own device id, when it may lend its models too: it never lists itself (its models are its own already). */
+  exclude?: string;
 }
 
 export class RelayRemote implements LlmBridge {
@@ -51,14 +53,15 @@ export class RelayRemote implements LlmBridge {
     return this.hostList;
   }
 
-  async providers(): Promise<LlmProvider[]> {
+  /** The models of the computers lending them, waiting up to `waitMs` to first hear from the relay. */
+  async providers(waitMs = FIRST_WORD_MS): Promise<LlmProvider[]> {
     if (!this.heard) await new Promise<void>((resolve) => {
       const done = () => {
         this.waiting.delete(done);
         resolve();
       };
       this.waiting.add(done);
-      setTimeout(done, FIRST_WORD_MS);
+      setTimeout(done, waitMs);
     });
     return this.hostList.flatMap((host) =>
       host.providers.map((p) => ({ id: host.device + SEP + p.id, kind: p.kind, label: t('chat.relay.onComputer', { model: p.label, computer: host.name }), baseUrl: '', hasKey: false })),
@@ -130,12 +133,12 @@ export class RelayRemote implements LlmBridge {
   private message(m: RelayServerMessage): void {
     if (m.type === 'hosts') {
       const before = JSON.stringify(this.hostList);
-      this.hostList = m.hosts;
+      this.hostList = m.hosts.filter((h) => h.device !== this.o.exclude);
       this.heard = true;
       for (const done of [...this.waiting]) done();
       // A call to a computer that went ends now rather than waiting for an answer that won't come.
       for (const [id, call] of [...this.pending]) {
-        if (m.hosts.some((h) => h.device === call.device)) continue;
+        if (this.hostList.some((h) => h.device === call.device)) continue;
         this.pending.delete(id);
         call.reject(new LlmError(0, t('chat.relay.computerGone')));
       }

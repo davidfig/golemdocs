@@ -2,13 +2,18 @@
 
 The AI chat ([ai-chat.md](ai-chat.md)) reaches models only through the desktop shell, which keeps the API keys (see "The model runs
 outside the app" in AGENTS.md). The relay lets a browser (or a phone, later) use the models of one of the person's own computers:
-the desktop app there lends them, and the relay carries the requests between the two. This is milestone M4.
+the desktop app there lends them, and the relay carries the requests between the two. A desktop app signed in uses it too, for the
+models of the account's other computers, beside its own. This is milestone M4.
 
 ## The shape
 
 - **The browser runs the chat.** The conversation file, the context, the tools (against the account's documents, as Files sees
   them), the approval cards and the writing of the conversation all happen in the browser, exactly as in the desktop app. Nothing in
   the chat changes: it gets an `LlmBridge` like any other (`chat/relay/remote.ts`), whose calls go over the relay instead of to a shell.
+- **The desktop app has both.** Signed in, its chat lists this computer's own models first (through its shell, as without the relay),
+  then those the account's other computers lend (`chat/relay/combined.ts`). A relayed model's id has a `:` and a shell's never does
+  (llm.rs), so each call goes by its id. Its own remote leaves out its own device (`exclude`), so a computer that lends never lists its
+  models twice. Setting models up, Ollama and the chat's web fetches stay its own.
 - **A computer lends its models.** A desktop app with *Let my other devices use these models* on (Options › AI) is a **host**: it
   tells the relay which models it has (their names, never their keys or addresses) and answers the calls that come in through its own
   shell, as if the chat were its own (`chat/relay/host.ts`). The keys never leave its Keychain, and the page code on either side never
@@ -68,9 +73,10 @@ joined again on the other side; `last` marks the final piece.
 
 ## In the page
 
-- `chat/enabled.ts` decides which bridge the chat gets (`aiBridge`): the shell's in the desktop app, else, signed in, a `RelayRemote`
-  made the first time a chat asks for one; signed out there is no AI. `aiOn` says whether AI shows without connecting to anything.
-  `updateRelay` (from `connect()` in `main.ts` and the AI switch) closes the remote when it no longer applies, and starts or stops this
+- `chat/enabled.ts` decides which bridge the chat gets (`aiBridge`). Signed out: the shell's in the desktop app, and none in a browser.
+  Signed in: a `RelayRemote` made the first time a chat asks for one, alone in a browser, and joined to the shell's by `withRelay` in
+  the desktop app (whose model list waits only 1.5 seconds for the relay, since its own models are there anyway). `aiOn` says whether AI shows without connecting to anything.
+  `updateRelay` (from `connect()` in `main.ts` and the AI switch) closes the remote when signed out or AI is off, and starts or stops this
   computer's `RelayHost` as *Let my other devices use these models* says. `offerModelsAgain` runs on `PROVIDERS_CHANGED`.
 - `chat/relay/lend.ts` keeps the setting, the computer's name and its lasting device id in `localStorage`, out of `SYNCED_KEYS`.
 - `chat/relay/connection.ts` connects again on its own (1, 2, 5, 10, then every 30 seconds), except after `replaced` or `badMessage`.
@@ -78,8 +84,9 @@ joined again on the other side; `last` marks the final piece.
   fires `PROVIDERS_CHANGED`, so an open chat reads its models again. It has `remote: true`, which the chat reads to leave out its
   Set Up a Model… buttons (models are set up on the computer) and to say "No computer is lending you its models" with none. `save`,
   `remove` and Ollama's setup reject; Options has no AI tab in a browser (`aiShell` is null there).
-- Tests: `client/test/relay.test.ts` (a host and a remote through `RelayCore` over fake sockets), `server/test/relayCore.test.ts`, and
-  `e2e/chat/relay.spec.ts` (a desktop page with a stand-in shell lending to a browser of the same account, through the real server).
+- Tests: `client/test/relay.test.ts` (a host and a remote through `RelayCore` over fake sockets, and the desktop app's combined
+  bridge), `server/test/relayCore.test.ts`, and `e2e/chat/relay.spec.ts` (a desktop page with a stand-in shell lending to a browser,
+  and to another desktop page, of the same account, through the real server).
 
 ## Later
 

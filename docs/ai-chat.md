@@ -23,7 +23,8 @@ plan, its reasons and the decisions behind it are kept in the owner's notes ("Lo
   `e2e/chat/` turn it on. Its What's New lines wait in *What's New, when it ships* below, not in `CHANGELOG.md`, which everyone sees.
 - **On the website, through the relay.** A browser can't reach a shell, so signed in, its chat uses the models of one of the person's
   computers that lends them, through a per-account relay ([ai-relay.md](ai-relay.md)): the chat runs in the browser as it does in the
-  app, and only the model calls go to the computer. Signed out, a browser has no AI.
+  app, and only the model calls go to the computer. Signed out, a browser has no AI. The desktop app, signed in, lists the models
+  the account's other computers lend after its own.
 
 ## The conversation file
 

@@ -13,13 +13,21 @@ const aiOn = (page: Page) =>
     localStorage.setItem('golem.debug', JSON.stringify({ ai: true }));
   });
 
-/** The desktop app on a computer with Jan set up; `lend`: it lends its models to the account's other devices. */
-async function computer(context: BrowserContext, lend: boolean): Promise<Page> {
+/** What a computer has set up: its name, and its one provider's label and model. */
+interface Setup {
+  name: string;
+  label: string;
+  model: string;
+}
+const STUDIO_MAC: Setup = { name: 'Studio Mac', label: 'Jan', model: 'qwen3-4b' };
+
+/** The desktop app on a computer with a model set up (Jan, unless said); `lend`: it lends its models to the account's other devices. */
+async function computer(context: BrowserContext, lend: boolean, setup: Setup = STUDIO_MAC): Promise<Page> {
   const page = await context.newPage();
   await aiOn(page);
-  await page.addInitScript((lend: boolean) => {
+  await page.addInitScript(({ lend, setup }: { lend: boolean; setup: Setup }) => {
     if (lend) localStorage.setItem('golem.ai.lend', 'on');
-    localStorage.setItem('golem.ai.computerName', 'Studio Mac');
+    localStorage.setItem('golem.ai.computerName', setup.name);
     window.__llm = { bodies: [], cancelled: [], fetched: [] };
     const waiting = new Map<string, () => void>();
     class Channel {
@@ -28,9 +36,9 @@ async function computer(context: BrowserContext, lend: boolean): Promise<Page> {
     const invoke = async (command: string, args: Record<string, unknown> = {}) => {
       switch (command) {
         case 'llm_providers':
-          return [{ id: 'p1', kind: 'openai', label: 'Jan', baseUrl: 'http://localhost:1337/v1', hasKey: true }];
+          return [{ id: 'p1', kind: 'openai', label: setup.label, baseUrl: 'http://localhost:1337/v1', hasKey: true }];
         case 'llm_models':
-          return JSON.stringify({ object: 'list', data: [{ id: 'qwen3-4b', created: 1 }] });
+          return JSON.stringify({ object: 'list', data: [{ id: setup.model, created: 1 }] });
         case 'llm_cancel':
           window.__llm.cancelled.push(args.id as string);
           waiting.get(args.id as string)?.();
@@ -49,7 +57,7 @@ async function computer(context: BrowserContext, lend: boolean): Promise<Page> {
             await new Promise<void>((r) => waiting.set(args.id as string, r));
             throw JSON.stringify({ status: 0, body: 'cancelled' });
           }
-          for (const text of ['Hello ', 'from the **Mac**.']) {
+          for (const text of ['Hello ', `from **${setup.name}**.`]) {
             await new Promise((r) => setTimeout(r, 20));
             channel.onmessage(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}`);
           }
@@ -61,7 +69,7 @@ async function computer(context: BrowserContext, lend: boolean): Promise<Page> {
       }
     };
     (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke, Channel } };
-  }, lend);
+  }, { lend, setup });
   await new App(page).goto('?doc=welcome');
   return page;
 }
@@ -89,7 +97,7 @@ test('a browser chats with the models a computer of the same account lends it, t
     const box = panel.getByRole('textbox', { name: 'Message' });
     await box.fill('Say hi');
     await box.press('Enter');
-    await expect(panel.getByRole('log', { name: 'Conversation' }).locator('.wm-chat-reply strong')).toHaveText('Mac');
+    await expect(panel.getByRole('log', { name: 'Conversation' }).locator('.wm-chat-reply strong')).toHaveText('Studio Mac');
     // The browser's whole request reached the computer's shell, which called the model.
     const bodies = await mac.evaluate(() => window.__llm.bodies);
     const sent = JSON.parse(bodies.find((b) => b.includes('Say hi'))!);
@@ -154,6 +162,40 @@ test('a computer lends its models only once it is turned on in Options › AI, u
     expect(await mac.evaluate(() => localStorage.getItem('golem.ai.lend'))).toBeNull();
   } finally {
     await web.context.close();
+    await person.context.close();
+  }
+});
+
+test('the desktop app chats with another computer’s models as well as its own, and never lists its own twice', async ({ browser }) => {
+  const person = await newPerson(browser, 'relay');
+  const mac = await computer(person.context, true);
+  // A second computer of the account: its own desktop app, lending its models too.
+  const laptopContext = await browser.newContext();
+  await signInAs(laptopContext, person.email);
+  const laptop = await computer(laptopContext, true, { name: 'Laptop', label: 'Ollama', model: 'llama3' });
+  try {
+    const app = new App(laptop);
+    await app.menu('File', 'New Chat');
+    const panel = laptop.getByRole('complementary', { name: /^Chat: / });
+    const model = panel.getByRole('button', { name: 'Model' });
+    await expect(model).toContainText('llama3', { timeout: 15_000 });
+    await model.click();
+    const list = laptop.getByRole('listbox');
+    await expect(list.getByText('Jan on Studio Mac')).toBeVisible({ timeout: 15_000 });
+    // Its own models are listed once, as its own, not again as lent ones.
+    await expect(list.getByText('Ollama on Laptop')).toHaveCount(0);
+    await list.getByRole('option', { name: 'qwen3-4b' }).click();
+    await expect(model).toContainText('qwen3-4b');
+
+    const box = panel.getByRole('textbox', { name: 'Message' });
+    await box.fill('Say hi');
+    await box.press('Enter');
+    await expect(panel.getByRole('log', { name: 'Conversation' }).locator('.wm-chat-reply strong')).toHaveText('Studio Mac');
+    // The Mac's shell called its model; the laptop's own shell was asked nothing.
+    expect((await mac.evaluate(() => window.__llm.bodies)).some((b) => b.includes('Say hi'))).toBe(true);
+    expect((await laptop.evaluate(() => window.__llm.bodies)).some((b) => b.includes('Say hi'))).toBe(false);
+  } finally {
+    await laptopContext.close();
     await person.context.close();
   }
 });

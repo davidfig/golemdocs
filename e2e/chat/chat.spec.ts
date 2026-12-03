@@ -858,10 +858,9 @@ test('a model that types a tool line instead of calling the tool is not shown as
   expect(JSON.stringify(sent)).not.toContain('[!tool]');
   expect(JSON.stringify(earlier.flatMap((m) => m.tool_calls ?? []))).toContain('create_note');
   expect(sent.some((m) => m.role === 'tool' && m.content === 'made')).toBe(true);
-  // The chat's file keeps the typed line escaped, so it is not read back as a step either.
-  const file = await page.evaluate(() => window.chatView.file());
-  expect(file).toContain('> [!tool] create_note');
-  expect(file).toContain('> \\[!tool] edit_document');
+  // The chat's file keeps the typed line escaped, so it is not read back as a step either (written just after the reply shows).
+  await expect.poll(() => page.evaluate(() => window.chatView.file())).toContain('> \\[!tool] edit_document');
+  expect(await page.evaluate(() => window.chatView.file())).toContain('> [!tool] create_note');
 });
 
 test('a numbered list replaced by a shorter list and a paragraph leaves nothing of the old list behind', async ({ app, page }) => {

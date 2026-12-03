@@ -206,4 +206,11 @@ export const dialogs = {
   'dialogs.find.regex': 'Regular expression',
   'dialogs.share.folderNote': 'They see everything in this folder and its subfolders, including what you add later. Editors can change every file and add new ones, and can rename or delete only what they added.',
   'dialogs.share.folderPublicNote': 'Anyone with the link can read every file in this folder without signing in. Links between its files work; links to anything outside it don’t. Search engines are asked not to list it.',
+  // A PDF locked with a password
+  'dialogs.pdfPassword.title': "Password Required",
+  'dialogs.pdfPassword.intro': "“{name}” is protected with a password. Enter it to open the document. Golem Docs keeps its copy without the password.",
+  'dialogs.pdfPassword.label': "Password",
+  'dialogs.pdfPassword.open': "Open",
+  'dialogs.pdfPassword.wrong': "That password is not right. Try again.",
+  'dialogs.pdfPassword.cancelled': "{name} was not opened: it needs its password.",
 } as const;

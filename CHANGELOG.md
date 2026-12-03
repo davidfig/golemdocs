@@ -5,6 +5,7 @@
 ### Fixed
 
 - Turning, flipping, cropping or resizing a picture now keeps what you drew on it as layers, turned and moved with the picture. Colour effects such as Grayscale still paint the layers into the picture, but Undo now brings them back, along with every drawing step before it.
+- A PDF locked with a password now asks for it and opens, where it showed only an error and a blank pane. A wrong password asks again. The copy Golem Docs keeps is saved without the password.
 
 ## 0.56.0 - 2026-12-03
 

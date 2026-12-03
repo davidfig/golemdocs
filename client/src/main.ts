@@ -203,7 +203,8 @@ import { LinkPopover, type LinkDraft } from './ui/linkPopover.ts';
 import { LiveCard } from './ui/liveCard.ts';
 import { droppedDocumentKey, isDocumentDrag } from './ui/documentDrag.ts';
 import { isFormat, type Format } from './formats/convert.ts';
-import { isZipName, sourceFromFile, stem } from './formats/source.ts';
+import { isZipName, mayBeEncrypted, sourceFromFile, stem } from './formats/source.ts';
+import { askPdfPassword } from './ui/pdfPassword.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
 import { sniffImage } from './formats/images.ts';
 import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
@@ -858,7 +859,16 @@ function intoPane(ask: OpenAsk | undefined): void {
 }
 
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
-type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean };
+type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean };
+
+/** The PDF's bytes to open: as they are, or decrypted with the password asked for (null when the person gave up). */
+async function unlockPdf(name: string, bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (!mayBeEncrypted(bytes)) return bytes;
+  const { needsPassword, decryptPdf } = await import('./formats/pdfUnlock.ts');
+  if (!needsPassword(bytes)) return bytes;
+  loadingScreen.hide();
+  return askPdfPassword(name, (password) => decryptPdf(bytes, password));
+}
 
 /** Everything that starts a new document, before whatever shows it is asked for it: the old one is put away, the page's state is reset, and `session.doc` is the new one. */
 /** How many documents have begun opening (the automation API's `doc.open` waits for the next). */
@@ -1000,6 +1010,20 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     if (text !== null) return openConversation(options, text);
   }
   intoPane(options.ask);
+  // A PDF locked with a password is asked for it, and opens decrypted (formats/pdfUnlock.ts); without it, nothing opens.
+  if (source.kind === 'pdf' && !options.pdfChecked) {
+    const latest = openTicket();
+    const bytes = new Uint8Array(source.bytes);
+    void unlockPdf(source.name, bytes).then(
+      (plain) => {
+        if (!latest()) return;
+        if (plain) open({ ...source, bytes: plain === bytes ? source.bytes : plain.slice().buffer }, { ...options, pdfChecked: true });
+        else setStatus(t('dialogs.pdfPassword.cancelled', { name: source.name }));
+      },
+      (e: unknown) => latest() && void reportOpenFailure((e as Error).message),
+    );
+    return;
+  }
   // An HTML file shows as the page it makes, as a document, or as its source, as it was last shown here (docs/html-pages.md §2).
   if (!options.asDocument && !options.pageChecked && isHtmlSource(source)) {
     const latest = openTicket();

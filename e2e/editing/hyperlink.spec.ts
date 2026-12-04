@@ -25,7 +25,8 @@ async function linkApplied(app: App, url: string | null): Promise<void> {
   await expect.poll(async () => (await saved(app)).targets.includes(url ?? '\0') || (url === null && !(await saved(app)).xml.includes('<w:hyperlink'))).toBe(true);
 }
 
-const link = (page: import('@playwright/test').Page) => dialog(page, 'Insert Hyperlink');
+// Titled Insert Hyperlink for new text, Edit Hyperlink with the caret in a link.
+const link = (page: import('@playwright/test').Page) => dialog(page, /^(Insert|Edit) Hyperlink$/);
 
 async function openLinkDialog(app: App) {
   await app.press(`${MOD}+k`);

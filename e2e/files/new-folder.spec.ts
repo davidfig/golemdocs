@@ -55,9 +55,9 @@ test('right-click menus put New folder with the new documents, ahead of Import',
   await openFilesTreeMenu(panel(page).locator('.wm-files-tree'));
   const labels = await page.getByRole('menu').getByRole('menuitem').allTextContents();
   const at = (label: string) => labels.findIndex((l) => l.startsWith(label));
-  expect(at('New folder')).toBeGreaterThan(-1);
-  expect(at('New folder')).toBeLessThan(at('Import'));
-  expect(labels[at('Import') - 1]).toMatch(/^New folder/);
+  expect(at('New Folder')).toBeGreaterThan(-1);
+  expect(at('New Folder')).toBeLessThan(at('Import'));
+  expect(labels[at('Import') - 1]).toMatch(/^New Folder/);
 });
 
 test('in the desktop app ⇧⌘N makes a folder from the document, and the menu shows the key', async ({ app, page }) => {

@@ -277,7 +277,7 @@ test.describe('Full Screen', () => {
     await expect(page.locator('body.wm-fullscreen')).toHaveCount(1);
     await expect(page.locator('#chrome')).toBeHidden();
     await expect(page.locator('#footer')).toBeHidden();
-    await expect(page.getByRole('alert').filter({ hasText: 'Esc' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Esc' })).toBeVisible();
     await leave(page);
     await expect(page.locator('body.wm-fullscreen')).toHaveCount(0);
     await expect(page.locator('#chrome')).toBeVisible();

@@ -121,9 +121,10 @@ test.describe('The document’s right-click menu from the keyboard', () => {
     await withText(app, 'The quick fox');
     await app.press('ArrowRight', 6); // inside "quick"
     await app.press('Shift+F10');
-    // The clipboard's commands come first (Cut and Copy are off with nothing selected), then the word's.
+    // The clipboard's commands come first (Cut and Copy are off with nothing selected).
     await expect(app.page.getByRole('menuitem', { name: 'Paste', exact: true })).toBeFocused();
-    await app.press('ArrowDown', 2);
+    // Then Select All, the formatting group (Font…, Paragraph…, Bullets, Numbering) and the word's own.
+    await app.press('ArrowDown', 6);
     const synonyms = app.page.getByRole('menuitem', { name: 'Synonyms', exact: true });
     await expect(synonyms).toBeFocused();
     await expect(synonyms).toHaveAttribute('aria-haspopup', 'menu');

@@ -20,7 +20,7 @@ test('Grid or List, a row’s ⋯ menu and Up are all reached and named', async 
   const more = screen.getByRole('button', { name: 'More for Budget.md' });
   await more.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Rename…', exact: true })).toBeVisible();
+  await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(more).toBeFocused();
   // Up is for a phone, where the path is cramped; on a wide screen the path is enough.

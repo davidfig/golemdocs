@@ -312,13 +312,15 @@ test('Insert › Hyperlink links a cell; the card over it opens the link, and a 
   const at = await page.evaluate(() => (window as unknown as { sheetEditor: { pointOf(r: number, c: number): { x: number; y: number } } }).sheetEditor.pointOf(0, 4));
   const box = (await page.locator('#canvas').boundingBox())!;
   await page.mouse.move(box.x + at.x, box.y + at.y);
-  await form.getByRole('button', { name: 'Open link' }).click();
+  // Over a cell that has a link, the card is for editing it.
+  const edit = page.getByRole('dialog', { name: 'Edit Hyperlink' });
+  await edit.getByRole('button', { name: 'Open link' }).click();
   await expect.poll(async () => { const s = await state(page); return [s.info?.name, s.active]; }).toEqual(['Data', { row: 2, col: 1 }]);
   // ⌘K on the cell again, from the keyboard: Remove Link takes it off.
   await page.getByRole('tab', { name: 'Cases' }).click();
   await clickCell(page, 0, 4);
   await page.keyboard.press(`${MOD}+k`);
-  await form.getByRole('button', { name: 'Remove Link' }).click();
+  await edit.getByRole('button', { name: 'Remove Link' }).click();
   await expect.poll(links).toBeNull();
 });
 

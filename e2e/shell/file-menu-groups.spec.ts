@@ -34,7 +34,7 @@ async function menuGroups(app: App, title: string): Promise<string[][]> {
 
 async function expectSameShell(app: App): Promise<void> {
   const file = await menuGroups(app, 'File');
-  const renameGroup = file.find((g) => g.includes('Rename…'));
+  const renameGroup = file.find((g) => g.includes('Rename'));
   expect(renameGroup, JSON.stringify(file)).toBeDefined();
   expect(renameGroup).toContain('Version History…');
   expect(renameGroup).toContain('Trash');

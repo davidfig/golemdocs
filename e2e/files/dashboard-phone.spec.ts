@@ -37,7 +37,7 @@ test('it is a list, with each document’s whole name and its commands behind �
   expect(box.width).toBeGreaterThanOrEqual(40);
   await more.click();
   const menu = page.getByRole('menu');
-  for (const name of ['Open', 'Rename…', 'Move…', 'Delete']) await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
+  for (const name of ['Open', 'Rename', 'Move…', 'Delete']) await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(more).toBeFocused();

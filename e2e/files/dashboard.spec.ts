@@ -172,7 +172,7 @@ test('a card\'s right-click menu has its commands, in the Files pane\'s order, a
   const menu = page.getByRole('menu');
   // A document kept only in this browser can't be shared; any document can be encrypted (docs/encrypted-folders.md). Open to the
   // Side opens it in a new pane beside the document (docs/panes-stage-4.md).
-  await expect(menu.getByRole('menuitem')).toHaveText(['Open', 'Open to the Side', 'Rename…', 'Move…', 'Encrypt…', 'Delete']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Open', 'Open to the Side', 'Rename', 'Move…', 'Encrypt…', 'Delete']);
   await menu.getByRole('menuitem', { name: 'Delete' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog.locator('.wm-delete-list li')).toHaveText(['beta.md']);
@@ -180,7 +180,7 @@ test('a card\'s right-click menu has its commands, in the Files pane\'s order, a
 
   await cards(page).filter({ hasText: 'alpha.txt' }).getByRole('button', { name: 'Open alpha.txt' }).focus();
   await page.keyboard.press('Shift+F10');
-  await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText(['Open', 'Open to the Side', 'Rename…', 'Move…', 'Encrypt…', 'Delete']);
+  await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText(['Open', 'Open to the Side', 'Rename', 'Move…', 'Encrypt…', 'Delete']);
   await page.getByRole('menuitem', { name: 'Open', exact: true }).click();
   await expect(dashboard(page)).toBeHidden();
   await expect.poll(() => app.text()).toContain('the first');

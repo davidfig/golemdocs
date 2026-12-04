@@ -24,7 +24,7 @@ test('right-clicking below the text offers no Synonyms; right-clicking a word do
   await page.keyboard.press('Escape');
 });
 
-test('a document’s menu in Files says Rename… as File › Rename… does', async ({ app, page }) => {
+test('a document’s menu in Files says Rename as File › Rename does', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await page.evaluate(async () => {
     const library = (window as unknown as { library: { entries: { name: string }[] } }).library;
@@ -35,7 +35,6 @@ test('a document’s menu in Files says Rename… as File › Rename… does', a
   const row = page.locator('.wm-files .wm-files-file', { hasText: 'Menu words' });
   await row.click({ button: 'right' });
   const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem', { name: 'Rename…', exact: true })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'Rename', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 });

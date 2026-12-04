@@ -1897,9 +1897,10 @@ function placeCamera(s: DocumentSession = session): void {
   } else {
     // Word's view: first page at 100%, centered, with a little gray above it. On a screen narrower
     // than the page, zoomed out until the page's width fits. Once placed, a page at 100% stays so when the view narrows (a
-    // panel opening beside it): only one zoomed out to fit follows the view's width.
+    // panel opening beside it): only one zoomed out to fit follows the view's width. A window narrowed to a phone's width
+    // always fits, or most of the page would be off the screen.
     const fit = Math.min(1, Math.max(0.1, (s.view.width - PAGE_FIT_MARGIN_PX) / (s.view.bounds.width * CSS_PX_PER_POINT)));
-    s.view.camera.zoom = first || s.view.camera.zoom < 1 ? fit : s.view.camera.zoom;
+    s.view.camera.zoom = first || s.view.camera.zoom < 1 || narrow().matches ? fit : s.view.camera.zoom;
     const pointsPerCss = 1 / (s.view.camera.zoom * CSS_PX_PER_POINT);
     s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - (s.view.width / 2) * pointsPerCss;
     s.view.camera.y = s.view.bounds.y - 24 * pointsPerCss;
@@ -7229,10 +7230,11 @@ const chromeHost = createChromeHost({
   loading: (name) => (name === null ? loadingScreen.hide() : showLoading(name)),
   view: () => session.view,
   caretInView: () => {
-    // The document's own caret (the editors with views of their own keep theirs: they zoom about the middle).
+    // The document's own caret (the editors with views of their own keep theirs, and pictures and drawings have none: they zoom
+    // about the middle).
     const caret = session.selection.caret;
     const page = caret && session.pagesById.get(caret.page);
-    if (!caret || !page || textView.active || sheetView.active || slidesView.active || mediaView.active) return null;
+    if (!caret || !page || isPicture() || isDrawing() || textView.active || sheetView.active || slidesView.active || mediaView.active) return null;
     const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
     return { x: (page.x + caret.x - session.view.camera.x) * scale, y: (page.y + caret.y + caret.height / 2 - session.view.camera.y) * scale };
   },

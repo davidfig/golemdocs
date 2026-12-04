@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.57.1 - Unreleased
+
+### Fixed
+
+- A PDF locked with a password now opens when it is shared with you to view, or by a public link: the page asks for its password, as the app does, instead of saying it needs one.
+
 ## 0.57.0 - 2026-12-04
 
 ### Added

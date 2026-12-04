@@ -25,6 +25,7 @@ import type { ViewMode, ZoomTarget } from '../ui/actions.ts';
 import { Footer } from '../ui/footer.ts';
 import { kindFromName } from '../ui/formats.ts';
 import { LoadingScreen } from '../ui/loadingScreen.ts';
+import { pdfPasswordFor } from '../ui/pdfPassword.ts';
 import { showZoomList } from '../ui/zoomList.ts';
 import { CLOSE_ICON, h, iconButton, stripMnemonic } from '../ui/dom.ts';
 import { BASIC_ICONS, iconSpan } from '../ui/iconKit.ts';
@@ -360,6 +361,8 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
 
   /** A newer version is being opened (`reload`): the old pages stay until its first pages arrive, then go. */
   let replacing = false;
+  /** A locked PDF's password, as the reader gave it: kept in memory only, and given again when a newer copy is shown. */
+  let pdfPassword: string | undefined;
 
   function applyLayout(update: LayoutUpdate): void {
     if (!gl || !atlases) return;
@@ -1085,7 +1088,16 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
     syncReflow(true);
     // The default font nearly every document uses: its atlases are fetched now, not after the first layout.
     atlases!.warm(['calibri/regular.webp', 'calibri/bold.webp']);
-    worker.openReadOnly(source, listener);
+    // A PDF locked with a password asks for it, as the editor does; it opens with it and stays locked.
+    const unlocked = await pdfPasswordFor(options.name, source.kind, 'bytes' in source ? new Uint8Array(source.bytes) : new Uint8Array(0), undefined, () => loading.hide()).catch((error: unknown) => {
+      fail((error as Error).message || t('viewer.cannotOpen', { name: options.name }));
+      return undefined;
+    });
+    if (unlocked === undefined || destroyed) return;
+    if (!unlocked) return fail(t('dialogs.pdfPassword.cancelled', { name: options.name }));
+    pdfPassword = unlocked.password;
+    if (pdfPassword !== undefined) loading.show(options.name, options.waited);
+    worker.openReadOnly(source, listener, pdfPassword);
     focusView();
   })();
 
@@ -1112,7 +1124,8 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
     pdf() {
       if (editor) return editor.pdf() ?? Promise.reject(new Error(t('app.notAvailable', { name: t('viewer.print') })));
       if (!worker || destroyed) return Promise.reject(new Error(t('app.webglUnsupported')));
-      return worker.convert('pdf');
+      // A locked PDF prints as it opened: locked again, the browser's own viewer would ask for its password.
+      return worker.convert('pdf', { unlocked: pdfPassword !== undefined });
     },
     reload(bytes) {
       if (editor) return void editor.reload(bufferOf(bytes)).catch((error: unknown) => console.error(error));
@@ -1120,7 +1133,7 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
       if (destroyed || !worker || !source) return;
       replacing = true;
       reader?.opened(options.title ?? options.name);
-      worker.openReadOnly(source, listener);
+      worker.openReadOnly(source, listener, pdfPassword);
     },
     destroy() {
       if (destroyed) return;

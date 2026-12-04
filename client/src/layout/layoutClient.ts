@@ -194,10 +194,11 @@ export class LayoutChannel {
   }
 
   /** Opens a document read-only from the start (the embeddable viewer): it can be selected, searched and copied, never edited. */
-  openReadOnly(source: DocumentSource, listener: DocumentListener): void {
+  /** `pdfPassword`: a locked PDF's password, asked for by the page (ui/pdfPassword.ts). */
+  openReadOnly(source: DocumentSource, listener: DocumentListener, pdfPassword?: string): void {
     const replaces = this.begin(listener);
     const transfer: Transferable[] = 'bytes' in source ? [source.bytes] : [];
-    this.connection.send({ type: 'open', doc: this.doc, source, readOnly: true, replaces }, transfer);
+    this.connection.send({ type: 'open', doc: this.doc, source, readOnly: true, replaces, ...(pdfPassword !== undefined && { pdfPassword }) }, transfer);
     this.sendFlow();
   }
 

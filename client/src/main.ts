@@ -206,7 +206,7 @@ import { LiveCard } from './ui/liveCard.ts';
 import { droppedDocumentKey, isDocumentDrag } from './ui/documentDrag.ts';
 import { isFormat, type Format } from './formats/convert.ts';
 import { isZipName, mayBeEncrypted, sourceFromFile, stem, storedSource } from './formats/source.ts';
-import { askPdfPassword } from './ui/pdfPassword.ts';
+import { pdfPasswordFor } from './ui/pdfPassword.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
 import { pictureFileName, sniffImage } from './formats/images.ts';
 import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
@@ -904,27 +904,6 @@ function intoPane(ask: OpenAsk | undefined): void {
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
 type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean; /** The password of a PDF locked with one (asked for, or known from the document it opens in place of). */ pdfPassword?: string };
 
-/**
- * The password to open a PDF locked with one with, asked for unless `known` opens it: none for a PDF that opens without one, null when
- * the person gave up. A .wdoc keeps the PDF it was made from as it came (`originals/source.pdf`, stored uncompressed, so `mayBeEncrypted`
- * sees its /Encrypt too): one made from a locked PDF asks the same way. The file stays locked (formats/pdfUnlock.ts): the layout worker
- * opens it with the password and locks it again whenever it is saved or downloaded.
- */
-async function pdfPasswordFor(name: string, kind: 'pdf' | 'wdoc', bytes: Uint8Array, known?: string): Promise<{ password?: string } | null> {
-  let pdf = bytes;
-  if (kind === 'wdoc') {
-    const { readWdoc } = await import('./formats/wdoc.ts');
-    const original = (await readWdoc(bytes).catch(() => null))?.original;
-    if (!original || !mayBeEncrypted(original)) return {};
-    pdf = original;
-  }
-  const { needsPassword, opensWith } = await import('./formats/handlers/pdf.ts'); // the PDF chunk, needed to open it anyway
-  if (!needsPassword(pdf)) return {};
-  if (known !== undefined && opensWith(pdf, known)) return { password: known };
-  loadingScreen.hide();
-  return askPdfPassword(name, async (password) => (opensWith(pdf, password) ? { password } : null));
-}
-
 /** Everything that starts a new document, before whatever shows it is asked for it: the old one is put away, the page's state is reset, and `session.doc` is the new one. */
 /** How many documents have begun opening (the automation API's `doc.open` waits for the next). */
 let opensBegun = 0;
@@ -1078,7 +1057,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     const latest = openTicket();
     const sameDocument = (!!options.localId && options.localId === session.doc.localId) || (!!options.shared && options.shared.id === session.doc.shared?.id);
     const known = options.pdfPassword ?? (sameDocument ? session.doc.pdfPassword : undefined);
-    void pdfPasswordFor(source.name, source.kind, new Uint8Array(source.bytes), known).then(
+    void pdfPasswordFor(source.name, source.kind, new Uint8Array(source.bytes), known, () => loadingScreen.hide()).then(
       (unlocked) => {
         if (!latest()) return;
         if (unlocked) open(source, { ...options, pdfChecked: true, pdfPassword: unlocked.password });

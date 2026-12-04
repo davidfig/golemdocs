@@ -2,7 +2,10 @@
 // /view?s=<token> (src/viewer/share.ts, docs/architecture/viewer.md), not the editor, under the share's own address that never names
 // the document; it catches up with each save; and the server refuses them any change whatever the page does.
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { Page, Response } from '@playwright/test';
+import { PasswordError, PdfDocument } from '../../pdf/src/index.ts';
 import { test, expect } from '../fixtures';
 import { makeDocx, newPerson, openCloud, shareWith, signedOutContext, uploadDoc } from './helpers';
 import { CLIENT_ORIGIN } from '../ports.ts';
@@ -218,6 +221,42 @@ test('an open viewer lets the document go once the person leaves it from their d
   await expectGone(viewer);
   await viewer.reload();
   await expectGone(viewer);
+  await owner.context.close();
+  await guest.context.close();
+});
+
+test('a PDF locked with a password, shared with "Can view", asks the viewer for its password, then shows its pages; Cancel shows nothing', async ({ browser }) => {
+  const locked = readFileSync(fileURLToPath(new URL('../../pdf/test/fixtures/aes-128.pdf', import.meta.url)));
+  const owner = await newPerson(browser, 'owner');
+  const guest = await newPerson(browser, 'guest');
+  await guest.page.goto('/?doc=welcome');
+  await owner.page.goto('/?doc=welcome');
+  const doc = await uploadDoc(owner.page, 'Locked.pdf', locked);
+  await shareWith(owner.page, doc.id, guest.email, 'viewer');
+
+  await guest.page.goto(`/?doc=shared:${doc.id}`);
+  await guest.page.waitForURL(/\/view\?s=[\w-]{32}$/);
+  const dialog = guest.page.getByRole('dialog', { name: 'Password Required' });
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  await expect(dialog).toContainText('Locked.pdf');
+  // A wrong one asks again.
+  await dialog.getByLabel('Password').fill('wrong');
+  await dialog.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Password').fill('user');
+  await dialog.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(guest.page.getByRole('textbox', { name: 'Page number' })).toHaveValue('1', { timeout: 30_000 });
+  // Download is the file as it is kept: still locked.
+  const [download] = await Promise.all([guest.page.waitForEvent('download'), guest.page.getByRole('button', { name: 'Download' }).click()]);
+  const bytes = new Uint8Array(readFileSync((await download.path())!));
+  expect(() => PdfDocument.load(bytes)).toThrow(PasswordError);
+
+  // Cancelled, nothing opens, and the page says why.
+  await guest.page.reload();
+  await expect(dialog).toBeVisible({ timeout: 30_000 });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(guest.page.getByText('Locked.pdf was not opened: it needs its password.')).toBeVisible();
   await owner.context.close();
   await guest.context.close();
 });

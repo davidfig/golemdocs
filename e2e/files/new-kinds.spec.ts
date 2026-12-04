@@ -69,6 +69,8 @@ test('New’s list has one option per type, the popular ones first, grouped as C
   expect(new Set(options).size).toBe(options.length);
   // Word was just made (File › New), so it is first; then the popular formats as Convert To lists them.
   expect(options.slice(0, 5)).toEqual(['Word Document (.docx)', 'PDF (.pdf)', 'Web Page (.html)', 'Markdown (.md)', 'Plain Text (.txt)']);
-  expect(await list.getByRole('separator').count()).toBeGreaterThan(3);
+  // The groups' dividers are drawn, but kept out of the listbox's roles (a listbox holds only options).
+  expect(await list.locator('.wm-sep').count()).toBeGreaterThan(3);
+  await expect(list.getByRole('separator')).toHaveCount(0);
   await list.screenshot({ path: test.info().outputPath('new-list.png') });
 });

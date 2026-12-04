@@ -35,7 +35,7 @@ import { PictureLayers } from './pictureLayers.ts';
 import type { Shape } from '../formats/imageDraw.ts';
 import { ObjectSync, type ObjectHistory } from './objectSync.ts';
 import { withSiteLinks } from '../site.ts';
-import { isWdoc, readWdoc, WDOC_VERSION, writeWdoc, type Extensions } from '../formats/wdoc.ts';
+import { isWdoc, readWdoc, WDOC_VERSION, writeWdoc, type Extensions, type Wdoc } from '../formats/wdoc.ts';
 import type { FormField } from '@golemdocs/pdf';
 import type { PdfAnnotator } from './pdfAnnotator.ts';
 import { getLocale, loadLocale, t } from '../i18n/index.ts';
@@ -110,7 +110,7 @@ import type { LiveOwner } from '../live/owner.ts';
 import { sourceFromFile } from '../formats/source.ts';
 import { fontFile, loadAppFonts } from '../formats/appFonts.ts';
 import { withDrawingText } from '../formats/drawingText.ts';
-import { annotatedPdf, lockedPdf, openOriginal, PdfPasswordNeeded, reflow } from '../formats/pdfFile.ts';
+import { annotatedPdf, lockedPdf, lockedWrittenKey, lockedWrittenPdf, openOriginal, PdfPasswordNeeded, reflow } from '../formats/pdfFile.ts';
 import type { PdfLock } from '../formats/pdfUnlock.ts';
 import { APP_WORDS } from '../spelling/appWords.ts';
 import { affixEncoding, Dictionary, ENGLISH_SMALL_WORDS } from '../spelling/dictionary.ts';
@@ -1678,6 +1678,31 @@ class OpenDocument {
     return this.original && lockedPdf(this.original, this.pdfLock, true);
   }
 
+  /** The last written-in copy of a PDF locked with a password, and what it was made from (`lockedWrittenKey`): made again only when that changes. */
+  private lockedWrittenCache: { from: string; bytes: Uint8Array | null } | null = null;
+
+  /**
+   * The original PDF as it is kept (`storedOriginal`) and, for one locked with a password, the copy with its markup written in and
+   * locked again, for what has no password to write it in with (the vault, a download from the library: `storedPdfFile`). Null when
+   * there is nothing to write in, or writing it failed (they then get the locked original as it is).
+   */
+  async storedPdf(extensions: Extensions): Promise<{ original: Uint8Array | null; lockedWritten: Wdoc['lockedWritten'] }> {
+    const plain = this.original;
+    const lock = this.pdfLock;
+    const original = await this.storedOriginal();
+    if (!plain || !original || !lock || lock.password === '') return { original, lockedWritten: null };
+    const from = await lockedWrittenKey(original, extensions);
+    if (this.lockedWrittenCache?.from !== from) {
+      const bytes = await lockedWrittenPdf(plain, lock, extensions, async () => editFontsFor(await fontsReady)).catch((e: unknown) => {
+        console.error(e);
+        return null;
+      });
+      this.lockedWrittenCache = { from, bytes };
+    }
+    const bytes = this.lockedWrittenCache.bytes;
+    return { original, lockedWritten: bytes && { bytes, from } };
+  }
+
   /**
    * A loaded document's original PDF made ready to open: decrypted with the password the page asked for when it is locked (the empty
    * one for a PDF locked by its owner only), and its lock kept for saving.
@@ -1696,11 +1721,12 @@ class OpenDocument {
 
   /** The whole document as a .wdoc, as it is now (what is saved, and what a PDF's room starts from: the file with the lists of what is on its pages). */
   async wdocBytes(): Promise<Uint8Array> {
+    const extensions = currentExtensions(this);
     return writeWdoc({
       manifest: { version: WDOC_VERSION, lens: this.format, origin: this.origin, pagesCurrent: this.pagesCurrent && !this.edited },
       document: this.document ? await this.document.write() : null,
-      original: await this.storedOriginal(),
-      extensions: currentExtensions(this),
+      ...(await this.storedPdf(extensions)),
+      extensions,
     });
   }
 
@@ -3430,18 +3456,29 @@ async function save(doc: number, request: number, lens?: Format): Promise<void> 
     let undo: string | null | undefined = null;
     // Taken before the write: a change made while it is written counts as after it.
     const changes = open.changes;
+    let extensions = currentExtensions(open);
+    // Converted to another format, a PDF locked with a password is no longer kept: the converted document is its text (reflowed now
+    // if it wasn't yet), which opens without the password. Converted back to PDF, it is made from that text.
+    const unlocking = !!lens && lens !== 'pdf' && !!open.original && !!open.pdfLock && open.pdfLock.password !== '';
+    let reflowed: WordDocument | null = null;
+    if (unlocking) {
+      if (!open.document) reflowed = await reflow(open.original!, extensions, async () => editFontsFor(await fontsReady));
+      const { pdf: _pdf, ...rest } = extensions;
+      extensions = rest;
+    }
+    const document = open.document ?? reflowed;
     const bytes = await writeWdoc({
-      manifest: { version: WDOC_VERSION, lens: lens ?? open.format, origin: open.origin, pagesCurrent: open.pagesCurrent && !open.edited },
-      document: open.document
-        ? await open.document.write({
+      manifest: { version: WDOC_VERSION, lens: lens ?? open.format, origin: open.origin, pagesCurrent: !unlocking && open.pagesCurrent && !open.edited },
+      document: document
+        ? await document.write({
             onBody: () => {
               seq = open.journalSeq;
               undo = open.undoForSave();
             },
           })
         : null,
-      original: await open.storedOriginal(),
-      extensions: currentExtensions(open),
+      ...(unlocking ? { original: null } : await open.storedPdf(extensions)),
+      extensions,
     });
     const buffer = bytes.slice().buffer;
     post({ type: 'saved', request, bytes: buffer, seq, changes, ...(undo !== undefined && { undo, doc }) }, [buffer]);

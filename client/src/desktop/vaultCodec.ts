@@ -93,8 +93,9 @@ export async function toVaultFile(stored: Uint8Array, name: string, fonts: Vault
     return write(document, extensions, format, fonts);
   }
   // A PDF whose text was not edited is its pages: the original with what was done to them. Download gives the same file (see `exportAs` in layoutWorker.ts).
-  // One locked with a password stays locked: it goes out as the locked original, since without the password nothing can be written into it.
-  if (format === 'pdf' && wdoc.original && (!wdoc.document || wdoc.manifest.pagesCurrent)) return storedPdfFile(wdoc.original, wdoc.extensions, () => editFonts(fonts));
+  // One locked with a password stays locked: without the password nothing can be written into it here, so it goes out as the copy
+  // written in while it was open (`Wdoc.lockedWritten`), or the locked original when there is none.
+  if (format === 'pdf' && wdoc.original && (!wdoc.document || wdoc.manifest.pagesCurrent)) return storedPdfFile(wdoc.original, wdoc.extensions, () => editFonts(fonts), wdoc.lockedWritten);
   let document: WordDocument;
   if (wdoc.document) document = await WordDocument.read(wdoc.document);
   else if (wdoc.original) document = await reflow(wdoc.original, wdoc.extensions, () => editFonts(fonts)); // a PDF not reflowed yet, kept as another format

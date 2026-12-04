@@ -2,12 +2,13 @@
 // document. What Download gives (the layout worker) and what the vault puts on disk (the convert worker) are the same
 // file. The PDF code is fetched only for a PDF that has something to write in, is reflowed, or is locked with a password.
 // A locked PDF stays locked: it is opened decrypted (`openOriginal`) and written encrypted again as it was (`lockedPdf`,
-// see pdfUnlock.ts).
+// see pdfUnlock.ts). One that needs a password is also kept written in and locked again (`lockedWrittenPdf`), while the
+// password is known, for what has none to write it in with (`storedPdfFile`).
 
-import type { WordDocument } from '@golemdocs/docx';
+import { sha256Hex, type WordDocument } from '@golemdocs/docx';
 import type { EditFonts } from './pdfFonts.ts';
 import type { PdfLock } from './pdfUnlock.ts';
-import type { Extensions } from './wdoc.ts';
+import type { Extensions, Wdoc } from './wdoc.ts';
 import { mayBeEncrypted } from './source.ts';
 
 /** Thrown when a locked PDF is opened without the password that opens it (the page asks for it first: see main.ts `unlockPdf`). */
@@ -33,19 +34,46 @@ export async function lockedPdf(bytes: Uint8Array, lock: PdfLock | null, remembe
 }
 
 /**
- * The PDF file of a stored original and what was done to it, when nobody is there to give its password (the vault): written in and
- * locked again for one that opens without a password, and the locked original as it is for one that needs a password, since
- * nothing can be read from it or written into it without that.
+ * The PDF file of a stored original and what was done to it, when nobody is there to give its password (the vault, a download of a
+ * document that isn't open): written in and locked again for one that opens without a password. One that needs a password can't be
+ * written in here: it is the copy written in while it was open (`lockedWritten`, see `lockedWrittenPdf`) when that was made from this
+ * original and this markup, and otherwise the locked original as it is.
  */
-export async function storedPdfFile(original: Uint8Array, extensions: Extensions, editFonts: () => Promise<EditFonts>): Promise<Uint8Array> {
+export async function storedPdfFile(original: Uint8Array, extensions: Extensions, editFonts: () => Promise<EditFonts>, lockedWritten?: Wdoc['lockedWritten']): Promise<Uint8Array> {
   let opened: Awaited<ReturnType<typeof openOriginal>>;
   try {
     opened = await openOriginal(original);
   } catch (e) {
-    if (e instanceof PdfPasswordNeeded) return original.slice();
-    throw e;
+    if (!(e instanceof PdfPasswordNeeded)) throw e;
+    if (lockedWritten && lockedWritten.from === (await lockedWrittenKey(original, extensions))) return lockedWritten.bytes.slice();
+    return original.slice();
   }
   return lockedPdf(await annotatedPdf(opened.plain, extensions, editFonts), opened.lock);
+}
+
+/** What a locked PDF's written-in copy is made from: the original as it is kept (locked) and the markup over it, hashed. */
+export async function lockedWrittenKey(storedOriginal: Uint8Array, extensions: Extensions): Promise<string> {
+  const { annotations, fields, edits } = extensions.pdf ?? {};
+  return sha256Hex(new TextEncoder().encode((await sha256Hex(storedOriginal)) + JSON.stringify([annotations ?? null, fields ?? null, edits ?? null])));
+}
+
+/**
+ * A PDF locked with a password, open (`plain`, decrypted with its `lock`), with its markup written in and locked again: what
+ * `storedPdfFile` gives for it later, when there is no password. Null when its markup is the file's own (there is nothing to write
+ * in: the locked original is that file already) or it opens without a password (it can be written in without one).
+ */
+export async function lockedWrittenPdf(plain: Uint8Array, lock: PdfLock | null, extensions: Extensions, editFonts: () => Promise<EditFonts>): Promise<Uint8Array | null> {
+  if (!lock || lock.password === '') return null;
+  const { annotations, fields, edits } = extensions.pdf ?? {};
+  if (!annotations && !fields && !edits?.length) return null;
+  const { PdfDocument, readAnnotations, readFields } = await import('./handlers/pdf.ts');
+  if (!edits?.length) {
+    // The same markup as the file's own (an open PDF keeps what it read from the file until it is changed).
+    const own = PdfDocument.load(plain);
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    if ((!annotations || same(annotations, readAnnotations(own))) && (!fields || same(fields, readFields(own)))) return null;
+  }
+  return lockedPdf(await annotatedPdf(plain, extensions, editFonts), lock);
 }
 
 /**

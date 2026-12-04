@@ -4480,14 +4480,15 @@ async function convertTo(to: DocumentKind): Promise<void> {
   // Said once it has opened: known before it opens, since some formats (a workbook, a deck, text) open only after a wait.
   let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t(to === 'pptx' ? 'app.switchedPptx' : 'app.switchedXlsx') : switchedNotice(to);
   if (!keepBook && !toWorkbook && (await liveLost)) notice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
-  // A PDF locked with a password: what it was converted to isn't locked (the original PDF kept beside a reflowed document still is).
+  // A PDF locked with a password: what it was converted to isn't locked, and no longer holds the locked PDF (the layout worker's `save`).
   if (doc.pdfPassword !== undefined && to !== 'pdf') notice += ` ${t('dialogs.pdfPassword.unlockedCopy')}`;
   // Another document opened meanwhile: the converted one is saved, in the library, but not opened over it.
   if (!latest()) return;
   const source = sourceFromFile(name, (await bytes).slice().buffer);
   if (!source) throw new Error(t('app.cannotOpenFormat', { label: FORMATS[to].label }));
   address(new URLSearchParams());
-  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice }, ...(doc.pdfPassword !== undefined && { pdfPassword: doc.pdfPassword }) });
+  // So it opens without the password; only a PDF still is one (converted back from a document kept beside its locked original).
+  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice }, ...(doc.pdfPassword !== undefined && to === 'pdf' && { pdfPassword: doc.pdfPassword }) });
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: session.doc.name, kind: session.doc.kind });
 }

@@ -10,6 +10,12 @@
 //                         a PDF that hasn't been reflowed yet)
 //   extensions/<ns>.json  what only one format can express (Extensions), one file per namespace
 //   originals/source.pdf  the original PDF, when the document came from one
+//   originals/locked-written.pdf
+//                         a PDF locked with a password, with the markup made in the app written in and locked again
+//                         (`Wdoc.lockedWritten`): what the vault and a download of a document that isn't open give, since
+//                         they have no password to write it in with. Written only for such a PDF, and only when its markup
+//                         differs from the file's own; `manifest.json` says what it was made from (`lockedWrittenFrom`), and
+//                         one made from another original or other markup is not used. Older readers ignore it.
 
 import { ZipArchive, writeZip } from '@golemdocs/docx';
 import type { OdtExtension } from '@golemdocs/odt';
@@ -154,12 +160,19 @@ export interface Wdoc {
   original: Uint8Array | null;
   /** A CSV or TSV file kept whole, byte for byte, when it has a layout to keep beside it (`extensions.csv.layout`). */
   delimited?: Uint8Array | null;
+  /**
+   * An original PDF locked with a password, with the markup written in and locked again, and what it was made from
+   * (`lockedWrittenKey` in pdfFile.ts, of `original` and `extensions.pdf`): see `storedPdfFile`.
+   */
+  lockedWritten?: { bytes: Uint8Array; from: string } | null;
   extensions: Extensions;
 }
 
 const encoder = new TextEncoder();
 /** A CSV or TSV file kept whole, stored so a large one is not compressed at every save (see wdocDelimited.ts). */
 const DELIMITED_ENTRY = 'originals/delimited';
+/** A locked PDF with its markup written in (`Wdoc.lockedWritten`). */
+const LOCKED_WRITTEN_ENTRY = 'originals/locked-written.pdf';
 const MIME_BYTES = encoder.encode(WDOC_MIME);
 const NAMESPACES = ['md', 'txt', 'pdf', 'odt', 'html', 'csv', 'eml', 'ipynb', 'svg', 'img', 'vec'] as const satisfies readonly (keyof Extensions)[];
 
@@ -184,7 +197,9 @@ export function isWdoc(input: Uint8Array | ArrayBuffer): boolean {
 
 export async function writeWdoc(wdoc: Wdoc): Promise<Uint8Array> {
   const json = (value: unknown) => encoder.encode(JSON.stringify(value, null, 2));
-  const manifest: WdocManifest = { ...wdoc.manifest, version: WDOC_VERSION };
+  const manifest: WdocManifest & { lockedWrittenFrom?: string } = { ...wdoc.manifest, version: WDOC_VERSION };
+  const lockedWritten = wdoc.original ? wdoc.lockedWritten : null;
+  if (lockedWritten) manifest.lockedWrittenFrom = lockedWritten.from;
   const entries: Parameters<typeof writeZip>[0] = [
     { name: 'mimetype', data: MIME_BYTES, compress: false },
     { name: 'manifest.json', data: json(manifest) },
@@ -196,6 +211,7 @@ export async function writeWdoc(wdoc: Wdoc): Promise<Uint8Array> {
     if (extension && Object.keys(extension).length) entries.push({ name: `extensions/${ns}.json`, data: json(extension) });
   }
   if (wdoc.original) entries.push({ name: 'originals/source.pdf', data: wdoc.original, compress: false });
+  if (lockedWritten) entries.push({ name: LOCKED_WRITTEN_ENTRY, data: lockedWritten.bytes, compress: false });
   if (wdoc.delimited) entries.push({ name: DELIMITED_ENTRY, data: wdoc.delimited, compress: false });
   return writeZip(entries);
 }
@@ -213,7 +229,7 @@ export async function readWdoc(bytes: Uint8Array): Promise<Wdoc> {
   };
   const manifestText = await text('manifest.json');
   if (!manifestText) throw new Error(t('app.wdocNoManifest'));
-  const manifest = JSON.parse(manifestText) as WdocManifest | null;
+  const manifest = JSON.parse(manifestText) as (WdocManifest & { lockedWrittenFrom?: unknown }) | null;
   if (typeof manifest?.version !== 'number' || manifest.version > WDOC_VERSION) {
     throw new Error(t('app.wdocNewer'));
   }
@@ -225,12 +241,14 @@ export async function readWdoc(bytes: Uint8Array): Promise<Wdoc> {
   const document = await binary('document.docx');
   const original = await binary('originals/source.pdf');
   const delimited = await binary(DELIMITED_ENTRY);
+  const lockedWrittenBytes = original && typeof manifest.lockedWrittenFrom === 'string' ? await binary(LOCKED_WRITTEN_ENTRY) : null;
   if (!document && !original && !delimited) throw new Error(t('app.wdocNoContent'));
   return {
     manifest: { version: manifest.version, lens: manifest.lens, origin: manifest.origin ?? manifest.lens, pagesCurrent: manifest.pagesCurrent ?? false },
     document,
     original,
     delimited,
+    ...(lockedWrittenBytes && { lockedWritten: { bytes: lockedWrittenBytes, from: manifest.lockedWrittenFrom as string } }),
     extensions,
   };
 }

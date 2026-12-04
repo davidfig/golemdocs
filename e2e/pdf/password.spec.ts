@@ -91,6 +91,19 @@ test.describe('a PDF locked with a password', () => {
     expect(highlights(await download())).toHaveLength(1);
   });
 
+  test('converted to Word, it no longer holds the locked PDF: reloaded, it opens with no password prompt', async ({ app }) => {
+    await importLocked(app);
+    await unlock(app);
+    await app.menu('File', 'Convert To', 'Word Document');
+    await expect(app.page.getByRole('button', { name: 'Document format', exact: true })).toHaveAccessibleDescription('Word Document');
+    await expect.poll(() => app.text()).toContain('quick brown fox');
+    await app.page.reload();
+    await app.page.waitForFunction(() => (window as unknown as { loaded: boolean }).loaded === true && (window as unknown as { pages: unknown[] }).pages.length > 0, null, { timeout: 30_000 });
+    await expect(app.page.getByRole('button', { name: 'Document format', exact: true })).toHaveAccessibleDescription('Word Document');
+    await expect.poll(() => app.text()).toContain('quick brown fox');
+    await expect(app.page.getByRole('dialog', { name: 'Password Required' })).toHaveCount(0);
+  });
+
   test('Cancel opens nothing and says why', async ({ app }) => {
     await importLocked(app);
     const dialog = app.page.getByRole('dialog', { name: 'Password Required' });

@@ -151,6 +151,7 @@ export const app = {
   'app.switchedMd': 'Now editing as {label}. The document keeps everything else; only downloading a {extension} file leaves out pictures, fonts, colors, sizes, alignment and anything else Markdown can’t express.',
   'app.switchedTxt': 'Now editing as {label}. Only the text was kept.',
   'app.switchedHtml': 'Now editing as {label}. The document keeps everything else; only downloading a {extension} file leaves out page setup, headers and footers, and comments.',
+  'app.switchedRtf': 'Now editing as {label}. The document keeps everything else; only downloading a {extension} file leaves out tracked changes, footnotes, headers and footers, and text boxes.',
   'app.switchedLossless': 'Now editing as {label}. Nothing was lost.',
   'app.switchedXlsx': 'Now editing as an Excel Workbook: the document’s first table is its sheet. The rest of the document is not in the workbook.',
   'app.switchedPptx': 'Now editing as a PowerPoint Presentation: each top-level heading of the document starts a slide, with the text below it. Tables and pictures are not in the deck.',

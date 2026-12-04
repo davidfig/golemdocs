@@ -88,6 +88,12 @@ export interface ImportTarget {
   /** The folder the ZIP's own top level goes in (null: the top level). */
   root: string | null;
   makeFolder(name: string, parentId: string | null): Promise<Folder>;
+  /**
+   * The file as it is kept (a Word 97-2003 .doc as the .docx it opens as, say), before its name is
+   * looked for in its folder, so a kept name that is taken is found as a duplicate. Null if it can't
+   * be read, and it is counted as skipped. Without it, files are kept as they are.
+   */
+  prepare?(name: string, bytes: Uint8Array): Promise<{ name: string; bytes: Uint8Array } | null>;
   /** Saves a document. Returns false if it couldn't be (a picture that can't be read, say), and it is counted as skipped. */
   save(name: string, bytes: Uint8Array, folderId: string | null): Promise<boolean>;
   /** Whether the document `id` already holds exactly these bytes (false when it isn't loaded here, so can't be compared). */
@@ -163,12 +169,18 @@ export async function importFiles(files: readonly ZipFile[], target: ImportTarge
     return parent;
   };
 
-  for (const [i, file] of files.entries()) {
+  for (const [i, original] of files.entries()) {
     if (target.signal?.aborted) {
       result.cancelled = true;
       break;
     }
     target.onProgress?.(i, files.length);
+    const kept = target.prepare ? await target.prepare(original.name, original.bytes) : original;
+    if (!kept) {
+      result.skipped++;
+      continue;
+    }
+    const file = { folders: original.folders, name: kept.name, bytes: kept.bytes };
     const folderId = await folderFor(file.folders);
     const key = keyOf(folderId, file.name);
     const id = existing.get(key);

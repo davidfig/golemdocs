@@ -1,7 +1,9 @@
 // File ▸ Convert To and the Document format chip (beside the name): switching what a document is edited as.
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { MOD, expect, test } from './fixtures';
-import { blankWith, buildPng, convertTo, formatLabel, hasItem, importFile, menuContents, status, text, waitForSaved } from './helpers';
+import { blankWith, buildPng, convertTo, dropFile, formatLabel, hasItem, importFile, menuContents, status, text, waitForOpen, waitForSaved } from './helpers';
 
 test('Convert To lists every format in groups, with the current one disabled', async ({ app }) => {
   await app.blank();
@@ -80,6 +82,22 @@ test('Plain Text asks first, and Cancel keeps the document as it was', async ({ 
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toBeHidden();
   expect(await formatLabel(page)).toBe('Word Document');
+});
+
+test('Cancel on the Plain Text question leaves a workbook in the spreadsheet editor', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  await dropFile(page, { name: 'lookup.xlsx', buffer: readFileSync(resolve(process.cwd(), 'client/test/fixtures/sheets/oracle/lookup.xlsx')), mimeType: 'application/octet-stream' });
+  await waitForOpen(app, 'lookup.xlsx');
+  const sheetMenu = page.getByRole('menubar').getByRole('menuitem', { name: 'Sheet' });
+  await expect(sheetMenu).toBeVisible();
+  await app.menu('File', 'Convert To', 'Plain Text (.txt)');
+  const dialog = page.getByRole('alertdialog', { name: 'Convert to Plain Text?' });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  // Asked before anything changed: still the workbook, in the grid, not a document made of it.
+  await expect(sheetMenu).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Data' })).toBeVisible();
+  expect(await formatLabel(page)).toBe('Excel Workbook');
 });
 
 test('a markup format says a download leaves out pictures, not that nothing was lost', async ({ app }) => {

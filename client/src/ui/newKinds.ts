@@ -115,8 +115,9 @@ export function newKindIconElement(kind: DocumentKind, button = false): HTMLSpan
 /** How many of the types used last a context menu offers straight away, before the list of all of them. */
 export const RECENT_NEW_KINDS = 3;
 
-/** Context menu rows, one per type, last used first. */
-export const newKindItems = (make: (kind: DocumentKind) => void): PopupItem[] => newKindOrder().map((kind) => ({ label: newKindLabel(kind), icon: newKindIcon(kind), run: () => make(kind) }));
+/** Context menu rows, one per type, in New's list's order and groups (`newKindList`), so the two lists are the same. */
+export const newKindItems = (make: (kind: DocumentKind) => void): PopupItem[] =>
+  newKindList().map((kind): PopupItem => (kind === 'separator' ? kind : { label: newKindLabel(kind), icon: newKindIcon(kind), run: () => make(kind) }));
 
 /** The types used last, up to `RECENT_NEW_KINDS`, last first; just the default (Word) before any has been used. */
 export function recentNewKinds(): DocumentKind[] {

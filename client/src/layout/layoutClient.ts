@@ -48,7 +48,8 @@ export interface DocumentListener {
   remoteEdit(): void;
   /** Other people's mouse pointers moved. */
   pointers(pointers: { page: number; x: number; y: number; color: number; name: string; picture: string | null }[]): void;
-  error(message: string): void;
+  /** The document failed to open or update. `crashed`: the worker itself failed (not the file), and `message` is what it said or the app's own words for it. */
+  error(message: string, crashed?: boolean): void;
   notice(message: string): void;
   selectionHtml(text: string, html: string): void;
   shapes(state: { shapes: Shape[]; width: number; height: number; canUndo: boolean; canRedo: boolean }): void;
@@ -216,7 +217,7 @@ export class LayoutChannel {
 
   /** The worker failed: said to this channel's document, if one is open. */
   workerFailed(message: string): void {
-    this.listener?.error(message);
+    this.listener?.error(message, true);
   }
 
   /** Tells the room where this user's mouse is (null: it left the document). */

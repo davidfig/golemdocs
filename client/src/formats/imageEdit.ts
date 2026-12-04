@@ -148,7 +148,8 @@ export function editShapes(shapes: readonly Shape[], edit: ImageEdit, width: num
   switch (edit.op) {
     case 'rotate': {
       const map = (p: Point): Point => (edit.turns === 1 ? { x: height - p.y, y: p.x } : edit.turns === 2 ? { x: width - p.x, y: height - p.y } : { x: p.y, y: width - p.x });
-      return shapes.map((s) => mapShape(s, map, (r) => r + edit.turns * 90));
+      // A shape drawn by its points is turned by turning them; one moved by its middle (letters, a marker) turns as a whole.
+      return shapes.map((s) => mapShape(s, map, RIGID.has(s.tool) ? (r) => r + edit.turns * 90 : (r) => r));
     }
     case 'flip': {
       const map = (p: Point): Point => (edit.axis === 'horizontal' ? { x: width - p.x, y: p.y } : { x: p.x, y: height - p.y });

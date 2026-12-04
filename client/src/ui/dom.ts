@@ -29,6 +29,12 @@ export const CLOSE_ICON = 'M3 3L9 9M9 3L3 9';
 export const CHEVRON_ICON = 'M4 2.5l4 3.5-4 3.5';
 
 /** The chevron alone, drawn at 12px, for a tree's folder rows (`.wm-files-twist` in fileRows.css turns it while the folder is open). */
+/** Marks a field as holding a value that can't be used, or not: `aria-invalid="true"` (an empty value would read as false). */
+export function setInvalid(input: HTMLElement, invalid: boolean): void {
+  if (invalid) input.setAttribute('aria-invalid', 'true');
+  else input.removeAttribute('aria-invalid');
+}
+
 export function chevronIcon(): SVGSVGElement {
   const icon = document.createElementNS(SVG, 'svg');
   icon.setAttribute('viewBox', '0 0 12 12');

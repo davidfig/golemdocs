@@ -11,11 +11,13 @@ const load = async (path: string) => JSON.parse(await readFile(new URL(path, BAS
 
 async function fontSet() {
   const loaded: string[] = [];
+  const coverage: string[] = [];
   const fonts = await FontSet.load(async (path) => {
-    if (path.endsWith('.json') && !path.endsWith('coverage.json') && path !== 'manifest.json') loaded.push(path.split('/')[0]);
+    if (path.endsWith('coverage.json')) coverage.push(path.split('/')[0]);
+    else if (path.endsWith('.json') && path !== 'manifest.json') loaded.push(path.split('/')[0]);
     return load(path);
   });
-  return { fonts, loaded };
+  return { fonts, loaded, coverage };
 }
 
 const run = (text: string, properties: Run['properties'] = {}): Run => ({ kind: 'run', properties: { size: 24, ...properties }, content: [{ kind: 'text', text }], attrs: {} });
@@ -82,4 +84,40 @@ test('a bold run in a script page is emboldened, not left out', async () => {
   const lists = [...layout.pages[0].glyphs.values()].filter((l) => l.font.family.id === 'noto-sans-hebrew');
   assert.equal(lists.reduce((n, l) => n + l.count, 0), 4);
   assert.ok(lists.every((l) => l.font.syntheticBold));
+});
+
+/** Whether a font folder is a script or symbol page (not a family, its extra page, a CJK or emoji page). */
+const isScriptPage = (id: string) => id.startsWith('noto-sans-') && !/^noto-sans-(kr|jp|sc|tc|hk)-/.test(id);
+
+test('emoji and invisible marks load no script page, in a document or typed', async () => {
+  // A heart and a family with their emoji form, an Arabic letter mark, isolates, a keycap.
+  for (const text of ['❤️', '👩‍💻', 'a\u061cb', 'a\u2068b\u2069\u2066c\u2069', '1️⃣']) {
+    const { fonts, loaded, coverage } = await fontSet();
+    await layoutDocument(await docOf(run(text)), fonts);
+    const session = await LayoutSession.create(await docOf(run('plain')), fonts);
+    await session.ensurePages(text);
+    assert.deepEqual(loaded.filter(isScriptPage), [], `${JSON.stringify(text)} loads ${loaded.join()}`);
+    assert.deepEqual(coverage.filter(isScriptPage), [], `${JSON.stringify(text)} fetches the coverage of ${coverage.join()}`);
+  }
+});
+
+test('a symbol with no emoji selector still loads its page', async () => {
+  for (const [text, page] of [
+    ['⇒', 'noto-sans-math-1'],
+    ['✔', 'noto-sans-symbols2'],
+  ]) {
+    const { fonts, loaded } = await fontSet();
+    await layoutDocument(await docOf(run(text)), fonts);
+    assert.ok(loaded.some((id) => id.startsWith(page)), `${text} loads ${loaded.join()}`);
+  }
+});
+
+test('✔ and ☺ draw as text symbols; with U+FE0F they draw as color emoji', async () => {
+  const { fonts } = await fontSet();
+  const layout = await layoutDocument(await docOf(run('✔☺ ✔️☺️')), fonts);
+  const counts = drawn(layout.pages[0]);
+  const emoji = [...counts].filter(([id]) => id.startsWith('emoji-')).reduce((n, [, c]) => n + c, 0);
+  const symbols = [...counts].filter(([id]) => id.startsWith('noto-sans-symbols')).reduce((n, [, c]) => n + c, 0);
+  assert.equal(symbols, 2, JSON.stringify([...counts]));
+  assert.equal(emoji, 2, JSON.stringify([...counts]));
 });

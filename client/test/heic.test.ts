@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { keptPictureName, sniffImage } from '../src/formats/images.ts';
+import { keptPictureName, pictureFileName, sniffImage } from '../src/formats/images.ts';
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`fixtures/${name}`, import.meta.url)));
 
@@ -56,4 +56,14 @@ test('libheif decodes the main picture to RGBA, turned as the file says', async 
   assert.ok(at(2, 44)[1] > at(2, 3)[1] + 100);
   const turned = await decodeHeicPixels(fixture('photo-turned.heic'));
   assert.deepEqual([turned.width, turned.height], [48, 64]);
+});
+
+test('a PNG, JPEG or WebP is named with the extension its bytes say it is', () => {
+  assert.equal(pictureFileName('picture.pdf', 'png'), 'picture.png');
+  assert.equal(pictureFileName('scan.docx', 'jpeg'), 'scan.jpg');
+  assert.equal(pictureFileName('scan.JPEG', 'jpeg'), 'scan.JPEG');
+  assert.equal(pictureFileName('a.b.png', 'webp'), 'a.b.webp');
+  assert.equal(pictureFileName('noextension', 'png'), 'noextension.png');
+  // Types that are converted on opening are named by toPng instead.
+  assert.equal(pictureFileName('a.gif', 'gif'), 'a.gif');
 });

@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import { Kind, MAX_ROWS } from '../src/sheet/model/column.ts';
 import { Workbook } from '../src/sheet/model/workbook.ts';
 import { Worksheet } from '../src/sheet/model/worksheet.ts';
-import { History, formulaFormat, nextSheetName, sheetNameProblem } from '../src/sheet/edit.ts';
+import { History, contentsWritten, formulaFormat, nextSheetName, sheetNameProblem } from '../src/sheet/edit.ts';
+import { columnTexts } from '../src/sheet/columnTexts.ts';
+import { addSheetLive, liveRangeIn } from '../src/live/sheetRanges.ts';
+import { PIVOT_SALES } from '../../scripts/sheets/fixtures.ts';
 import { changeDecimals, look } from '../src/sheet/format/styleChange.ts';
 import { parseInput } from '../src/sheet/input.ts';
 import { TileCache, cellTile, drawCells, overviewTile } from '../src/sheet/tiles.ts';
@@ -325,8 +328,8 @@ test('Sort with whole columns selected sorts every column of their data, so rows
 test('a column widened to fit what was just typed is undone with it; with nothing before it, it is not undone (4.07)', () => {
   const { sheet, history } = book();
   const before = sheet.colSizes.size(0);
-  history.apply(0, { kind: 'input', range: { r0: 0, c0: 0, r1: 0, c1: 0 }, text: '2026-12-03' });
-  history.apply(0, { kind: 'columnWidth', cols: [0], size: 80, join: true });
+  const typed = history.apply(0, { kind: 'input', range: { r0: 0, c0: 0, r1: 0, c1: 0 }, text: '2026-12-03' });
+  history.apply(0, { kind: 'columnWidth', cols: [0], size: 80, join: typed.step });
   assert.equal(sheet.colSizes.size(0), 80);
   history.undo();
   assert.equal(sheet.colSizes.size(0), before, 'the width goes back with the date');
@@ -337,11 +340,11 @@ test('a column widened to fit what was just typed is undone with it; with nothin
   assert.equal(value(sheet, 0, 0), 46359);
   // After an undo, a late fit for the edit undone is dropped.
   history.undo();
-  history.apply(0, { kind: 'columnWidth', cols: [0], size: 90, join: true });
+  history.apply(0, { kind: 'columnWidth', cols: [0], size: 90, join: typed.step });
   assert.equal(sheet.colSizes.size(0), before);
   // A file just opened: fitted, and nothing to undo.
   const fresh = book();
-  fresh.history.apply(0, { kind: 'columnWidth', cols: [2], size: 70, join: true });
+  fresh.history.apply(0, { kind: 'columnWidth', cols: [2], size: 70, join: 0 });
   assert.equal(fresh.sheet.colSizes.size(2), 70);
   assert.equal(fresh.history.canUndo, false);
 });
@@ -621,4 +624,75 @@ test('outline groups: grouped, collapsed, expanded, shown by level, and saved', 
   history.apply(0, { kind: 'group', axis: 'row', from: 1, to: 4, by: -1 });
   history.apply(0, { kind: 'group', axis: 'row', from: 1, to: 4, by: -1 });
   assert.deepEqual([...sheet.rowOutline.values()].filter((o) => o.level), []);
+});
+
+test('a column widened late for an edit joins that edit, never one made after it (4.07)', () => {
+  const { sheet, history } = book();
+  const before = sheet.colSizes.size(0);
+  // A date typed in A1, then text in A2 before A1's widening came back.
+  const date = history.apply(0, { kind: 'input', range: { r0: 0, c0: 0, r1: 0, c1: 0 }, text: '2026-12-03' });
+  const next = history.apply(0, { kind: 'input', range: { r0: 1, c0: 0, r1: 1, c1: 0 }, text: 'later' });
+  assert.ok(date.step && next.step && date.step !== next.step, 'each edit reports its own step');
+  history.apply(0, { kind: 'columnWidth', cols: [0], size: 80, join: date.step });
+  assert.equal(sheet.colSizes.size(0), before, 'A1’s widening is dropped: A2’s step is on top');
+  history.undo();
+  assert.equal(kind(sheet, 1, 0), Kind.Empty, 'undo takes back A2');
+  assert.equal(value(sheet, 0, 0), 46359, 'and only A2');
+  assert.equal(sheet.colSizes.size(0), before);
+  // A file's opening widths are no step, whatever was done since.
+  history.apply(0, { kind: 'columnWidth', cols: [3], size: 70, join: 0 });
+  assert.equal(sheet.colSizes.size(3), 70);
+  history.undo();
+  assert.equal(kind(sheet, 0, 0), Kind.Empty, 'the undo after them is A1’s');
+  assert.equal(sheet.colSizes.size(3), 70);
+});
+
+test('a column is fitted to the rows asked for, not the whole column (typed cells, a pivot’s rows, a file’s first rows)', () => {
+  const { book: b, sheet, history } = book();
+  history.apply(0, { kind: 'paste', at: { row: 0, col: 0 }, rows: [['A long title above the numbers'], ['1'], ['22'], ['123456789']] });
+  const all = columnTexts(b, sheet, 0).map(([text]) => text);
+  assert.ok(all.includes('A long title above the numbers'));
+  assert.deepEqual(columnTexts(b, sheet, 0, { r0: 1, r1: 2 }).map(([text]) => text).sort(), ['1', '22']);
+  assert.deepEqual(columnTexts(b, sheet, 0, { numbers: true, r0: 3, r1: 3 }).map(([text]) => text), ['123456789']);
+  assert.deepEqual(columnTexts(b, sheet, 0, { r0: 0, r1: 0, numbers: true }), [], 'text, with only numbers asked for');
+  assert.deepEqual(columnTexts(b, sheet, 0, { r0: 10, r1: 1_000_000 }), [], 'rows past the data');
+});
+
+test('a pivot laid out again reports its own cells, so its columns fit them and not a title above it', () => {
+  const b = new Workbook();
+  b.sheets.push(new Worksheet('Sales', 1));
+  const history = new History(b);
+  history.apply(0, { kind: 'paste', at: { row: 0, col: 0 }, rows: PIVOT_SALES });
+  history.apply(0, { kind: 'insertPivot', range: { r0: 0, c0: 0, r1: 0, c1: 0 }, choice: { rows: [0], cols: [], values: [{ field: 3, fn: 'sum' }], filters: [] } });
+  const sheet = b.sheets[0] as Worksheet;
+  const title = 'Sales by region, the whole year, every product';
+  history.apply(0, { kind: 'input', range: { r0: 0, c0: 0, r1: 0, c1: 0 }, text: title });
+  const changed = history.apply(0, { kind: 'refreshPivots' });
+  assert.ok(changed.step);
+  assert.equal(changed.pivots?.length, 1);
+  const pivot = changed.pivots![0];
+  assert.ok(pivot.r0 > 0, 'the title’s row is not the pivot’s');
+  const texts = columnTexts(b, sheet, 0, { r0: pivot.r0, r1: pivot.r1 }).map(([text]) => text);
+  assert.ok(texts.includes('Grand Total'));
+  assert.ok(!texts.includes(title));
+  const fields = history.apply(0, { kind: 'pivotFields', index: 0, choice: { rows: [1], cols: [], values: [{ field: 3, fn: 'sum' }], filters: [] } });
+  assert.equal(fields.pivots?.length, 1);
+});
+
+test('a sort that grows to its whole block is refused when a locked column of it is protected, and checks the live ranges in it', () => {
+  const { book: b, sheet, history } = book();
+  history.apply(0, { kind: 'paste', at: { row: 0, col: 0 }, rows: [['3', 'c'], ['1', 'a'], ['2', 'b']] });
+  const wholeA = { r0: 0, c0: 0, r1: MAX_ROWS - 1, c1: 0 };
+  // The sort of column A reorders column B with it: both are written.
+  assert.deepEqual(contentsWritten({ kind: 'sort', range: wholeA, keys: [{ col: 0, descending: false }], header: false }, sheet.grid), [{ r0: 0, c0: 0, r1: 2, c1: 1 }]);
+  addSheetLive(b, 0, 1, 1, 'notes/source.md');
+  const written = contentsWritten({ kind: 'sort', range: wholeA, keys: [{ col: 0, descending: false }], header: false }, sheet.grid)!;
+  assert.ok(liveRangeIn(b, 0, written), 'a live range in column B is among what the sort writes');
+  // Column A unlocked, B locked; the sheet protected with sorting allowed.
+  history.apply(0, { kind: 'format', ranges: [wholeA], change: { locked: false } });
+  history.apply(0, { kind: 'protect', on: true, password: 'pw' });
+  sheet.protection!.sort = '0';
+  const refused = history.apply(0, { kind: 'sort', range: wholeA, keys: [{ col: 0, descending: false }], header: false });
+  assert.equal(refused.message, 'sheetProtected');
+  assert.deepEqual([0, 1, 2].map((r) => value(sheet, r, 0)), [3, 1, 2], 'nothing moved');
 });

@@ -22,10 +22,19 @@ export function showToast(message: string, kind: ToastKind = 'error'): void {
     });
     document.body.append(el);
   }
-  el.classList.toggle('info', kind === 'info');
-  el.setAttribute('role', kind === 'info' ? 'status' : 'alert');
-  el.textContent = message;
-  el.hidden = false;
+  const toast = el;
+  toast.classList.toggle('info', kind === 'info');
+  const role = kind === 'info' ? 'status' : 'alert';
+  toast.hidden = false;
+  if (toast.getAttribute('role') === role) toast.textContent = message;
+  else {
+    // A live region that appears already filled is not read out: it gets its role empty, and its words a moment later.
+    toast.setAttribute('role', role);
+    toast.textContent = '';
+    window.setTimeout(() => {
+      if (toast.getAttribute('role') === role && !toast.textContent) toast.textContent = message;
+    }, 50);
+  }
   clearTimeout(timer);
   timer = window.setTimeout(() => {
     if (el) el.hidden = true;

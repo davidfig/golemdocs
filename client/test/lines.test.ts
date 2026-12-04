@@ -124,3 +124,11 @@ test('every column count lays text out so no row is wider than the width, except
     for (const row of rows) if (row.to - row.from > 2) assert.ok(row.cells <= Math.max(columns, 8), `${columns}: ${row.cells}`);
   }
 });
+
+test('the characters never drawn take no cells, as they get no glyph', () => {
+  // Soft hyphen, Arabic letter mark, Mongolian selector, isolates, a specials code point, a tag.
+  for (const cp of [0xad, 0x61c, 0x180b, 0x180f, 0x2066, 0x2069, 0xfff0, 0xe0041]) assert.equal(cellWidth(cp), 0, cp.toString(16));
+  // Hangul fillers are Hangul text: they keep their cells.
+  assert.equal(cellWidth(0x3164), 2);
+  assert.deepEqual(layoutLine('a\u2068b\u2069\u00adc', 80), [{ from: 0, to: 6, cells: 3 }]);
+});

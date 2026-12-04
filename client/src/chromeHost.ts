@@ -553,7 +553,13 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
         case 'copy':
           if (app.engine()) return app.engine()!.copy();
           if (app.copyPicture(false)) return;
-          await writeClipboardRich(app.selectedText(), app.selectedHtml());
+          {
+            const text = app.selectedText();
+            const html = app.selectedHtml();
+            // An equation on its own has no text, and its HTML comes a moment after it is picked: the clipboard is left alone till then.
+            if (!text && !html) return;
+            await writeClipboardRich(text, html);
+          }
           return;
         case 'cut': {
           if (app.engine()) return app.engine()!.cut();

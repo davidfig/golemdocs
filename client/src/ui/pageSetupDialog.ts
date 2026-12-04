@@ -3,7 +3,7 @@
 // Sizes are shown in inches, or in centimetres in every language but English.
 
 import { getLocale, t, type MessageKey } from '../i18n/index.ts';
-import { h, tabList } from './dom.ts';
+import { h, setInvalid, tabList } from './dom.ts';
 import { choiceButton } from './dropdown.ts';
 import { dialogTitleBar } from './popup.ts';
 
@@ -188,7 +188,7 @@ export function showPageSetupDialog(current: PageState): Promise<PageChoice | un
     /** Says what is wrong, if anything, and marks the field at fault; whether the values can be applied. */
     const check = (): ReturnType<typeof pageProblem> => {
       const problem = pageProblem(read());
-      for (const [id, input] of numbers) input.toggleAttribute('aria-invalid', id === problem?.field);
+      for (const [id, input] of numbers) setInvalid(input, id === problem?.field);
       message.textContent = problem ? t(problem.message, { field: fieldLabel(problem.field) }) : '';
       return problem;
     };

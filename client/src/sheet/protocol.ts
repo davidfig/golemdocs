@@ -314,8 +314,11 @@ export type EditOp =
   | { kind: 'insertColumns'; at: number; count: number }
   | { kind: 'deleteColumns'; at: number; count: number }
   | { kind: 'rowHeight'; rows: number[]; size: number | null }
-  /** `join`: part of the edit before it (a column widened to fit a number typed), undone with it (History.join). */
-  | { kind: 'columnWidth'; cols: number[]; size: number | null; join?: boolean }
+  /**
+   * `join`: part of an edit (a column widened to fit a number typed), undone with it (History.join): the `step` that edit's
+   * reply gave, or 0 for a file just opened (no step). Dropped if another edit came first.
+   */
+  | { kind: 'columnWidth'; cols: number[]; size: number | null; join?: number }
   | { kind: 'hideRows'; rows: number[]; hidden: boolean }
   | { kind: 'hideColumns'; cols: number[]; hidden: boolean }
   | { kind: 'freeze'; pane: Pane | null }
@@ -341,6 +344,10 @@ export interface Changed {
   message?: string;
   /** How many cells a Replace changed. */
   count?: number;
+  /** The undo step the edit made (what a column widened to fit it joins). */
+  step?: number;
+  /** The pivot tables an edit laid out again, whose columns then fit what they show. */
+  pivots?: CellRange[];
 }
 
 export type ToWorker =
@@ -357,8 +364,8 @@ export type ToWorker =
   | { t: 'liveAddress'; id: number; sheet: number; range: CellRange }
   /** The source of the live range at a cell, for the menu's Stop Updating. */
   | { t: 'liveAt'; id: number; sheet: number; row: number; col: number }
-  /** The longest texts shown in a column (with their styles), to fit its width to them. */
-  | { t: 'columnTexts'; id: number; sheet: number; col: number; numbers?: boolean }
+  /** The longest texts shown in a column (with their styles), to fit its width to them; only rows `r0` to `r1` if given. */
+  | { t: 'columnTexts'; id: number; sheet: number; col: number; numbers?: boolean; r0?: number; r1?: number }
   /** The values a column of the AutoFilter could show, and those it shows. */
   | { t: 'filterValues'; id: number; sheet: number; col: number; table?: string; pivot?: { index: number; field: number } }
   /** The choices a cell's list validation offers. */

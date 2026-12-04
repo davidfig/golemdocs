@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { NEW_KINDS, RECENT_NEW_KINDS, blankSource, lastNewKind, newKindIcon, newKindOrder, newMenuItems, recentNewKinds, rememberNewKind, rememberOpenedKind, untitledNumber, newKindList } from '../src/ui/newKinds.ts';
+import { NEW_KINDS, RECENT_NEW_KINDS, blankSource, lastNewKind, newKindIcon, newKindOrder, newMenuItems, recentNewKinds, rememberNewKind, rememberOpenedKind, untitledNumber, newKindList, newKindItems } from '../src/ui/newKinds.ts';
 import { fileIconSvg } from '../src/ui/fileIcons.ts';
 
 const store = new Map<string, string>();
@@ -63,7 +63,26 @@ test('a context menu offers the types used last as rows of their own, then every
   assert.equal(recent[0].icon, newKindIcon('md'));
   const all = items[RECENT_NEW_KINDS];
   assert.ok(typeof all === 'object' && 'items' in all);
-  assert.equal(all.items.length, NEW_KINDS.length);
+  assert.equal((all.items as unknown[]).filter((item) => item !== 'separator').length, NEW_KINDS.length);
+});
+
+test('the context menus’ list of every type is New’s list: the same order and groups', () => {
+  for (const kind of ['svg', 'png', 'csv']) rememberNewKind(kind as 'svg');
+  const made: string[] = [];
+  const items = newKindItems((kind) => made.push(kind));
+  const kinds = newKindList();
+  assert.equal(items.length, kinds.length);
+  items.forEach((item, i) => {
+    if (kinds[i] === 'separator') return assert.equal(item, 'separator');
+    assert.ok(typeof item === 'object' && 'run' in item);
+    item.run();
+    assert.equal(made.at(-1), kinds[i]);
+  });
+  // Tidied: no divider at either end, doubled, or around one type.
+  assert.notEqual(items[0], 'separator');
+  assert.notEqual(items.at(-1), 'separator');
+  const groups = items.map((item) => (item === 'separator' ? '|' : 'x')).join('').split('|');
+  for (const group of groups) assert.ok(group.length > 1, `a group of ${group.length}`);
 });
 
 test('each type shows the picture its files have', () => {

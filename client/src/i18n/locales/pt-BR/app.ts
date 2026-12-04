@@ -151,6 +151,7 @@ export const app: Partial<Messages> = {
   'app.switchedMd': 'Agora editando como {label}. O documento mantém todo o resto; só ao baixar um arquivo {extension} ficam de fora as imagens, fontes, cores, tamanhos, alinhamento e tudo o que o Markdown não consegue expressar.',
   'app.switchedTxt': 'Agora editando como {label}. Só o texto foi mantido.',
   'app.switchedHtml': 'Agora editando como {label}. O documento mantém todo o resto; só ao baixar um arquivo {extension} ficam de fora a configuração da página, os cabeçalhos e rodapés, e os comentários.',
+  'app.switchedRtf': 'Agora editando como {label}. O documento mantém todo o resto; só ao baixar um arquivo {extension} ficam de fora as alterações controladas, as notas de rodapé, os cabeçalhos e rodapés, e as caixas de texto.',
   'app.switchedLossless': 'Agora editando como {label}. Nada foi perdido.',
   'app.switchedXlsx': 'Agora editando como Pasta de Trabalho do Excel: a primeira tabela do documento é a planilha. O restante do documento não está na pasta de trabalho.',
   'app.switchedPptx': 'Agora editando como apresentação do PowerPoint: cada título de primeiro nível do documento começa um slide, com o texto abaixo dele. Tabelas e imagens não estão na apresentação.',

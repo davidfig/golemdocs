@@ -10,8 +10,13 @@ test.describe('Searching the types New makes', () => {
     await expect(search).toBeFocused();
     const list = page.getByRole('listbox', { name: 'New' });
     const all = await list.getByRole('option').count();
+    // Its groups are divided by lines that are only seen: a list box holds options, not separators.
+    await expect(list.locator('.wm-sep').first()).toBeVisible();
+    await expect(list.getByRole('separator')).toHaveCount(0);
     await page.keyboard.type('markdown');
     await expect(list.getByRole('option')).toHaveCount(1);
+    // One row left: no divider beside it.
+    await expect(list.locator('.wm-sep:visible')).toHaveCount(0);
     await expect(list.getByRole('option')).toHaveText('Markdown (.md)');
     expect(all).toBeGreaterThan(1);
     await page.keyboard.type('zzz');
@@ -41,6 +46,8 @@ test.describe('Searching the types New makes', () => {
     await openFilesTreeMenu(page.locator('.wm-files .wm-files-tree'));
     await page.locator('.wm-popup-menu').first().getByRole('menuitem', { name: 'New document' }).hover();
     const submenu = page.getByRole('menu', { name: 'New document' });
+    // Grouped as New's toolbar list is, with dividers between the groups.
+    await expect(submenu.getByRole('separator').first()).toBeVisible();
     await submenu.getByRole('searchbox', { name: 'Search types' }).fill('csv');
     await expect(submenu.getByRole('menuitem')).toHaveCount(1);
     await expect(submenu.getByRole('menuitem')).toHaveText('CSV (Comma-Separated) (.csv)');

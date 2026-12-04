@@ -10,6 +10,7 @@ import type { Workbook } from './model/workbook.ts';
 import type { Worksheet } from './model/worksheet.ts';
 import type { EditOp } from './protocol.ts';
 import type { CellRange } from './model/worksheet.ts';
+import { sortRegion } from './region.ts';
 
 /** A sheet's `<sheetProtection>` attributes, as read (and written back). */
 export type SheetProtection = Record<string, string>;
@@ -96,7 +97,8 @@ export function refuses(book: Workbook, sheet: Worksheet, op: EditOp): boolean {
       return (op.what === 'formats' && !allows(p, 'formatCells')) || locked({ r0: op.at.row, c0: op.at.col, r1: op.at.row + h, c1: op.at.col + w });
     }
     case 'sort':
-      return !allows(p, 'sort') || locked(op.range);
+      // Every cell the sort moves, which may be wider than what was selected (whole columns grow to their block).
+      return !allows(p, 'sort') || locked(sortRegion(sheet.grid, op.range));
     case 'filter':
       return !allows(p, 'autoFilter');
     case 'link':

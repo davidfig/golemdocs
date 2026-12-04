@@ -242,7 +242,8 @@ export function newButton(registry: CommandRegistry): Control {
     const list = h('div', { class: 'wm-list', attrs: { role: 'listbox', 'aria-label': command.plainLabel } });
     for (const kind of newKindList()) {
       if (kind === 'separator') {
-        list.append(h('div', { class: 'wm-sep', attrs: { role: 'separator' } }));
+        // A list box may only hold options (and groups): its dividers are only seen, never read out.
+        list.append(h('div', { class: 'wm-sep', attrs: { role: 'presentation', 'aria-hidden': 'true' } }));
         continue;
       }
       const row = h('div', { class: 'wm-option wm-new-kind', attrs: { role: 'option' } }, newKindIconElement(kind), h('span', { text: newKindLabel(kind) }));

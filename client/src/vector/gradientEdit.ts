@@ -24,7 +24,7 @@ export interface GradientStop {
 }
 
 /** Every id used in the scene: nodes and definitions. */
-function usedIds(scene: Scene): Set<string> {
+export function usedIds(scene: Scene): Set<string> {
   const ids = new Set<string>();
   const visit = (e: XmlElement): void => {
     if (e.attrs.id) ids.add(e.attrs.id);

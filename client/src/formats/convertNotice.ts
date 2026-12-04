@@ -11,7 +11,10 @@ export function switchedNoticeKey(to: string): string {
   if (to === 'md') return 'app.switchedMd';
   // Plain text keeps only the words, in the document as well as in a file: asked first (see `app.convertTxtBody`).
   if (to === 'txt') return 'app.switchedTxt';
-  if (to === 'html') return 'app.switchedHtml';
+  // EPUB, MHTML and email are written by the HTML writer, so their files leave out what a web page does.
+  if (to === 'html' || to === 'epub' || to === 'mhtml' || to === 'eml') return 'app.switchedHtml';
+  // The RTF writer drops tracked changes, footnotes, headers and footers, and text boxes (see rtfExport.ts).
+  if (to === 'rtf') return 'app.switchedRtf';
   if (to === 'opml') return 'app.switchedOutline';
   // A CSV or TSV is a sheet made from the document's first table, as an Excel workbook is.
   if (to === 'csv' || to === 'tsv') return 'app.switchedDelimited';

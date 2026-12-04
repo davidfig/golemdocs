@@ -39,6 +39,9 @@ test('a PDF or a picture with the wrong extension opens as what it is', async ({
   await app.goto('?doc=welcome');
   await importFile(app, { name: 'picture.pdf', buffer: buildPng(4, 3) });
   expect(await formatLabel(app.page)).toBe('PNG Image');
+  // Named and kept as what it is, so the document's kind, its saved copy and downloads agree.
+  await expect(app.page).toHaveTitle('picture.png - Golem Docs');
+  expect(await app.page.evaluate(() => window.golem.state().kind)).toBe('png');
 });
 
 const LEGACY: [string, string][] = [

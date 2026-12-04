@@ -3,12 +3,12 @@
 // (a whole sequence: ZWJ, flag, keycap, skin tone) two, and a tab runs to the next multiple of 8. A long line is broken after as many cells as fit (a row never starts with nothing on it).
 // Positions are UTF-16 indices, as everywhere else in textEditor/.
 
-import { emojiAt } from '@golemdocs/layout';
+import { emojiAt, isInvisible } from '@golemdocs/layout';
 
 /** Cells a tab stop is apart. */
 export const TAB = 8;
 
-/** Characters that draw as nothing and take no room, as inclusive [from, to] pairs: combining marks, zero-width joiners and variation selectors. */
+/** Characters that draw as nothing and take no room, as inclusive [from, to] pairs: combining marks, zero-width joiners and variation selectors (and see isInvisible). */
 const ZERO_RANGES = [
   0x0300, 0x036f, 0x0483, 0x0489, 0x0591, 0x05bd, 0x05bf, 0x05bf, 0x05c1, 0x05c2, 0x05c4, 0x05c5, 0x05c7, 0x05c7, 0x0610, 0x061a, 0x064b, 0x065f, 0x0670, 0x0670,
   0x06d6, 0x06dc, 0x06df, 0x06e4, 0x06e7, 0x06e8, 0x06ea, 0x06ed, 0x200b, 0x200f, 0x2028, 0x202e, 0x2060, 0x2064, 0x20d0, 0x20ff, 0xfe00, 0xfe0f, 0xfe20, 0xfe2f, 0xfeff, 0xfeff,
@@ -19,9 +19,13 @@ function isZeroWidth(cp: number): boolean {
   return false;
 }
 
-/** The cells a code point takes: 0, 1, or 2 for the wide and fullwidth East-Asian characters and emoji. */
+/**
+ * The cells a code point takes: 0, 1, or 2 for the wide and fullwidth East-Asian characters and emoji. The characters never drawn
+ * (isInvisible: the soft hyphen, direction marks and isolates, tags...) take none, as they show nothing (TextFonts.glyph).
+ */
 export function cellWidth(cp: number): 0 | 1 | 2 {
-  if (cp < 0x300) return 1;
+  if (cp < 0x300) return cp === 0xad ? 0 : 1;
+  if (isInvisible(cp)) return 0;
   if (cp >= 0x1100 && (cp <= 0x115f || (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xff60) || (cp >= 0xffe0 && cp <= 0xffe6) || (cp >= 0x1f300 && cp <= 0x1f64f) || (cp >= 0x1f900 && cp <= 0x1f9ff) || (cp >= 0x20000 && cp <= 0x3fffd))) return 2;
   return isZeroWidth(cp) ? 0 : 1;
 }

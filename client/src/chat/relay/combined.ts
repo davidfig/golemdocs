@@ -19,8 +19,10 @@ export function withRelay(shell: LlmBridge, relay: Pick<RelayRemote, 'providers'
   const viaRelay = new Set<string>();
   return {
     providers: async (): Promise<LlmProvider[]> => {
-      const [own, others] = await Promise.all([shell.providers(), relay.providers(FIRST_WORD_MS)]);
-      return [...own, ...others];
+      // Either side may fail on its own (a shell too old for models, a relay out of reach): the other's models are still listed.
+      const [own, others] = await Promise.allSettled([shell.providers(), relay.providers(FIRST_WORD_MS)]);
+      if (own.status === 'rejected' && others.status === 'rejected') throw own.reason;
+      return [...(own.status === 'fulfilled' ? own.value : []), ...(others.status === 'fulfilled' ? others.value : [])];
     },
     save: (input) => (input.id && relayed(input.id) ? Promise.reject(new LlmError(0, t('chat.relay.setUpOnComputer'))) : shell.save(input)),
     remove: (id) => (relayed(id) ? Promise.reject(new LlmError(0, t('chat.relay.setUpOnComputer'))) : shell.remove(id)),

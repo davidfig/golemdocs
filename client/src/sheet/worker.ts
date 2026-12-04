@@ -32,6 +32,7 @@ import { look } from './format/styleChange.ts';
 import { fromFileFormula } from './formula/fileNames.ts';
 import { shiftFormula } from './formula/shift.ts';
 import { History, contentsWritten } from './edit.ts';
+import { columnTexts } from './columnTexts.ts';
 import { liveRangeIn } from '../live/sheetRanges.ts';
 import { Engine } from './formula/engine.ts';
 import { ConditionalPainter } from './conditional.ts';
@@ -213,10 +214,13 @@ function painterFor(index: number, sheet: Worksheet): ConditionalPainter {
   return painter;
 }
 
-/** After typing: the message of a validation rule (with the Stop style) that does not allow what was typed, or null. */
-function refused(index: number, op: EditOp): string | null {
+/**
+ * After an edit: why it may not stand, or null. A live range among the cells it wrote (`written`, worked out before the
+ * edit: a sort's region from the rows before they moved), or a validation rule (with the Stop style) that does not allow
+ * what was typed.
+ */
+function refused(index: number, op: EditOp, written: CellRange[] | null): string | null {
   // A live range is filled from its source: an edit of its cells would be undone at the next update (docs/live-blocks.md §9).
-  const written = contentsWritten(op);
   const live = written && liveRangeIn(book!, index, written);
   if (live) return `live:${live.tag.source}`;
   const sheet = book!.sheets[index];
@@ -264,27 +268,6 @@ async function recalculate(sheet: number, changed: Changed): Promise<void> {
     cache!.forgetOverview(box.sheet);
   }
   if (elsewhere.size) changed.elsewhere = [...elsewhere];
-}
-
-/** For each style in a column, its few longest shown texts (by characters): what fitting the column's width must measure. */
-function columnTexts(sheet: Worksheet, col: number, numbers = false): [string, number][] {
-  const byStyle = new Map<number, string[]>();
-  sheet.grid.columns[col]?.forEach(0, sheet.grid.rows, (row, kind, value, style) => {
-    if (kind === Kind.Empty || kind === Kind.Blank || (numbers && kind !== Kind.Number)) return;
-    // Merged cells don't count, as in Excel.
-    if (sheet.merges.some((m) => m.c0 !== m.c1 && m.c0 <= col && m.c1 >= col && m.r0 <= row && m.r1 >= row)) return;
-    const text = displayText(book!, kind, value, style).text;
-    let list = byStyle.get(style);
-    if (!list) byStyle.set(style, (list = []));
-    list.push(text);
-    if (list.length > 64) {
-      list.sort((a, b) => b.length - a.length);
-      list.length = 8;
-    }
-  });
-  const out: [string, number][] = [];
-  for (const [style, list] of byStyle) for (const text of list.sort((a, b) => b.length - a.length).slice(0, 8)) out.push([text, style]);
-  return out;
 }
 
 /** A filter's header cells' styles, so each button can stand level with its header's text. */
@@ -399,8 +382,10 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       case 'edit': {
         await settled();
+        const target = book.sheets[m.sheet];
+        const written = contentsWritten(m.op, target && isWorksheet(target) ? target.grid : undefined);
         const changed = history.apply(m.sheet, m.op);
-        const refusal = refused(m.sheet, m.op);
+        const refusal = refused(m.sheet, m.op, written);
         if (refusal !== null) {
           history.refuse();
           return post({ t: 'changed', id: m.id, changed: { ranges: [], message: refusal, info: info(book) } });
@@ -573,7 +558,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       }
       case 'columnTexts': {
         const sheet = book.sheets[m.sheet];
-        return post({ t: 'columnTexts', id: m.id, texts: sheet && isWorksheet(sheet) ? columnTexts(sheet, m.col, m.numbers) : [] });
+        return post({ t: 'columnTexts', id: m.id, texts: sheet && isWorksheet(sheet) ? columnTexts(book, sheet, m.col, { numbers: m.numbers, r0: m.r0, r1: m.r1 }) : [] });
       }
       case 'copy': {
         const sheet = book.sheets[m.sheet];

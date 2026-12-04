@@ -134,6 +134,28 @@ test('a document that cannot be saved is counted as skipped', async () => {
   assert.deepEqual(await importFiles([file('ok.txt'), file('bad.png')], t), { imported: 1, replaced: 0, unchanged: 0, skipped: 1, folders: 0, cancelled: false });
 });
 
+test('a file is looked for under the name it is kept as, so a .doc kept as .docx is a duplicate of the .docx there', async () => {
+  const asDocx = async (name: string, bytes: Uint8Array) => ({ name: name.replace(/\.doc$/, '.docx'), bytes });
+  const asked: string[] = [];
+  const { t, saved } = target({
+    documents: [{ id: 'r', name: 'report.docx', folderId: null }],
+    prepare: asDocx,
+    ask: async (d) => {
+      asked.push(d.name);
+      return { action: 'rename', all: false };
+    },
+  });
+  await importFiles([file('report.doc'), file('a.doc'), file('a.docx')], t);
+  assert.deepEqual(asked, ['report.docx']);
+  assert.deepEqual(saved.map((s) => s.name), ['report (2).docx', 'a.docx', 'a (2).docx']);
+});
+
+test('a file that can not be prepared is counted as skipped, and never saved', async () => {
+  const { t, saved } = target({ prepare: async (name, bytes) => (name === 'bad.png' ? null : { name, bytes }) });
+  assert.deepEqual(await importFiles([file('ok.txt'), file('bad.png')], t), { imported: 1, replaced: 0, unchanged: 0, skipped: 1, folders: 0, cancelled: false });
+  assert.deepEqual(saved.map((s) => s.name), ['ok.txt']);
+});
+
 test('importing reports progress and stops when aborted, keeping what was saved', async () => {
   const abort = new AbortController();
   const seen: number[] = [];

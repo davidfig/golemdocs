@@ -28,7 +28,7 @@ import { FALLBACK_FAMILY, type FontSet } from './fonts/fontSet.ts';
 import type { ManifestFace } from './fonts/fontTypes.ts';
 import { cjkLangOf, type FieldValues, type LayoutContext, type RunStyle } from './context.ts';
 import { isCjk, type CjkLang } from './fonts/cjk.ts';
-import { addEmoji, MAYBE_EMOJI } from './fonts/emoji.ts';
+import { addEmoji, emojiAt, isInvisible, MAYBE_EMOJI } from './fonts/emoji.ts';
 import type { FaceMetrics } from './fonts/faceMetrics.ts';
 import { REFLOW_BREAK_GAP, REFLOW_SIDE, REFLOW_VERTICAL, REFLOW_VERTICAL_MEASURED, reflowDefaults, reflowPieceWidth, type Reflow } from './reflow.ts';
 import { emitLine, layoutParagraph, ParagraphCache, type FloatSpec, type ParagraphLayout, emitBoxBottom, emitBoxJoin, emitBoxTop, sameBox, type BorderBox } from './paragraph.ts';
@@ -296,11 +296,23 @@ interface FaceStyle {
 }
 const styleKey = (style: FaceStyle) => `${style.bold ? 1 : 0}${style.italic ? 1 : 0}`;
 
-/** Characters beyond ASCII that a string holds and a family's core atlas lacks (CJK ones go to the CJK pages instead), added to a set. */
+/**
+ * Characters beyond ASCII that a string holds and a family's core atlas lacks, added to a set. CJK ones go to the
+ * CJK pages instead and emoji (their whole sequence) to the emoji pages, and invisible ones are never drawn, so
+ * none of these asks for a script page. A symbol that shows as text (a lone ✔ or ⇒) is kept.
+ */
 function addMissing(text: string, core: FaceMetrics, into: Set<number>): void {
-  for (const char of text) {
-    const cp = char.codePointAt(0)!;
-    if (cp >= 0xa0 && !isCjk(cp) && !core.has(cp)) into.add(cp);
+  const emoji = MAYBE_EMOJI.test(text);
+  for (let i = 0; i < text.length; ) {
+    // A keycap (1️⃣) starts below U+00A0, so look for emoji first.
+    const sequence = emoji ? emojiAt(text, i) : 0;
+    if (sequence) {
+      i += sequence;
+      continue;
+    }
+    const cp = text.codePointAt(i)!;
+    if (cp >= 0xa0 && !isCjk(cp) && !isInvisible(cp) && !core.has(cp)) into.add(cp);
+    i += cp > 0xffff ? 2 : 1;
   }
 }
 

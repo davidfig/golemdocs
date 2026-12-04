@@ -1,5 +1,6 @@
 // A PDF locked with a password (docs/pdf-editing.md): it is decrypted once, when it is opened with its password, and edited and saved
-// unencrypted from then on. `mayBeEncrypted` (formats/source.ts) looks at the bytes first, so only a PDF that may be locked loads this.
+// unencrypted from then on. `mayBeEncrypted` (formats/source.ts) looks at the bytes first, so only a PDF that may be locked asks. It
+// is part of the PDF chunk (handlers/pdf.ts re-exports it): too small for a chunk of its own, and that chunk opens the PDF anyway.
 
 import { PasswordError, PdfDocument } from '@golemdocs/pdf';
 

@@ -150,6 +150,19 @@ test('a document made from inside a folder is filed there', async ({ app, page }
   await expect(folder(page, 'Reports').locator('.wm-card-meta')).toHaveText('1 item');
 });
 
+test('a picture made with New inside a folder is filed there, not at the top level', async ({ app, page }) => {
+  await twoDocuments(app);
+  await makeFolder(page, 'Reports');
+  await folder(page, 'Reports').getByRole('button', { name: 'Open folder Reports' }).click();
+  // Made from a blank Word document that is never kept: the picture goes where the blank was to go.
+  await dashboard(page).locator('.wm-dash-new-arrow').click();
+  await page.getByRole('menu', { name: 'New document' }).getByRole('menuitem', { name: 'PNG Image (.png)' }).click();
+  await waitForSaved(page, 'Document1.png');
+  await openDashboard(app);
+  await expectNames(cards(page), ['Document1.png']);
+  await expect(dashboard(page).getByRole('navigation', { name: 'Location' })).toContainText('Reports');
+});
+
 test('a file dropped from the computer on a folder opens, filed in that folder', async ({ app, page }) => {
   await twoDocuments(app);
   await makeFolder(page, 'Reports');

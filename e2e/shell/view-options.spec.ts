@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, MOD, test, type App } from '../fixtures';
 import { choose, isChecked, isMac, menuRow, openMenu, resize, stored } from './helpers';
 import { importFile, text } from '../files/helpers';
+import { tinyPng } from '../pdf/helpers';
 
 const pagesInfo = (page: Page) =>
   page.evaluate(() => {
@@ -176,6 +177,20 @@ test.describe('Page Grid', () => {
     await expect.poll(async () => new Set((await pagesInfo(page)).pages.map((p) => p.y)).size).toBe(3);
     await openMenu(app, 'View');
     expect(await isChecked(page, 'Page Grid')).toBe(false);
+  });
+
+  test('a picture has no Page Grid: Alt+G and the status bar leave it as it is', async ({ app, page }) => {
+    await app.blank();
+    await app.menu('View', 'Status Bar');
+    await importFile(app, { name: 'red.png', mimeType: 'image/png', buffer: tinyPng(40, 30) });
+    await expect(page.locator('#footer').getByRole('group', { name: 'Views' })).toBeHidden();
+    await app.focus();
+    await page.keyboard.press('Alt+g');
+    await app.idle();
+    await openMenu(app, 'View');
+    await expect(menuRow(page, 'Page Grid')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => (window as unknown as { golem: { state(): { viewMode: string } } }).golem.state().viewMode)).not.toBe('grid');
   });
 
   test('the menu shows the Alt+G shortcut', async ({ app, page }) => {

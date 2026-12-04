@@ -19,7 +19,16 @@ test('Convert To says what the Markdown and plain-text files leave out', () => {
 });
 
 test('Convert To keeps "nothing was lost" for formats that hold the whole document', () => {
-  for (const to of ['docx', 'odt', 'rtf', 'epub', 'mhtml', 'eml', 'wdoc']) assert.equal(switchedNoticeKey(to), 'app.switchedLossless');
+  for (const to of ['docx', 'odt', 'wdoc']) assert.equal(switchedNoticeKey(to), 'app.switchedLossless');
+});
+
+test('Convert To says what an RTF file leaves out, as its writer drops it', () => {
+  assert.equal(switchedNoticeKey('rtf'), 'app.switchedRtf');
+  for (const part of ['tracked changes', 'footnotes', 'headers and footers', 'text boxes']) assert.ok(said('rtf').includes(part), part);
+});
+
+test('Convert To says the formats written by the HTML writer (EPUB, MHTML, email) leave out what a web page does', () => {
+  for (const to of ['html', 'epub', 'mhtml', 'eml']) assert.equal(switchedNoticeKey(to), 'app.switchedHtml');
 });
 
 test('Convert To asks before plain text, which keeps only the words', () => {

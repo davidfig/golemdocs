@@ -2,11 +2,19 @@
 
 ## 0.57.0 - Unreleased
 
+### Added
+
+- A drawing's Edit menu now has Cut and Paste next to Copy, and they work: the picked shapes go on the clipboard as SVG, so they paste back into a drawing, into another drawing or into any program that reads SVG, and SVG copied elsewhere pastes into a drawing. The Outline Color popup shows the palette in the same columns as every other colour popup, and a picture's Fill popup spreads its swatches across the popup like a drawing's.
+- Edit › Find works in PDFs: Find Next, Find Previous and Enter select each match in turn and scroll to it, page after page, and a phrase can run from one line to the next. A PDF's Find dialog no longer offers Replace, and Edit › Replace is gone from its menu, since a PDF's text is not replaced that way.
+
 ### Changed
 
 - Typing a table row by row in a sheet: after a run of Tabs, Enter goes to the next row of the column the run began in, as in Excel, instead of further to the right.
 - Workbooks and presentations no longer offer View › Print Layout, Flow, Page Grid, Ruler, Hide Space Between Pages and Formatting Marks, or the ¶ button, which did nothing to them. In a presentation, the status bar's Page Grid button opens the Slide Sorter and Print Layout goes back to the slides; a workbook's status bar has no view buttons.
 - The Sheet menu fits on a laptop's screen: Insert, Delete, Clear, Hide and Unhide, Freeze, Merge and Alignment are now submenus, and Increase and Decrease Decimal are in Number Format.
+- A document's right-click menu now has Font…, Paragraph…, Bullets and Numbering, and Hyperlink… and Comment, as in Word, and offers Synonyms only for a word rather than a whole selection.
+- Typing a font that isn't one of the app's fonts into the Font box now says that the text is shown in a similar one (the name is kept for other apps).
+- Symbols such as ✔ and ☺ typed without an emoji selector are now drawn as black-and-white text symbols, as in Word; with the emoji form (✔️, ☺️) they are still colour emoji.
 
 ### Fixed
 
@@ -23,7 +31,6 @@
 - A setting you change on one computer (the status bar, the theme, spelling and the rest that follow your account) now shows on your other computers that are already open, when you come back to them, rather than only after they are reloaded.
 - A comment's time in the Comments pane now moves on from "Just now" as the minutes pass, even when nothing else changes. Before, a comment someone else added could say "Just now" for ever.
 - Tools › Scripts with no scripts no longer offers Run, Insert in Document, Turn Off and Forget Permission, which did nothing.
-- In the Files sidebar, the row under the pointer no longer looks the same as the open document's, which could make two documents look open at once. The open document's row is also bold now.
 - Spreadsheets and text files have File › Version History and Trash, and Tools › Options, like every other kind of file, and their File menu is grouped the same way.
 - The Window menu no longer ticks Comments and Layers when their panes aren't showing; with no comments, or outside a picture or drawing, they are greyed out instead of doing nothing.
 - After a reload with the window split, the document keeps the keyboard rather than the empty pane beside it, so the toolbars and zoom work straight away.
@@ -33,7 +40,7 @@
 - The welcome document no longer underlines its headings as misspelled in German and other languages, and a paragraph of Spanish is no longer checked as Portuguese because the two share many short words.
 - Tools › Customize lists each command by its name, as the menus do, with what it does in its tip, and the names line up whether or not the command has an icon.
 - Menus leave out what does nothing for the open file: pictures, drawings and text files have no page views, ruler or formatting marks; Insert › Date and Time and Symbol are gone where nothing can be typed; text files have no Next or Previous Table. In a PDF, View › Status Bar sits with Ruler rather than with Fill In Form and Edit PDF.
-- The right-click menus in Files and on the Documents screen use the File menu's words (Rename…, Import…, Import Folder…, New Folder), and right-clicking an empty part of a page no longer offers Synonyms and Thesaurus for a word nearby.
+- The right-click menus in Files and on the Documents screen use the File menu's words (Rename, Import…, Import Folder…, New Folder), and right-clicking an empty part of a page no longer offers Synonyms and Thesaurus for a word nearby.
 - Cut and Copy work on a picture or an equation selected on its own: the Edit menu and toolbar buttons were greyed out. A copied equation pastes back as an equation.
 - A double click on an equation opens it in Edit Equation every time, and its right-click menu picks it and offers Edit Equation….
 - View › Zoom › All Pages on a long document no longer shrinks the pages to specks: it zooms out until a page is about an inch tall, around the page you are reading, and Page Width afterwards comes back to that page.
@@ -43,7 +50,6 @@
 - On a phone, or zoomed out, a document's pages start at the top of the window instead of floating in the middle with an empty band above them.
 - The keys of the Equation dialog have names a screen reader can say ("Fraction", "Square root") rather than their LaTeX.
 - The grammar check now catches “he go”, “she don’t” and “I has”, and no longer flags a correct “does he have” or “if she were”.
-- Typing a font that isn't one of the app's fonts into the Font box now says that the text is shown in a similar one (the name is kept for other apps).
 - Tab at the start of a list item (or with whole items selected) moves it a level in, and Shift+Tab moves it a level out, as the Increase and Decrease Indent buttons do. Tab used to type a tab character after the number.
 - Deleting all the text a comment is on now deletes the comment too, as in Word. It used to stay behind, invisible, still counted in the Comments panel's title.
 - The button that posts a new comment now says Comment rather than Reply.
@@ -59,7 +65,6 @@
 - Screen readers now say a different name for every swatch of the Font Color and Highlight palettes (Sea Green, Sky Blue, Lavender…) rather than "Blue" eight times.
 - Zooming in or out from the keyboard, the View menu or the zoom box keeps the caret where it is, rather than leaving a blank part of the page on screen.
 - Opening the Comments pane (or another pane) beside a page shown at 100% no longer zooms it out.
-- A document's right-click menu now has Font…, Paragraph…, Bullets and Numbering, and Hyperlink… and Comment, as in Word, and offers Synonyms only for a word rather than a whole selection.
 - Sorting with a whole column selected (click its letter, then Sheet › Sort A to Z or Z to A) sorts the rows of the whole table that column belongs to, so every row keeps its own cells. It used to reorder that column alone.
 - Double-clicking a cell right after clicking it no longer opens the editor with the previous cell's text, and text typed into a cell is no longer lost when it matches the cell you just left.
 - Sheet › Rename Sheet now turns the sheet's tab into a name field, as the tab's own menu does. It used to do nothing, and what you typed went into a cell.
@@ -77,7 +82,7 @@
 - Spreadsheets and CSV files opened one right after another (importing several in a row, say) are all kept. Before, a workbook was lost if the next file opened within a second of it.
 - Deleting from the Files sidebar or File › Open now says that the documents go to the Trash, where they can be restored for 30 days. It used to say they were deleted permanently.
 - File › Convert To › Plain Text now asks first, since plain text keeps only the words: formatting, tables, lists and pictures are removed and converting back doesn’t bring them back. It used to say the document kept everything.
-- After Convert To, the message says what a downloaded file leaves out: pictures for Markdown, LaTeX, Typst, AsciiDoc, reStructuredText, Org, MediaWiki, Textile, DocBook, JATS, FictionBook and Jupyter; tables, quotes, lists and pictures for OPML; everything but the first table for CSV and TSV. It used to say "Nothing was lost."
+- After Convert To, the message says what a downloaded file leaves out: pictures for Markdown, LaTeX, Typst, AsciiDoc, reStructuredText, Org, MediaWiki, Textile, DocBook, JATS, FictionBook and Jupyter; tables, quotes, lists and pictures for OPML; everything but the first table for CSV and TSV; tracked changes, footnotes, headers and footers and text boxes for Rich Text Format; and what a web page leaves out for EPUB, Web Archive and Email Message. It used to say "Nothing was lost."
 - New › PNG, JPEG, WebP, SVG or Compressed SVG no longer leaves an empty Word document in your files beside the picture or drawing it makes.
 - New no longer gives a document a name already in use: after a reload it went back to Document1, so several documents could share a name.
 - Opening a PDF, picture, drawing or book no longer makes New (and the "New Document" button when nothing is open) make one of those next, and New’s list of types no longer starts with picture formats while a picture is open. When nothing is open, the button names the type it makes if that isn’t a Word document (New CSV, say).
@@ -92,17 +97,15 @@
 - Reloading the page while an encrypted document is open asks for the key and opens it again. It used to say the document was no longer saved in this browser.
 - In File › Version History, each row’s Open as New Document, Rename and Delete buttons say which version (and whether it is kept on this device or in your account) they are for, so a screen reader can tell the rows apart.
 - A file that can’t be read (damaged, empty, or not what its name says) now says so in a dialog, in plain words, and leaves no empty page behind. Before, an empty grey page stayed open under a short technical message.
-- A PDF or a picture saved with the wrong extension (a PDF named .docx, a PNG named .pdf) opens as what it is.
+- A PDF or a picture saved with the wrong extension (a PDF named .docx, a PNG named .pdf) opens as what it is. A picture also takes the extension it really has (a PNG called photo.pdf opens as photo.png), so its saved copy and downloads are named right.
 - Typing a Markdown link followed by a full stop, “[a link](https://example.com).”, now makes the link, rather than turning only the address into one and leaving the brackets. “- [x] ” typed on the next item of a task list ticks it.
 - File › Convert To › PowerPoint Presentation now makes a deck from the document (a slide for each top-level heading); it only said it wasn’t available yet. A deck made this way, or with New, no longer says it is an Excel workbook.
-- The list beside the New button shows the types you made last, then every type in the same groups and order as File › Convert To, so Markdown and the other popular formats are near the top.
+- The list beside the New button shows the types you made last, then every type in the same groups and order as File › Convert To, so Markdown and the other popular formats are near the top. The New document list in the right-click menus of Files and File › Open is now the same list, in the same groups.
 - A Markdown reference link (`[text][1]` with `[1]: address "Title"`) keeps its title.
-- A drawing's Edit menu now has Cut and Paste next to Copy, and they work: the picked shapes go on the clipboard as SVG, so they paste back into a drawing, into another drawing or into any program that reads SVG, and SVG copied elsewhere pastes into a drawing. The Outline Color popup shows the palette in the same columns as every other colour popup, and a picture's Fill popup spreads its swatches across the popup like a drawing's.
 - A drawing inserted in a document (Insert › Drawing) now shows a bar while you edit it, with Done to keep your changes and Cancel to leave the drawing as it was, where only Escape or a click outside it got you out. Double-clicking the drawing again right after leaving it opens it again.
 - Turning, flipping, cropping or resizing a picture now keeps what you drew on it as layers, turned and moved with the picture. Colour effects such as Grayscale still paint the layers into the picture, but Undo now brings them back, along with every drawing step before it.
 - A PDF locked with a password now asks for it and opens, where it showed only an error and a blank pane. A wrong password asks again. The copy Golem Docs keeps is saved without the password.
 - In a new drawing, or a document converted to one, clicking or dragging on the blank page no longer picks and moves the white page itself. The page is a locked layer now (Page 1 in Layers), so a drag on it draws a selection band around the shapes.
-- Edit › Find works in PDFs: Find Next, Find Previous and Enter select each match in turn and scroll to it, page after page, and a phrase can run from one line to the next. A PDF's Find dialog no longer offers Replace, and Edit › Replace is gone from its menu, since a PDF's text is not replaced that way.
 - Text and Speech Bubble on a picture, and Text in a drawing, no longer lose the first letters typed straight after the click, which left an empty layer and no bubble. Escape now keeps what you typed, as Enter does, instead of throwing it away, and so does picking another tool.
 - The floating PDF Tools panel now starts at the top right of the view instead of over the first words of the page, and it is put away while you are only watching a PDF that someone (or another of your devices) is editing.
 - A WAV file, or a new recording, no longer reads ".mp3" beside its name in the title bar: the format box shows the file's own extension.
@@ -116,6 +119,11 @@
 - Insert › Comment on a PDF now asks for the note in a small form over the page, like the link and Alt Text forms, instead of the browser's own prompt. With a note selected, it opens with that note's text to change.
 - The Font list when editing a PDF's text, the Blend list in a picture's Layers pane and the Shape list on the Crop bar are now the same drop-downs as the rest of the app, instead of the browser's own.
 - Edit › Go To is gone from pictures and drawings, where it had nowhere to go and showed ⌘G, which there is Group.
+- Importing a Word 97-2003 (.doc) file into a folder or ZIP that already has a .docx of the same name now asks what to do with it, as for any other file of a name in use, instead of adding a second document with that name.
+- Cancelling Convert To › Plain Text in a spreadsheet or presentation now leaves it as it was. It used to be turned into a document anyway.
+- When the app's layout engine stops working while a file opens, it says so, rather than saying the file may be damaged.
+- New › PNG, JPEG, WebP, SVG or Compressed SVG in a folder (from Files or File › Open) puts the picture or drawing in that folder, and Convert To › a picture or drawing puts it beside the document it was made from. Both used to go at the top level.
+- Screen readers no longer meet the dividers in the list beside the New button as items of the list.
 
 ## 0.56.0 - 2026-12-03
 

@@ -280,3 +280,12 @@ test('with the relay out of reach, the desktop app still lists its own models', 
   assert.ok(Date.now() - started < 3000);
   remote.close();
 });
+
+test('with a shell that cannot list its own models, the desktop app still lists the other computers’', async () => {
+  const lender = shell();
+  const { remote, host } = await pair(lender.bridge);
+  const broken = shell({ providers: () => Promise.reject(new Error('shell too old')) });
+  assert.deepEqual((await withRelay(broken.bridge, remote).providers()).map((p) => p.id), ['mac:p1']);
+  host.close();
+  remote.close();
+});

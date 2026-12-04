@@ -2,7 +2,7 @@
 // table (see @golemdocs/editor).
 
 import { t } from '../i18n/index.ts';
-import { h } from './dom.ts';
+import { h, setInvalid } from './dom.ts';
 import { dialogTitleBar } from './popup.ts';
 
 /** The most a table may have (Word's own limit for columns; rows are only capped to keep the editor responsive). */
@@ -56,8 +56,8 @@ function askSize(title: string, initial: TableSize): Promise<TableSize | undefin
     /** Says what is allowed if a field is out of it (and marks that field); the size when both are right. */
     const check = (): TableSize | null => {
       const size = sizeIn(rows.value, columns.value);
-      rows.toggleAttribute('aria-invalid', !size && !whole(rows.value, MAX_ROWS));
-      columns.toggleAttribute('aria-invalid', !size && !whole(columns.value, MAX_COLUMNS));
+      setInvalid(rows, !size && !whole(rows.value, MAX_ROWS));
+      setInvalid(columns, !size && !whole(columns.value, MAX_COLUMNS));
       message.textContent = size ? '' : t('table.badSize', { maxRows: MAX_ROWS, maxColumns: MAX_COLUMNS });
       return size;
     };

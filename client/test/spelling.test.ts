@@ -73,6 +73,22 @@ test('grammar: common mix-ups are flagged with the fix, and correct uses are not
   // QA 1.14: the plain form after he, she or it, and "I has"; but not after a helping verb ("does he have"), nor "if he were".
   assert.deepEqual(grammar('He go to school. I has two dogs. She don’t know. It do work.'), ['subject-verb:He go→He goes', 'subject-verb:I has→I have', 'subject-verb:She don’t→She doesn’t', 'subject-verb:It do→It does']);
   assert.deepEqual(grammar('Does he have it? Can she go now? Let it go. If he were here, would they have come? Did I have it? Why does it do that?'), []);
+  // Questions with n't, perception and causative verbs ("saw it go", "have it do"), and the subjunctive are right as they are.
+  for (const text of [
+    'Why didn’t he go?',
+    "Why didn't he go?",
+    'Can’t he go?',
+    'Won’t she do it?',
+    'Doesn’t she have a car?',
+    'I saw it go.',
+    'Watch it go.',
+    'We heard she go out.',
+    'Have it do the work.',
+    'I insist that he go.',
+    'I demand he go now.',
+  ]) assert.deepEqual(grammar(text), [], text);
+  // "it go" and "it do" are flagged only where they start a sentence.
+  assert.deepEqual(grammar('It go away. “It do work,” he said.'), ['subject-verb:It go→It goes', 'subject-verb:It do→It does']);
   assert.deepEqual(grammar('Whose car? Who’s car is that?'), ['whos-whose:Who’s car→Whose car']);
 });
 

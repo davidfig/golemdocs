@@ -208,7 +208,7 @@ import { isFormat, type Format } from './formats/convert.ts';
 import { isZipName, mayBeEncrypted, sourceFromFile, stem, storedSource } from './formats/source.ts';
 import { askPdfPassword } from './ui/pdfPassword.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
-import { sniffImage } from './formats/images.ts';
+import { pictureFileName, sniffImage } from './formats/images.ts';
 import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
 import { isVectorFormat } from './formats/roomDoc.ts';
 import { ensureUids } from './vector/nodes.ts';
@@ -822,6 +822,12 @@ function lookForLaterReading(): void {
 }
 window.addEventListener('focus', lookForLaterReading);
 
+/** The kind a picture opens as, from its bytes: PNG, JPEG or WebP (null when they say none of those). */
+function sniffedPictureKind(bytes: ArrayBuffer): 'png' | 'jpeg' | 'webp' | null {
+  const type = sniffImage(new Uint8Array(bytes))?.type;
+  return type === 'png' || type === 'jpeg' || type === 'webp' ? type : null;
+}
+
 /**
  * The format a source is opened as (everything but PDF, Markdown and text is a Word document).
  * A .wdoc says for itself once the worker has read it; until then, its name's extension.
@@ -831,7 +837,8 @@ function kindOfSource(source: DocumentSource): DocumentKind {
     const kind = kindFromName(source.name);
     return isFormat(kind) ? kind : 'docx';
   }
-  if (source.kind === 'image') return kindFromName(source.name, 'png');
+  // A picture is what its bytes say, whatever it is called (a PNG renamed "Photo.pdf" is a PNG).
+  if (source.kind === 'image') return sniffedPictureKind(source.bytes) ?? kindFromName(source.name, 'png');
   if (source.kind === 'audio' || source.kind === 'video') return source.kind;
   if (source.kind === 'svg') return kindFromName(source.name, 'svg');
   return source.kind === 'pdf' || source.kind === 'md' || source.kind === 'txt' || source.kind === 'odt' || source.kind === 'rtf' || source.kind === 'epub' || source.kind === 'csv' || source.kind === 'tex' || source.kind === 'adoc' || source.kind === 'rst' || source.kind === 'org' || source.kind === 'mediawiki' || source.kind === 'eml' || source.kind === 'ipynb' || source.kind === 'textile' || source.kind === 'typst' || source.kind === 'docbook' || source.kind === 'jats' || source.kind === 'fb2' || source.kind === 'opml' || source.kind === 'tsv' || source.kind === 'mhtml' || source.kind === 'html' || source.kind === 'xlsx' || source.kind === 'pptx' ? source.kind : 'docx';
@@ -900,7 +907,7 @@ type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: She
 /** The PDF's bytes to open: as they are, or decrypted with the password asked for (null when the person gave up). */
 async function unlockPdf(name: string, bytes: Uint8Array): Promise<Uint8Array | null> {
   if (!mayBeEncrypted(bytes)) return bytes;
-  const { needsPassword, decryptPdf } = await import('./formats/pdfUnlock.ts');
+  const { needsPassword, decryptPdf } = await import('./formats/handlers/pdf.ts'); // the PDF chunk, needed to open it anyway
   if (!needsPassword(bytes)) return bytes;
   loadingScreen.hide();
   return askPdfPassword(name, (password) => decryptPdf(bytes, password));
@@ -918,7 +925,10 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     pictureDetour = null;
     pictureDetourBar.update(null);
   }
-  const name = 'name' in source ? source.name : source.kind === 'welcome' ? t('app.welcomeName') : source.kind === 'legal' ? t(source.page === 'privacy' ? 'app.privacyName' : 'app.termsName') : source.kind === 'changelog' ? t('app.changelogName') : t('app.fontsName');
+  const named = 'name' in source ? source.name : source.kind === 'welcome' ? t('app.welcomeName') : source.kind === 'legal' ? t(source.page === 'privacy' ? 'app.privacyName' : 'app.termsName') : source.kind === 'changelog' ? t('app.changelogName') : t('app.fontsName');
+  // A picture is named for what it is (a PNG called "Photo.pdf" opens as "Photo.png"), so its kind, saved copy and downloads agree.
+  const sniffed = source.kind === 'image' ? sniffedPictureKind(source.bytes) : null;
+  const name = sniffed ? pictureFileName(named, sniffed) : named;
   saveIfEdited(); // the worker is asked for the bytes now, before it switches documents
   rememberView();
   closeBook();
@@ -1016,7 +1026,8 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   panelCamera = '';
   spellMenuAt = null;
   sourceBar = null;
-  session.view.grid = options.grid ?? false;
+  // Page Grid carries over to the next document only if it has one (a picture or a drawing made from a document in it has none).
+  session.view.grid = (options.grid ?? false) && formatAllows(FORMATS[session.doc.kind], { kind: 'toggleGrid' });
   session.view.mode = savedViewMode(session.doc.kind);
   session.view.gridState.columns = session.expectedPages = 0;
   session.loaded = false;
@@ -1268,17 +1279,18 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       // Other people's edits are part of this document too, so they're kept in this browser.
       documentEdited();
     },
-    error(message) {
+    error(message, crashed) {
       const fresh = !s.loaded && opening === s.doc;
       s.loaded = true;
       documentReady();
       void (async () => {
         // A file that could not be read at all (damaged, or not what its name says): nothing is left open, and a dialog says so in
-        // plain words, rather than an empty page under a toast that goes away. (Code of an older build is reported as before.)
-        if (fresh && !(await isChunkOfOldBuild(message, __BUILD_ID__)) && opening === s.doc) {
+        // plain words, rather than an empty page under a toast that goes away. (Code of an older build is reported as before, and so is a
+        // worker that crashed: that is no fault of the file's.)
+        if (fresh && !crashed && !(await isChunkOfOldBuild(message, __BUILD_ID__)) && opening === s.doc) {
           openingKey = null;
           openSource('none', 'replace', { pane: s.id });
-          showDialog(t('app.cantOpenTitle', { name }), h('div', {}, h('p', { text: t('app.cantOpenBody') }), h('p', { class: 'wm-find-message', text: t('app.cantOpenDetail', { message }) })));
+          showDialog(t('app.cantOpenTitle', { name }), h('div', {}, h('p', { text: t('app.cantOpenBody') }), message ? h('p', { class: 'wm-find-message', text: t('app.cantOpenDetail', { message }) }) : null));
           return;
         }
         await reportOpenFailure(message, (message) => t('app.documentError', { name, message }));
@@ -1352,6 +1364,7 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     const cloudId = !shared && doc.localId ? await library.cloudIdOf(doc.localId) : undefined;
     if (session.doc !== doc) return;
     if (!doc.shared && !cloudId) throw new Error('not in the account yet'); // tried again in a moment
+    if (doc.shared && !shared) throw new Error('not in the shared list yet');
     const ask: OpenAsk = { key: session.viewKey }; // back where it was
     if (shared) {
       const bytes = await downloadDocument(shared.id);
@@ -1686,8 +1699,9 @@ async function resumeAfterRoom(doc: OpenDocument): Promise<void> {
 
 /** What the status line says about the room. */
 function describeRoom(state: RoomState): string {
-  // Offline, nobody else's edits arrive and nobody sees these: who was here last is not who is here now.
-  if (state.mode === 'offline' || !navigator.onLine) return t('app.roomConnectionLost');
+  // Offline, nobody else's edits arrive and nobody sees these: who was here last is not who is here now. Alone, it says
+  // nothing, as with no room: the save indicator already says Offline.
+  if (state.mode === 'offline' || (state.mode === 'shared' && !navigator.onLine)) return t('app.roomConnectionLost');
   const others = state.people.length - 1;
   const parts: string[] = [];
   if (state.role === 'viewer') parts.push(t('app.roomViewOnly'));
@@ -2555,7 +2569,8 @@ async function upload(id: string): Promise<void> {
   if (id === session.doc.localId && (session.doc.room?.watching || session.doc.room?.catchingUp)) return keepWatchedEdits(session.doc);
   // Edited together in its room (edits made offline, say, queued again once back): the room has them and the server saves it,
   // and would refuse this upload (423). It is uploaded from here again once the room is down to one session.
-  if (openDocuments().some((d) => d.localId === id && d.room?.mode === 'shared')) return;
+  // An offline room was a shared one (a room lost while alone is let go of), as in roomStateChanged.
+  if (openDocuments().some((d) => d.localId === id && d.room && d.room.mode !== 'solo')) return;
   const before = library.local.find((d) => d.id === id)?.name;
   const { doc, conflictCopy, merged } = await uploadToCloud(id, true, mergeHost);
   // A document made in this session gets its room once it is in the account (and one without a room, as it could not be reached, tries again).
@@ -2874,7 +2889,7 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
         return null;
       }
     };
-    // Pictures that turned out not to be readable, by name (with the files that were never going to open, they are named at the end).
+    // Files that turned out not to be readable, or a document that couldn't be replaced, by name (with the files that were never going to open, they are named at the end).
     const unreadable: string[] = [];
     progress.startTimer();
     const result = await importFiles(files, {
@@ -2886,53 +2901,56 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
       async makeFolder(name, parentId) {
         return createFolder(cloud, name, parentId);
       },
-      async same(id, name, bytes) {
+      // Converted first, so a report.doc in a folder that has report.docx is found as a duplicate of it.
+      async prepare(name, bytes) {
+        const doc = await kept(name, bytes);
+        if (!doc) unreadable.push(name);
+        return doc;
+      },
+      async same(id, _name, bytes) {
         const entry = library.entries.find((e) => e.key === id);
-        const doc = entry && (await kept(name, bytes));
-        if (!entry || !doc) return false;
+        if (!entry) return false;
         try {
           // The copy that is current: this browser's, else the account's. Sizes first, as they are free (the listing has them).
           if (entry.local && !opensFromCloud(entry)) {
-            if (entry.local.size !== doc.bytes.byteLength) return false;
+            if (entry.local.size !== bytes.byteLength) return false;
             const saved = await getSaved(entry.local.id);
-            return !!saved && sameBytes(saved.bytes, doc.bytes);
+            return !!saved && sameBytes(saved.bytes, bytes);
           }
-          if (!entry.cloud || entry.cloud.size !== doc.bytes.byteLength) return false;
+          if (!entry.cloud || entry.cloud.size !== bytes.byteLength) return false;
           // Same size: one download (a read, no egress charge) is cheaper than overwriting and re-syncing everywhere.
-          return sameBytes(await downloadDocument(entry.cloud.id), doc.bytes);
+          return sameBytes(await downloadDocument(entry.cloud.id), bytes);
         } catch {
           return false; // can't be read now (busy, offline): the user decides
         }
       },
       async replace(id, name, bytes) {
         const entry = library.entries.find((e) => e.key === id);
-        const doc = entry && (await kept(name, bytes));
-        if (!entry || !doc) return false;
+        // Not replaced (the document went away meanwhile): named with the files skipped.
+        if (!entry || (!entry.local && !entry.cloud)) {
+          unreadable.push(name);
+          return false;
+        }
         let saved: SavedInfo;
-        if (entry.local) saved = await saveSaved({ id: entry.local.id, name: entry.name, bytes: doc.bytes });
+        if (entry.local) saved = await saveSaved({ id: entry.local.id, name: entry.name, bytes });
         else if (entry.cloud) {
           // A cloud-only document gets its browser copy linked to the cloud one, then changed, so it uploads as an edit.
           const link = { id: entry.cloud.id, cloudId: entry.cloud.id, cloudUpdatedAt: entry.cloud.updatedAt, name: entry.name, owner, ...(entry.folderId !== null && { folderId: entry.folderId }) };
-          await saveFromCloud({ ...link, bytes: doc.bytes });
-          saved = await saveSaved({ id: entry.cloud.id, name: entry.name, bytes: doc.bytes });
-        } else return false;
+          await saveFromCloud({ ...link, bytes });
+          saved = await saveSaved({ id: entry.cloud.id, name: entry.name, bytes });
+        } else return false; // not reached: one of the two is there
         if (owner) uploads.add(saved.id);
         showSoFar();
         return true;
       },
       ask: askDuplicate,
       async save(name, bytes, folderId) {
-        const doc = await kept(name, bytes);
-        if (!doc) {
-          unreadable.push(name);
-          return false;
-        }
-        const info = await saveSaved({ name: doc.name, bytes: doc.bytes, owner, ...(folderId !== null && { folderId }) });
+        const info = await saveSaved({ name, bytes, owner, ...(folderId !== null && { folderId }) });
         if (owner) {
           // Sent in batches (and left in the queue meanwhile, so whatever a batch doesn't take goes the ordinary way, offline too).
           uploads.hold(info.id);
           waiting.push(info.id);
-          waitingBytes += doc.bytes.byteLength;
+          waitingBytes += bytes.byteLength;
           if (waiting.length >= IMPORT_UPLOAD_COUNT || waitingBytes >= IMPORT_UPLOAD_BYTES) await sendWaiting();
         }
         showSoFar();
@@ -4125,6 +4143,8 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
     if (!doc) {
       for (const d of await listShared()) sharedDocs.set(d.id, d);
       doc = sharedDocs.get(id) ?? (await findInSharedFolders(id));
+      // Kept with the others, so a save heard while watching it opens it again (refreshWatched).
+      if (doc) sharedDocs.set(doc.id, doc);
     }
     if (!latest()) return;
     if (!doc) {
@@ -4383,16 +4403,16 @@ async function convertTo(to: DocumentKind): Promise<void> {
     }
     return;
   }
-  if (!inGrid && !(await openAsDocument())) return;
-  const from = session.doc.kind;
-  if (to === from) return;
-  // Plain text keeps only the words, here as well as in a file: asked first.
-  if (convertLosesContent(from, to)) {
+  // Plain text keeps only the words, here as well as in a file: asked first, before a workbook or deck is turned into a document to convert.
+  if (convertLosesContent(session.doc.kind, to)) {
     const asked = session.doc;
     const yes = await showChoice(t('app.convertTxtTitle'), h('p', { text: t('app.convertTxtBody') }), [{ label: t('app.convertTxtButton'), value: true, primary: true }], { role: 'alertdialog' });
     focusInput();
     if (yes !== true || session.doc !== asked) return;
   }
+  if (!inGrid && !(await openAsDocument())) return;
+  const from = session.doc.kind;
+  if (to === from) return;
   // A drawing's pictures are made from the drawing itself (at full resolution), as a document's pages are drawn into one.
   if (PICTURE_KINDS.includes(to) && !PICTURE_KINDS.includes(from) && !VECTOR_KINDS.includes(from)) return convertToPicture(to as 'png' | 'jpeg' | 'webp');
   if (VECTOR_KINDS.includes(to) && !VECTOR_KINDS.includes(from)) return convertToDrawing(to as 'svg' | 'svgz');
@@ -4469,6 +4489,7 @@ async function convertToPicture(to: 'png' | 'jpeg' | 'webp'): Promise<void> {
     const bytes = await encodeCanvas(canvas, to);
     if (!latest()) return;
     const notice = layout.count < session.pages.length ? t('app.pictureShortened', { name, count: layout.count }) : t('app.convertedToPicture', { name });
+    newDocumentFolder = folderOfDocument(session.doc);
     open({ kind: 'image', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice } });
     documentEdited(); // saved, so it is there in the library next to the document it was made from
   } catch (e) {
@@ -4488,11 +4509,21 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
     const latest = openTicket();
     const bytes = await session.channel.convert(to);
     if (!latest()) return;
+    newDocumentFolder = folderOfDocument(session.doc);
     open({ kind: 'svg', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice: t('app.convertedToDrawing', { name }) } });
     documentEdited();
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
   }
+}
+
+/**
+ * The folder a document is in, or is to be filed in once saved (null: the top level). A picture or drawing made from it goes
+ * there too: beside it, or, made with New in a folder from a blank that is never kept, in that folder.
+ */
+function folderOfDocument(doc: OpenDocument): string | null {
+  const self = doc.localId ? library.entries.find((e) => e.local?.id === doc.localId) : undefined;
+  return self ? folderOf(self, library.folders) : doc.newFolder;
 }
 
 // --- Pictures ------------------------------------------------------------------------------
@@ -5415,6 +5446,8 @@ const askDocumentInfo = (): Promise<DocumentInfo | undefined> =>
   });
 /** The last click was a double click: change the equation it lands on, once the selection says which. */
 let editMathUntil = 0;
+// A key or a right-click after the double click is something else: an equation it picks is not edited.
+for (const type of ['keydown', 'contextmenu'] as const) window.addEventListener(type, () => (editMathUntil = 0), true);
 
 function setSelectedPicture(picture: SelectionUpdate['picture']): void {
   session.selectedPicture = picture ?? null;
@@ -5519,9 +5552,9 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
   const editable = FORMATS[session.doc.kind].editable;
   // As in Word: the clipboard, then formatting the text, then the word's synonyms, then what can be put on it (a link, a comment).
   const items: PopupItem[] = [...clipboardItems(), 'separator', ...(editable ? [...commandItems(TEXT_MENU_FORMAT), 'separator' as const] : [])];
-  // A file that can't be edited offers no synonyms to put in: only the clipboard. Nor does a selection of more than the word.
+  // A file that can't be edited offers no synonyms to put in: only the clipboard. Nor does a selection of more than the word, when the word is part of it.
   const selected = session.selection.text.trim();
-  if (!editable || (selected && word && selected !== word.text)) word = undefined;
+  if (!editable || (word && selected.length > word.text.length && selected.includes(word.text))) word = undefined;
   if (word) {
     const selectWord = () => send({ kind: 'select', paragraph: word.paragraph, from: word.from, to: word.to });
     // The menu opens at once: the synonyms come from the layout worker (which fetches the thesaurus the first time) and fill the submenu when they arrive.
@@ -6276,7 +6309,7 @@ function press(e: Press): void {
     if (awaitingSelection) pendingPictureEdit = { page: hit.page.id, x: hit.x, y: hit.y };
   }
   const unit = e.word || clicks === 2 ? 'word' : clicks >= 3 ? 'paragraph' : 'character';
-  if (clicks === 2) editMathUntil = performance.now() + 1000;
+  editMathUntil = clicks === 2 ? performance.now() + 1000 : 0; // any other press ends the double click's wait
   const extend = e.shiftKey && unit === 'character';
   send({ kind: 'pointer', page: hit.page.id, x: hit.x, y: hit.y, extend, unit, snap: e.touch && unit === 'character' && !extend });
   awaitingSelection = true;
@@ -7023,6 +7056,8 @@ function toggleRuler(): void {
 
 /** Print, Flow or the page grid. Print and Flow are remembered for this kind of file; the grid lasts until another document opens. */
 function setViewMode(mode: ViewMode): void {
+  // The status bar's buttons and Alt+G come here too: what the View menu doesn't offer for this kind, they don't do.
+  if (!formatAllows(FORMATS[session.doc.kind], mode === 'grid' ? { kind: 'toggleGrid' } : { kind: 'viewMode', mode })) return;
   if (mode === 'grid') {
     if (session.view.grid) return;
     session.view.grid = true;
@@ -7140,7 +7175,8 @@ attachTextInput(input, {
     if (commands.some((command) => command.kind !== 'move' && command.kind !== 'selectAll') && bookRefuses()) return;
     for (const command of commands) send(command);
   },
-  copy: () => session.selection.text,
+  // An equation alone has no text, and its HTML comes a moment after it is picked: until then nothing is copied, and Cut deletes nothing.
+  copy: () => (session.selection.text || selectedHtml() ? session.selection.text : null),
   copyHtml: selectedHtml,
   copyOther: (cut) => copyDrawing(cut) || copySelectedPicture(cut),
   cut: () => {
@@ -10435,6 +10471,7 @@ function updateFooter(): void {
     view: session.view.grid ? 'grid' : reflowing() ? 'flow' : 'print',
     canFlow: !session.annotating && !isPicture() && !isDrawing(),
     text: null,
+    noViews: isPicture() || isDrawing(),
   });
 }
 

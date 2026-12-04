@@ -17,7 +17,7 @@ export interface SearchFilterOptions {
   placeholder: string;
   /** The list the box filters: its children are its rows and separators. */
   list: HTMLElement;
-  /** Which children are rows (the rest that are `[role="separator"]` are separators). */
+  /** Which children are rows (the rest that are `[role="separator"]`, or `.wm-sep` in a list box, where a separator has no role, are separators). */
   rowSelector: string;
   /** A row's text to match; its text content when not given. */
   labelOf?: (row: HTMLElement) => string;
@@ -52,7 +52,7 @@ export function searchFilter(options: SearchFilterOptions): { el: HTMLElement; i
     let pending: HTMLElement | null = null;
     for (const child of Array.from(list.children) as HTMLElement[]) {
       if (child === el) continue;
-      if (child.getAttribute('role') === 'separator') {
+      if (child.getAttribute('role') === 'separator' || child.classList.contains('wm-sep')) {
         child.hidden = true;
         if (seen) pending = child;
       } else if (child.matches(rowSelector) && !child.hidden) {

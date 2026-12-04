@@ -34,9 +34,12 @@ import { passwordOpens, protect, refuses } from './protection.ts';
 import { displayText, editText } from './format/display.ts';
 import type { Edges, StyleChange } from './format/styleChange.ts';
 import { parseInput } from './input.ts';
+import { currentRegion, sortRegion } from './region.ts';
 import type { Changed, EditOp } from './protocol.ts';
 
 /** The most cells one edit may fill (typing into a whole column fills a million). */
+export { currentRegion, sortRegion } from './region.ts';
+
 const MAX_FILL = 4_000_000;
 
 type SizesState = ReturnType<Sizes['state']>;
@@ -83,6 +86,8 @@ interface BookSnapshot {
 }
 
 interface Step {
+  /** Which step this is, for a column widened to fit it (History.join). */
+  id: number;
   op: EditOp;
   sheet: number;
   before: BookSnapshot;
@@ -92,6 +97,7 @@ interface Step {
 export class History {
   private undoStack: Step[] = [];
   private redoStack: Step[] = [];
+  private steps = 0;
   limit = 100;
 
   constructor(private readonly book: Workbook) {}
@@ -105,7 +111,7 @@ export class History {
   }
 
   apply(sheetIndex: number, op: EditOp): Changed {
-    if (op.kind === 'columnWidth' && op.join) return this.join(sheetIndex, op);
+    if (op.kind === 'columnWidth' && op.join !== undefined) return this.join(sheetIndex, op);
     const book = this.book;
     const sheet = book.sheets[sheetIndex];
     const before = snapshot(book, sheetIndex, op);
@@ -113,7 +119,9 @@ export class History {
     if (changed.message && !changed.ranges.length && !changed.info) return changed;
     if (op.kind === 'activeSheet') return changed;
     const after = snapshot(book, sheetIndex, op);
-    this.undoStack.push({ op, sheet: sheetIndex, before, after });
+    const id = ++this.steps;
+    this.undoStack.push({ id, op, sheet: sheetIndex, before, after });
+    changed.step = id;
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack = [];
     if (isWorksheet(sheet)) markDirty(sheet, op);
@@ -121,21 +129,26 @@ export class History {
   }
 
   /**
-   * A column widened to fit what the last edit put in it: part of that edit, undone with it. With no edit before it (a
-   * file just opened) it is part of the opening, and not undone. After an undo it is dropped: the edit it fits is gone.
+   * A column widened to fit what an edit put in it (`op.join`, the step that edit made): part of that edit, undone with
+   * it. It comes a few round trips after the edit, so it is dropped unless that edit is still the last step (another edit
+   * came first, or it was undone): joined to another, it would be undone with that one. 0: a file just opened, whose
+   * columns are fitted as part of the opening: no step, never undone.
    */
   private join(sheetIndex: number, op: Extract<EditOp, { kind: 'columnWidth' }>): Changed {
-    if (this.redoStack.length) return { ranges: [] };
     const sheet = this.book.sheets[sheetIndex];
+    if (!op.join) {
+      const changed = applyEdit(this.book, sheetIndex, op);
+      if (isWorksheet(sheet)) markDirty(sheet, op);
+      return changed;
+    }
     const prev = this.undoStack[this.undoStack.length - 1];
-    if (prev && (prev.sheet !== sheetIndex || !prev.before.sheet || !prev.after.sheet)) return { ranges: [] };
+    if (this.redoStack.length || !prev || prev.id !== op.join) return { ranges: [] };
+    if (prev.sheet !== sheetIndex || !prev.before.sheet || !prev.after.sheet) return { ranges: [] };
     const before = snapshot(this.book, sheetIndex, op);
     const changed = applyEdit(this.book, sheetIndex, op);
     if (isWorksheet(sheet)) markDirty(sheet, op);
-    if (prev) {
-      prev.before.sheet!.sizes ??= before.sheet?.sizes;
-      prev.after.sheet!.sizes = snapshot(this.book, sheetIndex, op).sheet?.sizes;
-    }
+    prev.before.sheet.sizes ??= before.sheet?.sizes;
+    prev.after.sheet.sizes = snapshot(this.book, sheetIndex, op).sheet?.sizes;
     return changed;
   }
 
@@ -201,9 +214,10 @@ function rangeOf(op: EditOp): CellRange | null {
 
 /**
  * The cells whose contents an edit writes (null when it writes none, or could write any: a Replace across the sheet is
- * checked cell by cell where it is made). The sheet worker keeps live ranges out of them (live/sheetRanges.ts).
+ * checked cell by cell where it is made). The sheet worker keeps live ranges out of them (live/sheetRanges.ts). `grid`:
+ * the sheet's before the edit, for the region a sort reorders.
  */
-export function contentsWritten(op: EditOp): CellRange[] | null {
+export function contentsWritten(op: EditOp, grid?: Grid): CellRange[] | null {
   const cell = (row: number, col: number): CellRange => ({ r0: row, c0: col, r1: row, c1: col });
   switch (op.kind) {
     case 'input':
@@ -214,7 +228,8 @@ export function contentsWritten(op: EditOp): CellRange[] | null {
     case 'replace':
       return op.cells ? op.cells.map((c) => cell(c.row, c.col)) : null;
     case 'sort':
-      return [op.range];
+      // What the sort reorders, which may be wider than what was selected (sortRegion): worked out before it.
+      return [grid ? sortRegion(grid, op.range) : op.range];
     case 'fill':
       return [op.target];
     case 'pasteCells':
@@ -543,7 +558,7 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
         sheet.pivots = before;
         return { ranges: [], message: done.message };
       }
-      return { ranges: done.range ? [done.range] : [] };
+      return { ranges: done.range ? [done.range] : [], pivots: done.range ? [done.range] : [] };
     }
     case 'refreshPivots': {
       const ranges: CellRange[] = [];
@@ -554,7 +569,7 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
         message ??= done.message;
       }
       if (!sheet.pivots.length) message = 'noPivots';
-      return { ranges, ...(message && { message }) };
+      return { ranges, pivots: [...ranges], ...(message && { message }) };
     }
     case 'insertSparklines': {
       const r = op.range;
@@ -798,70 +813,6 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
       sheet.merges = sheet.merges.filter((x) => x.r1 < op.range.r0 || x.r0 > op.range.r1 || x.c1 < op.range.c0 || x.c0 > op.range.c1);
       return { ranges: [op.range] };
   }
-}
-
-/** The block of filled cells around a cell (Excel's current region): grown while any cell next to it holds something. */
-export function currentRegion(grid: Grid, row: number, col: number): CellRange {
-  const filled = (r: number, c: number) => r >= 0 && c >= 0 && (grid.columns[c]?.kind(r) ?? Kind.Empty) !== Kind.Empty;
-  let r0 = row;
-  let r1 = row;
-  let c0 = col;
-  let c1 = col;
-  for (let grew = true; grew; ) {
-    grew = false;
-    const rowHas = (r: number) => r >= 0 && r < MAX_ROWS && Array.from({ length: c1 - c0 + 3 }, (_, i) => c0 - 1 + i).some((c) => filled(r, c));
-    const colHas = (c: number) => c >= 0 && c < MAX_COLUMNS && Array.from({ length: r1 - r0 + 3 }, (_, i) => r0 - 1 + i).some((r) => filled(r, c));
-    if (rowHas(r0 - 1)) (r0--, (grew = true));
-    if (r1 < grid.rows && rowHas(r1 + 1)) (r1++, (grew = true));
-    if (colHas(c0 - 1)) (c0--, (grew = true));
-    if (c1 < grid.cols && colHas(c1 + 1)) (c1++, (grew = true));
-  }
-  return { r0, c0, r1, c1 };
-}
-
-/**
- * The cells a sort reorders. One cell: the block around it. Whole columns: the block of data they are part of, every
- * column of it, so a row's cells stay together (Excel's "expand the selection"). Any other range: just it.
- */
-export function sortRegion(grid: Grid, range: CellRange): CellRange {
-  if (range.r0 === range.r1 && range.c0 === range.c1) return currentRegion(grid, range.r0, range.c0);
-  const clamped = { ...range, r1: Math.min(range.r1, Math.max(grid.rows - 1, range.r0)) };
-  if (range.r0 !== 0 || range.r1 < MAX_ROWS - 1) return clamped;
-  // Linear in the cells looked at (currentRegion grows a row at a time, too slow for a column of 100,000 rows).
-  const filled = (r: number, c: number) => (grid.columns[c]?.kind(r) ?? Kind.Empty) !== Kind.Empty;
-  const extent = (c: number): [number, number] | null => {
-    let first = -1;
-    let last = -1;
-    for (let r = 0; r < grid.rows; r++) {
-      if (!filled(r, c)) continue;
-      if (first < 0) first = r;
-      last = r;
-    }
-    return first < 0 ? null : [first, last];
-  };
-  const hasIn = (c: number, r0: number, r1: number) => {
-    if (c < 0 || c >= grid.cols) return false;
-    for (let r = r0; r <= r1; r++) if (filled(r, c)) return true;
-    return false;
-  };
-  let r0 = Infinity;
-  let r1 = -1;
-  const take = (c: number) => {
-    const e = extent(c);
-    if (e) [r0, r1] = [Math.min(r0, e[0]), Math.max(r1, e[1])];
-  };
-  const c1Max = Math.min(range.c1, Math.max(grid.cols - 1, range.c0));
-  for (let c = range.c0; c <= c1Max; c++) take(c);
-  if (r1 < 0) return clamped;
-  let c0 = range.c0;
-  let c1 = c1Max;
-  // Grow sideways while the column next to the block holds data in its rows.
-  for (let grew = true; grew; ) {
-    grew = false;
-    if (hasIn(c0 - 1, r0, r1)) (take(--c0), (grew = true));
-    if (hasIn(c1 + 1, r0, r1)) (take(++c1), (grew = true));
-  }
-  return { r0, c0, r1, c1 };
 }
 
 /** Excel's sort order: numbers, then text (any case), then logicals, then errors; empty cells always last. */

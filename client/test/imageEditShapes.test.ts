@@ -13,11 +13,12 @@ const text: Shape = { id: 't', tool: 'text', color: '#000', width: 4, points: [{
 const fill: Shape = { id: 'f', tool: 'fill', color: '#0f0', width: 1, points: [{ x: 5, y: 5 }] };
 const group: Shape = { id: 'g', tool: 'group', color: '#000', width: 1, points: [] };
 
-test('a quarter turn moves every shape to where its pixels went, and turns the ones drawn whole', () => {
+test('a quarter turn moves every shape to where its pixels went, and turns only the shapes drawn whole (text, bubbles, steps)', () => {
   // A 100 × 80 picture turned right is 80 × 100: (x, y) goes to (80 - y, x).
   const [r, t, f, g] = editShapes([rect, text, fill, group], { op: 'rotate', turns: 1 }, 100, 80);
   assert.deepEqual(r.points, [{ x: 60, y: 10 }, { x: 20, y: 30 }]);
-  assert.equal(r.rotation, 90);
+  // A rectangle's corners already moved with the pixels; turning it as well would turn it twice.
+  assert.equal(r.rotation, undefined);
   const c = shapeCenter(text);
   const moved = shapeCenter(t);
   assert.deepEqual({ x: Math.round(moved.x * 100) / 100, y: Math.round(moved.y * 100) / 100 }, { x: Math.round((80 - c.y) * 100) / 100, y: Math.round(c.x * 100) / 100 });

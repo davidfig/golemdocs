@@ -125,6 +125,8 @@ let mediaCount = 0;
 const single = (row: number, col: number): CellRange => ({ r0: row, c0: col, r1: row, c1: col });
 /** A column's width for its widest text: the text, its padding on both sides, and a little room, as Excel leaves. */
 const fitWidth = (text: number): number => Math.ceil(text + 2 * CELL_PAD + 3);
+/** How many rows a column's width is fitted to at most: a file's first rows when it opens, the first of a range typed into. */
+const FIT_ROWS = 4096;
 /** The columns of a range edited, to fit to what was put in them (at most 32). */
 const columnsOf = (r: CellRange): number[] => range(r.c0, Math.min(r.c1, r.c0 + 31));
 const norm = (a: { row: number; col: number }, b: { row: number; col: number }): CellRange => ({ r0: Math.min(a.row, b.row), c0: Math.min(a.col, b.col), r1: Math.max(a.row, b.row), c1: Math.max(a.col, b.col) });
@@ -376,7 +378,7 @@ export class SheetEditorView {
         if (this.fitOnOpen) {
           this.fitOnOpen = false;
           const cols = this.info?.cols ?? 0;
-          if (cols) void this.fitNumbers(range(0, Math.min(cols, 64) - 1), { opening: true });
+          if (cols) void this.fitNumbers(range(0, Math.min(cols, 64) - 1), { rows: [0, FIT_ROWS - 1], join: 0 });
         }
         break;
       case 'image':
@@ -950,7 +952,9 @@ export class SheetEditorView {
         .catch(() => {});
     } else if (commit && text !== before) {
       void this.edit({ kind: 'input', range, text }).then((changed) => {
-        if (changed?.ranges.length) void this.fitNumbers(columnsOf(changed.ranges[0]));
+        // Only the cells just written are measured, as Excel widens for the value typed (not the whole column).
+        const w = changed?.ranges[0];
+        if (w && changed.step) void this.fitNumbers(columnsOf(w), { rows: [w.r0, Math.min(w.r1, w.r0 + FIT_ROWS - 1)], join: changed.step });
       });
     } else if (!commit) {
       this.formulaInput.value = this.content.input;
@@ -1153,9 +1157,9 @@ export class SheetEditorView {
   /** An edit that lays a pivot table out again; its columns then fit what it shows. */
   private async pivotEdit(op: EditOp): Promise<void> {
     const changed = await this.edit(op);
-    if (!changed?.ranges.length || changed.message) return;
-    const cols = [...new Set(changed.ranges.flatMap((r) => columnsOf(r)))].sort((a, b) => a - b);
-    await this.fitNumbers(cols, { pivot: true });
+    if (!changed?.step || changed.message) return;
+    // Each pivot's own rows: a long title above it, or other data in its columns, does not widen them.
+    for (const r of changed.pivots ?? []) await this.fitNumbers(columnsOf(r), { rows: [r.r0, r.r1], join: changed.step, pivot: true });
   }
 
   /** Select Data: the chart's series and categories in a dialog. */
@@ -1932,9 +1936,12 @@ export class SheetEditorView {
     for (let i = 0; i < cols.length; i++) void this.edit({ kind: 'columnWidth', cols: [cols[i]], size: sizes[i] });
   }
 
-  /** The width of a column's widest shown text (only its numbers' and dates': `numbers`), or null if the worker is gone. */
-  private async widestText(col: number, numbers: boolean): Promise<number | null> {
-    const reply = await this.ask<Extract<FromWorker, { t: 'columnTexts' }>>({ t: 'columnTexts', id: this.id(), sheet: this.sheetIndex, col, numbers }).catch(() => null);
+  /**
+   * The width of a column's widest shown text (only its numbers' and dates': `numbers`; only rows `rows[0]` to `rows[1]`
+   * if given), or null if the worker is gone.
+   */
+  private async widestText(col: number, numbers: boolean, rows?: [number, number]): Promise<number | null> {
+    const reply = await this.ask<Extract<FromWorker, { t: 'columnTexts' }>>({ t: 'columnTexts', id: this.id(), sheet: this.sheetIndex, col, numbers, r0: rows?.[0], r1: rows?.[1] }).catch(() => null);
     if (!reply) return null;
     const missing = [...new Set(reply.texts.map(([, s]) => s))].filter((s) => !this.renderer.styleOf(s));
     if (missing.length) {
@@ -1951,21 +1958,22 @@ export class SheetEditorView {
   }
 
   /**
-   * Widens columns of the default width whose numbers or dates would show as ####, as Excel does when one is typed: the
-   * widening is part of that edit (undone with it). `opening`: a CSV file just read, whose columns are fitted without
-   * counting as a change to it. `pivot`: the columns a pivot table was laid out in, widened for all their text, whatever
-   * their width (Excel's "autofit column widths on update").
+   * Widens columns of the default width whose numbers or dates in `rows` would show as ####, as Excel does when one is
+   * typed: the widening is part of that edit (`join`, the undo step it made), undone with it, and dropped if another edit
+   * came first. `join` 0: a CSV file just read, whose columns are fitted without counting as a change to it. `pivot`: the
+   * columns a pivot table was laid out in, widened for all the text in its rows, whatever their width (Excel's "autofit
+   * column widths on update").
    */
-  private async fitNumbers(cols: number[], how: { opening?: boolean; pivot?: boolean } = {}): Promise<void> {
+  private async fitNumbers(cols: number[], how: { rows: [number, number]; join: number; pivot?: boolean }): Promise<void> {
     const sheet = this.sheetIndex;
     for (const c of cols) {
       const g = this.geometry;
       if (!g || this.readOnly || sheet !== this.sheetIndex) return;
       if ((g.cols.custom(c) && !how.pivot) || g.cols.hidden(c)) continue;
-      const widest = await this.widestText(c, !how.pivot);
+      const widest = await this.widestText(c, !how.pivot, how.rows);
       if (widest === null || sheet !== this.sheetIndex) return;
       const need = widest ? fitWidth(widest) : 0;
-      if (need > (this.geometry ?? g).cols.size(c)) await this.edit({ kind: 'columnWidth', cols: [c], size: need, join: true }, how.opening);
+      if (need > (this.geometry ?? g).cols.size(c)) await this.edit({ kind: 'columnWidth', cols: [c], size: need, join: how.join }, !how.join);
     }
   }
 

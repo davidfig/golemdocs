@@ -106,6 +106,16 @@ test('toPng leaves PNG, JPEG and WebP alone', async () => {
   assert.equal(fake.bitmaps.length, 0);
 });
 
+test('toPng names a PNG, JPEG or WebP for what it is, whatever it was called', async () => {
+  const png = pngBytes(2, 2, 5);
+  const jpeg = jpegBytes(8, 8);
+  assert.deepEqual(await toPng('picture.pdf', png), { name: 'picture.png', bytes: png });
+  assert.deepEqual(await toPng('Report.docx', jpeg), { name: 'Report.jpg', bytes: jpeg });
+  assert.equal((await toPng('photo.jpeg', jpeg)).name, 'photo.jpeg');
+  assert.equal((await toPng('photo.png', jpeg)).name, 'photo.jpg');
+  assert.equal(fake.bitmaps.length, 0);
+});
+
 test('toPng converts other pictures to PNG and renames them, keeping dots in the stem', async () => {
   const out = await toPng('my.scan.v2.gif', GIF);
   assert.equal(out.name, 'my.scan.v2.png');

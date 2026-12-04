@@ -49,7 +49,7 @@ The app draws with glyph atlases (images), which a PDF can't use. So next to eac
 - Font, size and color apply to a whole block. A block or text box can be set in any family the app has a font file for (Arial, Times New Roman, Courier New, Calibri, Cambria, Segoe UI, Comic Sans MS), or in Helvetica, Times or Courier. Georgia isn't offered: its source is a variable font, which can't be embedded as bold or italic yet.
 - The renderer draws upright text, rectangles, straight lines and pictures; other drawings and shadings are edited (they can be selected, moved and deleted) but not shown.
 - Scanned pages are a picture: there is no text to edit. Use a white-out or redaction, or add text.
-- Encrypted files are decrypted on open and saved unencrypted, as everywhere else. One that needs a password to be read asks for it first (`askPdfPassword`, `ui/pdfPassword.ts`, built on the shared `showForm` dialog), again after a wrong one; `open` in `main.ts` decrypts it on the page (`formats/pdfUnlock.ts`, loaded only for a PDF whose bytes name `/Encrypt`) and opens the decrypted copy. Cancel opens nothing.
+- Encrypted files are decrypted on open and saved unencrypted, as everywhere else. One that needs a password to be read asks for it first (`askPdfPassword`, `ui/pdfPassword.ts`, built on the shared `showForm` dialog), again after a wrong one; `open` in `main.ts` decrypts it on the page (`formats/pdfUnlock.ts`, part of the PDF chunk, asked only for a PDF whose bytes name `/Encrypt`) and opens the decrypted copy. Cancel opens nothing.
 
 ## Testing
 

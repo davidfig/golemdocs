@@ -995,12 +995,14 @@ class OpenDocument {
 
   /**
    * Once the selection has settled, sends it as HTML so a copy carries bold, italics and the rest (the writer loads only now).
-   * A selection with no text (a picture or an equation) is sent too: its HTML is all a copy of it has.
+   * An equation selected alone is sent too: its HTML is all a copy of it has.
    */
   private scheduleSelectionHtml(editor: Editor, update: SelectionUpdate): void {
     clearTimeout(this.selectionHtmlTimer);
     const { text } = update;
     if (!update.selected || text.length > SELECTION_HTML_LIMIT) return;
+    // A picture alone is copied as a picture (copyPicture), never as HTML: none is made for it, which would carry it whole.
+    if (!text && !editor.selectedMath()) return;
     const key = selectionKey(update);
     this.selectionHtmlTimer = setTimeout(async () => {
       taskLog.begin('selection as HTML');
@@ -1911,6 +1913,33 @@ class OpenDocument {
     return writeRoomDocument({ docx: await this.document!.write(), lens: this.format, origin: this.origin, extensions: currentExtensions(this) });
   }
 
+  /**
+   * Loads the font pages (script, symbol, CJK, emoji pages and fonts) that someone else's change needs, or null when it needs none.
+   * Their text arrives already in the document, so unlike typed text it cannot wait for its pages before it goes in: the caller
+   * lays out once they are loaded, and a paragraph laid out meanwhile (with boxes) is laid out again.
+   */
+  private remotePages(change: { changed: Set<Paragraph>; structural: boolean }): Promise<void> | null {
+    const { session, document } = this;
+    if (!session || !document) return null;
+    let load: Promise<void>;
+    // A whole header, table or section may have come: look through the document, as for a file changed on disk.
+    if (change.structural) load = session.ensureFor(document);
+    else {
+      let text = '';
+      for (const paragraph of change.changed) text += paragraphText(paragraph);
+      if (!/[^\u0000-\u009f]/.test(text)) return null;
+      load = session.ensurePages(text);
+    }
+    const version = session.fonts.pageVersion;
+    return load.then(
+      () => {
+        if (this.session !== session || this.closed || session.fonts.pageVersion === version) return;
+        session.invalidate(change.changed, { structural: change.structural });
+      },
+      (error: unknown) => console.error(error),
+    );
+  }
+
   /** What the room needs from this document. */
   private roomHost(): RoomHost {
     return {
@@ -1928,7 +1957,9 @@ class OpenDocument {
           for (const person of this.people.values()) if (person.selection) person.selection = Replica.mapSelection(person.selection, change.mapping);
           this.edited = true;
           post({ type: 'remoteEdit', doc: this.doc });
-          void this.pump();
+          const pages = this.remotePages(change);
+          if (pages) void pages.then(() => this.pump());
+          else void this.pump();
         }
         this.postRoomState();
       },
@@ -2250,6 +2281,9 @@ class OpenDocument {
     } catch {
       pasted = null;
     }
+    // Like typed text, pasted text loads the font pages it needs (scripts, symbols, CJK, emoji) before it goes in.
+    const pastedText = pasted ? contentText(pasted.blocks) : text;
+    if (/[^\u0000-\u009f]/.test(pastedText)) await session.ensurePages(pastedText).catch((error: unknown) => console.error(error));
     if (this.closed) return;
     if (pasted) this.apply({ kind: 'pasteContent', blocks: pasted.blocks, define: pasted.define });
     else if (text) this.apply({ kind: 'insertText', text });
@@ -2430,7 +2464,13 @@ class OpenDocument {
     // the text (where the caret would go to the nearest place) offers none. The menu key asks about the word at the caret.
     const under = math ? null : caret ? hit : page ? editor.charUnder(page, x, y) : null;
     if (math) {
-      editor.apply({ kind: 'select', paragraph: editor.paragraphs().indexOf(math.paragraph), from: math.offset, to: math.offset + 1 });
+      // Inside a wider selection, the menu acts on that selection, as in a table; otherwise the equation is picked.
+      const list = editor.paragraphs();
+      const at = list.indexOf(math.paragraph);
+      const [start, end] = editor.ordered();
+      const against = (p: typeof start) => list.indexOf(p.paragraph) - at || p.offset - math.offset;
+      const around = !editor.collapsed && against(start) <= 0 && against(end) >= 1 && (against(start) < 0 || against(end) > 1);
+      if (!around) editor.apply({ kind: 'select', paragraph: at, from: math.offset, to: math.offset + 1 });
       this.spell = { ...this.spell, word: undefined };
     }
     else if (under && !this.spell.issue && select && !this.readOnly && FORMATS[this.format as DocumentKind]?.editable) {
@@ -2799,7 +2839,8 @@ class OpenDocument {
     };
     // A replacement the user wrote may have characters whose font page is not loaded yet (an emoji, say).
     const session = this.session;
-    if (session && !CORE_TEXT.test(fix.text)) return session.ensurePages(fix.text).then(() => (this.closed ? undefined : replace()));
+    // Not only beyond CORE_TEXT: a core atlas's range is not every font's (Calibri has → but not ⇒, which a math page draws).
+    if (session && /[^\u0000-\u009f]/.test(fix.text)) return session.ensurePages(fix.text).then(() => (this.closed ? undefined : replace()));
     replace();
   }
 
@@ -3433,7 +3474,6 @@ async function exportAs(doc: number, request: number, to: Format, title?: string
   }
 }
 
-/** The open picture's own file, without the shapes drawn over it, answered like an export. */
 /** The open picture's own file with its shapes and this person's steps over them (see `restoreLayerHistory`). */
 async function pictureState(doc: number, request: number): Promise<void> {
   try {
@@ -3448,6 +3488,7 @@ async function pictureState(doc: number, request: number): Promise<void> {
   }
 }
 
+/** The open picture's own file, without the shapes drawn over it, answered like an export. */
 async function pictureBase(doc: number, request: number): Promise<void> {
   try {
     const open = openDoc(doc);
@@ -3488,20 +3529,28 @@ function commandText(wire: WireCommand): string {
       return wire.with;
     case 'setLink':
       return wire.text;
-    case 'insertContent': {
-      let text = '';
-      const walk = (inlines: readonly { kind: string; [key: string]: any }[]) => {
-        for (const inline of inlines) {
-          if (inline.kind === 'run') for (const c of inline.content) if (c.kind === 'text') text += c.text;
-          if (inline.children) walk(inline.children);
-        }
-      };
-      walk(wire.content);
-      return text;
-    }
+    case 'insertContent':
+      return contentText(wire.content);
+    case 'pasteContent':
+      return contentText(wire.blocks);
     default:
       return '';
   }
+}
+
+/** The text of runs in content (inlines, or paragraphs and tables), however deep. */
+function contentText(nodes: readonly { kind: string; [key: string]: any }[]): string {
+  let text = '';
+  const walk = (list: readonly { kind: string; [key: string]: any }[]) => {
+    for (const node of list) {
+      if (node.kind === 'run') for (const c of node.content) if (c.kind === 'text') text += c.text;
+      if (node.children) walk(node.children);
+      if (node.rows) walk(node.rows);
+      if (node.cells) walk(node.cells);
+    }
+  };
+  walk(nodes);
+  return text;
 }
 
 /** Text without a language of its own is drawn in the catalog for the app's language. */

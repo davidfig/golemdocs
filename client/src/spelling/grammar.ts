@@ -33,10 +33,20 @@ const ABBREVIATIONS = new Set([
 ]);
 
 /**
- * Not after a helping verb or a word that takes the plain form ("does he have", "can she go", "let it do", "if he were"), where
- * the subject and verb are right as they are.
+ * Not after a helping verb (its n't forms too) or a word that takes the plain form ("does he have", "can't she go", "let it do",
+ * "if he were", "saw it go", "heard she go out"), nor after a verb that takes the subjunctive ("insist that he go", "demand he
+ * go"), where the subject and verb are right as they are.
  */
-const NOT_ASKED = String.raw`(?<!(?<![\p{L}'’])(?:do|does|did|will|would|can|could|shall|should|may|might|must|let|make|makes|made|help|helps|helped|if|wish|though)\s+)`;
+const NOT_ASKED =
+  String.raw`(?<!(?<![\p{L}'’])(?:do|does|did|will|would|can|could|shall|should|may|might|must|` +
+  String.raw`(?:didn|doesn|don|couldn|wouldn|shouldn|mustn|isn|aren|wasn|weren|hasn|haven|hadn)['’]t|can['’]t|cannot|won['’]t|` +
+  String.raw`see|sees|saw|seen|seeing|watch|watches|watched|watching|hear|hears|heard|hearing|feel|feels|felt|feeling|notice|noticed|` +
+  String.raw`have|has|had|having|let|lets|let['’]s|make|makes|made|making|help|helps|helped|if|wish|though)\s+)` +
+  String.raw`(?<!(?<![\p{L}'’])(?:insist|insists|insisted|demand|demands|demanded|suggest|suggests|suggested|request|requests|requested|` +
+  String.raw`require|requires|required|recommend|recommends|recommended|ask|asks|asked|propose|proposed|urge|urged)\s+(?:that\s+)?)`;
+
+/** At the start of a sentence: "it go" is only an error there ("I saw it go", "have it do the work" are right). */
+const SENTENCE_START = String.raw`(?<=^|[.!?]["')\]”’]*\s+|^["“‘(]|[.!?]["')\]”’]*\s+["“‘(])`;
 
 const flipCase = (original: string, replacement: string) => (original[0] !== original[0].toLowerCase() ? replacement[0].toUpperCase() + replacement.slice(1) : replacement);
 
@@ -57,7 +67,9 @@ const PHRASES: [RegExp, string, string, string][] = [
   [new RegExp(`${BEFORE}irregardless${AFTER}`, 'giu'), 'regardless', 'spelling.rule.irregardless', 'irregardless'],
   [new RegExp(`${BEFORE}I\\s+(is|are)${AFTER}`, 'gu'), 'I am', 'spelling.rule.subjectAm', 'subject-verb'],
   [new RegExp(`${NOT_ASKED}${BEFORE}I\\s+has${AFTER}`, 'gu'), 'I have', 'spelling.rule.subjectVerb', 'subject-verb'],
-  [new RegExp(`${NOT_ASKED}${BEFORE}(he|she|it)\\s+(are|were|have|go|do|don['’]t)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
+  [new RegExp(`${NOT_ASKED}${BEFORE}(he|she)\\s+(are|were|have|go|do|don['’]t)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
+  [new RegExp(`${SENTENCE_START}${BEFORE}(it)\\s+(go|do)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
+  [new RegExp(`${NOT_ASKED}${BEFORE}(it)\\s+(are|were|have|don['’]t)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
   [new RegExp(`${NOT_ASKED}${BEFORE}(we|they|you)\\s+(is|was|has)${AFTER}`, 'giu'), '$1 %', 'spelling.rule.subjectVerb', 'subject-verb'],
 ];
 

@@ -2,7 +2,7 @@
 // (OffscreenCanvas where there is one, so it also works in the layout worker). Kept apart from
 // images.ts (which only reads headers) because it needs a browser.
 
-import { MIME, sniffImage } from './images.ts';
+import { MIME, pictureFileName, sniffImage } from './images.ts';
 import { encodePng } from './pngEncode.ts';
 import type { ImageData, ImageType } from './images.ts';
 
@@ -108,7 +108,8 @@ export async function toPng(name: string, bytes: Uint8Array): Promise<{ name: st
     const jpeg = await transcode(bytes, 'jpeg', HEIC_JPEG_QUALITY).catch(() => null);
     return jpeg ? { name: `${stem}.jpg`, bytes: jpeg } : { name: `${stem}.png`, bytes: await transcode(bytes, 'png') };
   }
-  if (image && (image.type === 'png' || image.type === 'jpeg' || image.type === 'webp')) return { name, bytes };
+  // Under the extension it is, whatever it was called: a PNG named "Photo.pdf" is "Photo.png".
+  if (image && (image.type === 'png' || image.type === 'jpeg' || image.type === 'webp')) return { name: pictureFileName(name, image.type), bytes };
   if (image) return { name: `${stem}.png`, bytes: await transcode(bytes, 'png') };
   // Not a raster type we know: SVG is drawn by an <img>, which is the one thing that renders it everywhere.
   const text = new TextDecoder().decode(bytes.subarray(0, 2048));

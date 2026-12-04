@@ -151,6 +151,7 @@ export const app: Partial<Messages> = {
   'app.switchedMd': 'Sie bearbeiten jetzt als {label}. Das Dokument behält alles andere; nur beim Herunterladen einer {extension}-Datei gehen Bilder, Schriftarten, Farben, Größen, Ausrichtung und alles andere verloren, was Markdown nicht ausdrücken kann.',
   'app.switchedTxt': 'Sie bearbeiten jetzt als {label}. Nur der Text wurde behalten.',
   'app.switchedHtml': 'Sie bearbeiten jetzt als {label}. Das Dokument behält alles andere; nur beim Herunterladen einer {extension}-Datei gehen Seitenaufbau, Kopf- und Fußzeilen sowie Kommentare verloren.',
+  'app.switchedRtf': 'Sie bearbeiten jetzt als {label}. Das Dokument behält alles andere; nur beim Herunterladen einer {extension}-Datei gehen nachverfolgte Änderungen, Fußnoten, Kopf- und Fußzeilen sowie Textfelder verloren.',
   'app.switchedLossless': 'Sie bearbeiten jetzt als {label}. Es ist nichts verloren gegangen.',
   'app.switchedXlsx': 'Sie bearbeiten jetzt als Excel-Arbeitsmappe: Die erste Tabelle des Dokuments ist ihr Blatt. Der Rest des Dokuments ist nicht in der Arbeitsmappe.',
   'app.switchedPptx': 'Sie bearbeiten jetzt als PowerPoint-Präsentation: Jede Überschrift der obersten Ebene beginnt eine Folie, mit dem Text darunter. Tabellen und Bilder sind nicht in der Präsentation.',

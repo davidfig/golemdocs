@@ -138,7 +138,9 @@ details[open] > .wm-files-row > .wm-files-twist svg {
 @media (forced-colors: active) {
   .wm-files-current,
   .wm-files-current:hover {
-    box-shadow: inset 3px 0 Highlight;
+    /* Forced colours drop box shadows: an outline marks the open document instead. */
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
   }
 }
 

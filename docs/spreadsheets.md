@@ -640,15 +640,18 @@ hands them to the open editor first (`DocumentEngine.format`), and the toolbar s
 (`SheetEditorView.formatState`, from `CellContent.look`). The Sheet menu adds number formats, decimal places, borders, wrap
 and vertical alignment, and Merge and Center. A change is one `format` edit (`format/styleChange.ts`: `restyle` makes the
 style a cell's style becomes, interned, so most cells share a few); whole columns and rows change the column's or row's own
-style and the cells in it that hold something, never a million empty cells. Sort (`sort` edit, `currentRegion`, Excel's
+style and the cells in it that hold something, never a million empty cells. Sort (`sort` edit, `sortRegion` in `sheet/region.ts`: a whole-column
+selection grows sideways to its block, and protection and live ranges are checked over that block; Excel's
 order and header guess; formulas move with their rows, their relative references as if copied). Replace and Replace All in
 the find bar (`replace` edit: the contents as typed, entered again as if typed). Double-clicking a column header's edge
-fits the column (the worker sends each style's longest texts, the page measures them with the cells' fonts). A number or
-date typed into a column of the default width that would show as `####` widens it the same way (`fitNumbers`, only
-the column's numbers measured), as a `columnWidth` edit with `join`, which History folds into the edit before it, so one
-undo takes back both; a CSV or TSV file opened with no widths of its own has its columns fitted so, without counting as a
-change. `=TODAY()`, `=NOW()` and `=DATE()` give a General cell a date format (`formulaFormat`). A pivot laid out again (Refresh, its field list, a
-field's sort or filter) widens its columns for all their text, whatever their width, the same joined way (`pivotEdit`).
+fits the column (the worker sends each style's longest texts, `sheet/columnTexts.ts`, and the page measures them with the cells' fonts). A number or
+date typed into a column of the default width that would show as `####` widens it the same way (`fitNumbers`, measuring only the cells the edit wrote, at most `FIT_ROWS`), as a `columnWidth`
+edit whose `join` is the id of the undo step it belongs to: History folds it into that step only while it is still the
+newest (nothing undone, nothing done since), and drops it otherwise, so one undo takes back both and a late fit never joins
+a later edit. A CSV or TSV file opened with no widths of its own has its columns fitted from its first `FIT_ROWS` rows
+(`join: 0`, applied without counting as a change). `=TODAY()`, `=NOW()` and `=DATE()` give a General cell a date format (`formulaFormat`). A pivot laid out again (Refresh, its field list, a
+field's sort or filter) widens its columns for all the pivot's own text (its rows only, from `Changed.pivots`), whatever their width, the
+same joined way (`pivotEdit`).
 
 **Conditional formatting** (`sheet/conditional.ts`): read from the XML around the cells (and from an image's copy of it),
 evaluated in the worker as tiles are built (`ConditionalPainter`: `cellIs`, formula rules and every rule type Excel writes a

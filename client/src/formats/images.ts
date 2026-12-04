@@ -23,6 +23,21 @@ export function keptPictureName(name: string): string {
   return /\.(gif|bmp)$/i.test(name) ? name.replace(/\.[^.]*$/, '.png') : name;
 }
 
+/** The extension a picture of each type that opens as it is (PNG, JPEG, WebP) is kept under. */
+const KEPT_EXTENSION: Partial<Record<ImageType, RegExp>> = { png: /\.png$/i, jpeg: /\.jpe?g$/i, webp: /\.webp$/i };
+const NEW_EXTENSION: Partial<Record<ImageType, string>> = { png: '.png', jpeg: '.jpg', webp: '.webp' };
+
+/**
+ * The name a PNG, JPEG or WebP picture called `name` opens under: with the extension its bytes say it
+ * is ("Photo.pdf" holding a PNG is "Photo.png"), so the document's kind, stored copies and downloads
+ * agree. A name that already says what it is (".jpeg" as much as ".jpg") is kept.
+ */
+export function pictureFileName(name: string, type: ImageType): string {
+  const kept = KEPT_EXTENSION[type];
+  if (!kept || kept.test(name)) return name;
+  return name.replace(/\.[^.]*$/, '') + NEW_EXTENSION[type];
+}
+
 // --- HEIC ---------------------------------------------------------------------------------------
 // HEIC is an ISO box file (ISO 14496-12): a `ftyp` box naming the brand, and a `meta` box that lists
 // the pictures in it, their properties (size, turn) and which is the main one. Only that much is read here;

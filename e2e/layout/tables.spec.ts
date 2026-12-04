@@ -54,7 +54,7 @@ test.describe('inserting tables', () => {
       await field.fill(value);
       await dlg.getByRole('button', { name: 'OK' }).click();
       await expect(message).toHaveText('Choose 1 to 500 rows and 1 to 63 columns.');
-      await expect(field).toHaveAttribute('aria-invalid', '');
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
       await expect(dlg).toBeVisible();
     }
     // Put right, the message goes.

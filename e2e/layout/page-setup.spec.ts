@@ -111,7 +111,7 @@ test.describe('Page Setup dialog', () => {
     await setField(dlg, 'Right', 4);
     await dlg.getByRole('button', { name: 'OK' }).click();
     await expect(dlg.getByRole('alert')).toHaveText('The left and right margins leave no room for text: make the Left margin smaller.');
-    await expect(dlg.getByRole('spinbutton', { name: 'Left', exact: true })).toHaveAttribute('aria-invalid', '');
+    await expect(dlg.getByRole('spinbutton', { name: 'Left', exact: true })).toHaveAttribute('aria-invalid', 'true');
     await dlg.getByRole('button', { name: 'Cancel' }).click();
     expect(await pageBoxes(app.page)).toEqual([{ width: 612, height: 792 }]);
   });

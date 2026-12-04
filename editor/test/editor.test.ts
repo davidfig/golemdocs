@@ -276,6 +276,79 @@ test('deleting all of a comment\'s text deletes the comment and its replies; und
   assert.equal(editor.comments().length, 2);
 });
 
+/** "alpha beta gamma" with a comment (and a reply) on "beta"; the caret ends up after it. */
+async function commentedBeta() {
+  const ctx = await setup(['alpha beta gamma']);
+  const { editor, apply } = ctx;
+  await apply({ kind: 'move', to: 'documentStart' }, { kind: 'move', to: 'wordRight' });
+  for (let i = 0; i < 4; i++) await apply({ kind: 'move', to: 'right', extend: true });
+  assert.equal(editor.selectedText(), 'beta');
+  await apply({ kind: 'addComment', text: 'Which beta?', author: 'Ada' });
+  await apply({ kind: 'replyComment', id: editor.comments()[0].id, text: 'The second', author: 'Bo' });
+  const markers = () => {
+    const p = paragraphsIn(ctx.doc.body)[0];
+    return JSON.stringify(p.children).match(/w:comment(RangeStart|RangeEnd|Reference)/g)?.length ?? 0;
+  };
+  assert.equal(markers(), 6);
+  // The text as shown: the markers are object-replacement characters in the model's text.
+  const shown = () => ctx.texts().map((t) => t.replaceAll('\uFFFC', ''));
+  return { ...ctx, markers, shown };
+}
+
+test('selecting exactly a comment\'s word and deleting it deletes the comment and all its markers', skip, async () => {
+  const { doc, editor, apply, shown, markers } = await commentedBeta();
+  await apply({ kind: 'move', to: 'documentStart' }, { kind: 'move', to: 'wordRight' });
+  for (let i = 0; i < 4; i++) await apply({ kind: 'move', to: 'right', extend: true });
+  assert.equal(editor.selectedText(), 'beta');
+  await apply({ kind: 'delete', direction: 'forward' });
+  assert.deepEqual(shown(), ['alpha  gamma']);
+  assert.equal(doc.comments.length, 0);
+  assert.deepEqual(editor.comments(), []);
+  assert.equal(markers(), 0, 'no orphaned markers are left');
+  await apply({ kind: 'insertText', text: 'x' });
+  assert.deepEqual(shown(), ['alpha x gamma'], 'the caret is where the word was');
+  editor.undo();
+  editor.undo();
+  assert.deepEqual(shown(), ['alpha beta gamma']);
+  assert.equal(doc.comments.length, 2, 'undo brings back the comment and its reply');
+  assert.equal(markers(), 6);
+  await apply({ kind: 'selectComment', id: editor.comments()[0].id });
+  assert.equal(editor.selectedText(), 'beta');
+});
+
+test('selecting a comment from its card and deleting deletes the comment', skip, async () => {
+  const { doc, editor, apply, shown, markers } = await commentedBeta();
+  await apply({ kind: 'selectComment', id: editor.comments()[0].id });
+  assert.equal(editor.selectedText(), 'beta');
+  await apply({ kind: 'delete', direction: 'backward' });
+  assert.deepEqual(shown(), ['alpha  gamma']);
+  assert.equal(doc.comments.length, 0);
+  assert.deepEqual(editor.comments(), []);
+  assert.equal(markers(), 0);
+  editor.undo();
+  assert.equal(doc.comments.length, 2);
+  assert.equal(markers(), 6);
+});
+
+test('deleting part of a comment\'s text keeps the comment and its markers', skip, async () => {
+  const { doc, editor, apply, shown, markers } = await commentedBeta();
+  await apply({ kind: 'selectComment', id: editor.comments()[0].id });
+  // Shrink the selection by one character: "bet".
+  await apply({ kind: 'move', to: 'left', extend: true });
+  assert.equal(editor.selectedText(), 'bet');
+  await apply({ kind: 'delete', direction: 'backward' });
+  assert.deepEqual(shown(), ['alpha a gamma']);
+  assert.equal(doc.comments.length, 2);
+  assert.equal(markers(), 6);
+  await apply({ kind: 'selectComment', id: editor.comments()[0].id });
+  assert.equal(editor.selectedText(), 'a');
+  // Text next to the comment, but none of it, leaves it too.
+  await apply({ kind: 'move', to: 'documentStart' }, { kind: 'move', to: 'wordRight', extend: true });
+  await apply({ kind: 'delete', direction: 'backward' });
+  assert.equal(doc.comments.length, 2);
+  assert.equal(markers(), 6);
+});
+
 test('a comment with nothing selected goes on the word at the caret', skip, async () => {
   const { editor, apply } = await setup(['Hello world']);
   await apply({ kind: 'move', to: 'documentEnd' }, { kind: 'move', to: 'left' }, { kind: 'addComment', text: 'Which?', author: 'Ada' });

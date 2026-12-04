@@ -145,6 +145,7 @@ export const app: Partial<Messages> = {
   'app.switchedMd': '이제 {label}(으)로 편집합니다. 문서에는 나머지가 모두 유지되며, {extension} 파일로 다운로드할 때만 그림, 글꼴, 색, 크기, 정렬 등 Markdown으로 표현할 수 없는 것이 빠집니다.',
   'app.switchedTxt': '이제 {label}(으)로 편집합니다. 텍스트만 남았습니다.',
   'app.switchedHtml': '이제 {label}(으)로 편집합니다. 문서에는 나머지가 모두 유지되며, {extension} 파일로 다운로드할 때만 페이지 설정, 머리글과 바닥글, 메모가 빠집니다.',
+  'app.switchedRtf': '이제 {label}(으)로 편집합니다. 문서에는 나머지가 모두 유지되며, {extension} 파일로 다운로드할 때만 변경 내용 추적, 각주, 머리글과 바닥글, 텍스트 상자가 빠집니다.',
   'app.switchedLossless': '이제 {label}(으)로 편집하고 있습니다. 손실된 내용은 없습니다.',
   'app.switchedXlsx': '이제 Excel 통합 문서로 편집합니다: 문서의 첫 번째 표가 시트가 되었습니다. 문서의 나머지는 통합 문서에 없습니다.',
   'app.switchedPptx': '이제 PowerPoint 프레젠테이션으로 편집합니다: 문서의 최상위 제목마다 슬라이드가 시작되고 그 아래 텍스트가 들어갑니다. 표와 그림은 프레젠테이션에 없습니다.',

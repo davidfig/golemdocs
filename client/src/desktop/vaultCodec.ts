@@ -96,7 +96,7 @@ export async function toVaultFile(stored: Uint8Array, name: string, fonts: Vault
   if (format === 'pdf' && wdoc.original && (!wdoc.document || wdoc.manifest.pagesCurrent)) return annotatedPdf(wdoc.original, wdoc.extensions, () => editFonts(fonts));
   let document: WordDocument;
   if (wdoc.document) document = await WordDocument.read(wdoc.document);
-  else if (wdoc.original) document = await reflow(wdoc.original, wdoc.extensions); // a PDF not reflowed yet, kept as another format
+  else if (wdoc.original) document = await reflow(wdoc.original, wdoc.extensions, () => editFonts(fonts)); // a PDF not reflowed yet, kept as another format
   else return null;
   if (format === 'docx' && wdoc.document && !hasExtensions(wdoc.extensions)) return wdoc.document;
   const extensions = await withDrawingText(document, wdoc.manifest.lens, wdoc.extensions);

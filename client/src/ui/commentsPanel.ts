@@ -411,10 +411,10 @@ export class CommentsPanel {
   }
 }
 
-/** What a redraw depends on: the comments and the open thread. */
 /** How often the comments' times are said again. */
 const TIMES_MS = 30_000;
 
+/** What a redraw depends on: the comments and the open thread. */
 function renderKey(comments: readonly CommentInfo[], active: string | null): string {
   return JSON.stringify([comments.map(({ id, author, initials, date, text, parentId, resolved }) => [id, author, initials, date, text, parentId, resolved]), active]);
 }

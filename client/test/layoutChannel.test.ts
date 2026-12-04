@@ -31,3 +31,21 @@ test('a pane with nothing open in the worker keeps its Flow width for the next d
   assert.equal(reflows(sent).at(-1)!.doc, sentNow[0].doc);
   assert.equal(reflows(sent).at(-1)!.width, 400);
 });
+
+test('a worker that crashes says so as a crash, so the file is not blamed for it', () => {
+  const sent: ToWorker[] = [];
+  const worker = { postMessage: (m: ToWorker) => sent.push(m), onmessage: null, onerror: null } as unknown as Worker & { onerror: (e: { message: string }) => void; onmessage: (e: { data: unknown }) => void };
+  const conn = new LayoutConnection(() => {}, { startWorker: () => worker });
+  const channel = new LayoutChannel(conn);
+  const errors: [string, boolean | undefined][] = [];
+  channel.open({ kind: 'welcome' } as never, { error: (message: string, crashed?: boolean) => errors.push([message, crashed]) } as never);
+  const doc = (sent.find((m) => 'doc' in m && typeof m.doc === 'number') as { doc: number }).doc;
+  // A file the worker could not read is reported as such…
+  worker.onmessage({ data: { type: 'error', doc, message: 'not a zip' } });
+  // …and a crash of the worker itself as a crash, with its words or the app's own.
+  worker.onerror({ message: '' });
+  assert.deepEqual(errors, [
+    ['not a zip', undefined],
+    ['The layout engine failed to start.', true],
+  ]);
+});

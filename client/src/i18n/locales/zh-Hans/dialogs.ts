@@ -210,9 +210,10 @@ export const dialogs: Partial<Messages> = {
   'dialogs.share.folderPublicNote': '任何拥有链接的人无需登录即可阅读此文件夹中的所有文件。文件之间的链接可用，指向文件夹以外内容的链接不可用。会请求搜索引擎不要收录。',
   // A PDF locked with a password
   'dialogs.pdfPassword.title': "需要密码",
-  'dialogs.pdfPassword.intro': "“{name}”受密码保护。输入密码以打开文档。Golem Docs 保存的副本不带密码。",
+  'dialogs.pdfPassword.intro': "“{name}”受密码保护。输入密码以打开文档。保存或下载时，它仍受同一密码保护。",
   'dialogs.pdfPassword.label': "密码",
   'dialogs.pdfPassword.open': "打开",
   'dialogs.pdfPassword.wrong': "密码不正确。请重试。",
   'dialogs.pdfPassword.cancelled': "未打开 {name}：需要它的密码。",
+  'dialogs.pdfPassword.unlockedCopy': "转换后的文档不受该 PDF 的密码保护。",
 };

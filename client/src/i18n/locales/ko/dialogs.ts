@@ -210,9 +210,10 @@ export const dialogs: Partial<Messages> = {
   'dialogs.share.folderPublicNote': '링크가 있는 사람은 누구나 로그인하지 않고 이 폴더의 모든 파일을 읽을 수 있습니다. 폴더 안 파일끼리의 링크는 작동하지만 폴더 밖으로의 링크는 작동하지 않습니다. 검색 엔진에는 표시하지 않도록 요청합니다.',
   // A PDF locked with a password
   'dialogs.pdfPassword.title': "암호 필요",
-  'dialogs.pdfPassword.intro': "“{name}”은(는) 암호로 보호되어 있습니다. 문서를 열려면 암호를 입력하세요. Golem Docs는 암호 없이 사본을 보관합니다.",
+  'dialogs.pdfPassword.intro': "“{name}”은(는) 암호로 보호되어 있습니다. 문서를 열려면 암호를 입력하세요. 저장하거나 다운로드해도 같은 암호로 계속 보호됩니다.",
   'dialogs.pdfPassword.label': "암호",
   'dialogs.pdfPassword.open': "열기",
   'dialogs.pdfPassword.wrong': "암호가 올바르지 않습니다. 다시 시도하세요.",
   'dialogs.pdfPassword.cancelled': "{name}을(를) 열지 않았습니다: 암호가 필요합니다.",
+  'dialogs.pdfPassword.unlockedCopy': "변환된 문서는 PDF의 암호로 보호되지 않습니다.",
 };

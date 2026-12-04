@@ -210,9 +210,10 @@ export const dialogs: Catalog = {
   'dialogs.share.folderPublicNote': 'Любой, у кого есть ссылка, может читать все файлы в этой папке без входа. Ссылки между её файлами работают, ссылки на что-либо вне её — нет. Поисковым системам запрещено её индексировать.',
   // A PDF locked with a password
   'dialogs.pdfPassword.title': "Требуется пароль",
-  'dialogs.pdfPassword.intro': "«{name}» защищён паролем. Введите его, чтобы открыть документ. Golem Docs хранит копию без пароля.",
+  'dialogs.pdfPassword.intro': "«{name}» защищён паролем. Введите его, чтобы открыть документ. При сохранении и скачивании он остаётся защищён тем же паролем.",
   'dialogs.pdfPassword.label': "Пароль",
   'dialogs.pdfPassword.open': "Открыть",
   'dialogs.pdfPassword.wrong': "Пароль неверный. Попробуйте ещё раз.",
   'dialogs.pdfPassword.cancelled': "{name} не открыт: нужен его пароль.",
+  'dialogs.pdfPassword.unlockedCopy': "Преобразованный документ не защищён паролем PDF.",
 };

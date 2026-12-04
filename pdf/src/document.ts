@@ -30,6 +30,12 @@ export interface SaveOptions {
   objectStreams?: boolean;
   /** Flate-compress streams that have no filter (default true). */
   compress?: boolean;
+  /**
+   * Encrypt the saved file as the document this handler opened was (its `security`): the same /Encrypt dictionary, the
+   * first /ID and the same file key, so the same user and owner passwords open it and its permissions stay. Full saves only.
+   * See `relock`.
+   */
+  encrypt?: StandardSecurityHandler;
 }
 
 interface ObjectStreamData {
@@ -532,6 +538,7 @@ export class PdfDocument {
   private async saveFull(options: SaveOptions): Promise<Uint8Array> {
     const compress = options.compress ?? true;
     const useObjStm = options.objectStreams ?? true;
+    const security = options.encrypt;
 
     // Renumber everything reachable from the trailer, in discovery order.
     const numbers = new Map<number, number>();
@@ -573,10 +580,12 @@ export class PdfDocument {
     const w = new ByteWriter();
     const offsets: XrefRows = new Map([[0, { type: 0, a: 0, b: 65535 }]]);
     const packable: number[] = [];
-    const writeIndirect = (num: number, obj: PdfObject) => {
+    // Encrypted (when asked), every indirect object written at the top level is, under its new number; the /Encrypt
+    // dictionary is written plain, and so are the objects packed in an object stream (the stream itself is encrypted).
+    const writeIndirect = (num: number, obj: PdfObject, plain = false) => {
       offsets.set(num, { type: 1, a: w.length, b: 0 });
       w.text(`${num} 0 obj\n`);
-      writeObject(w, obj, { mapRef });
+      writeObject(w, security && !plain ? security.encryptObject(obj, num, 0) : obj, { mapRef });
       w.text('\nendobj\n');
     };
     if (useObjStm && version < '1.5') version = '1.5';
@@ -611,7 +620,12 @@ export class PdfDocument {
       }
     }
 
-    trailer.set('ID', this.newId());
+    trailer.set('ID', this.newId(security?.id0));
+    if (security) {
+      const num = nextNum++;
+      writeIndirect(num, security.dict, true);
+      trailer.set('Encrypt', new PdfRef(num, 0));
+    }
     if (useObjStm) await this.writeXrefStream(w, offsets, nextNum, trailer, compress);
     else this.writeXrefTable(w, offsets, trailer, 0);
     return w.data.slice();
@@ -628,11 +642,12 @@ export class PdfDocument {
     return new PdfStream(dict, data);
   }
 
-  private newId(): PdfObject[] {
+  /** A new /ID: the same first element (`first`, when given: an encrypted file's must stay), a new second one. */
+  private newId(first?: Uint8Array): PdfObject[] {
     const random = crypto.getRandomValues(new Uint8Array(16));
     const old = this.resolve(this.trailer.get('ID'));
-    const first = Array.isArray(old) && old[0] instanceof PdfString ? old[0] : new PdfString(random, true);
-    return [new PdfString(first.bytes, true), new PdfString(random, true)];
+    const keep = first ?? (Array.isArray(old) && old[0] instanceof PdfString ? old[0].bytes : random);
+    return [new PdfString(keep, true), new PdfString(random, true)];
   }
 
   private writeXrefTable(w: ByteWriter, rows: XrefRows, trailer: PdfDict, size: number, prev?: number): void {
@@ -687,7 +702,7 @@ export class PdfDocument {
 
   private async saveIncremental(options: SaveOptions): Promise<Uint8Array> {
     if (!this.source.length) return this.saveFull(options);
-    if (this.security) throw new EncryptionError('incremental save of an encrypted document is not supported; save in full (unencrypted)');
+    if (this.security || options.encrypt) throw new EncryptionError('incremental save of an encrypted document is not supported; save in full');
     const compress = options.compress ?? true;
     const changed = new Set<number>();
     for (const num of this.touched) changed.add(num);
@@ -864,4 +879,15 @@ export function parseDate(s: string): Date | undefined {
   if (sign === '+' || sign === '-') ms -= (sign === '+' ? 1 : -1) * (+th * 60 + +tm) * 60000;
   else if (!sign) ms = new Date(+y, +mo - 1, +d, +h, +mi, +se).getTime(); // no zone: local time
   return new Date(ms);
+}
+
+/**
+ * `plain` (an unencrypted PDF, such as `locked` decrypted and edited) encrypted as `locked` is: with its own /Encrypt dictionary,
+ * first /ID and file key, which `password` (its user or its owner password) opens it to. Both passwords and the permissions
+ * stay as they were, and the owner password is never needed. Throws `PasswordError` when `password` does not open `locked`.
+ */
+export async function relock(plain: Uint8Array, locked: Uint8Array, password: string): Promise<Uint8Array> {
+  const source = PdfDocument.load(locked, { password });
+  if (!source.security) throw new EncryptionError('the file to lock like is not encrypted');
+  return PdfDocument.load(plain).save({ encrypt: source.security });
 }

@@ -902,15 +902,27 @@ function intoPane(ask: OpenAsk | undefined): void {
 }
 
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
-type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean };
+type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean; /** The password of a PDF locked with one (asked for, or known from the document it opens in place of). */ pdfPassword?: string };
 
-/** The PDF's bytes to open: as they are, or decrypted with the password asked for (null when the person gave up). */
-async function unlockPdf(name: string, bytes: Uint8Array): Promise<Uint8Array | null> {
-  if (!mayBeEncrypted(bytes)) return bytes;
-  const { needsPassword, decryptPdf } = await import('./formats/handlers/pdf.ts'); // the PDF chunk, needed to open it anyway
-  if (!needsPassword(bytes)) return bytes;
+/**
+ * The password to open a PDF locked with one with, asked for unless `known` opens it: none for a PDF that opens without one, null when
+ * the person gave up. A .wdoc keeps the PDF it was made from as it came (`originals/source.pdf`, stored uncompressed, so `mayBeEncrypted`
+ * sees its /Encrypt too): one made from a locked PDF asks the same way. The file stays locked (formats/pdfUnlock.ts): the layout worker
+ * opens it with the password and locks it again whenever it is saved or downloaded.
+ */
+async function pdfPasswordFor(name: string, kind: 'pdf' | 'wdoc', bytes: Uint8Array, known?: string): Promise<{ password?: string } | null> {
+  let pdf = bytes;
+  if (kind === 'wdoc') {
+    const { readWdoc } = await import('./formats/wdoc.ts');
+    const original = (await readWdoc(bytes).catch(() => null))?.original;
+    if (!original || !mayBeEncrypted(original)) return {};
+    pdf = original;
+  }
+  const { needsPassword, opensWith } = await import('./formats/handlers/pdf.ts'); // the PDF chunk, needed to open it anyway
+  if (!needsPassword(pdf)) return {};
+  if (known !== undefined && opensWith(pdf, known)) return { password: known };
   loadingScreen.hide();
-  return askPdfPassword(name, (password) => decryptPdf(bytes, password));
+  return askPdfPassword(name, async (password) => (opensWith(pdf, password) ? { password } : null));
 }
 
 /** Everything that starts a new document, before whatever shows it is asked for it: the old one is put away, the page's state is reset, and `session.doc` is the new one. */
@@ -965,6 +977,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     localId: options.localId ?? null,
     journal: !options.shared && !options.detour && !encrypted && journalsSupported() ? new EditJournal(localStorage, crypto.randomUUID(), pageId) : null,
     ...(encrypted && { encrypted: true }),
+    ...(options.pdfPassword !== undefined && { pdfPassword: options.pdfPassword }),
     unsavedSince: 0,
     builtIn: !!options.none || source.kind === 'welcome' || source.kind === 'legal' || source.kind === 'changelog' || source.kind === 'fonts',
     room: null,
@@ -1059,14 +1072,16 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     if (text !== null) return openConversation(options, text);
   }
   intoPane(options.ask);
-  // A PDF locked with a password is asked for it, and opens decrypted (formats/pdfUnlock.ts); without it, nothing opens.
-  if (source.kind === 'pdf' && !options.pdfChecked) {
+  // A PDF locked with a password (or a document made from one) is asked for it, and opens with it, staying locked (formats/pdfUnlock.ts);
+  // without it, nothing opens. The same document opened again in place of itself (a watched save, a conversion) knows it already.
+  if ((source.kind === 'pdf' || source.kind === 'wdoc') && !options.pdfChecked && mayBeEncrypted(new Uint8Array(source.bytes))) {
     const latest = openTicket();
-    const bytes = new Uint8Array(source.bytes);
-    void unlockPdf(source.name, bytes).then(
-      (plain) => {
+    const sameDocument = (!!options.localId && options.localId === session.doc.localId) || (!!options.shared && options.shared.id === session.doc.shared?.id);
+    const known = options.pdfPassword ?? (sameDocument ? session.doc.pdfPassword : undefined);
+    void pdfPasswordFor(source.name, source.kind, new Uint8Array(source.bytes), known).then(
+      (unlocked) => {
         if (!latest()) return;
-        if (plain) open({ ...source, bytes: plain === bytes ? source.bytes : plain.slice().buffer }, { ...options, pdfChecked: true });
+        if (unlocked) open(source, { ...options, pdfChecked: true, pdfPassword: unlocked.password });
         else setStatus(t('dialogs.pdfPassword.cancelled', { name: source.name }));
       },
       (e: unknown) => latest() && void reportOpenFailure((e as Error).message),
@@ -1312,7 +1327,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (isPicture()) void loadPictureBase();
       requestRender();
     },
-  }, requestedRoom, keptRoom !== null, keptRoom ? options.version : undefined);
+  }, requestedRoom, keptRoom !== null, keptRoom ? options.version : undefined, options.pdfPassword);
   focusInput();
 }
 
@@ -2990,6 +3005,8 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
 async function makeThumbnail(info: SavedInfo, s: DocumentSession = session): Promise<void> {
   const { text: textEditor, sheet, slides, media, page: pageEditor } = editorsOf(s);
   if (pageEditor?.active) return;
+  // A PDF locked with a password has none: its first page would be there to see, in this browser and in the account, without it.
+  if (s.doc.pdfPassword !== undefined) return;
   // A video's is a frame a little way in; audio's its waveform.
   if (media.active) {
     const blob = await media.thumbnail((s === session ? audioEditor : null)?.peaks()).catch(() => null);
@@ -4357,7 +4374,8 @@ async function print(preview: boolean): Promise<void> {
   const sheetPdf = sheetView.active ? sheetView.printPdf() : slidesView.active ? slidesView.printPdf() : null;
   if (!sheetPdf && !(await openAsDocument())) return;
   const name = fileName().replace(/\.[^.]*$/, '') + '.pdf'; // named now: another document may be open by the time the bytes come back
-  const bytes = (sheetPdf ? await sheetPdf : await session.channel.convert('pdf', { title: stem(session.doc.name) })) as Uint8Array;
+  // A PDF locked with a password prints as it is open, not locked again (the browser would ask for the password to show it).
+  const bytes = (sheetPdf ? await sheetPdf : await session.channel.convert('pdf', { title: stem(session.doc.name), unlocked: true })) as Uint8Array;
   try {
     const outcome = await printPdf(name, bytes, preview);
     if (outcome === 'preview') setStatus(t('app.printInPreview'));
@@ -4462,12 +4480,14 @@ async function convertTo(to: DocumentKind): Promise<void> {
   // Said once it has opened: known before it opens, since some formats (a workbook, a deck, text) open only after a wait.
   let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t(to === 'pptx' ? 'app.switchedPptx' : 'app.switchedXlsx') : switchedNotice(to);
   if (!keepBook && !toWorkbook && (await liveLost)) notice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
+  // A PDF locked with a password: what it was converted to isn't locked (the original PDF kept beside a reflowed document still is).
+  if (doc.pdfPassword !== undefined && to !== 'pdf') notice += ` ${t('dialogs.pdfPassword.unlockedCopy')}`;
   // Another document opened meanwhile: the converted one is saved, in the library, but not opened over it.
   if (!latest()) return;
   const source = sourceFromFile(name, (await bytes).slice().buffer);
   if (!source) throw new Error(t('app.cannotOpenFormat', { label: FORMATS[to].label }));
   address(new URLSearchParams());
-  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice } });
+  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice }, ...(doc.pdfPassword !== undefined && { pdfPassword: doc.pdfPassword }) });
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: session.doc.name, kind: session.doc.kind });
 }

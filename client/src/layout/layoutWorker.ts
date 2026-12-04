@@ -110,7 +110,8 @@ import type { LiveOwner } from '../live/owner.ts';
 import { sourceFromFile } from '../formats/source.ts';
 import { fontFile, loadAppFonts } from '../formats/appFonts.ts';
 import { withDrawingText } from '../formats/drawingText.ts';
-import { annotatedPdf, reflow } from '../formats/pdfFile.ts';
+import { annotatedPdf, lockedPdf, openOriginal, PdfPasswordNeeded, reflow } from '../formats/pdfFile.ts';
+import type { PdfLock } from '../formats/pdfUnlock.ts';
 import { APP_WORDS } from '../spelling/appWords.ts';
 import { affixEncoding, Dictionary, ENGLISH_SMALL_WORDS } from '../spelling/dictionary.ts';
 import { loadThesaurus } from '../spelling/thesaurus.ts';
@@ -437,8 +438,12 @@ class OpenDocument {
   origin: Format = 'docx';
   /** What only one format can express (see ../formats/wdoc.ts). */
   extensions: Extensions = {};
-  /** The original PDF, when the document came from one. */
+  /** The original PDF, when the document came from one (decrypted, when it is locked: see `pdfLock`). */
   original: Uint8Array | null = null;
+  /** The password the page asked for the original PDF with, when it is locked with one (in memory only). */
+  pdfPassword = '';
+  /** A locked original PDF: what saving it locked again needs. Everything that leaves the worker as a PDF is locked with it (see formats/pdfUnlock.ts). */
+  pdfLock: PdfLock | null = null;
   /** The original PDF's pages showed the document's text when it was opened. */
   pagesCurrent = false;
   /** The text was edited since it was opened. */
@@ -1668,12 +1673,33 @@ class OpenDocument {
     if (!this.closed) post({ type: 'roomGone', doc: this.doc });
   }
 
+  /** The original PDF as it is kept: locked again with its password when it came locked. */
+  async storedOriginal(): Promise<Uint8Array | null> {
+    return this.original && lockedPdf(this.original, this.pdfLock, true);
+  }
+
+  /**
+   * A loaded document's original PDF made ready to open: decrypted with the password the page asked for when it is locked (the empty
+   * one for a PDF locked by its owner only), and its lock kept for saving.
+   */
+  async unlock(loaded: Loaded): Promise<void> {
+    if (!loaded.original) return;
+    let opened: Awaited<ReturnType<typeof openOriginal>>;
+    try {
+      opened = await openOriginal(loaded.original, this.pdfPassword);
+    } catch (e) {
+      throw e instanceof PdfPasswordNeeded ? new Error(t('dialogs.pdfPassword.cancelled', { name: loaded.name })) : e;
+    }
+    loaded.original = opened.plain;
+    this.pdfLock = opened.lock;
+  }
+
   /** The whole document as a .wdoc, as it is now (what is saved, and what a PDF's room starts from: the file with the lists of what is on its pages). */
   async wdocBytes(): Promise<Uint8Array> {
     return writeWdoc({
       manifest: { version: WDOC_VERSION, lens: this.format, origin: this.origin, pagesCurrent: this.pagesCurrent && !this.edited },
       document: this.document ? await this.document.write() : null,
-      original: this.original,
+      original: await this.storedOriginal(),
       extensions: currentExtensions(this),
     });
   }
@@ -3188,7 +3214,7 @@ function drop(entry: OpenDocument): void {
  * then on, so the messages sent after this one find it. `replaces`: the document it takes the place of (in the same pane), which is
  * dropped; every other document when it names none, as a page with one document has it.
  */
-async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOptions, keepRoom?: boolean, version?: number, readOnly = false, replaces?: number): Promise<void> {
+async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOptions, keepRoom?: boolean, version?: number, readOnly = false, replaces?: number, pdfPassword?: string): Promise<void> {
   // Read-only from the start: never in a room (there is no one to edit it with).
   if (readOnly) requestedRoom = undefined;
   const replaced = docsFor(replaces);
@@ -3197,6 +3223,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
   for (const entry of replaced) drop(entry);
   const entry = new OpenDocument(doc);
   entry.viewOnly = readOnly;
+  if (pdfPassword !== undefined) entry.pdfPassword = pdfPassword;
   documents.set(doc, entry);
   latest = entry;
   // It starts with nothing ignored (`OpenDocument.ignored`): the page sends what is ignored in it once it is open.
@@ -3207,6 +3234,8 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     const fonts = await fontsReady;
     const t0 = performance.now();
     const loaded = await load(source, fonts);
+    if (entry.closed) return;
+    await entry.unlock(loaded);
     if (entry.closed) return;
     // In a room the first person's embeds go to the others with the document (a picture's bytes are in the file the room starts from).
     if (loaded.document && loaded.lens === 'md') {
@@ -3230,7 +3259,11 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
       if (pdfRoom) {
         start = await entry.joinWithin(pdfRoom, pdfClient, OPEN_JOIN_MS);
         if (entry.closed) return;
-        if (start?.kind === 'room') source = await load({ kind: 'wdoc', name: loaded.name, bytes: start.bytes.slice().buffer }, fonts);
+        if (start?.kind === 'room') {
+          source = await load({ kind: 'wdoc', name: loaded.name, bytes: start.bytes.slice().buffer }, fonts);
+          await entry.unlock(source);
+          if (entry.closed) return;
+        }
       }
       return await openPdf(entry, source, fonts, t0, { start, client: pdfClient, ...(carried && { version: version ?? null }) });
     }
@@ -3407,7 +3440,7 @@ async function save(doc: number, request: number, lens?: Format): Promise<void> 
             },
           })
         : null,
-      original: open.original,
+      original: await open.storedOriginal(),
       extensions: currentExtensions(open),
     });
     const buffer = bytes.slice().buffer;
@@ -3455,7 +3488,7 @@ async function exportCopy(request: number, source: DocumentSource, to: Format): 
 }
 
 /** The open document exported as a file of a format: only what that format can hold. */
-async function exportAs(doc: number, request: number, to: Format, title?: string): Promise<void> {
+async function exportAs(doc: number, request: number, to: Format, title?: string, unlocked = false): Promise<void> {
   try {
     const open = openDoc(doc);
     // Asked for while the document was loading, or with commands still to run: once they have.
@@ -3465,8 +3498,11 @@ async function exportAs(doc: number, request: number, to: Format, title?: string
     let bytes: Uint8Array;
     // A PDF whose text wasn't edited exports as the original, pages and all.
     await open.document?.fetchMissingMedia();
-    if (to === 'pdf' && open.original && (!open.document || (open.pagesCurrent && !open.edited))) bytes = await annotatedPdf(open.original, currentExtensions(open), async () => editFontsFor(await fontsReady));
-    else bytes = await exportDocument(open.document ?? (await reflow(open.original!, currentExtensions(open), async () => editFontsFor(await fontsReady))), open.extensions, to, await fontsReady, { title });
+    // One locked with a password stays locked (unless it is only to print).
+    if (to === 'pdf' && open.original && (!open.document || (open.pagesCurrent && !open.edited))) {
+      bytes = await annotatedPdf(open.original, currentExtensions(open), async () => editFontsFor(await fontsReady));
+      if (!unlocked) bytes = await lockedPdf(bytes, open.pdfLock);
+    } else bytes = await exportDocument(open.document ?? (await reflow(open.original!, currentExtensions(open), async () => editFontsFor(await fontsReady))), open.extensions, to, await fontsReady, { title });
     const buffer = bytes.slice().buffer;
     post({ type: 'saved', request, bytes: buffer }, [buffer]);
   } catch (e) {
@@ -3608,7 +3644,7 @@ function handleInbox(): void {
         .catch(() => {})
         .then(() => {
           held = false;
-          void open(message.doc, message.source, message.room, message.keepRoom, message.version, message.readOnly, message.replaces);
+          void open(message.doc, message.source, message.room, message.keepRoom, message.version, message.readOnly, message.replaces, message.pdfPassword);
           handleInbox();
         });
     } else {
@@ -3784,7 +3820,7 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       void journalCopy(message.request, message.source, message.batches);
       break;
     case 'convert':
-      void exportAs(message.doc, message.request, message.to, message.title);
+      void exportAs(message.doc, message.request, message.to, message.title, message.unlocked);
       break;
     case 'pictureBase':
       void pictureBase(message.doc, message.request);

@@ -99,7 +99,7 @@ test.describe('scanned and encrypted PDFs', () => {
     expect(decodePdf(bytes)).toMatch(/\b0 0 0 rg\b/);
   });
 
-  test('an encrypted PDF opens with its text readable, and is saved unencrypted', async ({ app }) => {
+  test('an encrypted PDF opens with its text readable, and stays encrypted when saved', async ({ app }) => {
     await openPdf(app, makeEncryptedPdf('Secret words'));
     await showPage(app.page, 0);
     expect(await selectBetween(app.page, 0, [20, 40], [300, 70])).toBe('Secret words');
@@ -107,7 +107,8 @@ test.describe('scanned and encrypted PDFs', () => {
     await tool(app.page, 'rect').click();
     await clickOnPage(app.page, 0, 200, 200);
     const bytes = (await app.download(() => app.menu('File', 'Download'))).bytes;
-    expect(bytes.toString('latin1')).not.toMatch(/\/Encrypt\b/);
+    // Locked by its owner only (it opens without a password): it keeps that lock (formats/pdfUnlock.ts).
+    expect(bytes.toString('latin1')).toMatch(/\/Encrypt\b/);
     expect(await readBack(app, bytes)).toBe('Secret words');
   });
 });

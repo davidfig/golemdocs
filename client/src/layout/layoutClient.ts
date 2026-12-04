@@ -186,10 +186,10 @@ export class LayoutChannel {
   }
 
   /** Opens a document in place of this channel's (cancelling its layout); in a collaboration room if given. */
-  open(source: DocumentSource, listener: DocumentListener, room?: RoomOptions, keepRoom?: boolean, version?: number): void {
+  open(source: DocumentSource, listener: DocumentListener, room?: RoomOptions, keepRoom?: boolean, version?: number, pdfPassword?: string): void {
     const replaces = this.begin(listener);
     const transfer: Transferable[] = 'bytes' in source ? [source.bytes] : [];
-    this.connection.send({ type: 'open', doc: this.doc, source, room, ...(keepRoom && { keepRoom }), ...(version !== undefined && { version }), replaces }, transfer);
+    this.connection.send({ type: 'open', doc: this.doc, source, room, ...(keepRoom && { keepRoom }), ...(version !== undefined && { version }), replaces, ...(pdfPassword !== undefined && { pdfPassword }) }, transfer);
     this.sendFlow();
   }
 
@@ -420,9 +420,9 @@ export class LayoutChannel {
    * The open document exported as a file of a format (lossy); the open document doesn't change. `title`: what the file is called
    * inside (a PDF's title), when the document has no title of its own: its name.
    */
-  convert(to: Format, options: { title?: string } = {}): Promise<Uint8Array> {
+  convert(to: Format, options: { title?: string; /** A PDF locked with a password as it opened, not locked again (to print). */ unlocked?: boolean } = {}): Promise<Uint8Array> {
     const doc = this.doc;
-    return this.connection.askBytes((request) => ({ type: 'convert', doc, request, to, ...(options.title && { title: options.title }) })).then((bytes) => new Uint8Array(bytes));
+    return this.connection.askBytes((request) => ({ type: 'convert', doc, request, to, ...(options.title && { title: options.title }), ...(options.unlocked && { unlocked: true }) })).then((bytes) => new Uint8Array(bytes));
   }
 
   /** The open picture's own file, without the shapes drawn over it (what a fill finds its region in). */

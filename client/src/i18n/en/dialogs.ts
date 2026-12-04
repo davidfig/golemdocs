@@ -208,9 +208,10 @@ export const dialogs = {
   'dialogs.share.folderPublicNote': 'Anyone with the link can read every file in this folder without signing in. Links between its files work; links to anything outside it don’t. Search engines are asked not to list it.',
   // A PDF locked with a password
   'dialogs.pdfPassword.title': "Password Required",
-  'dialogs.pdfPassword.intro': "“{name}” is protected with a password. Enter it to open the document. Golem Docs keeps its copy without the password.",
+  'dialogs.pdfPassword.intro': "“{name}” is protected with a password. Enter it to open the document. It stays protected with the same password when it is saved or downloaded.",
   'dialogs.pdfPassword.label': "Password",
   'dialogs.pdfPassword.open': "Open",
   'dialogs.pdfPassword.wrong': "That password is not right. Try again.",
   'dialogs.pdfPassword.cancelled': "{name} was not opened: it needs its password.",
+  'dialogs.pdfPassword.unlockedCopy': "The converted document is not protected with the PDF’s password.",
 } as const;

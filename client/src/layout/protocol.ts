@@ -317,6 +317,8 @@ export type ToWorker =
       readOnly?: boolean;
       /** The open document this one takes the place of (in the same pane), which is dropped; every other one when left out. */
       replaces?: number;
+      /** The password of a PDF locked with one (the page asked for it): it opens decrypted and is saved locked again. Kept in memory only. */
+      pdfPassword?: string;
     }
   /** What was edited here and not saved when the page last went away, to put back into the open document (see storage/editJournal.ts). */
   /** Undo steps kept with the copy just opened (see docs/undo-history.md), to put back before anything else changes it. */
@@ -370,7 +372,7 @@ export type ToWorker =
   /** The whole document as a .wdoc; `lens` records a different format to edit it as next time. */
   | { type: 'save'; doc: number; request: number; lens?: Format }
   /** The document exported as a file of a format (the open document is left as it is). */
-  | { type: 'convert'; doc: number; request: number; to: Format; title?: string }
+  | { type: 'convert'; doc: number; request: number; to: Format; title?: string; /** A locked PDF as it opens, not locked again (to print). */ unlocked?: boolean }
   /** The open picture's own file, without the shapes drawn over it. */
   | { type: 'pictureBase'; doc: number; request: number }
   /** The open picture's own file, its shapes and the person's steps over them: answered with `pictureState`. */

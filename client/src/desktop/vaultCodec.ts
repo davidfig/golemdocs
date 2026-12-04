@@ -1,7 +1,7 @@
 // What a document is on disk. The account keeps each document as the app's own container (a .wdoc: the whole
 // document as Word, plus what the format it is edited as can say that Word cannot). The vault holds the result instead,
 // the file any other program opens: `Notes.md` is Markdown, `Report.docx` Word, `Scan.pdf` the PDF with its annotations,
-// form fields and edits written in, `Photo.png` the picture with its layers drawn into it. The account keeps how it got
+// form fields and edits written in (a PDF locked with a password stays locked: see `storedPdfFile`), `Photo.png` the picture with its layers drawn into it. The account keeps how it got
 // there (the layers, the original PDF, the edits), so a file changed on disk replaces the document, which the account
 // keeps a version of, and comes back as just that file: a picture without layers, a PDF that is its own original.
 //
@@ -27,7 +27,7 @@ import type { FontSet } from '@golemdocs/layout';
 import { fontFile, loadAppFonts } from '../formats/appFonts.ts';
 import { exportDocument, importDocument, isFormat, type Format } from '../formats/convert.ts';
 import { withDrawingText } from '../formats/drawingText.ts';
-import { annotatedPdf, reflow } from '../formats/pdfFile.ts';
+import { reflow, storedPdfFile } from '../formats/pdfFile.ts';
 import { sourceFromFile } from '../formats/source.ts';
 import { delimitedWdoc, isWdoc, readWdoc, writeWdoc, WDOC_VERSION, type Extensions } from '../formats/wdoc.ts';
 import { vaultFormat, vaultKind } from './vaultFormats.ts';
@@ -93,7 +93,8 @@ export async function toVaultFile(stored: Uint8Array, name: string, fonts: Vault
     return write(document, extensions, format, fonts);
   }
   // A PDF whose text was not edited is its pages: the original with what was done to them. Download gives the same file (see `exportAs` in layoutWorker.ts).
-  if (format === 'pdf' && wdoc.original && (!wdoc.document || wdoc.manifest.pagesCurrent)) return annotatedPdf(wdoc.original, wdoc.extensions, () => editFonts(fonts));
+  // One locked with a password stays locked: it goes out as the locked original, since without the password nothing can be written into it.
+  if (format === 'pdf' && wdoc.original && (!wdoc.document || wdoc.manifest.pagesCurrent)) return storedPdfFile(wdoc.original, wdoc.extensions, () => editFonts(fonts));
   let document: WordDocument;
   if (wdoc.document) document = await WordDocument.read(wdoc.document);
   else if (wdoc.original) document = await reflow(wdoc.original, wdoc.extensions, () => editFonts(fonts)); // a PDF not reflowed yet, kept as another format

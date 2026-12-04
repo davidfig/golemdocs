@@ -85,14 +85,14 @@ export async function stopWorker(): Promise<void> {
 }
 
 /** Opens a document under a fresh id and waits for its first full layout (or its error). */
-export async function openDoc(source: DocumentSource, options: { readOnly?: boolean } = {}): Promise<number> {
+export async function openDoc(source: DocumentSource, options: { readOnly?: boolean; pdfPassword?: string } = {}): Promise<number> {
   const doc = sendOpen(source, options);
   await Promise.race([waitFor('done', (m) => m.doc === doc), waitFor('error', (m) => m.doc === doc).then((e) => Promise.reject(new Error(e.message)))]);
   return doc;
 }
 
 /** Asks to open a document under a fresh id and returns the id at once, without waiting for it to load. */
-export function sendOpen(source: DocumentSource, options: { readOnly?: boolean } = {}): number {
+export function sendOpen(source: DocumentSource, options: { readOnly?: boolean; pdfPassword?: string } = {}): number {
   const doc = nextDoc++;
   send({ type: 'open', doc, source, ...options });
   return doc;

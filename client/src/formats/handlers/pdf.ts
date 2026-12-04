@@ -12,7 +12,7 @@ export { markupToDocument } from '../pdfMarkup.ts';
 export { openPdfView } from '../pdfPages.ts';
 export { pagePicture } from '../pdfPageScene.ts';
 export { EditFonts } from '../pdfFonts.ts';
-export { decryptPdf, needsPassword } from '../pdfUnlock.ts';
+export { lockPdf, needsPassword, opensWith, unlockOriginal, type PdfLock } from '../pdfUnlock.ts';
 export { PdfDocument, applyAnnotations, applyEdits, applyFields, readAnnotations, readFields } from '@golemdocs/pdf';
 export { pdfToDocument };
 

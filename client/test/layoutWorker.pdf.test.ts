@@ -6,8 +6,9 @@
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { PdfDocument, readAnnotations, readFields } from '../../pdf/src/index.ts';
-import { command, convert, media as mediaOf, decode, FIXTURES, fixture, formPdf, openBlank, openDoc, pageIds, posted, quietly, run, samplePdf, selection, send, startWorker, stopWorker, text, waitFor } from './workerHarness.ts';
+import { PasswordError, PdfDocument, readAnnotations, readFields } from '../../pdf/src/index.ts';
+import { readWdoc } from '../src/formats/wdoc.ts';
+import { command, convert, media as mediaOf, decode, FIXTURES, fixture, formPdf, newRequest, openBlank, openDoc, pageIds, posted, quietly, run, samplePdf, selection, send, startWorker, stopWorker, text, waitFor } from './workerHarness.ts';
 
 before(startWorker);
 after(stopWorker);
@@ -54,6 +55,45 @@ test('an encrypted PDF that needs a password is reported as an error', async () 
     quietly(() => openDoc({ kind: 'pdf', name: 'Locked.pdf', bytes: fixture('aes-256.pdf') })),
     (e: Error) => e.message.length > 0,
   );
+});
+
+test('a PDF locked with a password opens with it, and is kept and exported locked again with its annotations', async () => {
+  const locked = new Uint8Array(fixture('aes-128.pdf'));
+  const doc = await openDoc({ kind: 'pdf', name: 'Locked.pdf', bytes: locked.slice().buffer }, { pdfPassword: 'user' });
+  assert.match(await text(doc), /quick brown fox/);
+  // Saved untouched, the account keeps the locked file itself.
+  send({ type: 'save', doc, request: 8101 });
+  const untouched = await waitFor('saved', (m) => m.request === 8101);
+  assert.deepEqual((await readWdoc(new Uint8Array(untouched.bytes!))).original, locked);
+  await run(doc, { kind: 'selectAll' });
+  await run(doc, { kind: 'annotate', annotation: 'highlight', color: '#00ff00' });
+  const file = new Uint8Array(await convert(doc, 'pdf'));
+  assert.throws(() => PdfDocument.load(file), PasswordError);
+  const reopened = PdfDocument.load(file, { password: 'user' });
+  assert.deepEqual(readAnnotations(reopened).map((a) => a.kind), ['highlight']);
+  assert.equal(PdfDocument.load(file, { password: 'owner' }).security?.isOwner, true);
+  // To print, it comes as it opened.
+  const request = newRequest();
+  send({ type: 'convert', doc, request, to: 'pdf', unlocked: true });
+  const printed = await waitFor('saved', (m) => m.request === request);
+  assert.equal(load(printed.bytes!).security, undefined);
+  // The .wdoc keeps the original locked, and opens again with the password.
+  send({ type: 'save', doc, request: 8102 });
+  const saved = await waitFor('saved', (m) => m.request === 8102);
+  const keptOriginal = (await readWdoc(new Uint8Array(saved.bytes!))).original!;
+  assert.throws(() => PdfDocument.load(keptOriginal), PasswordError);
+  await assert.rejects(quietly(() => openDoc({ kind: 'wdoc', name: 'Locked.wdoc', bytes: saved.bytes!.slice(0) })));
+  const again = await openDoc({ kind: 'wdoc', name: 'Locked.wdoc', bytes: saved.bytes! }, { pdfPassword: 'user' });
+  assert.deepEqual(readAnnotations(PdfDocument.load(new Uint8Array(await convert(again, 'pdf')), { password: 'user' })).map((a) => a.kind), ['highlight']);
+});
+
+test('a PDF locked by its owner only opens without a password and keeps its lock', async () => {
+  const doc = await openDoc({ kind: 'pdf', name: 'Owner.pdf', bytes: fixture('aes-256-owner-only.pdf') });
+  await run(doc, { kind: 'selectAll' });
+  await run(doc, { kind: 'annotate', annotation: 'underline', color: '#ff0000' });
+  const file = load(await convert(doc, 'pdf'));
+  assert.ok(file.security, 'still encrypted');
+  assert.deepEqual(readAnnotations(file).map((a) => a.kind), ['underline']);
 });
 
 test('the PDF as it was is what is exported when nothing was changed', async () => {

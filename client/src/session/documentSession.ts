@@ -113,6 +113,12 @@ export interface OpenDocument {
    * readable in this browser), and closed when the session locks.
    */
   encrypted?: boolean;
+  /**
+   * A PDF locked with a password (formats/pdfUnlock.ts): the password it was opened with, in memory only, so it opens again in place
+   * (a watched save, a conversion) without asking. It stays locked wherever it is kept; no thumbnail of it is made and its words are
+   * not sent to the account.
+   */
+  pdfPassword?: string;
 }
 
 /** A save's thumbnail waits this long after the last edit (and for an idle moment) before it is drawn. */

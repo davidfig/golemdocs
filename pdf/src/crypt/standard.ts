@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-// The standard security handler (§7.6.4): RC4 and AES, revisions 2 through 6, for reading
-// encrypted files. Documents are decrypted as objects load and written back unencrypted.
+// The standard security handler (§7.6.4): RC4 and AES, revisions 2 through 6. Documents are decrypted as
+// objects load. A save is unencrypted, unless it is given the handler a locked file was opened with
+// (`SaveOptions.encrypt`): then it is encrypted again with that file's own /Encrypt dictionary, /ID and file
+// key, so its user and owner passwords and its permissions stay as they were without the owner password.
 
 import { PdfDict, PdfName, PdfStream, PdfString, type PdfObject } from '../core/objects.ts';
 import { aesCbcDecrypt, aesCbcEncrypt, concat, md5, rc4, sha256, sha384, sha512 } from './primitives.ts';
@@ -28,6 +30,10 @@ export class StandardSecurityHandler {
   readonly encryptMetadata: boolean;
   /** False when the document opened without the password because only embedded files are encrypted. */
   readonly authenticated: boolean = true;
+  /** The /Encrypt dictionary, with its references followed: what a save encrypted with this handler writes. */
+  readonly dict: PdfDict;
+  /** The first element of the trailer's /ID, which the RC4 and AES-128 file key is made from. */
+  readonly id0: Uint8Array;
   private readonly key: Uint8Array;
   private readonly stringMethod: Method;
   private readonly streamMethod: Method;
@@ -41,6 +47,8 @@ export class StandardSecurityHandler {
    */
   constructor(dict: PdfDict, id0: Uint8Array, password: string, resolve: (o: PdfObject | undefined) => PdfObject | undefined) {
     const filter = dict.name('Filter');
+    this.dict = resolvedCopy(dict, resolve);
+    this.id0 = id0.slice();
     if (filter !== 'Standard') throw new EncryptionError(`unsupported security handler: ${filter ?? 'none'}`);
     const num = (k: string, d: number) => {
       const v = resolve(dict.get(k));
@@ -134,14 +142,28 @@ export class StandardSecurityHandler {
     return aesCbcDecrypt(key, data.subarray(0, 16), data.subarray(16));
   }
 
+  /** Algorithm 1 the other way: RC4, or AES-CBC with a fresh random IV in front and PKCS#5 padding. */
+  private encrypt(data: Uint8Array, num: number, gen: number, method: Method): Uint8Array {
+    // Unauthenticated: only embedded files are encrypted, and they were never decrypted, so they go out as they came.
+    if (method === 'None' || !this.authenticated) return data;
+    const key = this.objectKey(num, gen, method);
+    if (method === 'RC4') return rc4(key, data);
+    const pad = 16 - (data.length % 16);
+    const padded = new Uint8Array(data.length + pad);
+    padded.set(data);
+    padded.fill(pad, data.length);
+    const iv = crypto.getRandomValues(new Uint8Array(16));
+    return concat(iv, aesCbcEncrypt(key, iv, padded));
+  }
+
   decryptString(bytes: Uint8Array, num: number, gen: number): Uint8Array {
     return this.decrypt(bytes, num, gen, this.stringMethod);
   }
 
-  decryptStream(stream: PdfStream, num: number, gen: number): Uint8Array {
-    const d = stream.dict;
-    if (d.name('Type') === 'XRef') return stream.data;
-    if (!this.encryptMetadata && d.name('Type') === 'Metadata') return stream.data;
+  /** How a stream is encrypted: none for the xref stream and (without EncryptMetadata) metadata, a /Crypt filter's own, else the default. */
+  private streamMethodOf(d: PdfDict): Method {
+    if (d.name('Type') === 'XRef') return 'None';
+    if (!this.encryptMetadata && d.name('Type') === 'Metadata') return 'None';
     // A /Crypt filter first in the chain overrides the default method.
     const f = d.get('Filter');
     const first = Array.isArray(f) ? f[0] : f;
@@ -149,10 +171,29 @@ export class StandardSecurityHandler {
       const p = d.get('DecodeParms');
       const parms = Array.isArray(p) ? p[0] : p;
       const name = parms instanceof PdfDict ? parms.name('Name') : undefined;
-      const method = !name || name === 'Identity' ? 'None' : (this.cryptFilters.get(name) ?? 'None');
-      return this.decrypt(stream.data, num, gen, method);
+      return !name || name === 'Identity' ? 'None' : (this.cryptFilters.get(name) ?? 'None');
     }
-    return this.decrypt(stream.data, num, gen, d.name('Type') === 'EmbeddedFile' ? this.fileMethod : this.streamMethod);
+    return d.name('Type') === 'EmbeddedFile' ? this.fileMethod : this.streamMethod;
+  }
+
+  decryptStream(stream: PdfStream, num: number, gen: number): Uint8Array {
+    return this.decrypt(stream.data, num, gen, this.streamMethodOf(stream.dict));
+  }
+
+  /**
+   * An indirect object as an encrypted file stores it, numbered `num`: a copy with every string encrypted, and a stream's data
+   * (already encoded by its filters) too. The object itself is left as it is. Never for the /Encrypt dictionary, the xref
+   * stream, or an object inside an object stream (only the object stream itself is encrypted).
+   */
+  encryptObject(o: PdfObject, num: number, gen: number): PdfObject {
+    const walk = (x: PdfObject): PdfObject => {
+      if (x instanceof PdfString) return new PdfString(this.encrypt(x.bytes, num, gen, this.stringMethod), x.hex);
+      if (Array.isArray(x)) return x.map(walk);
+      if (x instanceof PdfDict) return new PdfDict([...x].map(([k, v]) => [k, walk(v)]));
+      if (x instanceof PdfStream) return new PdfStream(walk(x.dict) as PdfDict, this.encrypt(x.data, num, gen, this.streamMethodOf(x.dict)));
+      return x;
+    };
+    return walk(o);
   }
 
   /** Decrypts every string (and the stream data) inside a freshly parsed indirect object. */
@@ -176,6 +217,19 @@ export class StandardSecurityHandler {
     };
     return walk(o);
   }
+}
+
+/** A deep copy of a dictionary with its references followed (the /Encrypt dictionary, to write into another file). */
+function resolvedCopy(dict: PdfDict, resolve: (o: PdfObject | undefined) => PdfObject | undefined): PdfDict {
+  const copy = (x: PdfObject | undefined, depth: number): PdfObject => {
+    const v = resolve(x) ?? null;
+    if (depth > 8 || v instanceof PdfStream) return null; // (a loop of references, or something that has no place here)
+    if (Array.isArray(v)) return v.map((e) => copy(e, depth + 1));
+    if (v instanceof PdfDict) return new PdfDict([...v].map(([k, e]) => [k, copy(e, depth + 1)]));
+    if (v instanceof PdfString) return new PdfString(v.bytes.slice(), v.hex);
+    return v;
+  };
+  return copy(dict, 0) as PdfDict;
 }
 
 // SASLprep (RFC 4013) as revision 5/6 passwords need it: map non-ASCII spaces to space, drop

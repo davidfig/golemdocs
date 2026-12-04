@@ -210,9 +210,10 @@ export const dialogs: Partial<Messages> = {
   'dialogs.share.folderPublicNote': 'Cualquiera con el enlace puede leer todos los archivos de esta carpeta sin iniciar sesión. Los enlaces entre sus archivos funcionan; los enlaces a cualquier cosa fuera de ella, no. Se pide a los buscadores que no la incluyan.',
   // A PDF locked with a password
   'dialogs.pdfPassword.title': "Se necesita una contraseña",
-  'dialogs.pdfPassword.intro': "«{name}» está protegido con una contraseña. Escríbela para abrir el documento. Golem Docs guarda su copia sin la contraseña.",
+  'dialogs.pdfPassword.intro': "«{name}» está protegido con una contraseña. Escríbela para abrir el documento. Sigue protegido con la misma contraseña al guardarlo o descargarlo.",
   'dialogs.pdfPassword.label': "Contraseña",
   'dialogs.pdfPassword.open': "Abrir",
   'dialogs.pdfPassword.wrong': "Esa contraseña no es correcta. Inténtalo de nuevo.",
   'dialogs.pdfPassword.cancelled': "{name} no se abrió: necesita su contraseña.",
+  'dialogs.pdfPassword.unlockedCopy': "El documento convertido no está protegido con la contraseña del PDF.",
 };

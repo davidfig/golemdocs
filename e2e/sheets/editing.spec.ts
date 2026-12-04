@@ -185,7 +185,7 @@ test('the copied range’s dashed edge goes with the next edit, and is not drawn
 const columnWidth = (page: Page, col: number) =>
   page.evaluate((c) => (window as unknown as { sheetEditor: { columnEdge(c: number): { width: number } | null } }).sheetEditor.columnEdge(c)?.width ?? 0, col);
 
-test('a date typed into a column of the default width widens it to fit, undone with the date; TODAY() shows a date (QA 4.07)', async ({ app, page }) => {
+test('a date typed into a column of the default width widens it to fit, a wider value later widens it again, each undone with its typing; TODAY() shows a date (QA 4.07)', async ({ app, page }) => {
   await open(app, page);
   const before = await columnWidth(page, 8);
   await clickCell(page, 12, 8);
@@ -193,6 +193,13 @@ test('a date typed into a column of the default width widens it to fit, undone w
   await page.keyboard.type('2026-12-03 18:30');
   await page.keyboard.press('Enter');
   await expect.poll(() => columnWidth(page, 8)).toBeGreaterThan(before);
+  // A wider value typed later widens the column the app widened again, as in Excel.
+  const fitted = await columnWidth(page, 8);
+  await page.keyboard.type('$1,234,567,890.00');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => columnWidth(page, 8)).toBeGreaterThan(fitted);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(() => columnWidth(page, 8)).toBe(fitted);
   await page.keyboard.press(`${MOD}+z`);
   await expect.poll(async () => (await cell(page, 12, 8))?.input).toBe('');
   expect(await columnWidth(page, 8)).toBe(before);

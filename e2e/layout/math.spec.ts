@@ -298,7 +298,7 @@ test.describe('equations in saved files', () => {
     expect(md).toMatch(/\$\$\s*x\^2\s*\$\$/);
   });
 
-  test('Web Page keeps the equation as MathML', async ({ app }) => {
+  test('Web Page keeps the equation as MathML', { tag: '@heavy' }, async ({ app }) => {
     await insertEquation(app, '\\sqrt{x}');
     const html = await convertedText(app, 'Web Page');
     expect(html).toContain('<math');

@@ -1969,11 +1969,12 @@ export class SheetEditorView {
     for (const c of cols) {
       const g = this.geometry;
       if (!g || this.readOnly || sheet !== this.sheetIndex) return;
-      if ((g.cols.custom(c) && !how.pivot) || g.cols.hidden(c)) continue;
+      // A width a person chose stays (a pivot's columns fit it whatever their width); one the app gave widens again, as in Excel.
+      if ((g.cols.custom(c) && !g.cols.fitted(c) && !how.pivot) || g.cols.hidden(c)) continue;
       const widest = await this.widestText(c, !how.pivot, how.rows);
       if (widest === null || sheet !== this.sheetIndex) return;
       const need = widest ? fitWidth(widest) : 0;
-      if (need > (this.geometry ?? g).cols.size(c)) await this.edit({ kind: 'columnWidth', cols: [c], size: need, join: how.join }, !how.join);
+      if (need > (this.geometry ?? g).cols.size(c)) await this.edit({ kind: 'columnWidth', cols: [c], size: need, join: how.join, fit: true }, !how.join);
     }
   }
 

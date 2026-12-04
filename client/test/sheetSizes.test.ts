@@ -86,3 +86,29 @@ test('a range past the end stops at the last index with a size, not the hidden o
   assert.equal(plain.endAt(10_000), 99);
   assert.equal(plain.endAt(31), 2);
 });
+
+test('a size the app fitted is marked so, apart from hidden, until a person sets one; it moves with inserts and survives a state round trip', () => {
+  const s = new Sizes(10, 64);
+  s.set(2, 90, true);
+  assert.equal(s.custom(2), true);
+  assert.equal(s.fitted(2), true);
+  assert.equal(s.hidden(2), false);
+  // Hiding and showing it keeps the mark, and a hidden fitted column is still hidden.
+  s.setHidden(2, true);
+  assert.equal(s.hidden(2), true);
+  assert.equal(s.size(2), 0);
+  assert.equal(s.fitted(2), true);
+  s.setHidden(2, false);
+  assert.equal(s.size(2), 90);
+  assert.equal(s.fitted(2), true);
+  s.insert(1, 1);
+  assert.equal(s.fitted(3), true);
+  assert.equal(s.fitted(2), false);
+  const back = Sizes.from(10, s.state());
+  assert.equal(back.fitted(3), true);
+  assert.equal(back.size(3), 90);
+  // A person's width takes the mark away.
+  s.set(3, 120);
+  assert.equal(s.fitted(3), false);
+  assert.equal(s.custom(3), true);
+});

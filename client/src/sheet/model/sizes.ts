@@ -3,9 +3,14 @@
 // tree of the shown sizes, built the first time any size differs from the default. Until then everything is arithmetic.
 // See docs/spreadsheets.md, "The model".
 
+/** Bits of an index's flags: hidden, and a size the app gave it to fit what was typed (not one a person chose). */
+const HIDDEN = 1;
+const FITTED = 2;
+
 export class Sizes {
   /** Each index's own size, NaN where it is the default; null while all are. */
   private own: Float32Array | null = null;
+  /** `HIDDEN` and `FITTED` bits, per index. */
   private hiddenFlags: Uint8Array | null = null;
   /** Fenwick tree (1-based) of shown sizes; null while uniform. */
   private tree: Float64Array | null = null;
@@ -35,7 +40,7 @@ export class Sizes {
 
   /** The size as shown (0 when hidden). */
   size(i: number): number {
-    if (this.hiddenFlags?.[i]) return 0;
+    if (this.hidden(i)) return 0;
     return this.ownSize(i);
   }
 
@@ -52,22 +57,32 @@ export class Sizes {
   }
 
   hidden(i: number): boolean {
-    return !!this.hiddenFlags?.[i];
+    return !!((this.hiddenFlags?.[i] ?? 0) & HIDDEN);
   }
 
-  /** Sets a size of its own (null: back to the default). */
-  set(i: number, size: number | null): void {
+  /** True if its size was given by the app to fit what was typed in it, so it may widen again; false once a person sets it. */
+  fitted(i: number): boolean {
+    return !!((this.hiddenFlags?.[i] ?? 0) & FITTED);
+  }
+
+  /** Sets a size of its own (null: back to the default); `fitted`: the app's fit, not a person's choice. */
+  set(i: number, size: number | null, fitted = false): void {
     const before = this.size(i);
     if (size !== null) (this.own ??= new Float32Array(this.count).fill(NaN))[i] = size;
     else if (this.own) this.own[i] = NaN;
+    this.flag(i, FITTED, fitted && size !== null);
     this.changed(i, before);
   }
 
   setHidden(i: number, hidden: boolean): void {
     const before = this.size(i);
-    if (hidden) (this.hiddenFlags ??= new Uint8Array(this.count))[i] = 1;
-    else if (this.hiddenFlags) this.hiddenFlags[i] = 0;
+    this.flag(i, HIDDEN, hidden);
     this.changed(i, before);
+  }
+
+  private flag(i: number, bit: number, on: boolean): void {
+    if (on) (this.hiddenFlags ??= new Uint8Array(this.count))[i] |= bit;
+    else if (this.hiddenFlags) this.hiddenFlags[i] &= ~bit;
   }
 
   /** Where index i starts. */

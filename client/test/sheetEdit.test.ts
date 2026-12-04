@@ -349,12 +349,25 @@ test('a column widened to fit what was just typed is undone with it; with nothin
   assert.equal(fresh.history.canUndo, false);
 });
 
-test('TODAY, NOW and DATE give a General cell a date format, as in Excel (4.07)', () => {
+test('a column the app widened may widen again; one a person sized stays as they left it', () => {
+  const { sheet, history } = book();
+  history.apply(0, { kind: 'columnWidth', cols: [1], size: 80, join: 0, fit: true });
+  assert.equal(sheet.colSizes.fitted(1), true);
+  history.apply(0, { kind: 'columnWidth', cols: [1], size: 100 });
+  assert.equal(sheet.colSizes.fitted(1), false);
+  history.undo();
+  assert.equal(sheet.colSizes.size(1), 80);
+  assert.equal(sheet.colSizes.fitted(1), true);
+});
+
+test('TODAY, NOW, DATE and TIME give a General cell a date or time format, as in Excel, and no other function does (4.07)', () => {
   assert.equal(formulaFormat('TODAY()'), 'm/d/yyyy');
   assert.equal(formulaFormat('=today()+7'), 'm/d/yyyy');
   assert.equal(formulaFormat('NOW()'), 'm/d/yyyy h:mm');
   assert.equal(formulaFormat('DATE(2026,1,2)'), 'm/d/yyyy');
   assert.equal(formulaFormat('SUM(A1:A3)'), null);
+  assert.equal(formulaFormat('TIME(9,30,0)'), 'h:mm AM/PM');
+  for (const f of ['DATEVALUE("1/2/2026")', 'EDATE(A1,1)', 'EOMONTH(A1,0)', 'WORKDAY(A1,5)']) assert.equal(formulaFormat(f), null, f);
   const { book: b, sheet, history } = book();
   history.apply(0, { kind: 'input', range: { r0: 0, c0: 0, r1: 0, c1: 0 }, text: '=TODAY()' });
   assert.equal(b.styles.formatCode(b.styles.format(sheet.grid.columns[0]!.style(0)).numFmt), 'm/d/yyyy');

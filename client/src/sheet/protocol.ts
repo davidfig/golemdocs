@@ -318,7 +318,7 @@ export type EditOp =
    * `join`: part of an edit (a column widened to fit a number typed), undone with it (History.join): the `step` that edit's
    * reply gave, or 0 for a file just opened (no step). Dropped if another edit came first.
    */
-  | { kind: 'columnWidth'; cols: number[]; size: number | null; join?: number }
+  | { kind: 'columnWidth'; cols: number[]; size: number | null; join?: number; /** The app's fit for what was typed, not a person's width: it may widen again. */ fit?: boolean }
   | { kind: 'hideRows'; rows: number[]; hidden: boolean }
   | { kind: 'hideColumns'; cols: number[]; hidden: boolean }
   | { kind: 'freeze'; pane: Pane | null }

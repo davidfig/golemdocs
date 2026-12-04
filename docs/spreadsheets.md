@@ -645,11 +645,12 @@ selection grows sideways to its block, and protection and live ranges are checke
 order and header guess; formulas move with their rows, their relative references as if copied). Replace and Replace All in
 the find bar (`replace` edit: the contents as typed, entered again as if typed). Double-clicking a column header's edge
 fits the column (the worker sends each style's longest texts, `sheet/columnTexts.ts`, and the page measures them with the cells' fonts). A number or
-date typed into a column of the default width that would show as `####` widens it the same way (`fitNumbers`, measuring only the cells the edit wrote, at most `FIT_ROWS`), as a `columnWidth`
+date typed into a column of the default width that would show as `####` widens it the same way (`fitNumbers`, measuring only the cells the edit wrote, at most `FIT_ROWS`), and so does a
+wider value typed later into a column the app widened (its size is `fit`, `Sizes.fitted`; one a person set stays), as a `columnWidth`
 edit whose `join` is the id of the undo step it belongs to: History folds it into that step only while it is still the
 newest (nothing undone, nothing done since), and drops it otherwise, so one undo takes back both and a late fit never joins
 a later edit. A CSV or TSV file opened with no widths of its own has its columns fitted from its first `FIT_ROWS` rows
-(`join: 0`, applied without counting as a change). `=TODAY()`, `=NOW()` and `=DATE()` give a General cell a date format (`formulaFormat`). A pivot laid out again (Refresh, its field list, a
+(`join: 0`, applied without counting as a change). `=TODAY()`, `=NOW()`, `=DATE()` and `=TIME()` give a General cell a date or time format (`formulaFormat`), and no other function does, as in Excel. A pivot laid out again (Refresh, its field list, a
 field's sort or filter) widens its columns for all the pivot's own text (its rows only, from `Changed.pivots`), whatever their width, the
 same joined way (`pivotEdit`).
 

@@ -781,7 +781,7 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
       for (const r of op.rows) sheet.rowSizes.set(r, op.size);
       return { ranges: [everything()] };
     case 'columnWidth':
-      for (const c of op.cols) sheet.colSizes.set(c, op.size);
+      for (const c of op.cols) sheet.colSizes.set(c, op.size, op.fit);
       return { ranges: [everything()] };
     case 'hideRows':
       for (const r of op.rows) sheet.rowSizes.setHidden(r, op.hidden);
@@ -1147,9 +1147,11 @@ function moveReferences(book: Workbook, change: Move, moveCells: () => void): vo
 
 /** The number format a formula gives a General cell, as Excel does: a date for TODAY and DATE, a date and time for NOW. */
 export function formulaFormat(text: string): string | null {
-  const m = /^\s*(TODAY|NOW|DATE|DATEVALUE|EDATE|EOMONTH|WORKDAY)\s*\(/i.exec(text.replace(/^=/, ''));
+  // Only the functions Excel formats itself: DATEVALUE, EDATE, EOMONTH and WORKDAY stay General there, showing the serial.
+  const m = /^\s*(TODAY|NOW|DATE|TIME)\s*\(/i.exec(text.replace(/^=/, ''));
   if (!m) return null;
-  return m[1].toUpperCase() === 'NOW' ? 'm/d/yyyy h:mm' : 'm/d/yyyy';
+  const name = m[1].toUpperCase();
+  return name === 'NOW' ? 'm/d/yyyy h:mm' : name === 'TIME' ? 'h:mm AM/PM' : 'm/d/yyyy';
 }
 
 /** A General style given a number format (any other format is kept). */

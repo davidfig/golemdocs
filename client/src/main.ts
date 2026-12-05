@@ -233,6 +233,7 @@ import { h, isFormField, modalOpen, stripMnemonic } from './ui/dom.ts';
 import { ScreenReaderSupport } from './screenReaderSupport.ts';
 import { cycleRegions, focusFirst, type Region } from './ui/focusRegions.ts';
 import { PaneSystem } from './panes/paneSystem.ts';
+import { MAC_WINDOW_BUTTONS } from './ui/menu.ts';
 import { registerPaneKind, type PaneHost, type PaneKind, type PaneView } from './panes/kinds.ts';
 import { registerDocumentPane } from './panes/documentPane.ts';
 import type { Layout } from './panes/layout.ts';
@@ -10977,6 +10978,13 @@ paneSystem = new PaneSystem({
     requestRender();
   },
 });
+// The Mac window's title row hidden (Tools › Options): the panes name the document and hold its save indicator and the account.
+const followTitleRow = (): void => {
+  const extras = chrome.titleRowExtras();
+  paneSystem?.setWindowBar(extras && { extras, inset: MAC_WINDOW_BUTTONS });
+};
+followTitleRow();
+chrome.onTitleRowChange(followTitleRow);
 // View › Outline turned on (here or on another computer): its pane comes back if it was closed.
 onFlowOptionsChange(() => {
   if (flowOptions().outline && !paneOpen('outline')) paneSystem?.show('outline', { focus: false });

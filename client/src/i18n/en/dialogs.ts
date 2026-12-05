@@ -167,6 +167,7 @@ export const dialogs = {
   'dialogs.options.outline': 'Show the outline of headings beside the document',
   'dialogs.options.flowHint': 'These apply in View › Flow, where the text fits the window instead of a printed page.',
   'dialogs.options.macInAppMenu': 'Also show the menus in the window on a Mac',
+  'dialogs.options.macHideTitleRow': "Hide the row with the document's name on a Mac (the name goes on its pane's tab)",
   'dialogs.options.drawing': 'Drawing',
   'dialogs.options.selectAfterPencil': 'Select a pencil stroke when it is finished',
   'dialogs.options.returnToSelect': 'Switch back to the Select tool after drawing a shape or pen path',

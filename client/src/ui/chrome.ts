@@ -47,7 +47,7 @@ import type { DrawerDocument, DrawerEntry } from './menuDrawer.ts';
 import { closePopup, narrow, openPopup, popupOpenFor, setPopupLayer, showConfirm, showDialog } from './popup.ts';
 import { showZoomList, zoomPresets } from './zoomList.ts';
 import { IS_MAC, isUsableShortcut, matches, shortcutFromEvent, type Shortcut, type ShortcutSpec } from './shortcuts.ts';
-import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, toggleFullScreen } from './fullScreen.ts';
+import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, titleRowHiddenOnMac, toggleFullScreen } from './fullScreen.ts';
 import { flowOptions, LINE_LENGTHS, setFlowOption, TYPEWRITER_POSITIONS } from './flowOptions.ts';
 import { Toolbar, btn, colorButton, comboBox, control, tableGridButton, tsep, type Control, type PaletteControl, type ToolbarItem } from './toolbar.ts';
 import { debugSettings } from './debugSettings.ts';
@@ -163,6 +163,13 @@ export class Chrome {
   private palette!: CommandPalette;
   /** The document's name in the middle of the menu bar. */
   private docTitle!: DocumentTitle;
+  /** What follows the name: the format chip and the save indicator. */
+  private docMeta!: HTMLElement;
+  /** The desktop app on a Mac: the row above the toolbars is the window's title bar, and can be hidden (Tools › Options). */
+  private macWindow = false;
+  /** That row is hidden: the panes show the document's name, the save indicator and the account (titleRowExtras). */
+  private titleRowHidden = false;
+  private readonly titleRowListeners = new Set<() => void>();
 
   constructor(private readonly options: ChromeOptions) {
     const { host } = options;
@@ -180,10 +187,10 @@ export class Chrome {
     this.menuBar = new MenuBar(this.registry, this.menus(), this.layer, () => this.mobileMenu(), () => this.drawerDocument());
     const native = IS_MAC ? desktopMenu() : null;
     if (native) {
-      // Both menus work: the system's always, and the one in the window too when the option asks for it.
-      const showInWindow = (): void => this.menuBar.setNative(!inAppMenuOnMac());
-      showInWindow();
-      onInAppMenuChange(showInWindow);
+      // Both menus work: the system's always, and the one in the window too when the option asks for it (applyTitleRow, once the
+      // row's parts are built below).
+      this.macWindow = true;
+      onInAppMenuChange(() => this.applyTitleRow());
       this.menuBar.setTitleBar(true);
       this.nativeMenu = new NativeMenuSync(this.registry, () => this.menus(), native, {
         fieldFocused: () => isFormField(document.activeElement),
@@ -200,11 +207,13 @@ export class Chrome {
     new ResizeObserver(() => this.fitRow(true)).observe(this.toolbarsEl);
     narrow().addEventListener('change', () => this.fitRow(true));
     this.corner = this.buildCorner();
-    this.docTitle = new DocumentTitle(this.menuBar.el, this.corner, this.buildDocumentMeta(), (name) => host.renameDocument(name), () => host.focusEditor());
+    this.docMeta = this.buildDocumentMeta();
+    this.docTitle = new DocumentTitle(this.menuBar.el, this.corner, this.docMeta, (name) => host.renameDocument(name), () => host.focusEditor());
     this.el = h('div', { class: 'wm-chrome' }, this.menuBar.el, this.docTitle.el, this.corner, this.toolbarsEl);
     document.getElementById('footer')?.before(this.keysEl);
     this.trackTyping();
     this.buildToolbars();
+    if (this.macWindow) this.applyTitleRow();
 
     window.addEventListener('keydown', (e) => this.shortcut(e), true);
     installFullScreen();
@@ -219,6 +228,45 @@ export class Chrome {
         .catch(() => {});
     }
     this.refresh();
+  }
+
+  /**
+   * With the row above the toolbars hidden (the desktop app on a Mac, Tools › Options): what it showed that the panes show instead,
+   * in their header (PaneSystem.setWindowBar): the save indicator and the account. Null while the row shows them itself.
+   */
+  titleRowExtras(): HTMLElement[] | null {
+    return this.titleRowHidden ? [this.syncButton.el, this.accountButton.el] : null;
+  }
+
+  /** Calls `listener` when the row above the toolbars is hidden or shown again (titleRowExtras changes). */
+  onTitleRowChange(listener: () => void): void {
+    this.titleRowListeners.add(listener);
+  }
+
+  /**
+   * Follows the options for the Mac window's top row: the menus in it or only in the system's menu bar, and the row itself shown or
+   * hidden. Hidden, its save indicator and account go to the panes, and the toolbars, now at the top, keep clear of the window's
+   * close, minimize and zoom buttons and drag the window as the row did (ui.css, `wm-no-titlerow`).
+   */
+  private applyTitleRow(): void {
+    const hidden = titleRowHiddenOnMac();
+    this.menuBar.setNative(hidden || !inAppMenuOnMac());
+    if (hidden === this.titleRowHidden) return;
+    this.titleRowHidden = hidden;
+    document.documentElement.classList.toggle('wm-no-titlerow', hidden);
+    for (const el of [this.toolbarsEl, ...this.toolbars.map((toolbar) => toolbar.el)]) this.dragsWindow(el);
+    // The panes let go of the save indicator and account before they come back here (and take them only once they are free).
+    for (const listener of this.titleRowListeners) listener();
+    if (!hidden) {
+      this.docMeta.append(this.syncButton.el);
+      this.corner.append(this.accountButton.el);
+    }
+  }
+
+  /** `data-tauri-drag-region` moves the window from the element it is on (not from what is inside it): set while the toolbars are the window's top. */
+  private dragsWindow(el: HTMLElement): void {
+    if (this.titleRowHidden) el.setAttribute('data-tauri-drag-region', '');
+    else el.removeAttribute('data-tauri-drag-region');
   }
 
   /** The parts of the chrome F6 stops at (ui/focusRegions.ts): the menu bar, then each toolbar shown. */
@@ -2195,6 +2243,7 @@ export class Chrome {
       toolbar.setShown(t.visible && t.items.length > 0);
       this.toolbars.push(toolbar);
       this.toolbarsEl.append(toolbar.el);
+      this.dragsWindow(toolbar.el);
     }
     // On a phone there are two rows instead. The top one is for the file; the Formatting toolbar's buttons
     // go to the typing bar above the keyboard, and every other button is behind the top row's "…".

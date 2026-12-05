@@ -1,4 +1,4 @@
-// The account at the top right. Signed in, it is the person's picture (or a person icon) and opens a panel with who is signed
+// The account at the top right. Signed in, it is the person's avatar (their picture, or their initial) and opens a panel with who is signed
 // in, their sync subscription, and signing out. Signed out, it is a "Sign in" button that asks to sign in straight away (the
 // sign-in dialog says what signing in gives); on a phone, where a word has no room, it stays the person icon and its panel.
 
@@ -42,6 +42,7 @@ export class AccountButton {
   readonly el: HTMLButtonElement;
   private status: SyncStatus | null = null;
   private subscription: SubscriptionState | null = null;
+  /** The picture and name the avatar shows (null: signed out, the person icon). */
   private shownPicture: string | null = null;
   private readonly icon: HTMLSpanElement;
   private readonly signInText: HTMLSpanElement;
@@ -69,11 +70,12 @@ export class AccountButton {
     // Not yet known whether anyone is signed in (and nobody was last time): show nothing rather than a "Sign in" that may vanish.
     this.el.hidden = status.checking === true && !this.signedIn();
     this.label(this.signedIn());
-    const picture = this.signedIn() ? (status.picture ?? null) : null;
-    if (picture !== this.shownPicture) {
-      this.shownPicture = picture;
-      this.icon.replaceChildren(picture ? avatar(picture, status.user, 19) : personIcon());
-      setAttr(this.el, 'data-picture', picture ? 'true' : 'false');
+    // Signed in, it is the person's own avatar, as everywhere else they are shown: their picture, or their initial without one.
+    const shown = this.signedIn() ? `${status.picture ?? ''}\n${status.user ?? ''}` : null;
+    if (shown !== this.shownPicture) {
+      this.shownPicture = shown;
+      this.icon.replaceChildren(shown !== null ? avatar(status.picture, status.user, 19) : personIcon());
+      setAttr(this.el, 'data-picture', shown !== null ? 'true' : 'false');
     }
     if (changed && popupOpenFor(this.el)) openPopup(this.el, this.panel(), () => this.host.focusEditor());
   }

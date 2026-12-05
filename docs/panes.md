@@ -185,7 +185,9 @@ How it differs from the plan above, and the rules it keeps:
 - **Headers**: a group of several panes shows its tabs; a group of one shows its title as a single tab. With only one pane in the
   window (or on a narrow window) there is no header at all, so the app with only the document open looks as it did. The document
   (a kind with `titledByWindow`) alone in its group has no header either, since the window's title already names it; it gets one
-  when it shares its group with other tabs, or when another document is showing beside it.
+  when it shares its group with other tabs, or when another document is showing beside it. With the Mac app's title row hidden
+  (`PaneSystem.setWindowBar`), every pane on the screen has a header, the document's included, and the active document's holds
+  the save indicator and the account (docs/architecture/desktop.md, Title bar).
 - **Drop targets**: within 24 px of a side another group is beyond (the divider between them included, and the header row
   too), the pane goes beside the group on that side: aiming for the line between two panes puts it between them, even while
   the tab is dragged along the headers. Otherwise, over a group, its tab bar stacks; the quarter of it nearest an edge splits

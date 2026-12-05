@@ -99,6 +99,8 @@ interface GroupChrome {
   tabs: HTMLElement;
   lead: HTMLElement;
   actions: HTMLElement;
+  /** What the window's hidden title row showed (setWindowBar): in the header of the document pane it belongs to. */
+  window: HTMLElement;
   menu: HTMLButtonElement;
   close: HTMLButtonElement;
 }
@@ -108,6 +110,14 @@ export interface NextToChoice {
   id: string;
   label: string;
   places: { label: string; enabled: boolean; run: () => void }[];
+}
+
+/** The window's title row is hidden (the desktop app on a Mac): what the panes show instead. */
+export interface WindowBar {
+  /** The save indicator and the account, put at the right of the active document pane's header. */
+  extras: HTMLElement[];
+  /** How far from the window's left edge the close, minimize and zoom buttons reach: a header in that corner starts after them. */
+  inset: number;
 }
 
 /** Where a pane closed by the person goes back to when it is shown again. */
@@ -136,6 +146,9 @@ export class PaneSystem {
   private available = '';
   private saveTimer = 0;
   private drawing = false;
+  private windowBar: WindowBar | null = null;
+  /** The document pane the window bar's extras go in: the active one, else the last that was. */
+  private lastDocument: string | null = null;
 
   constructor(private readonly options: PaneSystemOptions) {
     const { root } = options;
@@ -232,6 +245,17 @@ export class PaneSystem {
   }
 
   // --- Changing ----------------------------------------------------------------------------------------
+
+  /**
+   * The window's title row is hidden (`bar`) or shown again (null). Hidden, every pane on the screen has a header, the document's
+   * too (its tab names it, as the row did), with the save indicator and the account at the right of the active document's; the
+   * header in the window's top left corner keeps clear of the window's buttons, and headers at the top drag the window.
+   */
+  setWindowBar(bar: WindowBar | null): void {
+    this.windowBar = bar;
+    if (!bar) for (const chrome of this.chromes.values()) chrome.window.replaceChildren();
+    this.draw();
+  }
 
   /**
    * Shows a pane of `kind`: brings one forward if there is one (a single kind), or adds it where it was last, or at its home. Its id.
@@ -597,18 +621,26 @@ export class PaneSystem {
       placed = place(this.layout, box, this.placeOptions());
     }
     this.placed = placed;
-    // One pane alone in the window needs no header: there is nothing beside it to tell it from or to move it among.
+    // One pane alone in the window needs no header: there is nothing beside it to tell it from or to move it among. Without the
+    // window's title row, every pane has one: the document's names it, and holds what the row did (setWindowBar).
+    const bar = this.windowBar;
     const shownPanes = [...placed.groups.keys()].flatMap((id) => findGroup(this.layout, id)!.panes.filter((p) => this.isAvailable(p)));
-    const headers = !narrow && shownPanes.length > 1;
+    const headers = !!bar || (!narrow && shownPanes.length > 1);
     // The document is named by the window's title: alone in its group it needs a header only beside another document.
     const titled = (p: PaneRef) => !!paneKind(p.kind)?.titledByWindow;
     const titledShown = shownPanes.filter(titled).map((p) => p.kind);
     const header = (group: Group) => {
       if (!headers) return false;
+      if (bar) return true;
       const own = group.panes.filter((p) => this.isAvailable(p));
       return !(own.length === 1 && titled(own[0]) && titledShown.filter((k) => k === own[0].kind).length < 2);
     };
 
+    // Where the workspace is in the window: a header at its very top left is under the window's buttons.
+    const origin = bar ? root.getBoundingClientRect() : null;
+    const corner = (x: number, y: number): number => (bar && origin && origin.top + y < 1 ? Math.max(0, bar.inset - (origin.left + x)) : 0);
+    this.switcherBar.style.paddingLeft = top ? px(corner(0, 0)) : '';
+    this.dragsWindow(this.switcherBar, !!top && !!origin && origin.top < 1);
     for (const group of all) {
       const rect = placed.groups.get(group.id);
       const chrome = this.chromes.get(group.id)!;
@@ -617,6 +649,10 @@ export class PaneSystem {
       chrome.header.hidden = !hasHeader;
       if (hasHeader) {
         setRect(chrome.header, { x: rect.x, y: rect.y, width: rect.width, height: HEADER });
+        chrome.header.style.paddingLeft = px(corner(rect.x, rect.y));
+        const atTop = !!origin && origin.top + rect.y < 1;
+        this.dragsWindow(chrome.header, atTop);
+        this.dragsWindow(chrome.tabs, atTop);
         this.drawHeader(group, chrome, shown);
       }
       for (const pane of group.panes) {
@@ -641,7 +677,28 @@ export class PaneSystem {
       }
     }
     this.drawDividers(placed.dividers, narrow || !!this.maximized);
+    this.placeWindowBar(placed);
     this.order();
+  }
+
+  /** Puts the window bar's extras in the header of the active document pane (else the last one that was active, else the first shown). */
+  private placeWindowBar(placed: Placed): void {
+    const bar = this.windowBar;
+    if (!bar) return;
+    const titled = (p: PaneRef | null): p is PaneRef => !!p && !!paneKind(p.kind)?.titledByWindow;
+    const shown = [...placed.groups.keys()].map((id) => ({ id, pane: this.shownPane(findGroup(this.layout, id)!) })).filter((g) => titled(g.pane) && !this.chromes.get(g.id)!.header.hidden);
+    const active = findPane(this.layout, this.activeId)?.group;
+    if (active && titled(this.shownPane(active))) this.lastDocument = this.activeId;
+    const owner = shown.find((g) => g.pane!.id === this.lastDocument) ?? shown[0];
+    for (const [id, chrome] of this.chromes) if (id !== owner?.id && chrome.window.childElementCount) chrome.window.replaceChildren();
+    const box = owner && this.chromes.get(owner.id)!.window;
+    if (box && (box.childElementCount !== bar.extras.length || bar.extras.some((el, i) => box.children[i] !== el))) box.replaceChildren(...bar.extras);
+  }
+
+  /** `data-tauri-drag-region` moves the window from the element it is on, not from what is inside it (the desktop app's title bar). */
+  private dragsWindow(el: HTMLElement, on: boolean): void {
+    if (on) el.setAttribute('data-tauri-drag-region', '');
+    else el.removeAttribute('data-tauri-drag-region');
   }
 
   private frame(pane: PaneRef): Frame {
@@ -695,10 +752,11 @@ export class PaneSystem {
     const tabs = h('div', { class: 'wm-pane-tabs', attrs: { role: 'tablist', 'aria-label': t('panes.tabs') } });
     const lead = h('div', { class: 'wm-pane-actions wm-pane-lead' });
     const actions = h('div', { class: 'wm-pane-actions wm-pane-trail' });
+    const window = h('div', { class: 'wm-pane-window' });
     const menu = iconButton('wm-pane-button', 'M2.5 6h.01M6 6h.01M9.5 6h.01', t('panes.menu'));
     menu.setAttribute('aria-haspopup', 'menu');
     const close = iconButton('wm-pane-button', CLOSE_ICON, t('panes.close'));
-    const header = h('div', { class: 'wm-pane-header', attrs: { 'data-group': groupId } }, tabs, lead, actions, menu, close);
+    const header = h('div', { class: 'wm-pane-header', attrs: { 'data-group': groupId } }, tabs, lead, actions, window, menu, close);
     menu.addEventListener('click', () => {
       const group = findGroup(this.layout, groupId);
       const pane = group && this.shownPane(group);
@@ -714,7 +772,7 @@ export class PaneSystem {
     tabs.addEventListener('keydown', (e) => this.tabKeys(groupId, e));
     // Dropping on the bar stacks the pane there, before the tab under the pointer.
     this.options.root.append(header);
-    return { header, tabs, lead, actions, menu, close };
+    return { header, tabs, lead, actions, window, menu, close };
   }
 
   private drawHeader(group: Group, chrome: GroupChrome, shown: PaneRef | null): void {
@@ -733,9 +791,10 @@ export class PaneSystem {
       [chrome.actions, actions],
     ] as const)
       if (buttons.length !== box.childElementCount || buttons.some((a, i) => box.children[i] !== a)) box.replaceChildren(...buttons);
-    // Too narrow for several tabs and the pane's own buttons: the buttons go in the pane's menu (showMenu) instead.
+    // Too narrow for the tabs and the pane's own buttons (a narrow side bar, or one kept clear of the Mac window's buttons): the
+    // buttons go in the pane's menu (showMenu) instead.
     chrome.lead.hidden = chrome.actions.hidden = false;
-    if (list.length > 1 && (lead.length || actions.length) && chrome.tabs.scrollWidth > chrome.tabs.clientWidth + 1) chrome.lead.hidden = chrome.actions.hidden = true;
+    if ((lead.length || actions.length) && chrome.tabs.scrollWidth > chrome.tabs.clientWidth + 1) chrome.lead.hidden = chrome.actions.hidden = true;
     // Tabs keep their width and the strip scrolls: the chosen one is kept in sight.
     const chosen = chrome.tabs.querySelector<HTMLElement>('[aria-selected="true"]');
     if (chosen) {
@@ -870,6 +929,7 @@ export class PaneSystem {
       const group = findGroup(this.layout, groupId);
       chrome.header.classList.toggle('wm-pane-active', !!group && this.shownPane(group)?.id === id);
     }
+    this.placeWindowBar(this.placed);
     this.options.changed();
   }
 
@@ -1312,3 +1372,6 @@ export function straddle(r: Rect, target: Rect | undefined, edge: Edge, width: n
   if (across) return { ...r, x: Math.max(0, Math.min(width - r.width, line - r.width / 2)) };
   return { ...r, y: Math.max(0, Math.min(height - r.height, line - r.height / 2)) };
 }
+
+/** A padding in pixels, or none. */
+const px = (n: number): string => (n > 0 ? `${n}px` : '');

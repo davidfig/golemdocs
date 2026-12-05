@@ -120,7 +120,8 @@ export class DocumentTitle {
 
   /** Whether the title is showing: when not, renaming asks in a dialog instead. */
   get visible(): boolean {
-    return this.fits && !this.el.hidden;
+    // Hidden with the row it sits in (the Mac window's top row, Tools › Options) as well as for want of room.
+    return this.fits && !this.el.hidden && this.el.getClientRects().length > 0;
   }
 
   focus(): void {

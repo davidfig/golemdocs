@@ -1,0 +1,81 @@
+// The Mac app (a stand-in shell here) can hide the row above the toolbars (Tools › Options): the menus are the system's, the
+// document's pane names it in a header of its own, with the save indicator and the account, and whatever is at the window's top
+// left keeps clear of its close, minimize and zoom buttons. docs/architecture/desktop.md, "Title bar".
+
+import type { Page } from '@playwright/test';
+import { expect, test } from '../fixtures';
+
+/** The room the window's buttons take at the left (MAC_WINDOW_BUTTONS). */
+const BUTTONS = 78;
+
+async function macShell(page: Page, hidden: boolean): Promise<void> {
+  await page.addInitScript((hide) => {
+    localStorage.setItem('word.vaultAsked', '1'); // no first-launch question about the vault folder
+    if (hide) localStorage.setItem('golem.macHideTitleRow', 'on');
+    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+    const invoke = async () => null;
+    const listen = async () => () => {};
+    (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen } };
+  }, hidden);
+}
+
+const header = (page: Page) => page.locator('.wm-pane-header:not([hidden])', { has: page.getByRole('tab', { name: /Welcome to Golem Docs/ }) });
+
+test('hidden, the document pane is named in its header, which holds the save indicator and the account', async ({ app, page }) => {
+  await macShell(page, true);
+  await app.goto('?doc=welcome');
+  await expect(page.locator('.wm-menubar')).toBeHidden();
+  await expect(page.getByLabel('Document name')).toBeHidden();
+  await expect(header(page)).toBeVisible();
+  await expect(header(page).locator('.wm-sync')).toBeVisible();
+  await expect(header(page).locator('.wm-account')).toHaveCount(1);
+  // The first toolbar is now at the window's top: it starts after the window's buttons, and drags the window.
+  const first = page.locator('.wm-toolbar:not([hidden])').first();
+  expect((await first.boundingBox())!.x).toBeGreaterThanOrEqual(BUTTONS);
+  await expect(first).toHaveAttribute('data-tauri-drag-region', '');
+});
+
+test('with no toolbars, the header in the top left corner keeps clear of the window buttons and drags the window', async ({ app, page }) => {
+  await macShell(page, true);
+  await app.goto('?doc=welcome');
+  await app.run('view.toolbars');
+  await app.idle();
+  const corner = page.locator('.wm-pane-header:not([hidden])').filter({ has: page.locator('.wm-pane-tab') });
+  const topLeft = await corner.evaluateAll((els) =>
+    els
+      .map((el) => ({ rect: el.getBoundingClientRect(), tabs: el.querySelector('.wm-pane-tabs')!.getBoundingClientRect(), drag: el.hasAttribute('data-tauri-drag-region') }))
+      .find((h) => h.rect.top < 1 && h.rect.left < 1),
+  );
+  expect(topLeft).toBeTruthy();
+  expect(topLeft!.tabs.left).toBeGreaterThanOrEqual(78);
+  expect(topLeft!.drag).toBe(true);
+});
+
+test('turned off in Options, the row comes back with the save indicator and the account', async ({ app, page }) => {
+  await macShell(page, true);
+  await app.goto('?doc=welcome');
+  await app.run('tools.options');
+  const dialog = page.getByRole('dialog', { name: 'Options' });
+  await dialog.getByRole('tab', { name: 'View' }).click();
+  const hide = dialog.getByRole('checkbox', { name: /Hide the row with the document's name/ });
+  await expect(hide).toBeChecked();
+  // Menus in the window need the row: that choice waits while it is hidden.
+  await expect(dialog.getByRole('checkbox', { name: /Also show the menus in the window/ })).toBeDisabled();
+  await hide.uncheck();
+  await expect(dialog.getByRole('checkbox', { name: /Also show the menus in the window/ })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Document name')).toBeVisible();
+  await expect(page.locator('.wm-doctitle-meta .wm-sync')).toHaveCount(1);
+  await expect(page.locator('.wm-corner .wm-account')).toHaveCount(1);
+  await expect(page.locator('.wm-pane-window .wm-sync')).toHaveCount(0);
+  // Alone in the window, the document needs no header again.
+  await expect(header(page)).toHaveCount(0);
+});
+
+test('shown (the default), the row names the document and the document pane has no header', async ({ app, page }) => {
+  await macShell(page, false);
+  await app.goto('?doc=welcome');
+  await expect(page.getByLabel('Document name')).toBeVisible();
+  await expect(page.locator('.wm-corner .wm-account')).toHaveCount(1);
+  await expect(header(page)).toHaveCount(0);
+});

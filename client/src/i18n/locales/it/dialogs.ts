@@ -169,6 +169,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.outline': 'Mostra la struttura dei titoli accanto al documento',
   'dialogs.options.flowHint': 'Valgono in Visualizza › Flusso, dove il testo si adatta alla finestra invece che a una pagina stampata.',
   'dialogs.options.macInAppMenu': 'Mostra i menu anche nella finestra su Mac',
+  'dialogs.options.macHideTitleRow': 'Nascondi la riga con il nome del documento su Mac (il nome va sulla scheda del suo riquadro)',
   'dialogs.options.drawing': 'Disegno',
   'dialogs.options.selectAfterPencil': 'Seleziona il tratto della matita al termine',
   'dialogs.options.returnToSelect': 'Torna allo strumento Seleziona dopo aver disegnato una forma o un tracciato con la penna',

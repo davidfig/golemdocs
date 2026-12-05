@@ -169,6 +169,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.outline': '文書の横に見出しのアウトラインを表示する',
   'dialogs.options.flowHint': 'これらは [表示] › [フロー] で使われます。テキストは印刷ページではなくウィンドウに合わせて表示されます。',
   'dialogs.options.macInAppMenu': 'Mac でメニューをウインドウ内にも表示する',
+  'dialogs.options.macHideTitleRow': 'Mac で文書名の行を隠す (名前はペインのタブに表示)',
   'dialogs.options.drawing': '描画',
   'dialogs.options.selectAfterPencil': '鉛筆のストロークを描き終えたら選択する',
   'dialogs.options.returnToSelect': '図形またはペンのパスを描いた後に選択ツールへ戻る',

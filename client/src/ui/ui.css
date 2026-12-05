@@ -390,6 +390,23 @@ html.wm-titlebar .wm-corner {
   top: 5px;
 }
 
+/* Tools › Options can hide the row (Chrome.applyTitleRow): the menus are the system's, the panes name the document and hold the
+   save indicator and the account, and the first toolbar, now at the window's top, keeps clear of its close, minimize and zoom buttons. */
+html.wm-no-titlerow .wm-menubar,
+html.wm-no-titlerow .wm-doctitle,
+html.wm-no-titlerow .wm-corner {
+  display: none;
+}
+
+html.wm-no-titlerow .wm-toolbars > .wm-toolbar:nth-child(1 of :not([hidden])) {
+  margin-left: 78px;
+}
+
+/* No toolbars either: nothing is left above the panes, so no line under it. */
+html.wm-no-titlerow .wm-chrome:not(:has(> .wm-toolbars:not([hidden]) > .wm-toolbar:not([hidden], .wm-mobile-only))) {
+  border-bottom: 0;
+}
+
 .wm-menubar.wm-native .wm-title,
 .wm-menubar.wm-native .wm-hamburger {
   display: none;
@@ -1915,7 +1932,7 @@ html.wm-titlebar .wm-corner {
   border-color: var(--wm-hot-border);
 }
 
-/* Signed out: "Sign in", a flat button like the menus. Signed in: the person's picture, or a person icon, in a circle. */
+/* Signed out: "Sign in", a flat button like the menus. Signed in: the person's avatar (their picture, or their initial). */
 .wm-account {
   display: flex;
   align-items: center;
@@ -3771,7 +3788,7 @@ html.wm-titlebar .wm-corner {
   object-fit: cover;
 }
 
-/* The account button shows the picture instead of the person icon. */
+/* Signed in, the account button is the person's avatar (their picture, or their initial). */
 .wm-account[data-picture='true'] {
   overflow: hidden;
   border: 0;

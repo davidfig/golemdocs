@@ -2,6 +2,14 @@
 
 ## 0.57.1 - Unreleased
 
+### Added
+
+- The Mac app can hide the row with the document's name (Tools › Options › View). The document's name moves to a tab above it, with the save indicator and your account beside it, and a side panel in the window's top left corner keeps clear of its close, minimize and zoom buttons.
+
+### Changed
+
+- Signed in, the account button at the top right shows your initial when your account has no picture, as you are shown everywhere else, instead of a plain person icon.
+
 ### Fixed
 
 - A PDF locked with a password now opens when it is shared with you to view, or by a public link: the page asks for its password, as the app does, instead of saying it needs one.

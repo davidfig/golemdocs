@@ -169,6 +169,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.outline': 'Afficher le plan des titres à côté du document',
   'dialogs.options.flowHint': 'Ces réglages s’appliquent dans Affichage › Flux, où le texte s’adapte à la fenêtre au lieu d’une page imprimée.',
   'dialogs.options.macInAppMenu': 'Afficher aussi les menus dans la fenêtre sur Mac',
+  'dialogs.options.macHideTitleRow': 'Masquer la ligne du nom du document sur Mac (le nom passe sur l’onglet de son volet)',
   'dialogs.options.drawing': 'Dessin',
   'dialogs.options.selectAfterPencil': 'Sélectionner le trait du crayon une fois terminé',
   'dialogs.options.returnToSelect': 'Revenir à l’outil Sélection après avoir dessiné une forme ou un tracé à la plume',

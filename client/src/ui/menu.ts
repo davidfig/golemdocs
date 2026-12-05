@@ -351,6 +351,9 @@ class MenuPopup {
   }
 }
 
+/** How far from the window's left edge the Mac's close, minimize and zoom buttons reach, in the desktop app (ui.css keeps the same). */
+export const MAC_WINDOW_BUTTONS = 78;
+
 type Mode = 'idle' | 'focus' | 'open';
 
 export class MenuBar {

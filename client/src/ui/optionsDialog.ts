@@ -15,7 +15,7 @@ import { aiShell } from '../chat/enabled.ts';
 import { aiPane } from './aiOptions.ts';
 import { AUTO_UPDATE_CHOICES, autoUpdateMinutes, setAutoUpdateMinutes, type AutoUpdateMinutes } from '../desktop/autoUpdate.ts';
 import { IS_MAC } from './shortcuts.ts';
-import { inAppMenuOnMac, keepMenuInFullScreen, setInAppMenuOnMac, setKeepMenuInFullScreen } from './fullScreen.ts';
+import { inAppMenuOnMac, keepMenuInFullScreen, setInAppMenuOnMac, setKeepMenuInFullScreen, setTitleRowHiddenOnMac, titleRowHiddenOnMac } from './fullScreen.ts';
 import { scrollPastEndOn, setScrollPastEnd } from './scrollOptions.ts';
 import { flowOptions, LINE_LENGTHS, setFlowOption, TYPEWRITER_POSITIONS, type FlowOptions, type LineLength, type TypewriterAt } from './flowOptions.ts';
 import { footerWordPeriod, setFooterWordPeriod } from './footerWords.ts';
@@ -85,6 +85,18 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
   });
   typewriterAt.set(flowOptions().typewriterAt);
   const flowCheck = (label: string, key: keyof Omit<FlowOptions, 'lineLength' | 'typewriterAt'>) => check(label, flowOptions()[key], (on) => setFlowOption(key, on));
+  // The desktop app on a Mac: its menus can show in the window too, or the row they would show in can go. Hiding the row wins (the
+  // menus have nowhere to show), so the first choice waits while the second is on.
+  const macWindowRow = (): HTMLElement[] => {
+    const inApp = check(t('dialogs.options.macInAppMenu'), inAppMenuOnMac(), setInAppMenuOnMac);
+    const inAppBox = inApp.querySelector('input')!;
+    inAppBox.disabled = titleRowHiddenOnMac();
+    const hide = check(t('dialogs.options.macHideTitleRow'), titleRowHiddenOnMac(), (on) => {
+      inAppBox.disabled = on;
+      setTitleRowHiddenOnMac(on);
+    });
+    return [inApp, hide];
+  };
   const fieldset = (legend: string, ...children: HTMLElement[]) => h('fieldset', {}, h('legend', { text: legend }), ...children);
   const row = (label: string, control: HTMLElement) => h('div', { class: 'wm-options-row' }, h('span', { text: label }), control);
   const pane = (...fieldsets: HTMLElement[]) => h('div', { class: 'wm-options-pane' }, ...fieldsets);
@@ -94,7 +106,7 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
       row(t('wordCount.footer'), footerWords.el),
       check(t('dialogs.options.scrollPastEnd'), scrollPastEndOn(), setScrollPastEnd),
       check(t('dialogs.options.fullScreenMenu'), keepMenuInFullScreen(), setKeepMenuInFullScreen),
-      ...(IS_MAC && desktopMenu() ? [check(t('dialogs.options.macInAppMenu'), inAppMenuOnMac(), setInAppMenuOnMac)] : []),
+      ...(IS_MAC && desktopMenu() ? macWindowRow() : []),
       flowCheck(t('dialogs.options.outline'), 'outline'),
     ),
     ...(commands ? [toolbarSettings(commands, fieldset)] : []),

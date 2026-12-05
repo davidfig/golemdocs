@@ -169,6 +169,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.outline': '문서 옆에 제목 개요 표시',
   'dialogs.options.flowHint': '보기 › 흐름에서 적용됩니다. 이 보기에서는 텍스트가 인쇄 페이지 대신 창에 맞춰집니다.',
   'dialogs.options.macInAppMenu': 'Mac에서 메뉴를 창 안에도 표시',
+  'dialogs.options.macHideTitleRow': 'Mac에서 문서 이름 줄 숨기기 (이름은 창 영역의 탭에 표시)',
   'dialogs.options.drawing': '그리기',
   'dialogs.options.selectAfterPencil': '연필 획을 그린 후 선택',
   'dialogs.options.returnToSelect': '도형이나 펜 경로를 그린 후 선택 도구로 돌아가기',

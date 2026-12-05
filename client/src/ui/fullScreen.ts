@@ -32,8 +32,28 @@ export function inAppMenuOnMac(): boolean {
 
 const inAppListeners = new Set<() => void>();
 
-/** Calls `listener` whenever the choice changes. */
+/** Calls `listener` whenever either choice for the Mac window's top row changes (menus in the window, the row hidden). */
 export const onInAppMenuChange = (listener: () => void): void => void inAppListeners.add(listener);
+
+/**
+ * Desktop app on a Mac: no row above the toolbars at all. The menus are the system's, the document's name is its pane's tab,
+ * and the save indicator and the account go in that pane's header (Chrome.titleRowExtras, PaneSystem.setWindowBar).
+ */
+export const MAC_HIDE_TITLE_ROW_KEY = 'golem.macHideTitleRow';
+
+/** Whether the desktop app on a Mac hides the row with the document's name (off by default). It wins over showing the menus in the window, which need that row. */
+export function titleRowHiddenOnMac(): boolean {
+  return read(MAC_HIDE_TITLE_ROW_KEY) === 'on';
+}
+
+export function setTitleRowHiddenOnMac(on: boolean): void {
+  try {
+    localStorage.setItem(MAC_HIDE_TITLE_ROW_KEY, on ? 'on' : 'off');
+  } catch {
+    // The choice is not kept.
+  }
+  for (const listener of inAppListeners) listener();
+}
 
 export function setInAppMenuOnMac(on: boolean): void {
   try {

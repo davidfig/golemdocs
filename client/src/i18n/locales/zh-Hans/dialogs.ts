@@ -169,6 +169,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.outline': '在文档旁显示标题大纲',
   'dialogs.options.flowHint': '这些设置用于“视图 › 流式”，在此视图中文本按窗口排版，而不是按打印页面。',
   'dialogs.options.macInAppMenu': '在 Mac 上同时于窗口中显示菜单',
+  'dialogs.options.macHideTitleRow': '在 Mac 上隐藏文档名称所在的行（名称显示在窗格的标签上）',
   'dialogs.options.drawing': '绘图',
   'dialogs.options.selectAfterPencil': '完成铅笔笔画后将其选中',
   'dialogs.options.returnToSelect': '绘制形状或钢笔路径后切换回选择工具',

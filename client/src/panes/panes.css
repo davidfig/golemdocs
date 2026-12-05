@@ -148,6 +148,18 @@
   margin-left: auto;
 }
 
+/* The Mac window's title row hidden (PaneSystem.setWindowBar): the save indicator and the account, at the right of the document's header. */
+.wm-pane-window {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.wm-pane-window:not(:empty) {
+  padding: 0 4px 0 8px;
+}
+
 /* However narrow the pane, a gap keeps the title's buttons apart from the far end's: the title gives way first. */
 .wm-pane-lead:not(:empty) + .wm-pane-trail {
   padding-left: 12px;

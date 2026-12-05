@@ -37,6 +37,8 @@ export const chrome = {
   'chrome.view.grid': 'Page &Grid',
   'chrome.view.pagesPanel': 'O&verview',
   'chrome.view.filesPanel': 'Fi&les Sidebar',
+  'chrome.view.titleBar': 'Title &Bar',
+  'chrome.view.titleBar.tip': "The row at the top of the window with the document's name, the save status and your account. Hidden, they move to the document's tab.",
   'chrome.view.ruler': '&Ruler',
   'chrome.view.collapsePages': 'Hide Space Between Pages',
   'chrome.view.collapsePages.tip': 'Hide the top and bottom margins and the gap between pages. You can also double-click between two pages.',

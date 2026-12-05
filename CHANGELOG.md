@@ -2,6 +2,10 @@
 
 ## 0.58.1 - Unreleased
 
+### Changed
+
+- In the Mac app, View › Title Bar hides or shows the row with the document's name, as Tools › Options › View does; that option is now called Hide the title bar.
+
 ### Fixed
 
 - A right click on a file or folder in the Files sidebar outlines that row while its menu is open, so you can tell which one the menu is for when it isn't the open document.

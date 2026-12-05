@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': '&Grille de page',
   'chrome.view.pagesPanel': 'Vue d’&ensemble',
   'chrome.view.filesPanel': 'Barre latérale des fic&hiers',
+  'chrome.view.titleBar': 'Barre de t&itre',
+  'chrome.view.titleBar.tip': 'La ligne en haut de la fenêtre avec le nom du document, l’état de l’enregistrement et votre compte. Masquée, ils passent sur l’onglet du document.',
   'chrome.view.ruler': '&Règle',
   'chrome.view.collapsePages': 'Masquer l’espace entre les pages',
   'chrome.view.collapsePages.tip': 'Masquer les marges du haut et du bas et l’espace entre les pages. Vous pouvez aussi double-cliquer entre deux pages.',

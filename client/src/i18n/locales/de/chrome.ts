@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': 'Seitenras&ter',
   'chrome.view.pagesPanel': 'Ü&bersicht',
   'chrome.view.filesPanel': '&Dateileiste',
+  'chrome.view.titleBar': '&Titelleiste',
+  'chrome.view.titleBar.tip': 'Die Zeile oben im Fenster mit dem Dokumentnamen, dem Speicherstatus und Ihrem Konto. Ausgeblendet stehen sie auf dem Tab des Dokuments.',
   'chrome.view.ruler': 'Li&neal',
   'chrome.view.collapsePages': 'Abstand zwischen Seiten ausblenden',
   'chrome.view.collapsePages.tip': 'Den oberen und unteren Seitenrand und den Abstand zwischen den Seiten ausblenden. Auch per Doppelklick zwischen zwei Seiten.',

@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': 'C&uadrícula de página',
   'chrome.view.pagesPanel': '&Vista general',
   'chrome.view.filesPanel': 'Barra lateral de arc&hivos',
+  'chrome.view.titleBar': 'Barra de &título',
+  'chrome.view.titleBar.tip': 'La fila superior de la ventana con el nombre del documento, el estado de guardado y tu cuenta. Oculta, pasan a la pestaña del documento.',
   'chrome.view.ruler': 'Re&gla',
   'chrome.view.collapsePages': 'Ocultar espacio entre páginas',
   'chrome.view.collapsePages.tip': 'Oculta los márgenes superior e inferior y el espacio entre páginas. También puedes hacer doble clic entre dos páginas.',

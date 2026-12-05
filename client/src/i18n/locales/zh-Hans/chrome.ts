@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': '网格线(&G)',
   'chrome.view.pagesPanel': '概览(&V)',
   'chrome.view.filesPanel': '文件侧栏(&L)',
+  'chrome.view.titleBar': '标题栏(&B)',
+  'chrome.view.titleBar.tip': '窗口顶部显示文档名称、保存状态和账户的一行。隐藏后，它们会移到文档的标签上。',
   'chrome.view.ruler': '标尺(&R)',
   'chrome.view.collapsePages': '隐藏页面之间的空白',
   'chrome.view.collapsePages.tip': '隐藏页面的上下边距和页面之间的空白。也可以双击两页之间切换。',

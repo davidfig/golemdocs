@@ -57,7 +57,7 @@ test('turned off in Options, the row comes back with the save indicator and the 
   await app.run('tools.options');
   const dialog = page.getByRole('dialog', { name: 'Options' });
   await dialog.getByRole('tab', { name: 'View' }).click();
-  const hide = dialog.getByRole('checkbox', { name: /Hide the row with the document's name/ });
+  const hide = dialog.getByRole('checkbox', { name: /Hide the title bar/ });
   await expect(hide).toBeChecked();
   // Menus in the window need the row: that choice waits while it is hidden.
   await expect(dialog.getByRole('checkbox', { name: /Also show the menus in the window/ })).toBeDisabled();
@@ -78,4 +78,18 @@ test('shown (the default), the row names the document and the document pane has 
   await expect(page.getByLabel('Document name')).toBeVisible();
   await expect(page.locator('.wm-corner .wm-account')).toHaveCount(1);
   await expect(header(page)).toHaveCount(0);
+});
+
+test('View › Title Bar hides and shows the row, and is ticked while it shows', async ({ app, page }) => {
+  await macShell(page, false);
+  await app.goto('?doc=welcome');
+  await expect.poll(() => page.evaluate(() => window.golem.commands.list('view.titleBar')[0]?.checked)).toBe(true);
+  await app.run('view.titleBar');
+  await app.idle();
+  await expect(page.getByLabel('Document name')).toBeHidden();
+  await expect(header(page).locator('.wm-sync')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.golem.commands.list('view.titleBar')[0]?.checked)).toBe(false);
+  await app.run('view.titleBar');
+  await app.idle();
+  await expect(page.getByLabel('Document name')).toBeVisible();
 });

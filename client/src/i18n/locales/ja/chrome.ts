@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': 'ページ グリッド(&G)',
   'chrome.view.pagesPanel': '全体表示(&V)',
   'chrome.view.filesPanel': 'ファイル サイドバー(&L)',
+  'chrome.view.titleBar': 'タイトル バー(&B)',
+  'chrome.view.titleBar.tip': 'ウィンドウ上部の、文書名、保存状態、アカウントを表示する行です。隠すと、これらは文書のタブに移ります。',
   'chrome.view.ruler': 'ルーラー(&R)',
   'chrome.view.collapsePages': 'ページ間の余白を隠す',
   'chrome.view.collapsePages.tip': 'ページの上下の余白とページ間の余白を隠します。2 ページの間をダブルクリックしても切り替えられます。',

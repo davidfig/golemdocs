@@ -186,7 +186,7 @@ export const dialogs: Catalog = {
   'dialogs.options.outline': 'Показывать структуру заголовков рядом с документом',
   'dialogs.options.flowHint': 'Действуют в режиме Вид › Поток, где текст подстраивается под окно, а не под печатную страницу.',
   'dialogs.options.macInAppMenu': 'Показывать меню также в окне на Mac',
-  'dialogs.options.macHideTitleRow': 'Скрывать строку с названием документа на Mac (название показывается на вкладке панели)',
+  'dialogs.options.macHideTitleRow': 'Скрывать строку заголовка (название документа, состояние сохранения и учётная запись переходят на его вкладку)',
   'dialogs.options.drawing': 'Рисование',
   'dialogs.options.selectAfterPencil': 'Выделять штрих карандаша после его завершения',
   'dialogs.options.returnToSelect': 'Возвращаться к инструменту «Выделение» после рисования фигуры или контура пером',

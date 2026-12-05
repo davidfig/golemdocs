@@ -180,7 +180,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.outline': '在文件旁顯示標題大綱',
   'dialogs.options.flowHint': '這些設定用於「檢視 › 流動」，在此檢視中文字依視窗排版，而不是依列印頁面。',
   'dialogs.options.macInAppMenu': '在 Mac 上同時於視窗中顯示選單',
-  'dialogs.options.macHideTitleRow': '在 Mac 上隱藏文件名稱所在的列（名稱顯示在窗格的標籤上）',
+  'dialogs.options.macHideTitleRow': '隱藏標題列（文件名稱、儲存狀態和帳戶移到文件的標籤上）',
   'dialogs.options.drawing': '繪圖',
   'dialogs.options.selectAfterPencil': '完成鉛筆筆畫後將其選取',
   'dialogs.options.returnToSelect': '繪製形狀或鋼筆路徑後切換回選取工具',

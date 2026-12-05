@@ -39,6 +39,8 @@ export const chrome: Catalog = {
   'chrome.view.grid': 'Сет&ка страницы',
   'chrome.view.pagesPanel': '&Обзор',
   'chrome.view.filesPanel': 'Панель фа&йлов',
+  'chrome.view.titleBar': 'Строка &заголовка',
+  'chrome.view.titleBar.tip': 'Строка вверху окна с названием документа, состоянием сохранения и вашей учётной записью. Если её скрыть, они переходят на вкладку документа.',
   'chrome.view.ruler': 'Ли&нейка',
   'chrome.view.collapsePages': 'Скрыть промежутки между страницами',
   'chrome.view.collapsePages.tip': 'Скрыть верхние и нижние поля и промежутки между страницами. Можно также дважды щёлкнуть между двумя страницами.',

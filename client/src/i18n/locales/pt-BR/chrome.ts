@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': '&Grade de Página',
   'chrome.view.pagesPanel': 'Visão &Geral',
   'chrome.view.filesPanel': 'Barra Lateral de Arqui&vos',
+  'chrome.view.titleBar': 'Barra de &Título',
+  'chrome.view.titleBar.tip': 'A linha no alto da janela com o nome do documento, o status de salvamento e sua conta. Oculta, eles vão para a aba do documento.',
   'chrome.view.ruler': '&Régua',
   'chrome.view.collapsePages': 'Ocultar espaço entre páginas',
   'chrome.view.collapsePages.tip': 'Oculta as margens superior e inferior e o espaço entre as páginas. Você também pode clicar duas vezes entre duas páginas.',

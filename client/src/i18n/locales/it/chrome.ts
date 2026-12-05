@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': 'Griglia &pagina',
   'chrome.view.pagesPanel': '&Panoramica',
   'chrome.view.filesPanel': 'Barra laterale dei fi&le',
+  'chrome.view.titleBar': 'Barra del &titolo',
+  'chrome.view.titleBar.tip': 'La riga in cima alla finestra con il nome del documento, lo stato del salvataggio e il tuo account. Nascosta, passano sulla scheda del documento.',
   'chrome.view.ruler': '&Righello',
   'chrome.view.collapsePages': 'Nascondi spazio tra le pagine',
   'chrome.view.collapsePages.tip': 'Nasconde i margini superiore e inferiore e lo spazio tra le pagine. Puoi anche fare doppio clic tra due pagine.',

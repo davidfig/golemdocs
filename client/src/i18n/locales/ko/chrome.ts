@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': '페이지 눈금(&G)',
   'chrome.view.pagesPanel': '전체 보기(&V)',
   'chrome.view.filesPanel': '파일 사이드바(&L)',
+  'chrome.view.titleBar': '제목 표시줄(&B)',
+  'chrome.view.titleBar.tip': '창 맨 위에 문서 이름, 저장 상태, 계정을 보여 주는 줄입니다. 숨기면 문서의 탭으로 옮겨집니다.',
   'chrome.view.ruler': '눈금자(&R)',
   'chrome.view.collapsePages': '페이지 사이 공백 숨기기',
   'chrome.view.collapsePages.tip': '페이지의 위쪽과 아래쪽 여백 및 페이지 사이의 공백을 숨깁니다. 두 페이지 사이를 두 번 클릭해도 됩니다.',

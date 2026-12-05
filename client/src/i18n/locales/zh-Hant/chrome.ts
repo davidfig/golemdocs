@@ -39,6 +39,8 @@ export const chrome: Partial<Messages> = {
   'chrome.view.grid': '頁面格線(&G)',
   'chrome.view.pagesPanel': '概覽(&V)',
   'chrome.view.filesPanel': '檔案側邊欄(&L)',
+  'chrome.view.titleBar': '標題列(&B)',
+  'chrome.view.titleBar.tip': '視窗頂端顯示文件名稱、儲存狀態和帳戶的一列。隱藏後，它們會移到文件的標籤上。',
   'chrome.view.ruler': '尺規(&R)',
   'chrome.view.collapsePages': '隱藏頁面之間的空白',
   'chrome.view.collapsePages.tip': '隱藏頁面的上下邊界和頁面之間的空白。也可以按兩下兩頁之間切換。',

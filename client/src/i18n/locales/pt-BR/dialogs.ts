@@ -182,7 +182,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.outline': 'Mostrar os tópicos dos títulos ao lado do documento',
   'dialogs.options.flowHint': 'Valem em Exibir › Fluxo, onde o texto se ajusta à janela em vez de a uma página impressa.',
   'dialogs.options.macInAppMenu': 'Mostrar também os menus na janela no Mac',
-  'dialogs.options.macHideTitleRow': 'Ocultar a linha com o nome do documento no Mac (o nome vai para a aba do painel)',
+  'dialogs.options.macHideTitleRow': 'Ocultar a barra de título (o nome do documento, o status de salvamento e a conta vão para a aba dele)',
   'dialogs.options.drawing': 'Desenho',
   'dialogs.options.selectAfterPencil': 'Selecionar o traço do lápis ao terminá-lo',
   'dialogs.options.returnToSelect': 'Voltar à ferramenta Selecionar depois de desenhar uma forma ou um caminho de caneta',

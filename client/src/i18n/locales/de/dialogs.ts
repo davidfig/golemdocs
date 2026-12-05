@@ -182,7 +182,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.outline': 'Gliederung der Überschriften neben dem Dokument anzeigen',
   'dialogs.options.flowHint': 'Diese Einstellungen gelten unter Ansicht › Fließtext, wo der Text ins Fenster statt auf eine Druckseite passt.',
   'dialogs.options.macInAppMenu': 'Menüs auf dem Mac zusätzlich im Fenster anzeigen',
-  'dialogs.options.macHideTitleRow': 'Zeile mit dem Dokumentnamen auf dem Mac ausblenden (der Name steht dann auf dem Tab des Bereichs)',
+  'dialogs.options.macHideTitleRow': 'Titelleiste ausblenden (Dokumentname, Speicherstatus und Konto stehen dann auf dem Tab des Dokuments)',
   'dialogs.options.drawing': 'Zeichnen',
   'dialogs.options.selectAfterPencil': 'Strich nach dem Zeichnen mit dem Stift auswählen',
   'dialogs.options.returnToSelect': 'Nach einer Form oder einem Zeichenstiftpfad zum Auswahlwerkzeug zurückwechseln',

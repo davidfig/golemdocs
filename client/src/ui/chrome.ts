@@ -47,7 +47,7 @@ import type { DrawerDocument, DrawerEntry } from './menuDrawer.ts';
 import { closePopup, narrow, openPopup, popupOpenFor, setPopupLayer, showConfirm, showDialog } from './popup.ts';
 import { showZoomList, zoomPresets } from './zoomList.ts';
 import { IS_MAC, isUsableShortcut, matches, shortcutFromEvent, type Shortcut, type ShortcutSpec } from './shortcuts.ts';
-import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, titleRowHiddenOnMac, toggleFullScreen } from './fullScreen.ts';
+import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, setTitleRowHiddenOnMac, titleRowHiddenOnMac, toggleFullScreen } from './fullScreen.ts';
 import { flowOptions, LINE_LENGTHS, setFlowOption, TYPEWRITER_POSITIONS } from './flowOptions.ts';
 import { Toolbar, btn, colorButton, comboBox, control, tableGridButton, tsep, type Control, type PaletteControl, type ToolbarItem } from './toolbar.ts';
 import { debugSettings } from './debugSettings.ts';
@@ -564,6 +564,18 @@ export class Chrome {
         this.refresh();
       },
       checked: toolbarsOneRow,
+    });
+    // The Mac app's title bar (the row with the document's name): the same choice as in Tools › Options › View.
+    r.add({
+      id: 'view.titleBar',
+      label: t('chrome.view.titleBar'),
+      tooltip: t('chrome.view.titleBar.tip'),
+      run: () => {
+        setTitleRowHiddenOnMac(!titleRowHiddenOnMac());
+        this.refresh();
+      },
+      checked: () => !titleRowHiddenOnMac(),
+      feature: () => this.macWindow,
     });
     for (const { id, label } of SCHEMES) {
       r.add({ id: `view.theme.${id}`, label, run: () => setScheme(id), checked: () => currentScheme() === id, radio: true });
@@ -1102,6 +1114,7 @@ export class Chrome {
           sub(t('chrome.view.colorScheme'), [...SCHEMES.map(({ id }) => cmd(`view.theme.${id}`)), sep, cmd('view.darkMode'), cmd('view.darkPages'), cmd('view.matchSystem')]),
           sep,
           // What shows around and on the pages: Status Bar stays here whatever else a kind hides.
+          cmd('view.titleBar'),
           cmd('view.ruler'),
           cmd('view.collapsePages'),
           cmd('view.formattingMarks'),

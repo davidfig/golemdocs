@@ -144,6 +144,8 @@ export class FilesPanel {
    */
   private picked = new Set<string>();
   private anchor: string | null = null;
+  /** The row a context menu is open for (its `data-row`), outlined until the menu closes, so it is clear which row the menu acts on: it may not be the open document. */
+  private menuFor: string | null = null;
   private readonly expanded = new Set<string>();
   /** The open document the tree was last opened up to, so a folder closed afterwards stays closed. */
   private revealed = '';
@@ -458,6 +460,7 @@ export class FilesPanel {
       // Encrypted: a padlock, shut while locked (when the name also says so, so the padlock is not the only sign), open while unlocked.
       ...(lockOf(folder ? row.folder : row.item)),
     );
+    if (id === this.menuFor) el.classList.add('wm-files-menu-target');
     if (renaming) {
       el.style.paddingLeft = `${6 + row.depth * 18}px`;
       if (folder) el.setAttribute('aria-expanded', String(row.open));
@@ -600,6 +603,7 @@ export class FilesPanel {
       fileIcon(item.name),
       setFileName(h('span', { class: 'wm-files-name' }), item.name),
     );
+    if (el.dataset.row === this.menuFor) el.classList.add('wm-files-menu-target');
     toggleClass(el, 'wm-files-going', going);
     el.addEventListener('click', (event) => {
       const e = event as MouseEvent;
@@ -678,7 +682,16 @@ export class FilesPanel {
   // --- Menus ---------------------------------------------------------------------------------
 
   private menuAt(x: number, y: number, items: PopupItem[], returnTo?: HTMLElement): void {
-    showPopupMenu(items, x, y, t('panels.files.label'), () => returnTo?.focus({ preventScroll: true }));
+    // Outline what the menu is for. A row is found again by its id when it closes, since listing again rebuilds the rows.
+    const target = returnTo?.dataset.row ?? null;
+    this.menuFor = target;
+    returnTo?.classList.add('wm-files-menu-target');
+    showPopupMenu(items, x, y, t('panels.files.label'), () => {
+      if (this.menuFor === target) this.menuFor = null;
+      returnTo?.classList.remove('wm-files-menu-target');
+      for (const el of this.el.querySelectorAll<HTMLElement>('.wm-files-menu-target')) if (el.dataset.row !== this.menuFor) el.classList.remove('wm-files-menu-target');
+      returnTo?.focus({ preventScroll: true });
+    });
   }
 
   private fileItems(entry: LibraryEntry): PopupItem[] {

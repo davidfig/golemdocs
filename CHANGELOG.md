@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.58.1 - Unreleased
+
+### Fixed
+
+- A right click on a file or folder in the Files sidebar outlines that row while its menu is open, so you can tell which one the menu is for when it isn't the open document.
+
 ## 0.58.0 - 2026-12-05
 
 ### Added

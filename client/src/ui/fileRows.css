@@ -149,6 +149,18 @@ details[open] > .wm-files-row > .wm-files-twist svg {
   outline-offset: -2px;
 }
 
+/* The row (or Trash) a context menu is open for: outlined like the keyboard focus, since it may not be the open document. */
+.wm-files-menu-target {
+  outline: 2px solid var(--wm-hot-border);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  .wm-files-menu-target {
+    outline-color: Highlight;
+  }
+}
+
 /* A phone: a shared folder's sidebar lies over the document rather than squeezing it to a strip beside it, wide enough for a name to be
    read. In the app the Files pane fills the window on a phone instead (one pane at a time, panes/paneSystem.ts). Rows are taller for a finger. */
 @media (max-width: 720px) {

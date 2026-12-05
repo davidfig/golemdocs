@@ -65,6 +65,18 @@ test('a right click on a row outside the selection is for that row alone', async
   await expect(picked(page)).toHaveCount(0);
 });
 
+test('the row a right-click menu is for is outlined until the menu closes, even when it is not the open document', async ({ app, page }) => {
+  await setup(app);
+  await row(page, 'alpha').click({ button: 'right' });
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(row(page, 'alpha')).toHaveClass(/wm-files-menu-target/);
+  await expect(row(page, 'gamma')).toHaveClass(/wm-files-current/);
+  await expect(row(page, 'gamma')).not.toHaveClass(/wm-files-menu-target/);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(panel(page).locator('.wm-files-menu-target')).toHaveCount(0);
+});
+
 test('with the keyboard: Shift+arrows, Ctrl/Cmd+A, Escape and Delete', async ({ app, page }) => {
   await setup(app);
   await row(page, 'alpha').click();

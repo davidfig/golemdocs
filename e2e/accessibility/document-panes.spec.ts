@@ -16,10 +16,10 @@ test.describe('Several document panes', () => {
     await app.menu('Window', 'Split Right');
     await expect(said(page)).toContainText('Document');
     await expect.poll(async () => (await documentPanes(page)).length).toBe(2);
-    await page.evaluate(() => window.golem.doc.open('changelog'));
+    await page.evaluate(() => window.golem.doc.open('privacy'));
     await app.idle();
     // The first pane is the page's main landmark; the second a region with its document's name.
-    const second = page.getByRole('region', { name: 'What’s New in Golem Docs' });
+    const second = page.getByRole('region', { name: 'Privacy Policy' });
     await expect(second).toBeVisible();
     await expect(page.getByRole('region', { name: 'Welcome to Golem Docs' })).toHaveCount(0);
 
@@ -34,10 +34,10 @@ test.describe('Several document panes', () => {
     }
     expect(reached).toBe(true);
     await expect.poll(async () => (await documentPanes(page))[1]!.active).toBe(true);
-    await expect(page).toHaveTitle(/^What’s New/);
+    await expect(page).toHaveTitle(/^Privacy Policy/);
     // Seen too: the header of the pane with the keyboard is marked (tinted, with a line along its bottom), and only that one.
     await expect(page.locator('.wm-pane-header.wm-pane-active')).toHaveCount(1);
-    await expect(page.locator('.wm-pane-header.wm-pane-active')).toContainText('What’s New in Golem Docs');
+    await expect(page.locator('.wm-pane-header.wm-pane-active')).toContainText('Privacy Policy');
   });
 
   test('typing goes to the document in the pane with the keyboard, and golem.doc.in reads each pane’s own', async ({ app, page }) => {

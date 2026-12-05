@@ -2,6 +2,8 @@
 // documents open (a step Back returns from, or a correction of the current one), and the document
 // this browser last had open, to carry on with.
 
+import { pushEntry, replaceEntry } from './navHistory.ts';
+
 const LAST_DOC_KEY = 'golemdocs.lastDoc';
 
 /** The document last open in this browser (`local:<id>`), to carry on with when the address names none. */
@@ -52,7 +54,7 @@ export function rememberPaneDoc(pane: string, doc: string | null): void {
   }
 }
 
-/** The built-in documents with an address of their own (the welcome text and changelog); the app is at `/` for everything else. (`/privacy` and `/terms` redirect to the plain pages under `/home`, see public/_redirects.) */
+/** The built-in pages with an address of their own (the welcome text, and What's New, which opens as a dialog over the app at `/`); the app is at `/` for everything else. (`/privacy` and `/terms` redirect to the plain pages under `/home`, see public/_redirects.) */
 const PAGE_PATHS: Record<string, string> = { welcome: '/welcome', changelog: '/changelog' };
 
 /** The built-in document whose own path `path` is, if any. */
@@ -84,7 +86,7 @@ export function setUrl(params: URLSearchParams, push = false): void {
   const url = `${path ?? '/'}${params.size ? `?${params}` : ''}`;
   urlDoc = doc;
   const changed = url !== location.pathname + location.search;
-  if (push && history.state?.dashboard) history.replaceState(null, '', url);
-  else if (push && changed) history.pushState(null, '', url);
-  else history.replaceState(history.state, '', url);
+  if (push && history.state?.dashboard) replaceEntry(null, url);
+  else if (push && changed) pushEntry(null, url);
+  else replaceEntry(history.state, url);
 }

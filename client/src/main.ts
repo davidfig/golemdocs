@@ -20,6 +20,7 @@ import { showProgress } from './ui/progressToast.ts';
 import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
 import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
+import { navGo, navTargets } from './navHistory.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
@@ -924,7 +925,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     pictureDetour = null;
     pictureDetourBar.update(null);
   }
-  const named = 'name' in source ? source.name : source.kind === 'welcome' ? t('app.welcomeName') : source.kind === 'legal' ? t(source.page === 'privacy' ? 'app.privacyName' : 'app.termsName') : source.kind === 'changelog' ? t('app.changelogName') : t('app.fontsName');
+  const named = 'name' in source ? source.name : source.kind === 'welcome' ? t('app.welcomeName') : source.kind === 'legal' ? t(source.page === 'privacy' ? 'app.privacyName' : 'app.termsName') : t('app.fontsName');
   // A picture is named for what it is (a PNG called "Photo.pdf" opens as "Photo.png"), so its kind, saved copy and downloads agree.
   const sniffed = source.kind === 'image' ? sniffedPictureKind(source.bytes) : null;
   const name = sniffed ? pictureFileName(named, sniffed) : named;
@@ -966,7 +967,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     ...(encrypted && { encrypted: true }),
     ...(options.pdfPassword !== undefined && { pdfPassword: options.pdfPassword }),
     unsavedSince: 0,
-    builtIn: !!options.none || source.kind === 'welcome' || source.kind === 'legal' || source.kind === 'changelog' || source.kind === 'fonts',
+    builtIn: !!options.none || source.kind === 'welcome' || source.kind === 'legal' || source.kind === 'fonts',
     room: null,
     roomRequested: false,
     ignored: { words: [], rules: [] },
@@ -981,6 +982,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   };
   session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
   session.viewKey = ask.key;
+  if (ask.key) navNames.set(ask.key, name);
   paneSessions.set(session.id, session);
   if (ask.newDrawing) session.newDrawingSince = ask.newDrawing;
   if (options.none) nothingOpenScreen.show();
@@ -1038,7 +1040,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   editSent = 0; // an edit of the document being left will never be answered
   loadTimes = null;
   session.annotating = false;
-  sharedDeviceNotice.update({ welcome: source.kind === 'welcome' || source.kind === 'legal' || source.kind === 'changelog' });
+  sharedDeviceNotice.update({ welcome: source.kind === 'welcome' || source.kind === 'legal' });
   setStatus(options.none ? t('app.nothingOpen') : t('app.loading', { name }));
 
   session.layerSteps = { canUndo: false, canRedo: false };
@@ -1971,12 +1973,28 @@ function openFile(file: File): void {
   chromeHost.openFile(file);
 }
 
+/** The names documents had when they opened, for the lists of Go Back and Go Forward (ui/toolbar.ts `historyButton`). */
+const navNames = new Map<string, string>();
+
+/** What Go Back's and Go Forward's lists call the document a history step shows: its name in the library, else as it opened. */
+function navLabel(doc: string): string {
+  const entry = library.entries.find((e) => sourceOf(e) === doc);
+  return entry?.name ?? navNames.get(doc) ?? doc.replace(/^[a-z]+:/, '');
+}
+
+/** Help › What's New, over the open document (its own chunk: the changelog grows with every release). */
+function showChangelog(): void {
+  void import('./ui/whatsNew.ts').then(({ showWhatsNew }) => showWhatsNew(focusInput));
+}
+
 /**
  * Opens a document by name.
  * `step` says how the address changes: a new step in history (Back returns to the document before),
  * or `'replace'` for the one at start-up or after a delete, or `'none'` when Back/Forward already moved it.
  */
 function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', what: Omit<OpenAsk, 'key'> = {}): void {
+  // What's New is a dialog over what is open, not a document: it changes neither the address nor the document (ui/whatsNew.ts).
+  if (source === 'changelog') return showChangelog();
   // The pane it opens in (the active one unless `what.pane` names another). The address, Back and the document to carry on with
   // are the first pane's; what another pane has open is remembered for it on this device, and opened in it again after a restart.
   const pane = what.pane ?? session.id;
@@ -2013,8 +2031,6 @@ function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', 
       });
   } else if (source === 'privacy' || source === 'terms') {
     open({ kind: 'legal', page: source }, { ask });
-  } else if (source === 'changelog') {
-    open({ kind: 'changelog' }, { ask });
   } else if (source === 'none') {
     open({ kind: 'blank', name: '' }, { none: true, ask });
   } else {
@@ -7712,6 +7728,9 @@ const chromeHost = createChromeHost({
   manageSubscription,
   clearLocalData,
   saved: () => library.entries.map((e) => ({ id: sourceOf(e), label: e.name.replace(/&/g, '&&'), ...(unread.isUnread(e) && { unread: true }) })),
+  history: (direction) => navTargets(direction).map(({ delta, doc }) => ({ delta, label: navLabel(doc) })),
+  canGoHistory: (direction) => navTargets(direction).length > 0,
+  goHistory: navGo,
   documents: listedDocuments,
   send,
   annotating: () => session.annotating,
@@ -11181,7 +11200,8 @@ function makePaneSession(id: string): DocumentSession {
   paneSessions.set(s.id, s);
   // What it shows first: what it had open before a restart, once the first pane's document is open (the first opens first), or
   // the No Document screen, unless something is already on its way to it (Open to the Side).
-  const kept = paneDoc(id);
+  // What's New was once a document a pane could hold; it is a dialog now, so such a pane comes back empty.
+  const kept = paneDoc(id) === 'changelog' ? null : paneDoc(id);
   if (kept)
     void nextDocumentReady(60_000, null).then(() => {
       if (!paneSessions.has(id)) return;
@@ -11513,7 +11533,13 @@ window.addEventListener('popstate', () => {
     setUrl(params);
     void firstConnect.then(() => (subscribed ? afterCheckout() : signedIn ? subscribe() : undefined));
   }
-  if (doc) openSource(doc, 'replace');
+  // What's New (/changelog) is a dialog: the app carries on with what it would open anyway, with the dialog over it.
+  if (doc === 'changelog') {
+    params.delete('doc');
+    setUrl(params);
+    showChangelog();
+  }
+  if (doc && doc !== 'changelog') openSource(doc, 'replace');
   // Nothing asked for: carry on with the document last open here (else the newest saved one);
   // someone with no documents yet is welcomed with what Golem Docs is.
   else {

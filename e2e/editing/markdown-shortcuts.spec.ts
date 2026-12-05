@@ -123,7 +123,7 @@ test.describe('Markdown shortcuts as you type', () => {
     await convertTo(app, 'Markdown (.md)', 'Markdown');
     await app.focus();
     await app.type('one');
-    await app.menu('Insert', 'Checklist');
+    await app.menu('Insert', 'List', 'Checklist');
     await app.press('Enter');
     await app.type('two');
     const on = await app.download(() => app.menu('File', 'Download'));

@@ -95,9 +95,7 @@ export type DocumentSource =
   /** What Golem Docs is: shown when there are no documents yet. `links`: this server's, in place of golemdocs.com's (../site.ts). */
   | { kind: 'welcome'; links?: SiteLinks }
   /** The privacy policy or the terms of service, written as documents like the welcome one. */
-  | { kind: 'legal'; page: LegalPage }
-  /** What's New: the repository's CHANGELOG.md, opened as a document. */
-  | { kind: 'changelog' };
+  | { kind: 'legal'; page: LegalPage };
 
 /** The built-in legal documents, at `/privacy` and `/terms`. */
 export type LegalPage = 'privacy' | 'terms';

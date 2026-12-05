@@ -65,6 +65,15 @@ test('zoom in accepts = with or without Shift, and the numpad plus and minus', (
   assert.ok(matches(parsed('Mod+='), key('NumpadAdd', '+', mod)));
 });
 
+test('Go Back and Go Forward: Ctrl+- and Ctrl+Shift+- (the Mac’s), Alt+arrows (elsewhere)', () => {
+  const ctrl = { ctrl: true };
+  assert.ok(matches(parsed('Ctrl+-'), key('Minus', '-', ctrl)));
+  assert.ok(matches(parsed('Ctrl+Shift+-'), key('Minus', '_', { ...ctrl, shift: true })));
+  assert.ok(!matches(parsed('Ctrl+-'), key('Minus', '_', { ...ctrl, shift: true })));
+  assert.ok(matches(parsed('Alt+ArrowLeft'), key('ArrowLeft', 'ArrowLeft', { alt: true })));
+  assert.ok(!matches(parsed('Alt+ArrowLeft'), key('ArrowLeft', 'ArrowLeft', { alt: true, shift: true })));
+});
+
 test('named keys match by their names', () => {
   assert.ok(matches(parsed('Enter'), key('Enter', 'Enter')));
   assert.ok(matches(parsed('Mod+Enter'), key('NumpadEnter', 'Enter', mod)));
@@ -75,7 +84,10 @@ test('shortcuts read back in the platform’s style', () => {
   if (IS_MAC) {
     assert.equal(formatShortcut(parsed('Mod+Shift+Z')), '⇧⌘Z');
     assert.equal(formatShortcut(parsed('Ctrl+Alt+Enter')), '⌃⌥↩');
+    assert.equal(formatShortcut(parsed('Ctrl+Shift+-')), '⌃⇧-');
+    assert.equal(formatShortcut(parsed('Alt+ArrowLeft')), '⌥←');
   } else {
+    assert.equal(formatShortcut(parsed('Alt+ArrowLeft')), 'Alt+←');
     assert.equal(formatShortcut(parsed('Mod+Shift+Z')), 'Ctrl+Shift+Z');
     assert.equal(formatShortcut(parsed('Alt+Enter')), 'Alt+Enter');
     assert.equal(formatShortcut(parsed('Ctrl+Escape')), 'Ctrl+Esc');

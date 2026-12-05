@@ -106,9 +106,12 @@ export function matches(shortcut: Shortcut, e: KeyboardEvent): boolean {
   return key === shortcut.key;
 }
 
+/** The arrow keys, shown as arrows on every platform ("Alt+←"). */
+const ARROWS: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' };
+
 /** "Ctrl+Shift+Z" or "⇧⌘Z". */
 export function formatShortcut(shortcut: Shortcut): string {
-  const key = shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key;
+  const key = shortcut.key.length === 1 ? shortcut.key.toUpperCase() : (ARROWS[shortcut.key] ?? shortcut.key);
   if (IS_MAC) {
     return (
       (shortcut.ctrl ? '⌃' : '') + (shortcut.alt ? '⌥' : '') + (shortcut.shift ? '⇧' : '') + (shortcut.mod ? '⌘' : '') + (MAC_KEY_NAMES[key] ?? key)

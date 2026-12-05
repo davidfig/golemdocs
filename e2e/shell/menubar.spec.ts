@@ -179,19 +179,19 @@ test.describe('menu bar with the keyboard', () => {
     await page.keyboard.press('ArrowRight'); // Edit
     await page.keyboard.press('ArrowDown');
     await expect(page.getByRole('menu')).toBeVisible();
-    // Undo, Redo, Cut, Copy are disabled on an empty document: the first enabled row is Copy as Live Link.
-    await expect(menuRow(page, 'Copy as Live Link')).toHaveClass(/active/);
-    await page.keyboard.press('ArrowDown');
+    // Undo, Redo, Cut, Copy are disabled on an empty document: the first enabled row is Paste.
     await expect(menuRow(page, 'Paste')).toHaveClass(/active/);
+    await page.keyboard.press('ArrowDown');
+    await expect(menuRow(page, 'Paste Special…')).toHaveClass(/active/);
     await page.keyboard.press('End');
     await expect(page.locator('.wm-menu .wm-item.active')).toHaveCount(1);
-    await expect(menuRow(page, 'Previous Table')).toHaveClass(/active/);
+    await expect(menuRow(page, 'Headings and Tables')).toHaveClass(/active/);
     await page.keyboard.press('ArrowDown'); // wraps
-    await expect(menuRow(page, 'Copy as Live Link')).toHaveClass(/active/);
+    await expect(menuRow(page, 'Paste')).toHaveClass(/active/);
     await page.keyboard.press('ArrowUp'); // wraps back
-    await expect(menuRow(page, 'Previous Table')).toHaveClass(/active/);
+    await expect(menuRow(page, 'Headings and Tables')).toHaveClass(/active/);
     await page.keyboard.press('Home');
-    await expect(menuRow(page, 'Copy as Live Link')).toHaveClass(/active/);
+    await expect(menuRow(page, 'Paste')).toHaveClass(/active/);
   });
 
   test('left and right arrows move between open menus', async ({ app, page }) => {
@@ -214,8 +214,8 @@ test.describe('menu bar with the keyboard', () => {
     await page.keyboard.press('ArrowRight'); // Edit
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown'); // Select All is further down; walk to it
-    await page.keyboard.press('End'); // Previous Table; Go To… heads its group, four rows up
-    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('End'); // Headings and Tables; Go To… heads its group, a row up
+    await page.keyboard.press('ArrowUp');
     await expect(menuRow(page, 'Go To…')).toHaveClass(/active/);
     // Go To… opens a dialog, which proves Enter ran a command (and the menu closed).
     await page.keyboard.press('Enter');

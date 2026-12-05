@@ -66,7 +66,7 @@ test.describe('Customize Toolbars', () => {
     await open(app);
     const toolbars = await choices(toolbarSelect(page));
     expect(toolbars).toEqual(['Standard', 'Formatting', 'Sheet', 'Picture', 'Draw', 'Drawing']);
-    await expect(onToolbar(page).first()).toContainText('New');
+    await expect(onToolbar(page).first()).toContainText('Go Back');
     await select(page, 'Formatting');
     await expect(onToolbar(page).first()).toContainText('Font');
     await expect(dialog(page).getByRole('checkbox', { name: /Show this toolbar/ })).toBeChecked();
@@ -126,13 +126,13 @@ test.describe('Customize Toolbars', () => {
     await app.blank();
     await open(app);
     const before = await buttonNames(standard(page));
-    expect(before.slice(0, 2)).toEqual(['New', 'Open']);
-    await onToolbar(page).filter({ hasText: /^Open$/ }).click();
+    expect(before.slice(0, 2)).toEqual(['Go Back', 'Go Forward']);
+    await onToolbar(page).filter({ hasText: /^Go Forward$/ }).click();
     await dialog(page).getByRole('button', { name: 'Move Up' }).click();
-    await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Open', 'New']);
+    await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Go Forward', 'Go Back']);
     await expect(dialog(page).getByRole('button', { name: 'Move Up' })).toBeDisabled(); // at the top
     await dialog(page).getByRole('button', { name: 'Move Down' }).click();
-    await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['New', 'Open']);
+    await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Go Back', 'Go Forward']);
   });
 
   test('a separator can be added after the selected button', async ({ app, page }) => {
@@ -148,20 +148,20 @@ test.describe('Customize Toolbars', () => {
   test('keyboard: arrows select in the toolbar list, Alt+Arrow moves and Delete removes', async ({ app, page }) => {
     await app.blank();
     await open(app);
-    await onToolbar(page).first().click(); // New
+    await onToolbar(page).first().click(); // Go Back
     const list = dialog(page).getByRole('listbox', { name: 'Toolbar buttons' });
-    await list.press('ArrowDown'); // Open
+    await list.press('ArrowDown'); // Go Forward
     await list.press('Alt+ArrowUp');
-    await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Open', 'New']);
+    await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Go Forward', 'Go Back']);
     await list.press('Delete');
-    await expect(app.toolbarButton('Open')).toHaveCount(0);
+    await expect(app.toolbarButton('Go Forward')).toHaveCount(0);
   });
 
   test('dragging a row within the list reorders it', async ({ app, page }) => {
     await app.blank();
     await open(app);
-    await onToolbar(page).filter({ hasText: /^Open$/ }).dragTo(onToolbar(page).filter({ hasText: /^New$/ }), { targetPosition: { x: 20, y: 2 } });
-    await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Open', 'New']);
+    await onToolbar(page).filter({ hasText: /^Go Forward$/ }).dragTo(onToolbar(page).filter({ hasText: /^Go Back$/ }), { targetPosition: { x: 20, y: 2 } });
+    await expect.poll(async () => (await buttonNames(standard(page))).slice(0, 2)).toEqual(['Go Forward', 'Go Back']);
   });
 
   test('dragging a command from the catalog onto the toolbar list adds it', async ({ app, page }) => {

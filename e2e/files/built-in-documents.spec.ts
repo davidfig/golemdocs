@@ -1,4 +1,4 @@
-// The documents that ship with the app (welcome, What's New, privacy policy, terms, the samples),
+// The documents that ship with the app (welcome, privacy policy, terms, the samples), What's New (a dialog),
 // their addresses, and how the address bar picks what opens.
 
 import { expect, test } from './fixtures';
@@ -17,19 +17,18 @@ test('?doc=terms opens the terms of service', async ({ app, page }) => {
   expect(await app.text()).toContain('Golem Docs - Terms of Service');
 });
 
-test('?doc=changelog opens What’s New, at its own address', { tag: '@heavy' }, async ({ app, page }) => {
+test('?doc=changelog shows What’s New as a dialog over the app, not at an address of its own', { tag: '@heavy' }, async ({ app, page }) => {
   await app.goto('?doc=changelog');
-  await expect(page).toHaveTitle('What’s New in Golem Docs - Golem Docs');
-  await expect.poll(() => new URL(page.url()).pathname).toBe('/changelog');
-  // Select All can land before the text has been laid out.
-  await expect.poll(() => app.text()).toMatch(/^\s*What’s New in Golem Docs\n/);
-  expect(await app.text()).toMatch(/\d+\.\d+\.\d+ - /);
+  await expect(page.getByRole('dialog', { name: 'What’s New in Golem Docs' })).toBeVisible();
+  // The app carries on with what it would open anyway (here the welcome document, at its own path).
+  await expect.poll(() => new URL(page.url()).pathname).not.toBe('/changelog');
+  expect(new URL(page.url()).searchParams.get('doc')).toBeNull();
 });
 
-test('the /changelog and /welcome paths open those documents directly', async ({ app, page }) => {
+test('the /changelog path shows What’s New as a dialog, and /welcome opens the welcome document', async ({ app, page }) => {
   await page.goto('/changelog');
   await app.ready();
-  await expect(page).toHaveTitle('What’s New in Golem Docs - Golem Docs');
+  await expect(page.getByRole('dialog', { name: 'What’s New in Golem Docs' })).toBeVisible();
   await page.goto('/welcome');
   await app.ready();
   await expect(page).toHaveTitle('Welcome to Golem Docs - Golem Docs');
@@ -60,11 +59,12 @@ test('?doc=war-and-peace opens the long sample book as plain text', async ({ pag
   await expect.poll(() => page.evaluate(() => (window as unknown as { pages: unknown[] }).pages.length)).toBeGreaterThan(50);
 });
 
-test('Help ▸ What’s New, About, Privacy Policy and Terms of Service open their documents', async ({ app, page }) => {
+test('Help ▸ About, Privacy Policy and Terms of Service open their documents; What’s New is a dialog', async ({ app, page }) => {
   await app.goto('?doc=fonts');
   await app.menu('Help', 'What’s New');
-  await waitForOpen(app, 'What’s New in Golem Docs');
-  await expect(page).toHaveTitle('What’s New in Golem Docs - Golem Docs');
+  await expect(page.getByRole('dialog', { name: 'What’s New in Golem Docs' })).toBeVisible();
+  await expect(page).toHaveTitle('Fonts - Golem Docs');
+  await page.keyboard.press('Escape');
   await app.menu('Help', 'About Golem Docs');
   await waitForOpen(app, 'Welcome to Golem Docs');
   await app.menu('Help', 'Privacy Policy');
@@ -77,8 +77,8 @@ test('Help ▸ What’s New, About, Privacy Policy and Terms of Service open the
 
 test('the built-in documents are not saved until they are edited', async ({ app, page }) => {
   await app.goto('?doc=privacy');
-  await app.menu('Help', 'What’s New');
-  await waitForOpen(app, 'What’s New in Golem Docs');
+  await app.menu('Help', 'About Golem Docs');
+  await waitForOpen(app, 'Welcome to Golem Docs');
   await app.menu('File', 'Open…');
   await expect(page.locator('.wm-dashboard article.wm-card')).toHaveCount(0);
   await expect(page.getByText('Documents you save will show up here.')).toBeVisible();

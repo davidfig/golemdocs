@@ -37,6 +37,7 @@ import { lastNewKind, newKindIconElement, newKindItems, newKindLabel, newMenuIte
 import type { DocumentKind } from './actions.ts';
 import type { TrashActions } from './trashActions.ts';
 import { trashKey, type TrashItem } from '../trash.ts';
+import { pushEntry, replaceEntry } from '../navHistory.ts';
 import './dashboard.css';
 
 const SIZE_KEY = 'golemdocs.dashboardIconSize';
@@ -477,7 +478,7 @@ export class Dashboard {
    * It is a step in the browser's history (so Back closes it); `step` is false when Forward is what brought it here.
    */
   async show(step = true): Promise<void> {
-    if (step && !this.visible && !history.state?.dashboard) history.pushState({ dashboard: true, depth: 0 } satisfies DashboardState, '', location.href);
+    if (step && !this.visible && !history.state?.dashboard) pushEntry({ dashboard: true, depth: 0 } satisfies DashboardState, location.href);
     this.depth = (history.state as DashboardState | null)?.depth ?? 0;
     this.trail = [];
     this.root.hidden = false;
@@ -541,7 +542,7 @@ export class Dashboard {
     this.depth++;
     this.trail[this.depth] = place;
     this.trail.length = this.depth + 1;
-    history.pushState({ dashboard: true, depth: this.depth, place } satisfies DashboardState, '', location.href);
+    pushEntry({ dashboard: true, depth: this.depth, place } satisfies DashboardState, location.href);
     this.enter(place);
   }
 
@@ -592,7 +593,7 @@ export class Dashboard {
    * back to the folder it was in (at the top, it takes the screen's, and Back goes to the document before, as it always has).
    */
   private leave(): void {
-    if (this.depth > 0 && history.state?.dashboard) history.pushState({ dashboard: true, depth: this.depth + 1, place: this.place } satisfies DashboardState, '', location.href);
+    if (this.depth > 0 && history.state?.dashboard) pushEntry({ dashboard: true, depth: this.depth + 1, place: this.place } satisfies DashboardState, location.href);
     this.hide();
   }
 
@@ -726,7 +727,7 @@ export class Dashboard {
     const state = history.state as DashboardState | null;
     if (state?.dashboard && this.visible) {
       const place = this.place;
-      if (!state.place || !samePlace(state.place, place)) history.replaceState({ ...state, place } satisfies DashboardState, '', location.href);
+      if (!state.place || !samePlace(state.place, place)) replaceEntry({ ...state, place } satisfies DashboardState, location.href);
       this.trail[this.depth] = place;
     }
     this.upButton.hidden = this.parentPlace() === null;

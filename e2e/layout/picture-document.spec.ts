@@ -45,7 +45,7 @@ test.describe('opening a picture as a document', () => {
 
   test('the picture menu and the toolbar buttons do the same thing', async ({ app }) => {
     await openPicture(app, GRADIENT);
-    await app.menu('Picture', 'Rotate Right');
+    await app.menu('Picture', 'Rotate and Flip', 'Rotate Right');
     await expectPicture(app, (i) => i.width === 60 && i.height === 120);
     await app.toolbarButton('Rotate Left').click();
     await expectPicture(app, (i) => i.width === 120 && i.height === 60);
@@ -70,42 +70,42 @@ test('Background shows only the settings its fill uses', async ({ app }) => {
 test.describe('rotating and flipping', () => {
   test('Rotate Right turns the picture a quarter clockwise: the red left edge becomes the top', async ({ app }) => {
     await openPicture(app, GRADIENT);
-    await app.menu('Picture', 'Rotate Right');
+    await app.menu('Picture', 'Rotate and Flip', 'Rotate Right');
     await expectPicture(app, (i) => i.width === 60 && i.height === 120 && red(pixelAt(i, 30, 2)) > 150 && red(pixelAt(i, 30, 117)) < -150);
     expect(await pageBoxes(app.page)).toEqual([{ width: 45, height: 90 }]);
   });
 
   test('Rotate Left turns it a quarter the other way: the red left edge becomes the bottom', async ({ app }) => {
     await openPicture(app, GRADIENT);
-    await app.menu('Picture', 'Rotate Left');
+    await app.menu('Picture', 'Rotate and Flip', 'Rotate Left');
     await expectPicture(app, (i) => i.width === 60 && i.height === 120 && red(pixelAt(i, 30, 117)) > 150 && red(pixelAt(i, 30, 2)) < -150);
   });
 
   test('Rotate 180° keeps the size and swaps the ends', async ({ app }) => {
     await openPicture(app, GRADIENT);
-    await app.menu('Picture', 'Rotate 180°');
+    await app.menu('Picture', 'Rotate and Flip', 'Rotate 180°');
     await expectPicture(app, (i) => i.width === 120 && i.height === 60 && red(pixelAt(i, 2, 30)) < -150 && red(pixelAt(i, 117, 30)) > 150);
   });
 
   test('Flip Horizontal mirrors left to right, and does not touch top to bottom', async ({ app }) => {
     await openPicture(app, GRADIENT);
-    await app.menu('Picture', 'Flip Horizontal');
+    await app.menu('Picture', 'Rotate and Flip', 'Flip Horizontal');
     await expectPicture(app, (i) => red(pixelAt(i, 2, 30)) < -150 && red(pixelAt(i, 117, 30)) > 150);
-    await app.menu('Picture', 'Flip Vertical'); // a horizontal gradient does not change
+    await app.menu('Picture', 'Rotate and Flip', 'Flip Vertical'); // a horizontal gradient does not change
     await expectPicture(app, (i) => red(pixelAt(i, 2, 5)) < -150 && red(pixelAt(i, 117, 55)) > 150);
   });
 
   test('Flip Vertical mirrors top to bottom', async ({ app }) => {
     await openPicture(app, VERTICAL);
-    await app.menu('Picture', 'Flip Vertical');
+    await app.menu('Picture', 'Rotate and Flip', 'Flip Vertical');
     await expectPicture(app, (i) => red(pixelAt(i, 30, 2)) < -150 && red(pixelAt(i, 30, 117)) > 150);
   });
 
   test('Undo and Redo step back and forward through the picture edits', async ({ app }) => {
     await openPicture(app, GRADIENT);
-    await app.menu('Picture', 'Rotate Right');
+    await app.menu('Picture', 'Rotate and Flip', 'Rotate Right');
     await expectPicture(app, (i) => i.width === 60);
-    await app.menu('Picture', 'Flip Vertical');
+    await app.menu('Picture', 'Rotate and Flip', 'Flip Vertical');
     await expectPicture(app, (i) => i.width === 60 && red(pixelAt(i, 30, 2)) < -150);
     await app.menu('Edit', 'Undo');
     await expectPicture(app, (i) => i.width === 60 && red(pixelAt(i, 30, 2)) > 150);
@@ -170,7 +170,7 @@ test.describe('Adjust Colors', () => {
 
   test('brightness lightens, with a preview, and the Reset button sets the sliders back', async ({ app }) => {
     await openPicture(app, GREY);
-    await app.menu('Picture', 'Adjust Colors…');
+    await app.menu('Picture', 'Adjustments', 'Adjust Colors…');
     const dlg = dialog(app, 'Adjust Colors');
     await expect(dlg.locator('canvas')).toBeVisible();
     const brightness = dlg.getByRole('slider', { name: 'Brightness' });
@@ -185,7 +185,7 @@ test.describe('Adjust Colors', () => {
 
   test('contrast and saturation change the pixels; zero everywhere changes nothing', { tag: '@heavy' }, async ({ app }) => {
     await openPicture(app, makePng(40, 40, () => [200, 100, 50, 255]));
-    await app.menu('Picture', 'Adjust Colors…');
+    await app.menu('Picture', 'Adjustments', 'Adjust Colors…');
     let dlg = dialog(app, 'Adjust Colors');
     await dlg.getByRole('slider', { name: 'Saturation' }).fill('-100');
     await dlg.getByRole('button', { name: 'OK' }).click();
@@ -193,7 +193,7 @@ test.describe('Adjust Colors', () => {
       const [r, g, b] = pixelAt(i, 20, 20);
       return Math.abs(r - g) < 6 && Math.abs(g - b) < 6;
     });
-    await app.menu('Picture', 'Adjust Colors…');
+    await app.menu('Picture', 'Adjustments', 'Adjust Colors…');
     dlg = dialog(app, 'Adjust Colors');
     await dlg.getByRole('button', { name: 'OK' }).click();
     await expect(dlg).toHaveCount(0);
@@ -203,7 +203,7 @@ test.describe('Adjust Colors', () => {
 
   test('Cancel leaves the picture alone', async ({ app }) => {
     await openPicture(app, GREY);
-    await app.menu('Picture', 'Adjust Colors…');
+    await app.menu('Picture', 'Adjustments', 'Adjust Colors…');
     const dlg = dialog(app, 'Adjust Colors');
     await dlg.getByRole('slider', { name: 'Contrast' }).fill('80');
     await dlg.getByRole('button', { name: 'Cancel' }).click();
@@ -218,7 +218,7 @@ test.describe('effects', () => {
 
   test('Grayscale makes every pixel grey', { tag: '@heavy' }, async ({ app }) => {
     await openPicture(app, GRADIENT);
-    await app.menu('Picture', 'Grayscale');
+    await app.menu('Picture', 'Adjustments', 'Grayscale');
     await expectPicture(app, (i) => {
       const [r, g, b] = pixelAt(i, 10, 10);
       const [r2, g2, b2] = pixelAt(i, 100, 30);
@@ -228,7 +228,7 @@ test.describe('effects', () => {
 
   test('Sepia warms the picture: red above green above blue', async ({ app }) => {
     await openPicture(app, makePng(40, 40, () => [120, 120, 120, 255]));
-    await app.menu('Picture', 'Sepia');
+    await app.menu('Picture', 'Adjustments', 'Sepia');
     await expectPicture(app, (i) => {
       const [r, g, b] = pixelAt(i, 20, 20);
       return r > g && g > b && r - b > 30;
@@ -237,7 +237,7 @@ test.describe('effects', () => {
 
   test('Invert Colors turns each colour into its opposite', async ({ app }) => {
     await openPicture(app, COLOR);
-    await app.menu('Picture', 'Invert Colors');
+    await app.menu('Picture', 'Adjustments', 'Invert Colors');
     await expectPicture(app, (i) => {
       const [r, g, b] = pixelAt(i, 20, 20);
       return Math.abs(r - 55) <= 2 && Math.abs(g - 155) <= 2 && Math.abs(b - 205) <= 2;
@@ -246,13 +246,13 @@ test.describe('effects', () => {
 
   test('Blur softens a hard edge and Sharpen hardens a soft one', async ({ app }) => {
     await openPicture(app, STRIPES);
-    await app.menu('Picture', 'Blur');
+    await app.menu('Picture', 'Adjustments', 'Blur');
     await expectPicture(app, (i) => {
       const left = pixelAt(i, 19, 20)[0];
       const right = pixelAt(i, 20, 20)[0];
       return left > 10 && right < 245;
     });
-    await app.menu('Picture', 'Sharpen');
+    await app.menu('Picture', 'Adjustments', 'Sharpen');
     await expectPicture(app, (i) => {
       const a = pixelAt(i, 18, 20)[0];
       const b = pixelAt(i, 21, 20)[0];
@@ -262,7 +262,7 @@ test.describe('effects', () => {
 
   test('Auto Levels stretches a low-contrast picture to the full range', async ({ app }) => {
     await openPicture(app, makePng(40, 40, (x) => (x < 20 ? [100, 100, 100, 255] : [150, 150, 150, 255])));
-    await app.menu('Picture', 'Auto Levels');
+    await app.menu('Picture', 'Adjustments', 'Auto Levels');
     await expectPicture(app, (i) => pixelAt(i, 5, 20)[0] < 30 && pixelAt(i, 35, 20)[0] > 225);
   });
 });

@@ -212,6 +212,10 @@ export const chrome: Partial<Messages> = {
   'chrome.menu.admin': 'A&dmin',
   'chrome.file.openSample': 'Apri ese&mpio',
   'chrome.file.openRecent': 'Apri &recente',
+  'chrome.file.back': '&Indietro',
+  'chrome.file.forward': 'A&vanti',
+  'chrome.file.back.tip': 'Torna al documento aperto in precedenza; tieni premuto per un elenco',
+  'chrome.file.forward.tip': 'Vai avanti al documento da cui sei tornato indietro; tieni premuto per un elenco',
   'chrome.none': '(nessuno)',
   'chrome.file.convertTo': 'Con&verti in',
   'chrome.view.toolbars': '&Barre degli strumenti',
@@ -351,4 +355,16 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.pictureHint': 'Tasti degli strumenti di disegno, come in Photoshop. Uno strumento può avere un solo tasto di lettera, cifra o simbolo.',
   'chrome.file.openSelection': 'Apri selezione come &documento',
   'chrome.file.openSelection.tip': 'Apri le righe selezionate come un documento normale che puoi formattare e convertire',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': '&Strumenti',
+  'chrome.sub.rotateFlip': '&Ruota e rifletti',
+  'chrome.sub.adjustments': 'Re&golazioni',
+  'chrome.sub.combineShapes': '&Combina forme',
+  'chrome.sub.masks': '&Maschere',
+  'chrome.sub.headingsTables': 'Titoli e &tabelle',
+  'chrome.sub.list': '&Elenco',
+  'chrome.sub.rowsColumns': '&Righe e colonne',
+  'chrome.sub.encryption': '&Crittografia',
+  'chrome.sub.movePane': '&Sposta riquadro',
 };

@@ -4056,6 +4056,69 @@ body.wm-fullscreen .wm-keys {
   gap: 8px;
 }
 
+/* --- Help › What's New (see whatsNew.ts): the changelog's releases, scrolled in the dialog -------------------------------------- */
+
+.wm-dialog.wm-whats-new {
+  width: 640px;
+  max-width: calc(100vw - 32px);
+}
+
+.wm-whats-new-text {
+  max-height: min(70vh, 640px);
+  overflow-y: auto;
+  padding: 4px 12px 8px;
+  background: var(--wm-field-bg);
+  border: 1px solid var(--wm-field-border);
+  line-height: 1.45;
+}
+
+.wm-whats-new-text:focus-visible {
+  outline: 2px solid var(--wm-accent);
+  outline-offset: -2px;
+}
+
+/* A release ("0.58.0 - 2026-12-05"), then its groups (Added, Changed, Fixed). */
+.wm-whats-new-text h4 {
+  margin: 16px 0 4px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--wm-border);
+  font-size: 1.15em;
+}
+
+.wm-whats-new-text h4:first-child {
+  margin-top: 8px;
+}
+
+.wm-whats-new-text h5 {
+  margin: 10px 0 2px;
+  font: inherit;
+  font-weight: bold;
+  color: var(--wm-muted);
+}
+
+.wm-whats-new-text ul {
+  margin: 0 0 6px;
+  padding-left: 20px;
+}
+
+.wm-whats-new-text li {
+  margin: 0 0 4px;
+}
+
+.wm-whats-new-text li p {
+  margin: 0;
+}
+
+.wm-whats-new-text a {
+  color: var(--wm-link);
+}
+
+.wm-whats-new-text code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--wm-face);
+}
+
 /* --- Version History (see versionHistoryDialog.ts) ------------------------------------------------------------------------------ */
 
 .wm-dialog.wm-history {

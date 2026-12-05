@@ -82,6 +82,11 @@ export class CommandRegistry {
 
   constructor(private readonly context: CommandContext) {}
 
+  /** The app the commands act on. */
+  get host(): ChromeHost {
+    return this.context.host;
+  }
+
   add(...specs: CommandSpec[]): void {
     for (const spec of specs) {
       if (this.commands.has(spec.id)) throw new Error(`duplicate command ${spec.id}`);

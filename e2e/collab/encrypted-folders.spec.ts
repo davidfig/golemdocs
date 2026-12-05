@@ -100,7 +100,7 @@ test('encrypt a single document from the File menu, and lock it', { tag: '@heavy
   await app.type('just this one');
   await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(1);
   await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
-  await app.menu('File', 'Encrypt document…');
+  await app.menu('File', 'Encryption', 'Encrypt document…');
   await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
   const setup = page.getByRole('dialog', { name: 'Your Encryption Key' });
   const key = (await setup.locator('.wm-encryption-key').textContent())!;
@@ -117,7 +117,7 @@ test('encrypt a single document from the File menu, and lock it', { tag: '@heavy
   await app.ready();
   await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('just this one');
   // Locked, it shows in the Files pane as an encrypted document.
-  await app.menu('File', 'Lock encrypted documents');
+  await app.menu('File', 'Encryption', 'Lock encrypted documents');
   await expect(page.locator('.wm-files-file', { hasText: 'Encrypted document' })).toHaveCount(1);
   await person.context.close();
 });

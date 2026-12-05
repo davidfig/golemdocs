@@ -201,6 +201,8 @@ export class Chrome {
     }
     this.toolbarsEl = h('div', { class: 'wm-toolbars' });
     this.toolbarsEl.addEventListener('contextmenu', (e) => {
+      // A button with a menu of its own (Go Back's list of documents) has already answered.
+      if (e.defaultPrevented) return;
       e.preventDefault();
       this.customize();
     });
@@ -360,7 +362,18 @@ export class Chrome {
 
   private shortcut(e: KeyboardEvent): void {
     if (e.defaultPrevented || e.isComposing || this.menuBar.active) return;
-    if (isFormField(e.target) || modalOpen()) return;
+    if (modalOpen()) return;
+    // Go Back and Go Forward work everywhere, the Documents screen and a search box included, as a browser's do; their keys never
+    // edit text (⌃- on a Mac; Alt+← and Alt+→ elsewhere, a browser's own Back and Forward).
+    for (const id of ['file.back', 'file.forward']) {
+      const command = this.registry.get(id);
+      if (!command.shortcutParsed || !matches(command.shortcutParsed, e)) continue;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.registry.execute(command);
+      return;
+    }
+    if (isFormField(e.target)) return;
     // The Documents screen covers the editor and has its own keys (Ctrl/Cmd+A selects its cards).
     if (document.querySelector('.wm-dashboard:not([hidden])')) return;
     // A list that picks all of its rows with Ctrl/Cmd+A (the Files sidebar, `data-own-select-all`) keeps the key; elsewhere it is Select All.
@@ -407,6 +420,10 @@ export class Chrome {
       a('file.newFolder', t('chrome.file.newFolder'), { kind: 'newFolder' }, { icon: 'newFolder', ...(isDesktopApp() && { shortcut: 'Mod+Shift+N' }) }),
       a('file.newProject', t('chat.project.newMenu'), { kind: 'newProject' }, { tooltip: t('chat.project.newTip'), feature: aiOn }),
       a('file.open', t('chrome.file.open'), { kind: 'open' }, { icon: 'open', shortcut: 'Mod+O', tooltip: t('chrome.file.open.tip') }),
+      // The documents opened before and after this one (navHistory.ts). ⌃- and ⌃⇧- on a Mac (⌘[ is Shrink Font), Alt+← and Alt+→
+      // elsewhere, which a browser takes for its own Back and Forward: either way the same history is stepped through.
+      { id: 'file.back', label: t('chrome.file.back'), tooltip: t('chrome.file.back.tip'), icon: 'navBack', shortcut: { mac: 'Ctrl+-', other: 'Alt+ArrowLeft' }, run: () => this.goHistory(-1), enabled: () => this.options.host.canGoHistory?.(-1) ?? false, visible: () => !!this.options.host.history },
+      { id: 'file.forward', label: t('chrome.file.forward'), tooltip: t('chrome.file.forward.tip'), icon: 'navForward', shortcut: { mac: 'Ctrl+Shift+-', other: 'Alt+ArrowRight' }, run: () => this.goHistory(1), enabled: () => this.options.host.canGoHistory?.(1) ?? false, visible: () => !!this.options.host.history },
       // Only the desktop app gets Mod+W: in a browser the key closes the tab, and a page can't take it.
       a('file.close', t('chrome.file.close'), { kind: 'close' }, { tooltip: t('chrome.file.close.tip'), ...(isDesktopApp() && { shortcut: 'Mod+W' }) }),
       a('file.import', t('chrome.file.import'), { kind: 'import' }, { tooltip: t('chrome.file.import.tip') }),
@@ -677,7 +694,8 @@ export class Chrome {
       dialog('tools.options', t('chrome.tools.options'), 'options', { shortcut: 'Mod+,' }),
       a('tools.runScript', t('chrome.tools.runScript'), { kind: 'runScript' }, { tooltip: t('chrome.tools.runScript.tip') }),
       a('tools.scripts', t('chrome.tools.scripts'), { kind: 'scripts' }, { tooltip: t('chrome.tools.scripts.tip') }),
-      { id: 'tools.autoFormat', label: t('chrome.tools.autoFormat'), tooltip: t('chrome.tools.autoFormat.tip'), run: () => setAutoFormat(!autoFormatOn()), checked: autoFormatOn },
+      // Autoformat is for typing: a picture, a recording or a PDF's own pages have none.
+      { id: 'tools.autoFormat', label: t('chrome.tools.autoFormat'), tooltip: t('chrome.tools.autoFormat.tip'), run: () => setAutoFormat(!autoFormatOn()), checked: autoFormatOn, visible: () => r.availableFor({ kind: 'insertText', text: '' }) },
       { id: 'tools.screenReader', label: t('a11y.mode'), tooltip: t('a11y.mode.tip'), shortcut: SCREEN_READER_SHORTCUT, run: () => setScreenReader(!screenReaderOn()), checked: screenReaderOn },
     );
 
@@ -884,6 +902,12 @@ export class Chrome {
     else this.registry.perform({ kind: 'openSample', id: page }, label);
   }
 
+  /** Go Back (`-1`) or Go Forward (`1`): to the nearest document that way. */
+  private goHistory(direction: -1 | 1): void {
+    const step = this.options.host.history?.(direction)[0];
+    if (step) this.options.host.goHistory?.(step.delta);
+  }
+
   private openRecentItem(): MenuItem {
     const host = this.options.host;
     return sub(t('chrome.file.openRecent'), () => {
@@ -937,6 +961,8 @@ export class Chrome {
       cmd('file.new'),
       cmd('file.open'),
       this.openRecentItem(),
+      cmd('file.back'),
+      cmd('file.forward'),
       cmd('file.import'),
       cmd('file.close'),
       cmd('file.toggleRead'),
@@ -1030,30 +1056,32 @@ export class Chrome {
         label: t('chrome.menu.file'),
         items: [
           cmd('file.new'),
+          cmd('file.newFolder'),
           cmd('file.newRecording'),
           cmd('file.newChat'),
-          cmd('file.newFolder'),
           cmd('file.newProject'),
+          sep,
           cmd('file.open'),
           this.openRecentItem(),
+          cmd('file.back'),
+          cmd('file.forward'),
+          cmd('file.openSelection'),
           cmd('file.close'),
           cmd('file.toggleRead'),
           sep,
           cmd('file.import'),
           cmd('file.importFolder'),
-          cmd('file.encryptDocument'),
-          cmd('file.decryptDocument'),
-          cmd('file.unlockEncrypted'),
-          cmd('file.lockEncrypted'),
+          sub(t('chrome.sub.encryption'), [cmd('file.encryptDocument'), cmd('file.decryptDocument'), sep, cmd('file.unlockEncrypted'), cmd('file.lockEncrypted')]),
           sep,
           cmd('file.share'),
-          cmd('file.copyNoteLink'),
-          cmd('file.showInVault'),
           this.convertToItem(),
           cmd('file.download'),
           cmd('file.livePdf'),
           cmd('file.downloadAll'),
-          cmd('file.openSelection'),
+          sep,
+          // The desktop app's own: where the document is as a file.
+          cmd('file.copyNoteLink'),
+          cmd('file.showInVault'),
           sep,
           cmd('file.pageSetup'),
           cmd('file.printPreview'),
@@ -1062,6 +1090,7 @@ export class Chrome {
           cmd('file.rename'),
           cmd('file.properties'),
           cmd('file.versionHistory'),
+          sep,
           cmd('file.trash'),
           cmd('file.vault'),
           sep,
@@ -1078,21 +1107,19 @@ export class Chrome {
           sep,
           cmd('edit.cut'),
           cmd('edit.copy'),
-          cmd('edit.copyLiveLink'),
-          cmd('edit.copyMomentLink'),
           cmd('edit.paste'),
           cmd('edit.pasteSpecial'),
           cmd('edit.selectAll'),
+          sep,
+          cmd('edit.copyLiveLink'),
+          cmd('edit.copyMomentLink'),
           sep,
           cmd('edit.find'),
           cmd('edit.replace'),
           cmd('edit.searchAll'),
           sep,
           cmd('edit.goTo'),
-          cmd('edit.nextHeading'),
-          cmd('edit.previousHeading'),
-          cmd('edit.nextTable'),
-          cmd('edit.previousTable'),
+          sub(t('chrome.sub.headingsTables'), [cmd('edit.nextHeading'), cmd('edit.previousHeading'), sep, cmd('edit.nextTable'), cmd('edit.previousTable')]),
         ],
       },
       {
@@ -1104,7 +1131,12 @@ export class Chrome {
           cmd('slides.sorter'),
           cmd('slides.editMaster'),
           cmd('view.markdownSource'),
-          sub(t('chrome.view.flowOptions'), [...LINE_LENGTHS.map((length) => cmd(`view.lineLength.${length}`)), sep, cmd('view.flowPageBreaks'), cmd('view.focusMode'), cmd('view.typewriter'), sep, ...TYPEWRITER_POSITIONS.map((at) => cmd(`view.typewriterAt.${at}`))]),
+          sub(
+            t('chrome.view.flowOptions'),
+            [...LINE_LENGTHS.map((length) => cmd(`view.lineLength.${length}`)), sep, cmd('view.flowPageBreaks'), cmd('view.focusMode'), cmd('view.typewriter'), sep, ...TYPEWRITER_POSITIONS.map((at) => cmd(`view.typewriterAt.${at}`))],
+            undefined,
+            () => r.isAvailable(r.get('view.flow')),
+          ),
           sep,
           cmd('view.html.page'),
           cmd('view.html.document'),
@@ -1153,10 +1185,7 @@ export class Chrome {
         label: t('chrome.menu.insert'),
         items: [
           // Spreadsheets: cells first, in the Sheet menu's order.
-          cmd('sheet.insertRowsAbove'),
-          cmd('sheet.insertRowsBelow'),
-          cmd('sheet.insertColumnsLeft'),
-          cmd('sheet.insertColumnsRight'),
+          sub(t('chrome.sub.rowsColumns'), [cmd('sheet.insertRowsAbove'), cmd('sheet.insertRowsBelow'), sep, cmd('sheet.insertColumnsLeft'), cmd('sheet.insertColumnsRight')]),
           cmd('sheet.addSheet'),
           sep,
           sub(t('chrome.insert.break'), [cmd('insert.pageBreak'), cmd('insert.columnBreak'), cmd('insert.lineBreak'), sep, cmd('insert.sectionNext'), cmd('insert.sectionContinuous')], 'pageBreak'),
@@ -1190,9 +1219,7 @@ export class Chrome {
           sep,
           cmd('insert.horizontalRule'),
           cmd('insert.codeBlock'),
-          cmd('format.bullets'),
-          cmd('format.numbering'),
-          cmd('format.checklist'),
+          sub(t('chrome.sub.list'), [cmd('format.bullets'), cmd('format.numbering'), cmd('format.checklist')], 'bullets'),
           sep,
           cmd('insert.link'),
           cmd('insert.bookmark'),
@@ -1380,53 +1407,55 @@ export class Chrome {
       },
       {
         label: t('picture.menu'),
+        // Parallel to the Drawing menu: the tools, then the picture itself, its layers, what is selected.
         items: [
-          cmd('image.rotateLeft'),
-          cmd('image.rotateRight'),
-          cmd('image.rotate180'),
-          cmd('image.flipHorizontal'),
-          cmd('image.flipVertical'),
+          sub(t('chrome.sub.tools'), [
+            cmd('image.move'),
+            sep,
+            cmd('image.pen'),
+            cmd('image.marker'),
+            cmd('image.smudge'),
+            cmd('image.mixer'),
+            cmd('image.blurBrush'),
+            cmd('image.sharpenBrush'),
+            cmd('image.dodge'),
+            cmd('image.burn'),
+            cmd('image.eraser'),
+            sep,
+            cmd('image.line'),
+            cmd('image.arrow'),
+            cmd('image.rectangle'),
+            cmd('image.ellipse'),
+            cmd('image.shape'),
+            cmd('image.fill'),
+            cmd('image.noStroke'),
+            sep,
+            cmd('image.text'),
+            cmd('image.bubble'),
+            cmd('image.step'),
+            sep,
+            cmd('image.pixelate'),
+            cmd('image.eyedropper'),
+            cmd('image.bucket'),
+            cmd('image.contiguous'),
+          ]),
           sep,
           cmd('image.crop'),
           cmd('image.resize'),
           cmd('image.canvasSize'),
           cmd('image.background'),
-          cmd('image.adjust'),
-          sep,
-          cmd('image.autoLevels'),
-          cmd('image.grayscale'),
-          cmd('image.sepia'),
-          cmd('image.invert'),
-          cmd('image.blur'),
-          cmd('image.sharpen'),
-          sep,
-          cmd('image.move'),
-          cmd('image.pen'),
-          cmd('image.marker'),
-          cmd('image.smudge'),
-          cmd('image.mixer'),
-          cmd('image.blurBrush'),
-          cmd('image.sharpenBrush'),
-          cmd('image.dodge'),
-          cmd('image.burn'),
-          cmd('image.eraser'),
-          sep,
-          cmd('image.line'),
-          cmd('image.arrow'),
-          cmd('image.rectangle'),
-          cmd('image.ellipse'),
-          cmd('image.shape'),
-          cmd('image.fill'),
-          cmd('image.noStroke'),
-          sep,
-          cmd('image.text'),
-          cmd('image.bubble'),
-          cmd('image.step'),
-          sep,
-          cmd('image.pixelate'),
-          cmd('image.eyedropper'),
-          cmd('image.bucket'),
-          cmd('image.contiguous'),
+          sub(t('chrome.sub.rotateFlip'), [cmd('image.rotateLeft'), cmd('image.rotateRight'), cmd('image.rotate180'), sep, cmd('image.flipHorizontal'), cmd('image.flipVertical')]),
+          sub(t('chrome.sub.adjustments'), [
+            cmd('image.adjust'),
+            sep,
+            cmd('image.autoLevels'),
+            cmd('image.grayscale'),
+            cmd('image.sepia'),
+            cmd('image.invert'),
+            sep,
+            cmd('image.blur'),
+            cmd('image.sharpen'),
+          ]),
           sep,
           cmd('image.layers'),
           cmd('image.newLayer'),
@@ -1435,11 +1464,7 @@ export class Chrome {
           cmd('image.ungroup'),
           cmd('image.duplicate'),
           cmd('image.delete'),
-          sep,
-          cmd('image.front'),
-          cmd('image.forward'),
-          cmd('image.backward'),
-          cmd('image.back'),
+          sub(t('slides.arrange'), [cmd('image.front'), cmd('image.forward'), cmd('image.backward'), cmd('image.back')]),
           sep,
           cmd('image.selectAll'),
           cmd('image.deselect'),
@@ -1448,51 +1473,40 @@ export class Chrome {
       {
         label: t('vector.menu'),
         items: [
-          cmd('vector.select'),
-          cmd('vector.rect'),
-          cmd('vector.ellipse'),
-          cmd('vector.shape'),
-          cmd('vector.line'),
-          cmd('vector.pen'),
-          cmd('vector.pencil'),
-          cmd('vector.nudge'),
-          cmd('vector.text'),
-          cmd('vector.canvas'),
+          sub(t('chrome.sub.tools'), [
+            cmd('vector.select'),
+            cmd('vector.nudge'),
+            sep,
+            cmd('vector.rect'),
+            cmd('vector.ellipse'),
+            cmd('vector.shape'),
+            cmd('vector.line'),
+            sep,
+            cmd('vector.pen'),
+            cmd('vector.pencil'),
+            cmd('vector.selectAfterPencil'),
+            sep,
+            cmd('vector.text'),
+            cmd('vector.canvas'),
+          ]),
+          sep,
+          cmd('vector.canvasSize'),
+          sub(t('dialogs.options.guides'), [cmd('vector.guideV'), cmd('vector.guideH'), cmd('vector.clearGuides'), sep, cmd('vector.showGuides'), cmd('vector.lockGuides')]),
+          cmd('vector.snap'),
           sep,
           cmd('vector.layers'),
           cmd('vector.newLayer'),
           cmd('vector.newGroup'),
           sep,
+          cmd('vector.selectAll'),
           cmd('vector.group'),
           cmd('vector.ungroup'),
           cmd('vector.duplicate'),
           cmd('vector.delete'),
+          sub(t('slides.arrange'), [cmd('vector.front'), cmd('vector.forward'), cmd('vector.backward'), cmd('vector.back')]),
           sep,
-          cmd('vector.front'),
-          cmd('vector.forward'),
-          cmd('vector.backward'),
-          cmd('vector.back'),
-          sep,
-          cmd('vector.unite'),
-          cmd('vector.intersect'),
-          cmd('vector.subtract'),
-          cmd('vector.exclude'),
-          sep,
-          cmd('vector.makeClip'),
-          cmd('vector.releaseClip'),
-          cmd('vector.makeMask'),
-          cmd('vector.releaseMask'),
-          sep,
-          cmd('vector.canvasSize'),
-          cmd('vector.guideV'),
-          cmd('vector.guideH'),
-          cmd('vector.clearGuides'),
-          cmd('vector.showGuides'),
-          cmd('vector.lockGuides'),
-          cmd('vector.snap'),
-          sep,
-          cmd('vector.selectAfterPencil'),
-          cmd('vector.selectAll'),
+          sub(t('chrome.sub.combineShapes'), [cmd('vector.unite'), cmd('vector.intersect'), cmd('vector.subtract'), cmd('vector.exclude')]),
+          sub(t('chrome.sub.masks'), [cmd('vector.makeClip'), cmd('vector.releaseClip'), sep, cmd('vector.makeMask'), cmd('vector.releaseMask')]),
         ],
       },
       {

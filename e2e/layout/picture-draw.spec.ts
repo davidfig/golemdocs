@@ -58,7 +58,7 @@ test.describe('the Draw toolbar', () => {
 
   test('the tools are in the Picture menu too', async ({ app }) => {
     await openPicture(app, CANVAS);
-    await app.menu('Picture', 'Rectangle');
+    await app.menu('Picture', 'Tools', 'Rectangle');
     await expect(app.page.locator('.wm-draw')).toBeVisible();
     await drag(app, [50, 50], [150, 120]);
     await done(app);
@@ -280,7 +280,7 @@ test.describe('editing a sketch', () => {
     await expect.poll(async () => (await shapes()).map((s) => s.tool).sort()).toEqual(['group', 'rectangle']);
     const drawn = await rectangle();
     // Turned with the picture (400 × 300 becomes 300 × 400: (x, y) goes to (300 - y, x)), still a layer.
-    await app.menu('Picture', 'Rotate Right');
+    await app.menu('Picture', 'Rotate and Flip', 'Rotate Right');
     await expectPicture(app, (i) => i.width === H);
     await expect.poll(async () => (await shapes()).map((s) => s.tool).sort()).toEqual(['group', 'rectangle']);
     expect(await rectangle()).toEqual(drawn!.map((p) => ({ x: H - p.y, y: p.x })));
@@ -306,7 +306,7 @@ test.describe('editing a sketch', () => {
     await drag(app, [40, 40], [120, 100]);
     await done(app);
     await expect.poll(tools).toEqual(['group', 'rectangle']);
-    await app.menu('Picture', 'Grayscale');
+    await app.menu('Picture', 'Adjustments', 'Grayscale');
     await expect.poll(tools).toEqual([]);
     await expectPicture(app, (i) => inked(i, 0, 0, W, H) > 0 && !isReddish(pixelAt(i, 40, 70)));
     await app.menu('Edit', 'Undo');

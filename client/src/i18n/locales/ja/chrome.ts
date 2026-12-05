@@ -212,6 +212,10 @@ export const chrome: Partial<Messages> = {
   'chrome.menu.admin': '管理(&D)',
   'chrome.file.openSample': 'サンプルを開く(&M)',
   'chrome.file.openRecent': '最近使ったファイル(&R)',
+  'chrome.file.back': '戻る(&K)',
+  'chrome.file.forward': '進む(&D)',
+  'chrome.file.back.tip': '前に開いていたドキュメントに戻ります。長押しで一覧を表示します',
+  'chrome.file.forward.tip': '戻る前のドキュメントに進みます。長押しで一覧を表示します',
   'chrome.none': '(なし)',
   'chrome.file.convertTo': '変換先(&V)',
   'chrome.view.toolbars': 'ツール バー(&T)',
@@ -351,4 +355,16 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.pictureHint': 'お絵かきツールのキーです（Photoshop と同様）。ツールには、文字・数字・記号のキー1つを割り当てられます。',
   'chrome.file.openSelection': '選択範囲をドキュメントとして開く(&D)',
   'chrome.file.openSelection.tip': '選択した行を、書式設定や変換ができる通常のドキュメントとして開きます',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': 'ツール(&T)',
+  'chrome.sub.rotateFlip': '回転と反転(&O)',
+  'chrome.sub.adjustments': '色調補正(&D)',
+  'chrome.sub.combineShapes': '図形の結合(&S)',
+  'chrome.sub.masks': 'マスク(&M)',
+  'chrome.sub.headingsTables': '見出しと表(&T)',
+  'chrome.sub.list': 'リスト(&L)',
+  'chrome.sub.rowsColumns': '行と列(&R)',
+  'chrome.sub.encryption': '暗号化(&E)',
+  'chrome.sub.movePane': 'ペインの移動(&M)',
 };

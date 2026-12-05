@@ -9,6 +9,7 @@ dev builds, where they say "isn't available yet"). Update this list as actions a
 
 **File**
 - Open (the documents dashboard), New, Import (file picker), Open Sample, Open Recent
+- Go Back and Go Forward (File menu and the Standard toolbar's first two buttons; ⌃- and ⌃⇧- on a Mac, Alt+← and Alt+→ elsewhere): the documents opened before and after this one in the tab, stepping over the Documents screen's own steps. Holding a button (or a right click, a long press, Shift+F10) lists them to jump to one (`historyButton` in `ui/toolbar.ts`). They are the browser's history (`navHistory.ts`), so the browser's own Back button walks the same list, and each document comes back where it was left (`rememberView`)
 - Close: the open document is put away and nothing is open (`?doc=none`, remembered as the last document): the editor shows the No Document screen (`ui/nothingOpen.ts`) over an empty built-in document, and only the actions that need no document (`WITHOUT_DOCUMENT` in `chromeHost.ts`) are enabled. Deleting the open document does the same
 - Download (in the document's own format)
 - Rename (File ▸ Rename, or click the name centred in the menu bar; on a phone, tap the name at the top of the menu, which asks in a dialog). Not for built-in pages or documents shared by someone else. Any document in the library can be renamed from its card on the Documents screen or its menu in the Files sidebar (`renameEntry` in `folderOps.ts`, or the editor for the open one)

@@ -108,10 +108,6 @@ const welcomeText = () => appText(WELCOMES, (locale) => `./welcome/${locale}.md`
 /** The privacy policy or terms (`legal/<page>/<locale>.md`), else English. Each is its own small chunk. */
 const LEGAL = import.meta.glob<string>('./legal/*/*.md', { query: '?raw', import: 'default' });
 const legalText = (page: LegalPage) => appText(LEGAL, (locale) => `./legal/${page}/${locale}.md`);
-/** CHANGELOG.md at the repository root (English only), its own chunk since it grows with every change. */
-async function changelogText(): Promise<string> {
-  return (await import('../../../CHANGELOG.md?raw')).default;
-}
 import { CHANGE_MS } from '../webgl/overlayColors.ts';
 import { DICTIONARY_BASE, fontBaseOf, isPdfCommand, selectionKey, type LegalPage, type DocumentSource, type FromWorker, type LayoutUpdate, type ReviewSummary, type RoomOptions, type SectionAt, type SelectionUpdate, type SpellIssue, type TextMark, type ToWorker, type WireBox, type WireCommand, type WordStats, type WireField, type WirePickedObject, type WirePickedText } from './protocol.ts';
 import { fontShowcase, plainTextDocument } from './samples.ts';
@@ -389,11 +385,6 @@ async function load(source: DocumentSource, fonts: FontSet): Promise<Loaded> {
       inLanguage(document, legal.language);
       await addWelcomeIcon(document);
       return flowing(t(source.page === 'privacy' ? 'app.privacyName' : 'app.termsName'), document, 'docx', extensions);
-    }
-    case 'changelog': {
-      const { document, extensions } = await importDocument('md', new TextEncoder().encode(await changelogText()));
-      await addWelcomeIcon(document);
-      return flowing(t('app.changelogName'), document, 'docx', extensions);
     }
   }
 }

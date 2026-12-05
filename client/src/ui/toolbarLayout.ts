@@ -17,6 +17,9 @@ export const DEFAULT_LAYOUT: readonly ToolbarLayout[] = [
     name: 'Standard',
     visible: true,
     items: [
+      'file.back',
+      'file.forward',
+      SEPARATOR,
       'file.new',
       'file.open',
       SEPARATOR,

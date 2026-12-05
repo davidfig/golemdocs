@@ -212,6 +212,10 @@ export const chrome: Partial<Messages> = {
   'chrome.menu.admin': 'A&dmin',
   'chrome.file.openSample': 'Ouvrir un e&xemple',
   'chrome.file.openRecent': 'Ouvrir un fichier &récent',
+  'chrome.file.back': 'Pré&cédent',
+  'chrome.file.forward': '&Suivant',
+  'chrome.file.back.tip': 'Revenir au document ouvert précédemment ; maintenez enfoncé pour afficher une liste',
+  'chrome.file.forward.tip': 'Aller au document que vous venez de quitter en revenant ; maintenez enfoncé pour afficher une liste',
   'chrome.none': '(aucun)',
   'chrome.file.convertTo': 'Con&vertir en',
   'chrome.view.toolbars': '&Barres d’outils',
@@ -351,4 +355,16 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.pictureHint': 'Touches des outils de dessin, comme dans Photoshop. Un outil peut avoir une seule touche de lettre, de chiffre ou de symbole.',
   'chrome.file.openSelection': 'Ouvrir la sélection comme &document',
   'chrome.file.openSelection.tip': 'Ouvrir les lignes sélectionnées comme un document ordinaire que l\'on peut mettre en forme et convertir',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': '&Outils',
+  'chrome.sub.rotateFlip': '&Rotation et symétrie',
+  'chrome.sub.adjustments': 'A&justements',
+  'chrome.sub.combineShapes': '&Combiner les formes',
+  'chrome.sub.masks': '&Masques',
+  'chrome.sub.headingsTables': 'Titres et &tableaux',
+  'chrome.sub.list': '&Liste',
+  'chrome.sub.rowsColumns': '&Lignes et colonnes',
+  'chrome.sub.encryption': '&Chiffrement',
+  'chrome.sub.movePane': '&Déplacer le volet',
 };

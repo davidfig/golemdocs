@@ -212,6 +212,10 @@ export const chrome: Partial<Messages> = {
   'chrome.menu.admin': '관리(&D)',
   'chrome.file.openSample': '샘플 열기(&M)',
   'chrome.file.openRecent': '최근 항목 열기(&R)',
+  'chrome.file.back': '뒤로(&K)',
+  'chrome.file.forward': '앞으로(&D)',
+  'chrome.file.back.tip': '이전에 열었던 문서로 돌아갑니다. 길게 누르면 목록이 표시됩니다',
+  'chrome.file.forward.tip': '뒤로 가기 전의 문서로 이동합니다. 길게 누르면 목록이 표시됩니다',
   'chrome.none': '(없음)',
   'chrome.file.convertTo': '다음으로 변환(&V)',
   'chrome.view.toolbars': '도구 모음(&T)',
@@ -351,4 +355,16 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.pictureHint': '그리기 도구의 키입니다(Photoshop과 같음). 도구에는 글자, 숫자 또는 기호 키 하나를 지정할 수 있습니다.',
   'chrome.file.openSelection': '선택 영역을 문서로 열기(&D)',
   'chrome.file.openSelection.tip': '선택한 줄을 서식 지정과 변환이 가능한 일반 문서로 엽니다',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': '도구(&T)',
+  'chrome.sub.rotateFlip': '회전 및 대칭(&O)',
+  'chrome.sub.adjustments': '조정(&D)',
+  'chrome.sub.combineShapes': '도형 병합(&S)',
+  'chrome.sub.masks': '마스크(&M)',
+  'chrome.sub.headingsTables': '제목 및 표(&T)',
+  'chrome.sub.list': '목록(&L)',
+  'chrome.sub.rowsColumns': '행 및 열(&R)',
+  'chrome.sub.encryption': '암호화(&E)',
+  'chrome.sub.movePane': '창 이동(&M)',
 };

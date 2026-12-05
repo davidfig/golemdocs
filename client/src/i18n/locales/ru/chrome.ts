@@ -212,6 +212,10 @@ export const chrome: Catalog = {
   'chrome.menu.admin': 'А&дмин',
   'chrome.file.openSample': 'Открыть пр&имер',
   'chrome.file.openRecent': '&Недавние',
+  'chrome.file.back': '&Назад',
+  'chrome.file.forward': '&Вперёд',
+  'chrome.file.back.tip': 'Вернуться к ранее открытому документу; удерживайте, чтобы увидеть список',
+  'chrome.file.forward.tip': 'Перейти вперёд к документу, от которого вы вернулись; удерживайте, чтобы увидеть список',
   'chrome.none': '(нет)',
   'chrome.file.convertTo': 'Пре&образовать в',
   'chrome.view.toolbars': 'Панели &инструментов',
@@ -351,4 +355,16 @@ export const chrome: Catalog = {
   'chrome.shortcuts.pictureHint': 'Клавиши инструментов рисования, как в Photoshop. Инструменту можно назначить одну клавишу буквы, цифры или символа.',
   'chrome.file.openSelection': 'Открыть выделенное как &документ',
   'chrome.file.openSelection.tip': 'Открыть выделенные строки как обычный документ, который можно форматировать и конвертировать',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': '&Инструменты',
+  'chrome.sub.rotateFlip': '&Поворот и отражение',
+  'chrome.sub.adjustments': '&Коррекция',
+  'chrome.sub.combineShapes': '&Объединение фигур',
+  'chrome.sub.masks': '&Маски',
+  'chrome.sub.headingsTables': 'Заголовки и &таблицы',
+  'chrome.sub.list': '&Список',
+  'chrome.sub.rowsColumns': '&Строки и столбцы',
+  'chrome.sub.encryption': '&Шифрование',
+  'chrome.sub.movePane': 'П&ереместить область',
 };

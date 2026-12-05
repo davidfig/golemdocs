@@ -212,6 +212,10 @@ export const chrome: Partial<Messages> = {
   'chrome.menu.admin': 'A&dministración',
   'chrome.file.openSample': 'Abrir e&jemplo',
   'chrome.file.openRecent': 'Abrir re&ciente',
+  'chrome.file.back': '&Atrás',
+  'chrome.file.forward': 'A&delante',
+  'chrome.file.back.tip': 'Volver al documento que tenía abierto antes; mantenga pulsado para ver una lista',
+  'chrome.file.forward.tip': 'Avanzar al documento del que volvió; mantenga pulsado para ver una lista',
   'chrome.none': '(ninguno)',
   'chrome.file.convertTo': 'Con&vertir a',
   'chrome.view.toolbars': 'Barras de &herramientas',
@@ -351,4 +355,16 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.pictureHint': 'Teclas de las herramientas de dibujo, como en Photoshop. Una herramienta puede tener una sola tecla de letra, número o símbolo.',
   'chrome.file.openSelection': 'Abrir selección como &documento',
   'chrome.file.openSelection.tip': 'Abrir las líneas seleccionadas como un documento normal que se puede formatear y convertir',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': '&Herramientas',
+  'chrome.sub.rotateFlip': '&Girar y voltear',
+  'chrome.sub.adjustments': '&Ajustes',
+  'chrome.sub.combineShapes': '&Combinar formas',
+  'chrome.sub.masks': '&Máscaras',
+  'chrome.sub.headingsTables': 'Títulos y &tablas',
+  'chrome.sub.list': '&Lista',
+  'chrome.sub.rowsColumns': '&Filas y columnas',
+  'chrome.sub.encryption': '&Cifrado',
+  'chrome.sub.movePane': '&Mover panel',
 };

@@ -47,7 +47,7 @@ test('what the holder draws over the picture reaches the watcher when it is save
 
 test('the holder can change the picture itself while someone watches, and the watcher sees it after the save', async ({ browser }) => {
   const { context, a, b } = await picturePair(browser);
-  await a.menu('Picture', 'Rotate Right');
+  await a.menu('Picture', 'Rotate and Flip', 'Rotate Right');
   await expect.poll(async () => (await currentPicture(a)).width).toBe(H);
   await expect.poll(async () => (await currentPicture(b)).width, { timeout: 30_000 }).toBe(H);
   await context.close();

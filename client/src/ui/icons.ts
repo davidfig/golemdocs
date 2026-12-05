@@ -73,6 +73,9 @@ export const ICONS: Record<string, string> = {
   ),
   undo: svg(outlined('M8.5 8.5h6.5a5 5 0 0 1 0 10h-4', BLUE) + `<path d="M9.8 3.8L4 8.5l5.8 4.7z" fill="${BLUE}"/>`),
   redo: svg(outlined('M15.5 8.5H9a5 5 0 0 0 0 10h4', BLUE) + `<path d="M14.2 3.8L20 8.5l-5.8 4.7z" fill="${BLUE}"/>`),
+  // File › Go Back and Go Forward: straight arrows, in Undo's and Redo's style.
+  navBack: svg(outlined('M20.5 12H10', BLUE) + `<path d="M10.5 5.5L3.5 12l7 6.5z" fill="${BLUE}"/>`),
+  navForward: svg(outlined('M3.5 12H14', BLUE) + `<path d="M13.5 5.5l7 6.5-7 6.5z" fill="${BLUE}"/>`),
   link: svg(
     `<g transform="rotate(-45 12 12)">` +
       outlined('M9.5 8.8H7a3.2 3.2 0 0 0 0 6.4h2.5', BLUE, 2.2) +

@@ -212,6 +212,10 @@ export const chrome: Partial<Messages> = {
   'chrome.menu.admin': 'A&dmin',
   'chrome.file.openSample': '&Beispiel öffnen',
   'chrome.file.openRecent': '&Zuletzt geöffnet',
+  'chrome.file.back': '&Zurück',
+  'chrome.file.forward': '&Vorwärts',
+  'chrome.file.back.tip': 'Zum zuvor geöffneten Dokument zurückgehen; gedrückt halten für eine Liste',
+  'chrome.file.forward.tip': 'Zum Dokument vorwärtsgehen, von dem Sie zurückgegangen sind; gedrückt halten für eine Liste',
   'chrome.none': '(keine)',
   'chrome.file.convertTo': '&Konvertieren in',
   'chrome.view.toolbars': 'Sy&mbolleisten',
@@ -351,4 +355,16 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.pictureHint': 'Tasten für die Zeichenwerkzeuge, wie in Photoshop. Ein Werkzeug kann eine einzelne Buchstaben-, Ziffern- oder Symboltaste haben.',
   'chrome.file.openSelection': 'Auswahl als &Dokument öffnen',
   'chrome.file.openSelection.tip': 'Die ausgewählten Zeilen als normales Dokument öffnen, das sich formatieren und konvertieren lässt',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': '&Werkzeuge',
+  'chrome.sub.rotateFlip': 'Drehen und &Spiegeln',
+  'chrome.sub.adjustments': '&Anpassungen',
+  'chrome.sub.combineShapes': 'Formen &kombinieren',
+  'chrome.sub.masks': '&Masken',
+  'chrome.sub.headingsTables': 'Überschriften und &Tabellen',
+  'chrome.sub.list': '&Liste',
+  'chrome.sub.rowsColumns': '&Zeilen und Spalten',
+  'chrome.sub.encryption': '&Verschlüsselung',
+  'chrome.sub.movePane': 'Bereich &verschieben',
 };

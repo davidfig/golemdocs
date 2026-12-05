@@ -26,5 +26,6 @@ test('Back closes the Documents screen, and Esc leaves nothing behind in history
   await app.menu('File', 'Open…');
   await page.keyboard.press('Escape');
   await expect(page.locator('.wm-dashboard')).toBeHidden();
-  await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
+  // No step of the Documents screen is left (each step carries only its id for Go Back, navHistory.ts).
+  await expect.poll(() => page.evaluate(() => history.state?.dashboard ?? null)).toBeNull();
 });

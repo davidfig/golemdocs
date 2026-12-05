@@ -65,7 +65,7 @@ test('a PNG opens as a picture document with picture tools and no text formattin
   expect(await formatLabel(app.page)).toBe('PNG Image');
   await expect(app.page).toHaveTitle('red.png - Golem Docs');
   const picture = await menuContents(app, 'Picture');
-  for (const item of ['Rotate Left', 'Crop…', 'Resize…', 'Grayscale']) expect(hasItem(picture, item)).toBe(true);
+  for (const item of ['Rotate and Flip', 'Crop…', 'Resize…', 'Adjustments']) expect(hasItem(picture, item)).toBe(true);
   expect(await menuContents(app, 'Format')).toBeNull();
   expect(await menuContents(app, 'Table')).toBeNull();
   expect(hasItem(await menuContents(app, 'Insert'), 'Picture')).toBe(false);

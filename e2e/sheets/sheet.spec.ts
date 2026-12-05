@@ -280,7 +280,7 @@ test('Insert lists what a sheet can insert, and Ctrl+T makes a table of the bloc
   await open(app, page);
   await app.menubar.getByRole('menuitem', { name: 'Insert', exact: true }).click();
   const menu = page.getByRole('menu').last();
-  for (const name of ['Insert Rows Above', 'Insert Columns Left', 'New Sheet', 'Date and Time', 'Symbol', 'Table', 'PivotTable', 'Chart', 'Sparklines', 'Function', 'New Note', 'Insert Page Break', 'Hyperlink']) {
+  for (const name of ['Rows and Columns', 'New Sheet', 'Date and Time', 'Symbol', 'Table', 'PivotTable', 'Chart', 'Sparklines', 'Function', 'New Note', 'Insert Page Break', 'Hyperlink']) {
     await expect(menu.getByRole('menuitem', { name: new RegExp(`^${name}(…|\\s|$)`) })).toBeVisible();
   }
   // A word processor's entries are not offered.

@@ -75,7 +75,7 @@ test('a picture document has the Picture menu and no text formatting', { tag: '@
   expect(hasItem(edit, 'Cut', true)).toBe(false);
   expect(hasItem(edit, 'Paste', true)).toBe(false);
   expect(hasItem(edit, 'Copy', true)).toBe(true);
-  expect(hasItem(await menuContents(app, 'Picture'), 'Rotate Left')).toBe(true);
+  expect(hasItem(await menuContents(app, 'Picture'), 'Rotate and Flip')).toBe(true);
 });
 
 test('a PDF can only be marked up: a Format menu with characters only, annotation buttons, and no Table menu', { tag: '@heavy' }, async ({ app }) => {

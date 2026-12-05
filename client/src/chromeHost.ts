@@ -20,7 +20,7 @@ import { CSS_PX_PER_POINT, zoomAnchor, type Camera } from './view/camera.ts';
 import type { FindTab } from './ui/findDialog.ts';
 import { blankSource, lastNewKind, rememberNewKind, untitledNumber } from './ui/newKinds.ts';
 import { PICTURE_KINDS, VECTOR_KINDS } from './ui/formats.ts';
-import { acceptList, worksWithoutDocument, type ImageOp, type SheetOp, type SlidesOp, type MediaOp, type AudioOp, type VectorOp, type Action, type DocumentKind, type ActionKind, type ChromeHost, type FormMode, type ListedDocument, type Sample, type ViewMode, type ZoomTarget } from './ui/index.ts';
+import { acceptList, worksWithoutDocument, type ImageOp, type SheetOp, type SlidesOp, type MediaOp, type AudioOp, type VectorOp, type Action, type DocumentKind, type ActionKind, type ChromeHost, type FormMode, type ListedDocument, type HistoryStep, type Sample, type ViewMode, type ZoomTarget } from './ui/index.ts';
 import { t } from './i18n/index.ts';
 
 /** The types New makes by drawing a blank document's pages as a new document of its own (see `convertToPicture` in main.ts). */
@@ -194,6 +194,11 @@ export interface AppHooks {
   importPicked(files: FileList): Promise<void>;
   /** The user's documents (ids are sources: `local:…` or `cloud:…`). */
   saved(): Sample[];
+  /** Go Back (`-1`) and Go Forward (`1`): the documents they can go to, nearest first, and how far through the history each is. */
+  history(direction: -1 | 1): HistoryStep[];
+  canGoHistory(direction: -1 | 1): boolean;
+  /** Steps `delta` entries through the history (navHistory.ts). */
+  goHistory(delta: number): void;
   /** Every document the user can open, for the command palette. */
   documents(): ListedDocument[];
   send(command: WireCommand): void;
@@ -711,6 +716,9 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
     renameDocument: app.renameDocument,
     samples: app.samples,
     saved: app.saved,
+    history: app.history,
+    canGoHistory: app.canGoHistory,
+    goHistory: app.goHistory,
     documents: app.documents,
     vaultFolder: app.vaultFolder,
     copyNoteLink: app.copyNoteLink,

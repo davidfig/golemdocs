@@ -42,8 +42,7 @@ test('a text file has no Next or Previous Table, nor page views', async ({ app, 
   await importFile(app, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('plain words') });
   await expect.poll(() => app.text(), { timeout: 20_000 }).toBe('plain words');
   await openMenu(app, 'Edit');
-  await expect(menuRow(page, 'Next Table')).toHaveCount(0);
-  await expect(menuRow(page, 'Next Heading')).toHaveCount(0);
+  await expect(menuRow(page, 'Headings and Tables')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await openMenu(app, 'View');
   await expect(menuRow(page, 'Print Layout')).toHaveCount(0);

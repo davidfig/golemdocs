@@ -157,12 +157,25 @@ test.describe('Help menu documents', () => {
     await expect(page).toHaveTitle(/Welcome to Golem Docs/);
   });
 
-  test('What’s New opens the changelog as a document', async ({ app, page }) => {
+  test('What’s New shows the changelog in a dialog over the open document, which stays where it was', async ({ app, page }) => {
     await app.blank();
+    await app.type('Still here');
+    const title = await page.title();
+    const url = page.url();
     await choose(app, 'Help', 'What’s New');
-    await expect(page).toHaveTitle(/What.s New|Changelog/i);
-    await expect.poll(() => app.text(), { timeout: 15_000 }).toMatch(/Added|Changed|Fixed|Unreleased/);
-    expect(new URL(page.url()).pathname).toBe('/changelog');
+    const dialog = page.getByRole('dialog', { name: 'What’s New in Golem Docs' });
+    await expect(dialog).toBeVisible();
+    // Releases, newest first, with their groups; the text has the keyboard so the arrow keys scroll it.
+    const text = dialog.getByRole('document', { name: 'What’s New in Golem Docs' });
+    await expect(text.getByRole('heading').first()).toHaveText(/^\d+\.\d+\.\d+ - /);
+    await expect(text.getByRole('heading', { name: /^(Added|Changed|Fixed)$/ }).first()).toBeVisible();
+    await expect(text).toBeFocused();
+    // Nothing was opened: the document, its title and the address are as they were.
+    expect(await page.title()).toBe(title);
+    expect(page.url()).toBe(url);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(await app.text()).toContain('Still here');
   });
 
   test('Privacy Policy and Terms of Service open as documents', async ({ app }) => {

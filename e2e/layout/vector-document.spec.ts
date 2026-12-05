@@ -506,7 +506,7 @@ test.describe('free drawing', () => {
   test('Drawing ▸ Lock Guides keeps a guide where it is, and Show Guides hides the guides without removing them', async ({ app }) => {
     await openDrawing(app);
     const guides = async () => /data-golem-guides="([^"]*)"/.exec(await currentSvg(app))?.[1] ?? '';
-    await app.menu('Drawing', 'Add Vertical Guide');
+    await app.menu('Drawing', 'Guides', 'Add Vertical Guide');
     await expect.poll(guides, { timeout: 15_000 }).not.toBe('');
     const before = await guides();
     const drag = async (fx: number, to: number) => {
@@ -519,20 +519,20 @@ test.describe('free drawing', () => {
       await app.page.mouse.up();
     };
     // Locked: the pointer passes through it.
-    await app.menu('Drawing', 'Lock Guides');
+    await app.menu('Drawing', 'Guides', 'Lock Guides');
     await drag(0.5, 0.65);
     await expect(app.page.getByRole('tree', { name: 'Layers' }).getByRole('treeitem')).toHaveCount(2);
     expect(await guides()).toBe(before);
     // Unlocked: it is dragged.
-    await app.menu('Drawing', 'Lock Guides');
+    await app.menu('Drawing', 'Guides', 'Lock Guides');
     await drag(0.5, 0.65);
     await expect.poll(guides, { timeout: 15_000 }).not.toBe(before);
     // Hidden, the guides stay in the file; the menu shows the state, and adding one shows them again.
     const moved = await guides();
-    await app.menu('Drawing', 'Show Guides');
+    await app.menu('Drawing', 'Guides', 'Show Guides');
     expect(await guides()).toBe(moved);
     expect(await app.page.evaluate(() => localStorage.getItem('vector.showGuides'))).toBe('off');
-    await app.menu('Drawing', 'Add Horizontal Guide');
+    await app.menu('Drawing', 'Guides', 'Add Horizontal Guide');
     await expect.poll(() => app.page.evaluate(() => localStorage.getItem('vector.showGuides'))).toBe('on');
   });
 
@@ -563,9 +563,10 @@ test.describe('free drawing', () => {
     await expect(layers.locator('xpath=self::*[@aria-selected="true"]')).toHaveCount(0);
     // The choice is stored where the account sync picks it up.
     expect(await app.page.evaluate(() => localStorage.getItem('vector.selectAfterPencil'))).toBe('off');
-    // The Drawing menu shows it too.
+    // The Drawing menu shows it too, beside the Pencil in its Tools.
     await app.menubar.getByRole('menuitem', { name: 'Drawing' }).click();
-    await expect(app.page.getByRole('menu').getByRole('menuitemcheckbox', { name: 'Select After Pencil' })).not.toBeChecked();
+    await app.page.getByRole('menu').getByRole('menuitem', { name: /^Tools/ }).hover();
+    await expect(app.page.getByRole('menu', { name: 'Tools' }).getByRole('menuitemcheckbox', { name: 'Select After Pencil' })).not.toBeChecked();
   });
 });
 

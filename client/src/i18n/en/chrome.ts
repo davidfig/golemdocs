@@ -210,6 +210,10 @@ export const chrome = {
   'chrome.menu.admin': 'A&dmin',
   'chrome.file.openSample': 'Open Sa&mple',
   'chrome.file.openRecent': 'Open &Recent',
+  'chrome.file.back': 'Go Bac&k',
+  'chrome.file.forward': 'Go Forwar&d',
+  'chrome.file.back.tip': 'Go back to the document you had open before; hold for a list',
+  'chrome.file.forward.tip': 'Go forward to the document you went back from; hold for a list',
   'chrome.none': '(none)',
   'chrome.file.convertTo': 'Con&vert To',
   'chrome.view.toolbars': '&Toolbars',
@@ -349,4 +353,16 @@ export const chrome = {
   'chrome.shortcuts.pictureHint': 'Keys for the Draw tools, as in Photoshop. A tool can be a single letter, digit or symbol key.',
   'chrome.file.openSelection': 'Open Selection as &Document',
   'chrome.file.openSelection.tip': 'Open the selected lines as an ordinary document you can format and convert',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': '&Tools',
+  'chrome.sub.rotateFlip': 'R&otate and Flip',
+  'chrome.sub.adjustments': 'A&djustments',
+  'chrome.sub.combineShapes': 'Combine &Shapes',
+  'chrome.sub.masks': '&Masks',
+  'chrome.sub.headingsTables': 'Headings and &Tables',
+  'chrome.sub.list': '&List',
+  'chrome.sub.rowsColumns': '&Rows and Columns',
+  'chrome.sub.encryption': '&Encryption',
+  'chrome.sub.movePane': '&Move Pane',
 } as const;

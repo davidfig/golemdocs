@@ -13,6 +13,8 @@ import { toolbarTitle } from './toolbarLayout.ts';
 import { lastNewKind, newKindIconElement, newKindLabel, newKindList } from './newKinds.ts';
 import { searchFilter } from './searchFilter.ts';
 import { toolbarKeys } from './focusRegions.ts';
+import { onContextMenu } from './contextMenu.ts';
+import { showPopupMenu } from './popupMenu.ts';
 
 export interface Control {
   el: HTMLElement;
@@ -60,7 +62,7 @@ export class Toolbar {
         this.el.append(el);
         continue;
       }
-      const c = item.type === 'button' ? (item.id === 'file.new' ? newButton(registry) : commandButton(registry, item.id)) : item.create();
+      const c = item.type === 'button' ? (item.id === 'file.new' ? newButton(registry) : item.id === 'file.back' || item.id === 'file.forward' ? historyButton(registry, item.id) : commandButton(registry, item.id)) : item.create();
       this.controls.push(c);
       this.entries.push({ el: c.el, control: c });
       this.el.append(c.el);
@@ -216,6 +218,55 @@ export function commandButton(registry: CommandRegistry, id: string): Control {
       if (command.checked) setAttr(el, 'aria-pressed', String(registry.isChecked(command)));
     },
   };
+}
+
+/** How long the mouse is held on Back or Forward before it lists where it can go, as a browser's do. */
+const HISTORY_HOLD_MS = 450;
+
+/**
+ * Go Back or Go Forward: a click goes one document that way; holding it down, a right click, a long press or Shift+F10 lists the
+ * documents that way, nearest first, to go straight to one.
+ */
+export function historyButton(registry: CommandRegistry, id: 'file.back' | 'file.forward'): Control {
+  const control = commandButton(registry, id);
+  const el = control.el as HTMLButtonElement;
+  const direction = id === 'file.back' ? -1 : 1;
+  const command = registry.get(id);
+  el.setAttribute('aria-haspopup', 'menu');
+  /** The list opened from this press: the click that ends it goes nowhere. */
+  let listed = false;
+  const list = (x: number, y: number) => {
+    const steps = registry.host.history?.(direction) ?? [];
+    if (!steps.length) return;
+    listed = true;
+    const items = steps.map((step) => ({ label: step.label, run: () => registry.host.goHistory?.(step.delta) }));
+    showPopupMenu(items, x, y, command.plainLabel, () => registry.focusEditor());
+  };
+  const below = () => {
+    const box = el.getBoundingClientRect();
+    return [box.left, box.bottom] as const;
+  };
+  let timer = 0;
+  el.addEventListener('pointerdown', (e) => {
+    listed = false;
+    if (e.pointerType !== 'mouse' || e.button !== 0 || el.disabled) return;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => list(...below()), HISTORY_HOLD_MS);
+  });
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel'] as const) el.addEventListener(type, () => window.clearTimeout(timer));
+  // The button's own click (commandButton's) runs the command; one that ends a press that opened the list is dropped first.
+  el.addEventListener(
+    'click',
+    (e) => {
+      if (!listed) return;
+      listed = false;
+      e.stopImmediatePropagation();
+    },
+    { capture: true },
+  );
+  // Under the button, however it was asked for, as the held press shows it.
+  onContextMenu(el, () => list(...below()));
+  return control;
 }
 
 /** File › New as a split button: the picture makes a document of the type used last; the arrow lists the types, last used first. */

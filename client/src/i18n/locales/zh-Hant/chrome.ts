@@ -212,6 +212,10 @@ export const chrome: Partial<Messages> = {
   'chrome.menu.admin': '管理(&D)',
   'chrome.file.openSample': '開啟範例(&M)',
   'chrome.file.openRecent': '開啟最近使用的檔案(&R)',
+  'chrome.file.back': '返回(&K)',
+  'chrome.file.forward': '前進(&D)',
+  'chrome.file.back.tip': '返回先前開啟的文件；按住可查看清單',
+  'chrome.file.forward.tip': '前進到您返回前的文件；按住可查看清單',
   'chrome.none': '(無)',
   'chrome.file.convertTo': '轉換為(&V)',
   'chrome.view.toolbars': '工具列(&T)',
@@ -351,4 +355,16 @@ export const chrome: Partial<Messages> = {
   'chrome.shortcuts.pictureHint': '繪圖工具的快速鍵，與 Photoshop 相同。工具可以使用單一的字母、數字或符號鍵。',
   'chrome.file.openSelection': '將選取內容作為文件開啟(&D)',
   'chrome.file.openSelection.tip': '將選取的行作為可設定格式和轉換的一般文件開啟',
+
+  // Submenus that gather a run of related commands.
+  'chrome.sub.tools': '工具(&T)',
+  'chrome.sub.rotateFlip': '旋轉和翻轉(&O)',
+  'chrome.sub.adjustments': '調整(&D)',
+  'chrome.sub.combineShapes': '合併圖形(&S)',
+  'chrome.sub.masks': '遮罩(&M)',
+  'chrome.sub.headingsTables': '標題和表格(&T)',
+  'chrome.sub.list': '清單(&L)',
+  'chrome.sub.rowsColumns': '列和欄(&R)',
+  'chrome.sub.encryption': '加密(&E)',
+  'chrome.sub.movePane': '移動窗格(&M)',
 };

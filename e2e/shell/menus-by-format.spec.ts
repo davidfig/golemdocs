@@ -41,8 +41,15 @@ test('a picture document shows the Picture menu and its toolbars instead of the 
   await expect(page.getByRole('toolbar', { name: 'Draw' })).toBeVisible();
   await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeHidden();
   await openMenu(app, 'Picture');
-  await expect(menuRow(page, 'Rotate Left')).toBeVisible();
+  await expect(menuRow(page, 'Rotate and Flip')).toBeVisible();
   await expect(menuRow(page, 'Crop…')).toBeVisible();
+  await page.keyboard.press('Escape');
+  // A picture has no Flow view and nothing typed: no Flow Options, no Autoformat.
+  await openMenu(app, 'View');
+  await expect(menuRow(page, 'Flow Options')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await openMenu(app, 'Tools');
+  await expect(menuRow(page, 'Autoformat as You Type')).toHaveCount(0);
 });
 
 test('the document format box names the open format', async ({ app, page }) => {

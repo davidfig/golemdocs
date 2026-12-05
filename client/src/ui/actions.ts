@@ -753,6 +753,12 @@ export interface Sample {
   unread?: boolean;
 }
 
+/** A place Go Back or Go Forward can go: a document, and how many history steps away it is. */
+export interface HistoryStep {
+  delta: number;
+  label: string;
+}
+
 /** A document the command palette can find. */
 export interface ListedDocument {
   name: string;
@@ -786,6 +792,12 @@ export interface ChromeHost {
   samples?(): Sample[];
   /** The user's documents, for File ▸ Open Recent. */
   saved?(): Sample[];
+  /** File › Go Back (`-1`) and Go Forward (`1`): the documents they can go to, nearest first (none: the command is greyed out). */
+  history?(direction: -1 | 1): HistoryStep[];
+  /** Whether there is a document to go back (`-1`) or forward (`1`) to: as `history`, without naming them (checked each refresh). */
+  canGoHistory?(direction: -1 | 1): boolean;
+  /** Steps `delta` entries through the history: Go Back is -1 to the nearest document before (or further, picked from the list). */
+  goHistory?(delta: number): void;
   /** Every document the user can open, their own and those shared with them, for the command palette. */
   documents?(): ListedDocument[];
   /** Font families for the font box. */

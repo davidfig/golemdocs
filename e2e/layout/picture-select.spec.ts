@@ -104,7 +104,7 @@ test.describe('a picture in the text', () => {
     await app.page.mouse.dblclick(pic.middle.x, pic.middle.y);
     await app.menubar.getByRole('menuitem', { name: 'Picture' }).waitFor();
     await expect(app.page.locator('.wm-detour').getByRole('button', { name: 'Done' })).toBeVisible();
-    await app.menu('Picture', 'Rotate Right');
+    await app.menu('Picture', 'Rotate and Flip', 'Rotate Right');
     await expect.poll(async () => (await app.page.evaluate(() => (window as unknown as { pages: { width: number; height: number }[] }).pages[0])).height).toBeGreaterThan(0);
     await app.page.locator('.wm-detour').getByRole('button', { name: 'Done' }).click();
     // The document is back, with the turned picture in place of the old one.
@@ -129,7 +129,7 @@ test.describe('a picture in the text', () => {
     const pic = await picture(app);
     await app.page.mouse.dblclick(pic.middle.x, pic.middle.y);
     await app.menubar.getByRole('menuitem', { name: 'Picture' }).waitFor();
-    await app.menu('Picture', 'Grayscale');
+    await app.menu('Picture', 'Adjustments', 'Grayscale');
     await app.page.locator('.wm-detour').getByRole('button', { name: 'Cancel' }).click();
     await expect.poll(() => app.text(), { timeout: 20_000 }).toContain('Last line');
     const { files } = await docx(app);

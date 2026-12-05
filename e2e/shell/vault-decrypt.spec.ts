@@ -65,7 +65,7 @@ test('an encrypted folder decrypted into the vault: readable there, changes reac
   await sidebar(page).locator('.wm-files-folder', { hasText: 'Taxes' }).click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Stop decrypting in vault folder' })).toHaveCount(1);
   await page.keyboard.press('Escape');
-  await app.menu('File', 'Lock encrypted documents');
+  await app.menu('File', 'Encryption', 'Lock encrypted documents');
   await expect.poll(() => vaultPaths(page), { timeout: 30_000 }).toEqual(['Taxes (encrypted).md']);
 });
 
@@ -110,7 +110,7 @@ test('in a folder decrypted into the vault: a document moved in is encrypted, on
   // Just before locking, an agent writes a document and leaves a file the vault doesn't sync.
   await writeVault(page, 'Taxes/Late.md', '# Late\n\nWritten a moment before locking.\n');
   await writeVault(page, 'Taxes/data.zip', 'not a document');
-  await app.menu('File', 'Lock encrypted documents');
+  await app.menu('File', 'Encryption', 'Lock encrypted documents');
   // Nothing readable is left: the late document reached the account encrypted, the zip is gone, and so is the file moved out.
   await expect.poll(() => vaultPaths(page), { timeout: 60_000 }).toEqual(['Taxes (encrypted).md']);
   const docs = await sealedDocs(page);

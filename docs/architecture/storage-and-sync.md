@@ -128,4 +128,4 @@ An encrypted document ([encrypted-folders.md](../encrypted-folders.md)) is kept 
 
 ## Related docs
 
-[Version history and the trash](../history.md) · [Formats](formats.md) (what is inside a stored `.wdoc`) · [Server](server.md) · [Collaboration](collaboration.md) · [Chunked storage](../chunked-storage.md) · [Text files](../text-files.md) · [Rendering](rendering.md) · [UI](ui.md)
+[Version history and the trash](../history.md) · [Unread documents](../unread.md) (each upload from this app is the person's own and marked seen; `uploaded` in `library.ts`) · [Formats](formats.md) (what is inside a stored `.wdoc`) · [Server](server.md) · [Collaboration](collaboration.md) · [Chunked storage](../chunked-storage.md) · [Text files](../text-files.md) · [Rendering](rendering.md) · [UI](ui.md)

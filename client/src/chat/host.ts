@@ -9,6 +9,7 @@ import { isTextName } from '../formats/textFiles.ts';
 import { t } from '../i18n/index.ts';
 import type { LlmBridge } from '../desktop/bridge.ts';
 import type { LibraryEntry } from '../sync.ts';
+import { wroteFromOutside } from '../unread.ts';
 import type { OutlineNode } from '../layout/a11y.ts';
 import type { Passage } from './docEdit.ts';
 import type { Edit, EditResult, PlaceOutcome, ToolHost } from './tools.ts';
@@ -246,7 +247,8 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
     const text = await storedPlain(entry);
     if (text === null) return { outcome: (await app.storedBytes(entry)) ? 'closed' : 'missing' };
     return editLines(text, edits, async (next) => {
-      await app.store(vaultPath(entry), new TextEncoder().encode(next), entry.key);
+      // The model's change, not the person's: the note shows as unread until they open it (docs/unread.md).
+      wroteFromOutside(await app.store(vaultPath(entry), new TextEncoder().encode(next), entry.key));
       return true;
     });
   }
@@ -266,8 +268,8 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
         return entry ? [{ path: vaultPath(entry), ...(hit.text && { text: hit.text }) }] : [];
       });
     },
-    create: async (path, text) => void (await app.store(path, new TextEncoder().encode(text), null)),
-    save: async (path, bytes) => void (await app.store(path, bytes, null)),
+    create: async (path, text) => wroteFromOutside(await app.store(path, new TextEncoder().encode(text), null)),
+    save: async (path, bytes) => wroteFromOutside(await app.store(path, bytes, null)),
     edit: editVaultText,
     ...(app.places && {
       async move(from, to) {

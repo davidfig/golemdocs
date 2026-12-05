@@ -9,6 +9,7 @@ export const chrome = {
   'chrome.file.download': 'Do&wnload',
   'chrome.file.downloadAll': 'Download &All (ZIP)',
   'chrome.file.share': '&Share…',
+  'chrome.file.toggleRead': 'Mark as Read or Unread',
   'chrome.file.pageSetup': 'Page Set&up…',
   'chrome.file.printPreview': 'Print Pre&view',
   'chrome.file.print': '&Print…',

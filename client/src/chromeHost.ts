@@ -58,6 +58,8 @@ export interface AppHooks {
   syncNow(): Promise<void>;
   /** Share the open cloud document with other people. */
   share(): void;
+  /** Mark the open document read if it is unread, unread if not (docs/unread.md). */
+  toggleRead?(): void;
   /** Download a copy of the document as a file, in its own format. */
   download(): Promise<void>;
   /** Ask for a link to make of the selection (Insert ▸ Hyperlink). */
@@ -264,6 +266,7 @@ const SUPPORTED = new Set<ActionKind>([
   'openSaved',
   'syncNow',
   'share',
+  'toggleRead',
   'download',
   'downloadAll',
   'openSelection',
@@ -532,6 +535,8 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           return app.syncNow();
         case 'share':
           return app.share();
+        case 'toggleRead':
+          return app.toggleRead?.();
         case 'signIn':
           return app.signIn();
         case 'signOut':

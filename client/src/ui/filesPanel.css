@@ -112,3 +112,30 @@
 .wm-files-going {
   opacity: 0.5;
 }
+
+/* Unread (docs/unread.md): a dot after the name, and the name in bold. The dot is the accent colour, so it shows in every theme; the
+   words go to screen readers (aria-description), so the mark is never colour alone. */
+.wm-files-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--wm-accent);
+}
+
+.wm-files-unread > .wm-files-name {
+  font-weight: 600;
+}
+
+.wm-files-unread-entry .icon .wm-files-dot {
+  margin: auto;
+}
+
+@media (forced-colors: active) {
+  .wm-files-dot {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}

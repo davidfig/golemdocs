@@ -36,6 +36,8 @@ export interface VaultHooks {
   settled(): Promise<void>;
   /** A sync changed documents (in this browser or the account): the page's list of them is out of date, and so is an editor showing one of `touched` (their ids on that side). */
   changed(touched: string[]): void;
+  /** Documents a sync deleted and made again with the same bytes (`SyncReport.replaced`): the new one is as read as the old one was. */
+  replaced?(pairs: NonNullable<SyncReport['replaced']>): void;
   /** This browser's ids for the documents open in an editor: the sync leaves their copies to `changed`. */
   openLocalIds?(): string[];
   /** The vault's audio and video too big for the account (see `SyncReport.inPlace`), after every sync, in the folder `root`. */
@@ -419,6 +421,7 @@ export class VaultService {
       const changes = report.downloaded + report.uploaded + report.created + report.renamed + report.movedHere + report.deletedHere + report.trashed + report.foldersRemoved + report.foldersMade + report.foldersMoved;
       const took = Date.now() - started;
       this.logOutcome(`${state} ${report.errors[0]?.message ?? ''}`, changes > 0 || took >= SLOW_MS, () => `sync ${state} in ${Math.round(took / 1000)} s: ${changes} change(s)${report.errors.length ? `, ${report.errors.length} error(s), first: ${report.errors[0].message}` : ''}`);
+      if (report.replaced) this.hooks.replaced?.(report.replaced);
       if (changes > 0) this.hooks.changed(report.touched);
       // Audio and video too big for the account: the page lists them as on this computer only (none for a folder that isn't this account's).
       this.hooks.inPlace?.(report.wrongAccount ? [] : (report.inPlace ?? []), root);

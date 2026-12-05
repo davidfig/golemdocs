@@ -4,6 +4,7 @@
 // older version than the cloud's is merged with the cloud's when the two changed different
 // paragraphs (formats/merge.ts), and otherwise becomes a separate "(conflicted copy)" document.
 
+import { uploaded } from './unread.ts';
 import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, createChunked, createDocument, createDocuments, downloadDocument, listDocuments, moveDocuments, saveChunked, saveCloudVersion, saveDocument, uploadThumbnail, type ChunkSource, type CloudDocument } from './cloud.ts';
 import { CHUNK_ALGO } from './storage/chunker.ts';
 import type { Manifest } from './storage/chunker.ts';
@@ -206,6 +207,8 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
     }
   }
   await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, ...(manifest && { syncedHashes: manifest.chunks.map((c) => c.h) }), ...(bytes && { base: bytes }) });
+  // Sent from this app: seen by the person, unless it was the AI's or a script's change, or what it was based on hadn't been seen (docs/unread.md).
+  uploaded(localId, doc, conflictCopy ? undefined : info.cloudUpdatedAt);
   if (!conflictCopy) doc = await placedAsHere(localId, info.folderId, doc);
   // This copy is the conflicted one now, so it is filed where that went (beside the original), not where it last thought it was.
   else if (doc.folderId !== undefined && (doc.folderId ?? undefined) !== info.folderId) await setSavedFolder(localId, doc.folderId ?? null);
@@ -267,6 +270,7 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
         if ('error' in result) continue;
         const { id, info } = sending[i]!;
         await markSynced(id, { cloudId: result.id, syncedAt: info.updatedAt, cloudUpdatedAt: result.updatedAt, base: sending[i]!.bytes });
+        uploaded(id, result, undefined);
         made.set(id, await placedAsHere(id, info.folderId, result));
       }
     } finally {

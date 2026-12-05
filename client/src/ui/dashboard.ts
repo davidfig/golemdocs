@@ -80,6 +80,13 @@ const MORE_DOTS = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="
 
 /** What the dashboard asks of the application. */
 export interface DashboardHost {
+  /** What the person hasn't seen yet (docs/unread.md), as the Files pane has it (filesPanel.ts). */
+  unread?: {
+    active(): boolean;
+    isUnread(entry: Pick<LibraryEntry, 'cloud' | 'vault'>): boolean;
+    folders(): ReadonlySet<string>;
+    mark(entries: Pick<LibraryEntry, 'cloud'>[], read: boolean): void;
+  };
   /** A conversation with an AI model (docs/ai-chat.md): it shows as a chat, opens in the chat panel, and has Open as Document. */
   isChat?(entry: LibraryEntry): boolean;
   /** Opens a chat as a Markdown document instead of in the chat panel. */
@@ -1013,7 +1020,7 @@ export class Dashboard {
       this.leave();
       this.host.openShared(doc);
     });
-    const badges = h('div', { class: 'wm-badges' }, h('span', { class: 'wm-badge', text: doc.role === 'viewer' ? t('panels.dashboard.viewOnly') : t('panels.dashboard.canEdit') }));
+    const badges = h('div', { class: 'wm-badges' }, ...this.unreadBadge(open, { cloud: doc }), h('span', { class: 'wm-badge', text: doc.role === 'viewer' ? t('panels.dashboard.viewOnly') : t('panels.dashboard.canEdit') }));
     const actions = h('div', { class: 'wm-card-actions' });
     const user = this.host.account();
     if (user) {
@@ -1032,6 +1039,39 @@ export class Dashboard {
       );
     }
     return h('article', { class: 'wm-card' }, open, badges, actions);
+  }
+
+  /** The "New" badge of something unread. */
+  private newBadge(): HTMLElement {
+    return h('span', { class: 'wm-badge wm-badge-unread', text: t('panels.dashboard.newBadge') });
+  }
+
+  /** A document's "New" badge when it is unread (and its open button says so to a screen reader). */
+  private unreadBadge(open: HTMLElement, entry: Pick<LibraryEntry, 'cloud' | 'vault'>): HTMLElement[] {
+    if (!this.host.unread?.active() || !this.host.unread.isUnread(entry)) return [];
+    open.setAttribute('aria-description', t('panels.files.unread'));
+    return [this.newBadge()];
+  }
+
+  /** Mark as Read or Mark as Unread, as in the Files pane (filesPanel.ts, markItems). */
+  private markItems(entry: LibraryEntry): PopupItem[] {
+    const unread = this.host.unread;
+    if (!unread?.active() || !entry.cloud || entry.vault) return [];
+    const isUnread = unread.isUnread(entry);
+    return [{ label: isUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread.mark([entry], isUnread) }];
+  }
+
+  /** Mark Folder as Read, as in the Files pane: only when something in it is unread. */
+  private markFolderItems(folder: Folder): PopupItem[] {
+    const unread = this.host.unread;
+    if (!unread?.active() || !unread.folders().has(folder.id)) return [];
+    const inside = () => this.entries.filter((e) => unread.isUnread(e) && isInside(this.folders, folderOf(e, this.folders), folder.id));
+    return [{ label: t('panels.files.markFolderRead'), run: () => unread.mark(inside(), true) }];
+  }
+
+  /** What was marked as read or unread changed: the badges show again. */
+  unreadChanged(): void {
+    if (this.visible) this.render();
   }
 
   private card(entry: LibraryEntry): HTMLElement {
@@ -1078,6 +1118,7 @@ export class Dashboard {
       ], entry.name);
       return card;
     }
+    badges.append(...this.unreadBadge(open, entry));
     const sync = syncBadge(entry.state, this.host.account() !== null);
     if (sync) badges.append(h('span', { class: `wm-badge wm-badge-${sync.tone}`, text: sync.text }));
     // Encrypted (docs/encrypted-folders.md): a padlock, shut while locked (when its name says so too), open while unlocked.
@@ -1110,6 +1151,7 @@ export class Dashboard {
         : toSide()),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
+      ...this.markItems(entry),
       'separator',
       ...(entry.locked ? [] : [{ label: menuText(t('chrome.file.rename')), run: () => rename.click() }]),
       { label: t('panels.dashboard.move'), run: () => move.click() },
@@ -1166,13 +1208,16 @@ export class Dashboard {
       share.addEventListener('click', () => this.host.shareFolder!(folder));
       actions.prepend(share);
     }
-    const card = h('article', { class: 'wm-card wm-folder' }, open, actions);
+    const hasUnread = !!this.host.unread?.active() && this.host.unread.folders().has(folder.id);
+    const card = h('article', { class: 'wm-card wm-folder' }, open, ...(hasUnread ? [h('div', { class: 'wm-badges' }, this.newBadge())] : []), actions);
+    if (hasUnread) open.setAttribute('aria-description', t('panels.files.folderHasUnread'));
     // The same commands, in the same order, as a folder's menu in the Files pane (filesPanel.ts, folderItems).
     const deleteFolder: PopupItem = { label: t('panels.dashboard.deleteFolder'), run: () => remove.click() };
     this.cardMenu(card, () => sealedAway ? [...encryptionFolderItems(folder), deleteFolder] : [
       { label: t('panels.files.openFolder'), run: () => open.click() },
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
+      ...this.markFolderItems(folder),
       'separator',
       { label: menuText(t('chrome.file.rename')), run: () => rename.click() },
       { label: t('panels.dashboard.move'), run: () => move.click() },

@@ -298,6 +298,8 @@ export type Action =
   /** Send changes that haven't reached the account yet, now (after a failed upload). */
   | { kind: 'syncNow' }
   | { kind: 'share' }
+  /** The open document's Mark as Read or Mark as Unread (docs/unread.md). */
+  | { kind: 'toggleRead' }
   | { kind: 'signIn' }
   | { kind: 'signOut' }
   /** Pay for sync: sign in first if needed, then go to Polar's checkout. */
@@ -632,6 +634,8 @@ export interface ChromeState {
   people: { name: string; picture: string | null; color: number }[];
   /** The name may be changed (not a built-in or shared document). */
   renamable: boolean;
+  /** Whether the open document is unread (docs/unread.md); undefined when it isn't in the account, or nothing is kept. */
+  unread?: boolean;
   kind: DocumentKind;
   hasSelection: boolean;
   /** A picture of the text is selected. */
@@ -745,6 +749,8 @@ export const DEFAULT_STATE: ChromeState = {
 export interface Sample {
   id: string;
   label: string;
+  /** Changed since the person last saw it (docs/unread.md): File › Open Recent says "New" beside it. */
+  unread?: boolean;
 }
 
 /** A document the command palette can find. */

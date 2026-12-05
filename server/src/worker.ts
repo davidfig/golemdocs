@@ -17,6 +17,7 @@ import { handlePreferences } from './preferences.ts';
 import { handleScriptClaims } from './scriptClaims.ts';
 import { handleLiveMarker } from './liveMarker.ts';
 import { handleReading } from './reading.ts';
+import { handleChanges, handleSeen, handleSeenComments } from './seen.ts';
 import { Room } from './room.ts';
 import { Relay, joinRelay } from './relay.ts';
 import { handleSite } from './site.ts';
@@ -244,6 +245,14 @@ const routes: ExportedHandler = {
       if (path === '/api/live-marker') {
         const { ownDb } = cloudStorageConfigured(env) ? await ownStorage(env, userId, 'GET') : { ownDb: null };
         return await handleLiveMarker(request, ownDb);
+      }
+
+      // GET/POST /api/seen: what the person has seen of each document, on any device; GET/POST /api/seen/comments: of each comment in one;
+      // GET /api/changes: whether to look again (seen.ts).
+      if (path === '/api/seen' || path === '/api/seen/comments' || path === '/api/changes') {
+        const { ownDb } = cloudStorageConfigured(env) ? await ownStorage(env, userId, 'GET') : { ownDb: null };
+        if (path === '/api/seen/comments') return await handleSeenComments(request, url, ownDb);
+        return path === '/api/seen' ? await handleSeen(request, ownDb) : await handleChanges(request, ownDb);
       }
 
       // GET/PUT /api/reading: where the user is in each book they read, kept in their account (reading.ts).

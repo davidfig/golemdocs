@@ -27,6 +27,7 @@ import { isSealedName } from '@golemdocs/ops';
 import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
 import { conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
+import { foldersWithUnread, isUnreadVersion, onOwnUpload, UnreadStore, wroteFromOutside } from './unread.ts';
 import {
   adoptGuestDocuments,
   releaseToGuest,
@@ -2261,6 +2262,89 @@ const library = new LibraryStore({
   },
 });
 
+/**
+ * What the person has seen of each document, kept in the account so every device agrees (unread.ts, docs/unread.md). The Files
+ * sidebar and the Documents screen mark what changed since.
+ */
+const unread = new UnreadStore({
+  active: () => account !== null,
+  changed: () => void library.refresh(),
+  // Comments (docs/unread.md, "Comments"): the person's own are never new.
+  me: () => (account ? commentAuthor() : undefined),
+  version: (id) => openVersions().showing.get(id),
+  encrypted: (id) => !!encryptedDocumentKey(id) || openDocuments().some((doc) => doc.encrypted && unreadDocId(doc) === id),
+});
+onOwnUpload((doc, base) => unread.ownSave(doc, base));
+unread.start();
+
+/** The version of each open document marked seen, by its id in the account: each is marked once, so Mark as Unread on it holds. */
+let openSeen = new Map<string, number>();
+
+/**
+ * A document is seen when it is opened, at the newest version known (what opening it shows). A change from elsewhere that arrives while
+ * it is open (an agent's reply put into the open note) is not: it stays unread until the person opens it again or marks it, and their own
+ * saves on top of it don't count it as seen either (`ownSave`). A document edited live with others (a shared room) is the exception: they
+ * watched each change come in, so every version is seen.
+ */
+function markOpenSeen(): void {
+  if (!account || document.visibilityState !== 'visible') return;
+  const { showing, live } = openVersions();
+  // A document closed and opened again is seen again; one still open keeps the version it was opened at.
+  const before = openSeen;
+  openSeen = new Map([...showing].map(([id, version]) => [id, before.has(id) && !live.has(id) ? before.get(id)! : version]));
+  unread.markRead([...showing].filter(([id, version]) => !before.has(id) || (live.has(id) && before.get(id) !== version)).map(([id, version]) => ({ id, version })));
+}
+library.subscribe(markOpenSeen);
+document.addEventListener('visibilitychange', markOpenSeen);
+
+/** The id in the account that unread marks use for an open document (its own, or a shared one's), if it has one. */
+function unreadDocId(doc: OpenDocument): string | undefined {
+  const info = doc.localId ? library.local.find((l) => l.id === doc.localId) : undefined;
+  return info?.cloudId ?? (doc.shared ? library.shared.find((d) => d.id === doc.shared!.id)?.id : undefined);
+}
+
+/** The active document, as unread marks know it: its id in the account and newest version, if it is there and marks are kept. */
+function activeUnreadDoc(): { id: string; version: number } | undefined {
+  if (!account || !unread.state.kept) return undefined;
+  const id = unreadDocId(activeSession().doc);
+  const version = id ? openVersions().showing.get(id) : undefined;
+  return id && version ? { id, version } : undefined;
+}
+
+/** Whether the active document is unread, for File › Mark as Read / Unread (undefined: it can't be either). */
+function activeUnread(): boolean | undefined {
+  const doc = activeUnreadDoc();
+  return doc ? isUnreadVersion(unread.state, doc.id, doc.version) : undefined;
+}
+
+/** File › Mark as Read / Mark as Unread (⇧⌘U), as in Mail: whichever the open document isn't. */
+function toggleRead(): void {
+  const doc = activeUnreadDoc();
+  if (!doc) return;
+  if (isUnreadVersion(unread.state, doc.id, doc.version)) unread.markReadByHand([doc]);
+  else unread.markUnread([doc.id]);
+}
+
+/** The newest version known of each open document in the account, and which of them are edited live with others. */
+function openVersions(): { showing: Map<string, number>; live: Set<string> } {
+  const showing = new Map<string, number>();
+  const live = new Set<string>();
+  for (const doc of openDocuments()) {
+    const info = doc.localId ? library.local.find((l) => l.id === doc.localId) : undefined;
+    if (info?.cloudId && info.cloudUpdatedAt) {
+      const listed = library.cloud.find((c) => c.id === info.cloudId)?.updatedAt ?? 0;
+      showing.set(info.cloudId, Math.max(info.cloudUpdatedAt, listed));
+      if (doc.room?.mode === 'shared') live.add(info.cloudId);
+    }
+    const shared = doc.shared ? library.shared.find((d) => d.id === doc.shared!.id) : undefined;
+    if (shared) {
+      showing.set(shared.id, shared.updatedAt);
+      if (doc.room?.mode === 'shared') live.add(shared.id);
+    }
+  }
+  return { showing, live };
+}
+
 /** The first `connect()`, on load: opening a document in the account waits for it, to know who is signed in. */
 let firstConnect: Promise<void> = Promise.resolve();
 /** Whether the account syncs is known (`account` is settled): enough to decide whether a document joins its room. */
@@ -2300,7 +2384,11 @@ async function connect(lookup: Promise<User | null> = currentUser()): Promise<vo
     if (adopted.length) notify(t('app.adopted', { count: adopted.length }));
   }
   // Someone else's documents (or none, signed out): the library starts again from theirs.
-  if ((account?.id ?? null) !== drawnFor) library.reset();
+  if ((account?.id ?? null) !== drawnFor) {
+    library.reset();
+    unread.reset();
+  }
+  void unread.load();
   drawnFor = account?.id ?? null;
   await refreshLibrary();
   void connectVault();
@@ -2535,6 +2623,7 @@ function syncStatus(): SyncStatus {
 
 function showSync(): void {
   filesPanel.mark();
+  markOpenSeen();
   chrome.update({ sync: syncStatus() });
   // Found out on load (auth.ts), or by the account refusing a listing or an upload while this page is open.
   signInExpiredNotice.update(lapsedAccount() ?? (uploads.signedOut ? signedIn : null));
@@ -4055,7 +4144,12 @@ const scriptsApp: ScriptsApp = new ScriptsApp({
   },
   produce: (address) => liveKeeper.produce(`/${address.replace(/^\/+/, '')}`),
   saveOpen: async () => void (await saveNow()),
-  store: (path, bytes, key) => storeVaultDocument(path, bytes, key),
+  // A script's writing is not the person's: it shows as unread (docs/unread.md).
+  store: async (path, bytes, key) => {
+    const id = await storeVaultDocument(path, bytes, key);
+    wroteFromOutside(id);
+    return id;
+  },
   fetch: (url, init) => fetchForScript(url, init),
   async remove(key) {
     const entry = library.entries.find((e) => e.key === key);
@@ -6019,6 +6113,7 @@ function render(): void {
     nothingOpen: !!active.doc.none,
     people: active.doc.room?.people.some((p) => !p.me) ? active.doc.room.people.filter((p) => !p.me) : NO_PEOPLE,
     renamable: renamable(),
+    unread: activeUnread(),
     kind: textView.active ? 'largetext' : active.embeddedDrawing ? 'svg' : active.doc.kind,
     pictureSelected: !textView.active && !sheetView.active && !slidesView.active && !!active.selectedPicture,
     zoom: active.view.camera.zoom * pictureZoomScale(active),
@@ -7295,6 +7390,7 @@ const chromeHost = createChromeHost({
   openSample: openSource,
   syncNow,
   share,
+  toggleRead,
   download,
   downloadAll,
   importZip,
@@ -7494,7 +7590,7 @@ const chromeHost = createChromeHost({
   subscribe,
   manageSubscription,
   clearLocalData,
-  saved: () => library.entries.map((e) => ({ id: sourceOf(e), label: e.name.replace(/&/g, '&&') })),
+  saved: () => library.entries.map((e) => ({ id: sourceOf(e), label: e.name.replace(/&/g, '&&'), ...(unread.isUnread(e) && { unread: true }) })),
   documents: listedDocuments,
   send,
   annotating: () => session.annotating,
@@ -7825,6 +7921,7 @@ async function connectVault(): Promise<void> {
   vaultService ??= VaultService.create(() => account?.id ?? null, {
     settled: flushUploads,
     changed: (touched) => void vaultChanged(touched),
+    replaced: (pairs) => unread.carryOver(pairs),
     openLocalIds: () => openDocuments().flatMap((doc) => (doc.localId ? [doc.localId] : [])),
     inPlace: (files) => library.setVaultEntries(vaultMediaEntries((vaultMedia = files))),
     // The convert worker's script went with a deploy while this page was open: only reloading into the new version brings it back.
@@ -8154,6 +8251,15 @@ input.addEventListener('contextmenu', (e) => {
 const asDocumentIds = new Set<string>();
 
 const libraryHost = {
+  // What the person hasn't seen yet (docs/unread.md), for the Files pane and the Documents screen.
+  unread: {
+    active: () => account !== null && unread.state.kept,
+    isUnread: (entry: Pick<LibraryEntry, 'cloud' | 'vault'>) => unread.isUnread(entry),
+    folders: () => foldersWithUnread(unread.state, library.folders, library.entries),
+    mark: (entries: Pick<LibraryEntry, 'cloud'>[], read: boolean) =>
+      read ? unread.markReadByHand(entries.flatMap((e) => (e.cloud ? [{ id: e.cloud.id, version: e.cloud.updatedAt }] : []))) : unread.markUnread(entries.flatMap((e) => (e.cloud ? [e.cloud.id] : []))),
+    markAll: () => unread.markAllRead(),
+  },
   isChat: (entry: LibraryEntry) => aiOn() && isChatEntry(entry),
   openAsDocument: (entry: LibraryEntry) => {
     for (const id of [entry.local?.id, entry.cloud?.id]) if (id) asDocumentIds.add(id);
@@ -10253,6 +10359,11 @@ const filesPanel = new FilesPanel({
   focusEditor: focusInput,
   projects: { available: aiOn, fill: fillProject },
 }, library);
+unread.subscribe(() => {
+  filesPanel.unreadChanged();
+  dashboard.unreadChanged();
+  chrome.update({ unread: activeUnread() });
+});
 
 /** On a narrow window (one pane at a time), the document's pane is brought forward: a document was opened from another pane. */
 function showDocumentPane(): void {

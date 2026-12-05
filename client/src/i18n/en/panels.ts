@@ -34,6 +34,15 @@ export const panels = {
   'panels.files.openToSide': 'Open to the Side',
   'panels.files.openFolder': 'Open folder',
   'panels.files.closeFolder': 'Close folder',
+  'panels.files.unread': 'Unread',
+  'panels.files.folderHasUnread': 'Has unread documents',
+  'panels.files.unreadEntry': 'Unread ({count})',
+  'panels.files.unreadTitle': 'Unread',
+  'panels.files.nothingUnread': 'Nothing unread.',
+  'panels.files.markRead': 'Mark as Read',
+  'panels.files.markUnread': 'Mark as Unread',
+  'panels.files.markFolderRead': 'Mark Folder as Read',
+  'panels.files.markAllRead': 'Mark All as Read',
 
   // Status bar (View > Status Bar)
   'panels.footer.page': 'Page {current} of {count}',
@@ -124,6 +133,7 @@ export const panels = {
   'panels.dashboard.open': 'Open {name}',
   'panels.dashboard.openChat': 'Open chat {name}',
   'panels.dashboard.viewOnly': 'View only',
+  'panels.dashboard.newBadge': 'New',
   'panels.dashboard.canEdit': 'Can edit',
   'panels.dashboard.leave': 'Leave',
   'panels.dashboard.delete': 'Delete',

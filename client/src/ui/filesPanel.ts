@@ -70,6 +70,17 @@ export interface FilesPanelHost {
   /** The trash, shown as the tree's last entry. */
   trash: TrashActions;
   focusEditor(): void;
+  /**
+   * What the person hasn't seen yet (docs/unread.md): marked in the tree, and listed newest first under Unread. Absent, or `active` false,
+   * where nothing is kept (signed out, or without sync).
+   */
+  unread?: {
+    active(): boolean;
+    isUnread(entry: LibraryEntry): boolean;
+    folders(): ReadonlySet<string>;
+    mark(entries: LibraryEntry[], read: boolean): void;
+    markAll(): void;
+  };
   /** New Project (docs/ai-chat.md, Projects): whether it is offered (where chats are), and writing a new project's Project.md. */
   projects?: { available(): boolean; fill(folderId: string): Promise<void> };
 }
@@ -86,6 +97,9 @@ function lockOf(item: { encrypted?: boolean; locked?: boolean }): HTMLElement[] 
   if (!item.encrypted) return [];
   return [smallIcon(item.locked ? 'wm-files-lock' : 'wm-files-lock wm-files-unlocked', item.locked ? PADLOCK : PADLOCK_OPEN)];
 }
+
+/** A document in the Unread list, by its id in the account: its key changes when opening it makes a copy here. */
+const shownKey = (entry: LibraryEntry): string => entry.cloud?.id ?? entry.key;
 
 export class FilesPanel {
   readonly el = h('aside', { class: 'wm-files', attrs: { 'aria-label': t('panels.files.label') } });
@@ -107,6 +121,12 @@ export class FilesPanel {
   private readonly trashView = h('div', { class: 'wm-files-trash-view' }, this.trashNote, this.trashList, h('div', { class: 'wm-files-trash-actions' }, this.emptyTrash));
   /** Looking in Trash rather than at the documents. */
   private inTrash = false;
+  /** Pinned above Trash: what changed since the person last looked, opened in place of the tree (docs/unread.md). */
+  private readonly unreadEntry = h('button', { class: 'wm-files-trash-entry wm-files-unread-entry', attrs: { type: 'button' } }, h('span', { class: 'icon' }, h('span', { class: 'wm-files-dot' })), h('span', { class: 'wm-files-name' }));
+  /** Looking at the unread documents rather than the tree. */
+  private inUnread = false;
+  /** What the Unread list has shown since it was opened (`shownKey`): a document read meanwhile stays (no longer marked) until it is left. */
+  private unreadShown = new Set<string>();
   /** Trash was just opened before it was listed: the keyboard goes to its first document once there is one. */
   private focusTrash = false;
   /** The folder (its id) or document (`doc:<key>`) being renamed in place. */
@@ -126,7 +146,7 @@ export class FilesPanel {
   private trashRestore = new ScrollRestore(null);
 
   /** `library`: the documents and folders, the same copy the Documents screen shows. */
-  /** Its pane's title: Files, or Trash while Trash is open. */
+  /** Its pane's title: Files, or Trash or Unread while one is open. */
   private heading = t('panels.files.label');
 
   constructor(
@@ -150,7 +170,9 @@ export class FilesPanel {
     this.inTrash = this.loadView().trash;
     this.collapse.addEventListener('click', () => this.collapseAll());
     this.addFolder.addEventListener('click', () => this.newFolderHere());
-    this.back.addEventListener('click', () => this.leaveTrash());
+    this.back.addEventListener('click', () => (this.inUnread ? this.leaveUnread() : this.leaveTrash()));
+    this.unreadEntry.addEventListener('click', () => this.enterUnread());
+    onContextMenu(this.unreadEntry, (e) => this.menuAt(e.clientX, e.clientY, [{ label: t('panels.files.openItem'), run: () => this.enterUnread() }, this.markAllItem()], this.unreadEntry));
     // The pane's bar holds these buttons, outside the panel: Escape on one does what it does in the panel.
     for (const button of [this.back, this.addFolder, this.collapse])
       button.addEventListener('keydown', (e) => {
@@ -162,7 +184,7 @@ export class FilesPanel {
     onContextMenu(this.trashEntry, (e) => this.menuAt(e.clientX, e.clientY, [{ label: t('panels.files.openItem'), run: () => this.enterTrash() }, this.host.trash.emptyItem()], this.trashEntry));
     this.makeTrashTarget(this.trashEntry);
     this.emptyTrash.addEventListener('click', () => void this.host.trash.emptyAll());
-    this.el.append(this.notice, this.empty, this.tree, this.trashView, this.trashEntry);
+    this.el.append(this.notice, this.empty, this.tree, this.trashView, this.unreadEntry, this.trashEntry);
     this.notice.hidden = true;
     // Right click, or a long press on a touch screen.
     onContextMenu(this.el, (e) => {
@@ -231,6 +253,7 @@ export class FilesPanel {
 
   /** Shows what was deleted in place of the tree, with the keyboard on the first of it (or on the way back, if there is none). */
   private enterTrash(): void {
+    this.inUnread = false;
     this.inTrash = true;
     this.saveView();
     this.render();
@@ -252,6 +275,35 @@ export class FilesPanel {
     this.saveView();
     this.render();
     this.trashEntry.focus();
+  }
+
+  /** Shows the unread documents, newest first, in place of the tree. */
+  private enterUnread(): void {
+    if (this.inTrash) this.leaveTrash();
+    this.inUnread = true;
+    this.unreadShown = new Set(this.unreadEntries().map(shownKey));
+    this.render();
+    (this.tree.querySelector<HTMLElement>('.wm-files-row') ?? this.back).focus();
+  }
+
+  /** Back to the tree, with the keyboard on Unread (or Trash, when nothing is unread any more). */
+  private leaveUnread(): void {
+    this.inUnread = false;
+    this.unreadShown.clear();
+    this.render();
+    (this.unreadEntry.hidden ? this.trashEntry : this.unreadEntry).focus();
+  }
+
+  /** The unread documents, newest first. */
+  private unreadEntries(): LibraryEntry[] {
+    const unread = this.host.unread;
+    if (!unread?.active()) return [];
+    return this.entries.filter((e) => unread.isUnread(e)).sort((a, b) => (b.cloud?.updatedAt ?? 0) - (a.cloud?.updatedAt ?? 0));
+  }
+
+  /** What was marked as read or unread changed (here or on another device): the marks show again. */
+  unreadChanged(): void {
+    if (this.visible) this.render();
   }
 
   /** Lists everything again. */
@@ -322,12 +374,18 @@ export class FilesPanel {
       field && this.renaming ? { id: this.renaming, value: field.value, start: field.selectionStart ?? field.value.length, end: field.selectionEnd ?? field.value.length } : null;
     const focused = this.el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.row : undefined;
     const here = this.host.current();
-    const rows = treeRows(this.folders, this.entries, this.expanded);
+    const rows = this.inUnread ? this.unreadRows() : treeRows(this.folders, this.entries, this.expanded);
+    const unreadFolders = this.host.unread?.active() ? this.host.unread.folders() : null;
+    this.unreadFolders = unreadFolders;
     this.tree.replaceChildren(...rows.map((row) => this.row(row, here)));
     // Only folders that show count: an id kept for a folder since deleted or moved away leaves nothing to collapse.
     this.anyOpen = rows.some((row) => row.kind === 'folder' && row.open);
     this.collapse.disabled = !this.anyOpen;
+    this.empty.textContent = this.inUnread ? t('panels.files.nothingUnread') : t('panels.files.empty');
     this.empty.hidden = rows.length > 0 || this.inTrash;
+    const count = this.unreadEntries().length;
+    this.unreadEntry.hidden = this.inTrash || this.inUnread || count === 0;
+    this.unreadEntry.querySelector('.wm-files-name')!.textContent = t('panels.files.unreadEntry', { count });
     this.showWhere();
     if (this.inTrash) this.renderTrash();
     const stop =
@@ -337,6 +395,28 @@ export class FilesPanel {
     if (stop) stop.tabIndex = 0;
     if (focused) this.tree.querySelector<HTMLElement>(`[data-row="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     if (!this.inTrash) this.treeRestore.apply(this.tree);
+  }
+
+  /** The folders holding an unread document, as last drawn. */
+  private unreadFolders: ReadonlySet<string> | null = null;
+
+  /** The Unread list: what is unread now, and what it showed since it was opened (read meanwhile), newest first, each at the top level. */
+  private unreadRows(): TreeRow<LibraryEntry>[] {
+    const now = this.unreadEntries();
+    for (const entry of now) this.unreadShown.add(shownKey(entry));
+    const shown = this.entries.filter((e) => this.unreadShown.has(shownKey(e))).sort((a, b) => (b.cloud?.updatedAt ?? 0) - (a.cloud?.updatedAt ?? 0));
+    return shown.map((item) => ({ kind: 'file', item, depth: 0 }));
+  }
+
+  /** Where a document is, as "Folder/Sub", for the Unread list (empty at the top level). */
+  private whereIs(entry: LibraryEntry): string {
+    const names: string[] = [];
+    for (let id = folderOf(entry, this.folders); id !== null && names.length < 50; id = this.folders.find((f) => f.id === id)?.parentId ?? null) {
+      const f = this.folders.find((x) => x.id === id);
+      if (!f) break;
+      names.unshift(f.name);
+    }
+    return names.join('/');
   }
 
   private row(row: TreeRow<LibraryEntry>, here: { localId: string | null; cloudId: string | null }): HTMLElement {
@@ -378,6 +458,18 @@ export class FilesPanel {
     if (chat) {
       el.setAttribute('aria-label', t('panels.files.chatItem', { name: splitExtension(name)[0] }));
       el.title = t('panels.files.chatItem', { name: splitExtension(name)[0] });
+    }
+    // Unread: a dot and a bold name, and said in words (never by the mark alone). A folder holding one has the dot too.
+    const isUnread = folder ? !!this.unreadFolders?.has(row.folder.id) : !!this.host.unread?.active() && this.host.unread.isUnread(row.item);
+    if (isUnread) {
+      el.classList.add('wm-files-unread');
+      el.append(h('span', { class: 'wm-files-dot', attrs: { 'aria-hidden': 'true' } }));
+    }
+    const notes = [isUnread ? (folder ? t('panels.files.folderHasUnread') : t('panels.files.unread')) : '', !folder && this.inUnread ? this.whereIs(row.item) : ''].filter(Boolean);
+    if (notes.length) el.setAttribute('aria-description', notes.join(', '));
+    if (!folder && this.inUnread) {
+      const where = this.whereIs(row.item);
+      if (where) el.title = `${name}\n${where}`;
     }
     el.style.paddingLeft = `${6 + row.depth * 18}px`;
     if (folder) el.setAttribute('aria-expanded', String(row.open));
@@ -431,13 +523,14 @@ export class FilesPanel {
   /** Shows the documents or Trash, and the header for whichever it is. */
   private showWhere(): void {
     const trash = this.inTrash;
+    const away = trash || this.inUnread;
     this.tree.hidden = trash;
     this.trashView.hidden = !trash;
-    this.trashEntry.hidden = trash;
-    this.back.hidden = !trash;
-    this.collapse.hidden = trash;
-    this.addFolder.hidden = trash;
-    const heading = trash ? t('trash.title') : t('panels.files.label');
+    this.trashEntry.hidden = away;
+    this.back.hidden = !away;
+    this.collapse.hidden = away;
+    this.addFolder.hidden = away;
+    const heading = trash ? t('trash.title') : this.inUnread ? t('panels.files.unreadTitle') : t('panels.files.label');
     if (heading !== this.heading) {
       this.heading = heading;
       this.titleChanged?.();
@@ -571,6 +664,7 @@ export class FilesPanel {
       ...(this.host.isChat?.(entry) && this.host.openAsDocument ? [{ label: t('panels.files.openAsDocument'), run: () => this.host.openAsDocument!(entry) }] : toSide),
       ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : []),
       ...(entry.cloud && !entry.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.share(entry.cloud!.id, entry.cloud!.name) }] : []),
+      ...this.markItems(entry),
       'separator',
       ...(entry.locked ? [] : [{ label: menuText(t('chrome.file.rename')), run: () => this.startRename(`doc:${entry.key}`) }]),
       { label: t('panels.dashboard.move'), run: () => pickFolder(this.folders, t('panels.dashboard.moveTitle', { name: entry.name }), (id) => outOfReach(this.folders, { kind: 'doc', entry }, id), folderOf(entry, this.folders), (to) => void this.relocate({ kind: 'doc', entry }, to)) },
@@ -589,6 +683,8 @@ export class FilesPanel {
       { label: open ? t('panels.files.closeFolder') : t('panels.files.openFolder'), run: () => this.toggleFolder(folder.id) },
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(this.host.shareFolder && this.host.account() && !folder.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.shareFolder!(folder) }] : []),
+      // Only when the folder holds something unread (its dot says so): fewer items the rest of the time.
+      ...(this.unreadFolders?.has(folder.id) ? [{ label: t('panels.files.markFolderRead'), run: () => this.markFolderRead(folder) }] : []),
       'separator',
       { label: menuText(t('chrome.file.rename')), run: () => this.startRename(folder.id) },
       { label: t('panels.dashboard.move'), run: () => pickFolder(this.folders, t('panels.dashboard.moveTitle', { name: folder.name }), (id) => isInside(this.folders, id, folder.id) || outOfReach(this.folders, { kind: 'folder', folder }, id), folder.parentId, (to) => void this.relocate({ kind: 'folder', folder }, to)) },
@@ -618,6 +714,26 @@ export class FilesPanel {
       // With Import rather than alone (no group of one).
       this.collapseItem(),
     ];
+  }
+
+  /** Mark as Read or Mark as Unread, for a document in the account (one only here, or in the vault only, is never unread). */
+  private markItems(entry: LibraryEntry): PopupItem[] {
+    const unread = this.host.unread;
+    if (!unread?.active() || !entry.cloud || entry.vault) return [];
+    const isUnread = unread.isUnread(entry);
+    return [{ label: isUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread.mark([entry], isUnread) }];
+  }
+
+  /** Marks every document in a folder (at any depth) as read. */
+  private markFolderRead(folder: Folder): void {
+    const unread = this.host.unread;
+    if (!unread) return;
+    unread.mark(this.entries.filter((e) => unread.isUnread(e) && isInside(this.folders, folderOf(e, this.folders), folder.id)), true);
+  }
+
+  /** Mark All as Read: everything there is now counts as seen. */
+  private markAllItem(): PopupItem {
+    return { label: t('panels.files.markAllRead'), run: () => this.host.unread?.markAll(), disabled: !this.unreadEntries().length };
   }
 
   /** Collapse All for a right click, as the button on the pane's bar does. */
@@ -692,6 +808,7 @@ export class FilesPanel {
   /** Where New Folder and New Project put a folder (see newFolderHere). Trash is left first. */
   private folderHere(): string | null {
     if (this.inTrash) this.leaveTrash();
+    if (this.inUnread) this.leaveUnread();
     const row = this.tabStop;
     let parentId: string | null = null;
     // Rows are `f:<folder id>` and `d:<document key>` (see `row`).
@@ -878,8 +995,9 @@ export class FilesPanel {
     e.stopPropagation();
     if (e.target instanceof HTMLInputElement) return;
     if (e.key === 'Escape') {
-      // In Trash, Escape goes back to the documents; there, to the document.
+      // In Trash or Unread, Escape goes back to the documents; there, to the document.
       if (this.inTrash) this.leaveTrash();
+      else if (this.inUnread) this.leaveUnread();
       else this.host.focusEditor();
       return;
     }

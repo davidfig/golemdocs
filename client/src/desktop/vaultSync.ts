@@ -166,6 +166,11 @@ export interface SyncReport {
   missing: string[];
   /** The sync gave up after this many failures in a row (something is wrong for every file, so going on would only repeat it); the rest was not tried. */
   gaveUp?: number;
+  /**
+   * A file that was deleted in the account and made again under a new id in the same sync, with the same bytes: a move the plan could
+   * not tell from a delete and a new file (two files alike, say). The new document is as read as the old one was (docs/unread.md).
+   */
+  replaced?: { from: string; fromVersion: number; to: string; toVersion: number }[];
   /** The vault belongs to another account (or, signed out, to an account at all); nothing was done. */
   wrongAccount?: boolean;
   /**
@@ -322,6 +327,8 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   const touched = new Set<string>(); // documents whose metadata changed in the account without their bytes
   const taken = new Set(local.map((f) => f.path)); // paths in use, so a move or download never writes over a different file
   const removedHere = new Set<string>(); // files this sync deleted or moved away
+  const madeThere: { id: string; hash: string; version: number }[] = []; // documents this sync made in the account, and deleted there
+  const trashedThere: { id: string; hash: string; version: number }[] = [];
 
   const record = (id: string, path: string, bytes: Uint8Array, mtimeMs: number, cloudUpdatedAt: number, hash: string, dated = entries.get(id)?.dated) =>
     entries.set(id, { id, path, hash, size: bytes.byteLength, mtimeMs, cloudUpdatedAt, ...(dated ? { dated } : {}) });
@@ -398,7 +405,9 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         const file = await disk.read(action.path);
         const stored = await codec.fromFile(file, baseName(action.path));
         const made = await cloud.create(directoryOf(action.path), baseName(action.path), stored);
-        record(made.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, made.updatedAt, await host.hash(file));
+        const hash = await host.hash(file);
+        record(made.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, made.updatedAt, hash);
+        madeThere.push({ id: made.id, hash, version: made.updatedAt });
         report.created++;
         return;
       }
@@ -441,12 +450,15 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         entries.delete(action.id);
         report.deletedHere++;
         return;
-      case 'deleteCloud':
+      case 'deleteCloud': {
         await cloud.trash(action.id);
+        const gone = entries.get(action.id);
+        if (gone) trashedThere.push({ id: action.id, hash: gone.hash, version: gone.cloudUpdatedAt });
         entries.delete(action.id);
         report.trashed++;
         report.touched.push(action.id);
         return;
+      }
       case 'forget':
         entries.delete(action.id);
         return;
@@ -520,6 +532,9 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     }
     done++;
   }
+
+  const replaced = pairReplaced(trashedThere, madeThere);
+  if (replaced.length) report.replaced = replaced;
 
   // Files linked before files were dated (or by a shell that couldn't date them) get the account's creation date, once. Only that
   // date: the modification time is the file's own, and the sync tells edits by it. A file made here keeps its own creation date,
@@ -627,4 +642,21 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     await disk.write(STATE_PATH, new TextEncoder().encode(JSON.stringify({ version: 1, account: host.account, entries: [] } satisfies State)));
   }
   return report;
+}
+
+/**
+ * Documents deleted and made again with the same bytes in one sync (`SyncReport.replaced`): a hash that only one deleted document and
+ * one new one have. Any other (two alike on a side) is left as it is, rather than guessed at.
+ */
+export function pairReplaced(trashed: readonly { id: string; hash: string; version: number }[], made: readonly { id: string; hash: string; version: number }[]): NonNullable<SyncReport['replaced']> {
+  const once = <T extends { hash: string }>(list: readonly T[]) => {
+    const counts = new Map<string, number>();
+    for (const item of list) counts.set(item.hash, (counts.get(item.hash) ?? 0) + 1);
+    return new Map(list.filter((item) => counts.get(item.hash) === 1).map((item) => [item.hash, item] as const));
+  };
+  const gone = once(trashed);
+  return [...once(made).values()].flatMap((m) => {
+    const t = gone.get(m.hash);
+    return t ? [{ from: t.id, fromVersion: t.version, to: m.id, toVersion: m.version }] : [];
+  });
 }

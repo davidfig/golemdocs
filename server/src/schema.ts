@@ -140,4 +140,26 @@ export const USER_MIGRATIONS: string[][] = [
   // app saw it come from a download or an import); 0: the owner marked it as theirs (Mark as Mine); null: neither, ever. Only the owner's
   // Mark as Mine clears it; the owner's own saves leave it as it is.
   [`ALTER TABLE documents ADD COLUMN outside INTEGER`, `UPDATE documents SET outside = 1 WHERE created_by IS NOT NULL OR saved_by IS NOT NULL`],
+  // 15: what the person has seen of each document, on any of their devices (seen.ts): `version` is the document's `updated_at` when they last
+  // saw it (0: marked unread on purpose), `seen_at` when that was (the server's clock). A document is unread when it changed since. One row
+  // in `seen_baseline`: everything changed before `seen_before` counts as seen (when they started keeping this, or last marked all as read).
+  // `seen_comments`: the comments seen in each document, by `commentKey` (client/src/unread.ts); `key` '' only says the document has a record.
+  [
+    `CREATE TABLE seen_marks (
+       doc_id     TEXT PRIMARY KEY,
+       version    INTEGER NOT NULL,
+       seen_at    INTEGER NOT NULL
+     )`,
+    `CREATE TABLE seen_baseline (
+       id          INTEGER PRIMARY KEY CHECK (id = 1),
+       seen_before INTEGER NOT NULL,
+       changed_at  INTEGER NOT NULL
+     )`,
+    `CREATE TABLE seen_comments (
+       doc_id  TEXT NOT NULL,
+       key     TEXT NOT NULL,
+       seen_at INTEGER NOT NULL,
+       PRIMARY KEY (doc_id, key)
+     )`,
+  ],
 ];

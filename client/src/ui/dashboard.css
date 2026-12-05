@@ -233,6 +233,18 @@ html[data-pages='dark'] .wm-thumb > .wm-thumb-empty {
   background: #dbe4f5;
 }
 
+/* Unread (docs/unread.md): says "New" in words, tinted with the accent so it works in the light and dark themes. */
+.wm-badge-unread {
+  background: var(--wm-accent-ring);
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .wm-badge-unread {
+    border: 1px solid CanvasText;
+  }
+}
+
 .wm-card-actions {
   display: flex;
   gap: 4px;

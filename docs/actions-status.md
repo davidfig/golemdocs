@@ -15,6 +15,7 @@ dev builds, where they say "isn't available yet"). Update this list as actions a
 - Convert To (Word, ODT, HTML, PDF, Markdown, text)
 - Print, Print Preview (exports a PDF: Print from a hidden frame, Preview in a new tab; on a phone or tablet both go to the system share sheet, whose Print has every page; in the Mac app both open the PDF in Preview)
 - Share: sharing a cloud document with people by email, and its public link (view, download, embed); Sync Now
+- Mark as Read / Mark as Unread (File menu, Shift+Cmd/Ctrl+U; right click in the Files sidebar and on the Documents screen), Mark Folder as Read, Mark All as Read: see [Unread documents](unread.md)
 - Sign In, Sign Out, Clear Local Data
 - Version History (File ▸ Version History: this browser's and the account's earlier versions of the open document; save a named version, rename, delete, open one as a new document) and Trash (File ▸ Trash, Trash pinned at the bottom of the Files sidebar, and a button on the Documents screen, each a folder of what was deleted in the last 30 days, from this browser and from the account: open one read-only, restore it, delete it for good, or empty the trash). See [history.md](history.md)
 

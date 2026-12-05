@@ -11,6 +11,7 @@ export const chrome: Partial<Messages> = {
   'chrome.file.download': '&Herunterladen',
   'chrome.file.downloadAll': 'Alle &herunterladen (ZIP)',
   'chrome.file.share': '&Freigeben…',
+  'chrome.file.toggleRead': 'Als gelesen oder ungelesen markieren',
   'chrome.file.pageSetup': '&Seite einrichten…',
   'chrome.file.printPreview': 'Seiten&ansicht',
   'chrome.file.print': 'Dr&ucken…',

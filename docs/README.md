@@ -28,6 +28,7 @@ Start with the [architecture overview](architecture.md): the goals, the packages
 
 | Doc | Covers |
 | --- | --- |
+| [unread.md](unread.md) | Unread documents: what changed since the person last looked, kept in the account so every device agrees; what counts as the person's own |
 | [history.md](history.md) | Version history (this browser's and the account's), the shared retention rules, and the trash |
 | [chunked-storage.md](chunked-storage.md) | Content-defined chunking and delta uploads for files of 2 MiB or more |
 | [edit-journal.md](edit-journal.md) | Keeping the edits made since the last save through a reload, a closed tab or a crash |

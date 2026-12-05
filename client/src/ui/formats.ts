@@ -442,6 +442,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'printPreview':
       case 'convert':
       case 'share':
+      case 'toggleRead':
       case 'close':
       case 'undo':
       case 'redo':
@@ -475,6 +476,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
     switch (action.kind) {
       case 'close':
       case 'share':
+      case 'toggleRead':
       case 'download':
       case 'downloadAll':
       case 'toggleFilesPanel':
@@ -504,6 +506,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'copyMomentLink':
       case 'close':
       case 'share':
+      case 'toggleRead':
       case 'download':
       case 'downloadAll':
       case 'toggleFilesPanel':
@@ -524,6 +527,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'printPreview':
       case 'convert':
       case 'share':
+      case 'toggleRead':
       case 'close':
       case 'undo':
       case 'redo':
@@ -556,6 +560,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'printPreview':
       case 'convert':
       case 'share':
+      case 'toggleRead':
       case 'close':
       case 'undo':
       case 'redo':
@@ -592,6 +597,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
     case 'openSaved':
     case 'syncNow':
     case 'share':
+    case 'toggleRead':
     case 'signIn':
     case 'signOut':
     case 'subscribe':

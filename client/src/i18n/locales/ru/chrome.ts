@@ -11,6 +11,7 @@ export const chrome: Catalog = {
   'chrome.file.download': 'Ска&чать',
   'chrome.file.downloadAll': 'Скачать &все (ZIP)',
   'chrome.file.share': 'Поде&литься…',
+  'chrome.file.toggleRead': 'Отметить как прочитанное или непрочитанное',
   'chrome.file.pageSetup': 'Пара&метры страницы…',
   'chrome.file.printPreview': 'Пред&варительный просмотр',
   'chrome.file.print': '&Печать…',

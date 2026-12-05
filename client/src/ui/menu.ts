@@ -100,7 +100,7 @@ export function describeItem(registry: CommandRegistry, item: RowItem): RowInfo 
   switch (item.type) {
     case 'command': {
       const command = registry.get(item.id);
-      info.label = command.label;
+      info.label = registry.labelOf(command);
       info.icon = command.icon;
       info.shortcut = command.shortcutText;
       info.enabled = registry.isEnabled(command);

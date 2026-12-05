@@ -11,6 +11,7 @@ export const chrome: Partial<Messages> = {
   'chrome.file.download': '다운로드(&W)',
   'chrome.file.downloadAll': '모두 다운로드(&A) (ZIP)',
   'chrome.file.share': '공유(&S)…',
+  'chrome.file.toggleRead': '읽음 또는 읽지 않음으로 표시',
   'chrome.file.pageSetup': '페이지 설정(&U)…',
   'chrome.file.printPreview': '인쇄 미리 보기(&V)',
   'chrome.file.print': '인쇄(&P)…',

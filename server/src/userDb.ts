@@ -115,6 +115,16 @@ export class UserDb {
     }
   }
 
+  /** How many times this database's documents and folders have changed (the count the cached lists go by); 0 when it can't be read. */
+  async changeCount(): Promise<number> {
+    try {
+      const row = await this.env.DIRECTORY.prepare("SELECT version FROM catalogue_cache WHERE db_key = ? AND kind = ''").bind(this.cacheKey).first<{ version: number }>();
+      return row?.version ?? 0;
+    } catch {
+      return 0;
+    }
+  }
+
   /** The cached copy of a list if it is current, else null. */
   async peekList<T>(kind: string): Promise<T[] | null> {
     return (await this.peek<T>(kind)).rows;
@@ -214,7 +224,7 @@ class DirectoryUserDb extends UserDb {
 
   /** Table and index names are the only identifiers the per-user schema uses (see schema.ts). */
   private rewrite(sql: string): string {
-    return sql.replace(/\b(documents_updated|documents|folders|preferences|reading_places|word_counts|script_claims|live_marker|live_owner|versions|trash|_migrations)\b/g, `${this.prefix}$1`);
+    return sql.replace(/\b(documents_updated|documents|folders|preferences|reading_places|word_counts|script_claims|live_marker|live_owner|seen_marks|seen_baseline|seen_comments|versions|trash|_migrations)\b/g, `${this.prefix}$1`);
   }
 
   override async all<T>(sql: string, params: unknown[] = []): Promise<T[]> {

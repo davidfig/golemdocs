@@ -13,6 +13,8 @@ export interface CommandSpec {
   id: string;
   /** Menu label, with an optional &mnemonic. */
   label: string;
+  /** The menu label for the current state (Mark as Read or Mark as Unread); `label` stays the name in lists of commands. */
+  labelFor?: (state: ChromeState) => string;
   /** Toolbar tooltip, when it should differ from the label. */
   tooltip?: string;
   icon?: string;
@@ -197,6 +199,11 @@ export class CommandRegistry {
   /** As `isAvailable`, for value-carrying actions of combo boxes and color buttons. */
   availableFor(action: Action): boolean {
     return formatAllows(FORMATS[this.context.state().kind], action);
+  }
+
+  /** What a menu shows for the command now. */
+  labelOf(command: Command): string {
+    return command.labelFor?.(this.context.state()) ?? command.label;
   }
 
   isChecked(command: Command): boolean {

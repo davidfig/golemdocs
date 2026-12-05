@@ -414,6 +414,12 @@ export class Chrome {
       a('file.downloadAll', t('chrome.file.downloadAll'), { kind: 'downloadAll' }, { tooltip: t('chrome.file.downloadAll.tip') }),
       a('file.openSelection', t('chrome.file.openSelection'), { kind: 'openSelection' }, { tooltip: t('chrome.file.openSelection.tip'), visible: (s) => s.kind === 'largetext', enabled: (s) => s.hasSelection }),
       a('file.share', t('chrome.file.share'), { kind: 'share' }, { tooltip: t('chrome.file.share.tip') }),
+      // As in Mail: one key marks the open document read or unread, whichever it isn't.
+      a('file.toggleRead', t('chrome.file.toggleRead'), { kind: 'toggleRead' }, {
+        labelFor: (s) => (s.unread ? t('panels.files.markRead') : t('panels.files.markUnread')),
+        shortcut: 'Mod+Shift+U',
+        visible: (s) => s.unread !== undefined,
+      }),
       dialog('file.pageSetup', t('chrome.file.pageSetup'), 'pageSetup'),
       a('file.printPreview', t('chrome.file.printPreview'), { kind: 'printPreview' }, { icon: 'printPreview' }),
       a('file.print', t('chrome.file.print'), { kind: 'print' }, { icon: 'print', shortcut: 'Mod+P' }),
@@ -869,7 +875,7 @@ export class Chrome {
     return sub(t('chrome.file.openRecent'), () => {
       const saved = host.saved?.() ?? [];
       if (!saved.length) return [{ type: 'item', label: t('chrome.none'), enabled: false, run: () => {} }];
-      return saved.map((s) => ({ type: 'item', label: s.label, run: () => this.registry.perform({ kind: 'openSaved', id: s.id }, s.label) }));
+      return saved.map((s) => ({ type: 'item', label: s.label, ...(s.unread && { hint: t('panels.dashboard.newBadge') }), run: () => this.registry.perform({ kind: 'openSaved', id: s.id }, s.label) }));
     });
   }
 
@@ -919,6 +925,7 @@ export class Chrome {
       this.openRecentItem(),
       cmd('file.import'),
       cmd('file.close'),
+      cmd('file.toggleRead'),
       cmd('file.rename'),
       cmd('file.share'),
       cmd('file.copyNoteLink'),
@@ -1016,6 +1023,7 @@ export class Chrome {
           cmd('file.open'),
           this.openRecentItem(),
           cmd('file.close'),
+          cmd('file.toggleRead'),
           sep,
           cmd('file.import'),
           cmd('file.importFolder'),

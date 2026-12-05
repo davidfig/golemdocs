@@ -239,14 +239,24 @@ export function historyButton(registry: CommandRegistry, id: 'file.back' | 'file
     const steps = registry.host.history?.(direction) ?? [];
     if (!steps.length) return;
     listed = true;
-    const items = steps.map((step) => ({ label: step.label, run: () => registry.host.goHistory?.(step.delta) }));
-    showPopupMenu(items, x, y, command.plainLabel, () => registry.focusEditor());
+    let chosen = false;
+    const items = steps.map((step) => ({
+      label: step.label,
+      run: () => {
+        chosen = true;
+        registry.host.goHistory?.(step.delta);
+      },
+    }));
+    // Closed without a pick (Escape, a press elsewhere), the focus goes back to the button it came from.
+    showPopupMenu(items, x, y, command.plainLabel, () => (chosen || !el.isConnected ? registry.focusEditor() : el.focus()));
   };
   const below = () => {
     const box = el.getBoundingClientRect();
     return [box.left, box.bottom] as const;
   };
   let timer = 0;
+  // Only a click that ends the press that opened the list is dropped: a key (Enter, Space) or a new press always counts.
+  el.addEventListener('keydown', () => (listed = false));
   el.addEventListener('pointerdown', (e) => {
     listed = false;
     if (e.pointerType !== 'mouse' || e.button !== 0 || el.disabled) return;

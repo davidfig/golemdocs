@@ -198,7 +198,7 @@ test('File › Mark as Unread and Mark as Read, and Shift+Mod+U, on the open doc
   await person.context.close();
 });
 
-test('several picked documents are marked read, and unread again, together', async ({ browser }) => {
+test('several picked documents are marked read, and unread again, together', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'unread-group');
   const { page, app } = person;
   await app.blank();

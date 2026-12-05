@@ -33,7 +33,9 @@ test('the Documents screen’s steps and nothing open are stepped over, not stop
 
 test('a document is listed once per run of steps showing it, and never the one shown now', () => {
   const { log, ids } = logOf('local:a', 'local:b', 'local:b', 'local:a', 'local:a');
-  assert.deepEqual(log.targets(ids[4], -1), [{ delta: -2, doc: 'local:b' }, { delta: -4, doc: 'local:a' }]);
+  assert.deepEqual(log.targets(ids[4], -1), [{ delta: -2, doc: 'local:b' }]);
+  // Further back, the document shown now is skipped too.
+  assert.deepEqual(log.targets(ids[2], -1), [{ delta: -2, doc: 'local:a' }]);
 });
 
 test('a new step drops the steps Forward had, as the browser does', () => {

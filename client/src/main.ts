@@ -982,7 +982,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   };
   session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
   session.viewKey = ask.key;
-  if (ask.key) navNames.set(ask.key, name);
+  if (ask.key) rememberNavName(ask.key, name);
   paneSessions.set(session.id, session);
   if (ask.newDrawing) session.newDrawingSince = ask.newDrawing;
   if (options.none) nothingOpenScreen.show();
@@ -1973,8 +1973,32 @@ function openFile(file: File): void {
   chromeHost.openFile(file);
 }
 
-/** The names documents had when they opened, for the lists of Go Back and Go Forward (ui/toolbar.ts `historyButton`). */
-const navNames = new Map<string, string>();
+/**
+ * The names documents had when they opened, for the lists of Go Back and Go Forward (ui/toolbar.ts `historyButton`). Kept for the
+ * tab, as its history is, so the lists still name them after a reload.
+ */
+const NAV_NAMES_KEY = 'golem.navNames';
+const navNames = (() => {
+  const names = new Map<string, string>();
+  try {
+    for (const [doc, name] of Object.entries(JSON.parse(sessionStorage.getItem(NAV_NAMES_KEY) ?? '{}') as Record<string, unknown>)) {
+      if (typeof name === 'string') names.set(doc, name);
+    }
+  } catch {
+    // Storage unavailable or spoilt: the names start again.
+  }
+  return names;
+})();
+
+function rememberNavName(doc: string, name: string): void {
+  if (navNames.get(doc) === name) return;
+  navNames.set(doc, name);
+  try {
+    sessionStorage.setItem(NAV_NAMES_KEY, JSON.stringify(Object.fromEntries(navNames)));
+  } catch {
+    // Storage full or unavailable: the names last until the tab reloads.
+  }
+}
 
 /** What Go Back's and Go Forward's lists call the document a history step shows: its name in the library, else as it opened. */
 function navLabel(doc: string): string {

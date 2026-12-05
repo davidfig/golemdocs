@@ -253,7 +253,7 @@ test('Share on a document that could not reach the account explains why', async 
   await owner.context.close();
 });
 
-test('an upload that never answers does not keep the Share dialog from opening', async ({ browser }) => {
+test('an upload that never answers does not keep the Share dialog from opening', { tag: '@heavy' }, async ({ browser }) => {
   const owner = await newPerson(browser, 'slow');
   await owner.app.blank();
   await owner.page.route(/\/api\/documents(\?|\/batch|$)/, (route) => (route.request().method() === 'POST' ? undefined : route.fallback()));

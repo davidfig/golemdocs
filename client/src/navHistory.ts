@@ -62,10 +62,11 @@ export class NavLog {
     const at = this.indexOf(current);
     if (at < 0) return [];
     const out: NavTarget[] = [];
-    let last = this.entries[at].doc;
+    const here = this.entries[at].doc;
+    let last = here;
     for (let i = at + direction; i >= 0 && i < this.entries.length; i += direction) {
       const doc = this.entries[i].doc;
-      if (skipped(doc) || doc === last) continue;
+      if (skipped(doc) || doc === last || doc === here) continue;
       out.push({ delta: i - at, doc });
       last = doc;
     }

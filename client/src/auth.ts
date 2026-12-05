@@ -123,6 +123,7 @@ export function takeAuthError(): string | null {
   if (!reason) return null;
   params.delete('auth_error');
   const query = params.toString();
-  history.replaceState(null, '', location.pathname + (query ? `?${query}` : ''));
+  // The entry keeps its state (its place in Go Back's list, navHistory.ts).
+  history.replaceState(history.state, '', location.pathname + (query ? `?${query}` : ''));
   return reason === 'denied' ? t('app.authCancelled') : reason === 'not-allowed' ? t('app.authNotAllowed') : t('app.authFailed');
 }

@@ -218,6 +218,7 @@ export class Chrome {
     if (this.macWindow) this.applyTitleRow();
 
     window.addEventListener('keydown', (e) => this.shortcut(e), true);
+    window.addEventListener('keydown', (e) => this.deferredHistoryKey(e));
     installFullScreen();
     onFullScreenChange(() => this.refresh());
 
@@ -360,6 +361,25 @@ export class Chrome {
     if (document.title !== title) document.title = title;
   }
 
+  /** An arrow key outside a form field, in a document whose picked shapes take Alt and an arrow (to resize them). */
+  private shapesMayClaim(e: KeyboardEvent): boolean {
+    if (!e.key.startsWith('Arrow') || isFormField(e.target)) return false;
+    const format = FORMATS[this.state.kind];
+    return !!(format.vectorTools || format.imageTools || format.slidesEditor);
+  }
+
+  /** Go Back or Go Forward on a key the shapes had first (shapesMayClaim) and left alone. */
+  private deferredHistoryKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || e.isComposing || this.menuBar.active || modalOpen() || !this.shapesMayClaim(e)) return;
+    for (const id of ['file.back', 'file.forward']) {
+      const command = this.registry.get(id);
+      if (!command.shortcutParsed || !matches(command.shortcutParsed, e)) continue;
+      e.preventDefault();
+      this.registry.execute(command);
+      return;
+    }
+  }
+
   private shortcut(e: KeyboardEvent): void {
     if (e.defaultPrevented || e.isComposing || this.menuBar.active) return;
     if (modalOpen()) return;
@@ -368,6 +388,9 @@ export class Chrome {
     for (const id of ['file.back', 'file.forward']) {
       const command = this.registry.get(id);
       if (!command.shortcutParsed || !matches(command.shortcutParsed, e)) continue;
+      // Alt+← and Alt+→ also resize picked shapes in a drawing, a picture or a deck: there the shapes have the key first, and it goes
+      // Back or Forward only if they leave it (deferredHistoryKey).
+      if (this.shapesMayClaim(e)) break;
       e.preventDefault();
       e.stopImmediatePropagation();
       this.registry.execute(command);
@@ -394,6 +417,7 @@ export class Chrome {
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !/^F\d+$/.test(e.key)) return;
     for (const command of this.registry.all()) {
       if (command.scope || !command.shortcutParsed || command.nativeShortcut || !matches(command.shortcutParsed, e)) continue;
+      if ((command.id === 'file.back' || command.id === 'file.forward') && this.shapesMayClaim(e)) return;
       // The key belongs to the command even when it's disabled: the browser mustn't act on it
       // (Ctrl+B, Ctrl+P…) and neither must the document (Ctrl+Enter isn't a paragraph break).
       e.preventDefault();
@@ -963,20 +987,20 @@ export class Chrome {
       this.openRecentItem(),
       cmd('file.back'),
       cmd('file.forward'),
-      cmd('file.import'),
+      cmd('file.openSelection'),
       cmd('file.close'),
       cmd('file.toggleRead'),
-      cmd('file.rename'),
+      cmd('file.import'),
       cmd('file.share'),
-      cmd('file.copyNoteLink'),
       this.convertToItem(),
       cmd('file.download'),
       cmd('file.livePdf'),
       cmd('file.downloadAll'),
-      cmd('file.openSelection'),
+      cmd('file.copyNoteLink'),
+      cmd('file.print'),
+      cmd('file.rename'),
       cmd('file.subscribe'),
       cmd('file.manageSubscription'),
-      cmd('file.print'),
       heading(t('chrome.menu.edit')),
       cmd('edit.find'),
       cmd('edit.replace'),

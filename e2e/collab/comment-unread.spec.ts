@@ -1,9 +1,11 @@
+import type { Page } from '@playwright/test';
 import { test, expect, type App } from '../fixtures';
-import { documentWithComments, commentsTitle } from './helpers';
+import { CLIENT_ORIGIN } from '../ports.ts';
+import { documentWithComments, commentsTitle, newPerson, openCloud } from './helpers';
 
 // Comments not seen yet: "New" on the comment, a count in the Comments pane's title, a dot on the margin marker, and Next going to
-// them first; a thread counts as seen once it has been open in the pane, or its hover card up, for a second. The account's record
-// is not wired in yet, so these use the one kept in memory (development only), which takes nobody's comments as the person's own.
+// them first; a thread counts as seen once it has been open in the pane, or its hover card up, for a second. The UI tests below use
+// the record kept in memory (development only, nobody's comments are the person's own); the last one uses the account's record.
 
 async function withRecord(app: App): Promise<void> {
   await app.page.evaluate(() => (window as unknown as { useMemoryCommentRecord: () => void }).useMemoryCommentRecord());
@@ -54,4 +56,50 @@ test.describe('unread comments', () => {
     await page.waitForTimeout(1500);
     await expect(marker).toHaveAccessibleName('1 comment, 1 new');
   });
+});
+
+/** A Markdown note saved straight to the account, as the vault sync saves an agent's edit. */
+async function saveFromOutside(page: Page, name: string, markdown: string, id?: string, base?: number): Promise<{ id: string; updatedAt: number }> {
+  const headers = { origin: CLIENT_ORIGIN };
+  const response = id
+    ? await page.request.put(`/api/documents/${id}?base=${base}`, { data: Buffer.from(markdown), headers })
+    : await page.request.post(`/api/documents?name=${encodeURIComponent(name)}`, { data: Buffer.from(markdown), headers });
+  expect(response.ok(), await response.text()).toBe(true);
+  return (await response.json()) as { id: string; updatedAt: number };
+}
+
+test('the account’s record: an agent’s reply is new until looked at, on every visit, and its edited answer is new again', async ({ browser }) => {
+  const person = await newPerson(browser, 'comment-unread');
+  const { page } = person;
+  // The account starts keeping what was seen.
+  expect((await page.request.post('/api/seen', { data: {}, headers: { origin: CLIENT_ORIGIN } })).ok()).toBe(true);
+  const asked = '2026-01-01T10:00:00Z';
+  const note = (reply: string, at: string) =>
+    `# Trip\n\nWe should {==book the ferry==}{>>@${person.name} (${asked}): @ai what are the times?<<}{>>↳ @Claude (${at}): ${reply}<<} early.\n`;
+  const doc = await saveFromOutside(page, 'Trip.md', note('On it.', new Date().toISOString()));
+
+  let app = await openCloud(page, doc.id);
+  await expect.poll(() => app.text()).toContain('We should book the ferry early.');
+  // The person's own question is not new; the agent's reply is.
+  await expect(commentsTitle(page)).toHaveText('Comments (2 · 1 new)', { timeout: 15_000 });
+  // Opening the document is not looking at the comment: still new after a reload.
+  await page.waitForTimeout(1500);
+  app = await openCloud(page, doc.id);
+  await expect(commentsTitle(page)).toHaveText('Comments (2 · 1 new)', { timeout: 15_000 });
+
+  await page.getByRole('button', { name: 'Next comment' }).click();
+  await expect(commentsTitle(page)).toHaveText('Comments (2)', { timeout: 5000 });
+  // Kept in the account: seen on the next visit too.
+  await expect.poll(async () => ((await (await page.request.get(`/api/seen/comments?doc=${doc.id}`)).json()) as { keys: string[] }).keys.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  app = await openCloud(page, doc.id);
+  await expect.poll(() => app.text()).toContain('We should book the ferry early.');
+  await page.waitForTimeout(1500);
+  await expect(commentsTitle(page)).toHaveText('Comments (2)');
+
+  // The agent turns "On it." into its answer while the note is open (it arrives through the document's room): new again.
+  const listed = ((await (await page.request.get('/api/documents')).json()) as { id: string; updatedAt: number }[]).find((d) => d.id === doc.id)!;
+  await saveFromOutside(page, 'Trip.md', note('Ferries leave at 7:30 and 11:00.', new Date().toISOString()), doc.id, listed.updatedAt);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { golem: { doc: { markdown(): Promise<string> } } }).golem.doc.markdown()), { timeout: 15_000 }).toContain('Ferries leave at 7:30');
+  await expect(commentsTitle(page)).toHaveText('Comments (2 · 1 new)', { timeout: 15_000 });
+  await person.context.close();
 });

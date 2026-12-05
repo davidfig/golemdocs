@@ -171,8 +171,11 @@ export class UnreadStore {
   private last: { changes: number; seen: number } | null = null;
   private readonly listeners = new Set<() => void>();
   private shown: SeenState = NOTHING_KEPT;
-  /** Per document, the mark it had before this visit moved it: what decides which of its comments are new. */
-  private prior = new Map<string, number | undefined>();
+  /**
+   * The marks as the account first gave them this session, before anything opened here moved them: the version of each document seen
+   * before this visit, which decides which of its comments are new.
+   */
+  private firstMarks: Record<string, number> | null = null;
   /** Per open document with comments: the account's record of them (once read), and the comments it has now. */
   private records = new Map<string, CommentRecord>();
   private loadingRecords = new Map<string, Promise<void>>();
@@ -216,7 +219,10 @@ export class UnreadStore {
       const response = await send('/api/seen');
       if (!response.ok) return;
       this.kept = (await response.json()) as SeenState;
+      const first = !this.firstMarks;
+      this.firstMarks ??= { ...this.kept.marks };
       this.update();
+      if (first) for (const [id, record] of this.records) this.settle(id, record);
       // Another device may have seen some of the open documents' comments.
       for (const id of this.tracked.keys()) if (this.records.has(id)) void this.readRecord(id);
     } catch {
@@ -259,7 +265,6 @@ export class UnreadStore {
     for (const { id, version } of docs) {
       if (!this.host.active() || !(version > 0)) continue;
       const known = this.shown.marks[id];
-      if (!this.prior.has(id)) this.prior.set(id, known);
       // Already seen this far: nothing to tell the account.
       if (known !== undefined && known !== 0 && known >= version) continue;
       if (known === undefined && version <= this.shown.before && !this.pendingUnread.has(id)) continue;
@@ -288,7 +293,6 @@ export class UnreadStore {
   markUnread(ids: Iterable<string>): void {
     if (!this.host.active()) return;
     for (const id of ids) {
-      if (!this.prior.has(id)) this.prior.set(id, this.shown.marks[id]);
       this.pendingRead.delete(id);
       this.pendingUnread.add(id);
     }
@@ -373,7 +377,7 @@ export class UnreadStore {
   /** The ids of the comments not seen yet. Changes nothing, so it can be asked while drawing. Empty until the account's record is read. */
   unreadComments(docId: string, comments: readonly CommentRef[]): Set<string> {
     const record = this.records.get(docId);
-    if (!record || !this.shown.kept || this.host.encrypted?.(docId)) return new Set();
+    if (!record || !this.firstMarks || this.host.encrypted?.(docId)) return new Set();
     return new Set(comments.filter((c) => !this.isCommentSeen(docId, c, record)).map((c) => c.id));
   }
 
@@ -406,7 +410,7 @@ export class UnreadStore {
   }
 
   private isCommentSeen(docId: string, c: CommentRef, record: CommentRecord): boolean {
-    const prior = this.prior.has(docId) ? this.prior.get(docId) : this.shown.marks[docId];
+    const prior = this.firstMarks?.[docId];
     return commentSeen(c, record, prior, this.host.version?.(docId), this.shown.before, this.host.me?.());
   }
 
@@ -437,6 +441,8 @@ export class UnreadStore {
 
   /** Records what counts as seen without a look, and holds the document unread while anything is new (or lets it go). */
   private settle(docId: string, record: CommentRecord): void {
+    // Not before the account's marks are known: what was seen before this visit decides.
+    if (!this.firstMarks) return;
     const comments = this.tracked.get(docId) ?? [];
     const me = this.host.me?.();
     const quietly: string[] = [];
@@ -484,7 +490,7 @@ export class UnreadStore {
 
   /** Signed out, or another account: starts again. */
   reset(): void {
-    this.prior.clear();
+    this.firstMarks = null;
     this.records.clear();
     this.tracked.clear();
     this.held.clear();

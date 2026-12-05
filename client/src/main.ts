@@ -10829,9 +10829,8 @@ const commentMarkers = new CommentMarkers(session.viewport, {
 });
 
 // --- Unread comments (ui/commentUnread.ts, docs/unread.md) ---
-// Which of the open document's comments the person hasn't seen: the account's record, by the account's id for the document. Until
-// that record is wired in here (`UnreadStore` and `unreadDocId` from the unread work), nothing is unread. In development,
-// `window.useMemoryCommentRecord()` puts in one kept in memory, for trying it out and for the end-to-end tests.
+// Which of the open document's comments the person hasn't seen: the account's record (`UnreadStore`), by the account's id for the
+// document (`unreadDocId`). In development, `window.useMemoryCommentRecord()` puts in one kept in memory instead, for trying it out.
 let commentRecord: { source: CommentSeenSource; docId: () => string | undefined } = { source: NO_COMMENT_RECORD, docId: () => undefined };
 let stopCommentRecord = commentRecord.source.subscribe(() => refreshComments());
 function useCommentRecord(source: CommentSeenSource, docId: () => string | undefined): void {
@@ -10841,6 +10840,8 @@ function useCommentRecord(source: CommentSeenSource, docId: () => string | undef
   refreshComments();
 }
 if (import.meta.env.DEV) Object.assign(window, { useMemoryCommentRecord: () => useCommentRecord(memoryCommentRecord(), () => session.viewKey || undefined) });
+// The account's record (unread.ts): kept per document by its id in the account, so nothing is unread in a document that isn't there.
+useCommentRecord(unread, () => unreadDocId(activeSession().doc));
 
 /** What the record was last told the comments were, per document: told again only when they change. */
 let trackedComments = '';

@@ -7,7 +7,7 @@ import { deskColor, onThemeChange, pagesDark, rereadTheme } from './ui/theme.ts'
 import { FrameMonitor, debugFlags, onDebugFlagsChange } from './debug.ts';
 import { currentUser, forgetLapsedAccount, lapsedAccount, remembered, signOut as signOutOfCloud, type User } from './auth.ts';
 import { createChromeHost } from './chromeHost.ts';
-import { CloudError, createInSharedFolder, deleteDocuments, downloadDocument, downloadIndex, folderViewUrl, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, renameCloudDocument, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
+import { CloudError, createInSharedFolder, deleteDocuments, downloadCloudVersion, downloadDocument, downloadIndex, folderViewUrl, listCloudVersions, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, renameCloudDocument, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
 import { CHUNK_MIN_FILE, chunkBytes } from './storage/chunker.ts';
 import { archiveFiles, zipDocuments } from './storage/archive.ts';
 import { ConvertWorker, startConvertWorker } from './desktop/convertClient.ts';
@@ -22,8 +22,8 @@ import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
 import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
-import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
-import { isSealedName } from '@golemdocs/ops';
+import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
+import { isSealed, isSealedName } from '@golemdocs/ops';
 import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
 import { conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
@@ -103,6 +103,7 @@ import { isChunkOfOldBuild, updateToOffer } from './buildCheck.ts';
 import { UpdateNotice } from './ui/updateNotice.ts';
 import { SharedDeviceNotice } from './ui/sharedDeviceNotice.ts';
 import { SignInExpiredNotice } from './ui/signInExpiredNotice.ts';
+import { ChangedSinceNotice, type ChangedSince } from './ui/changedSinceNotice.ts';
 import { WatchBanner } from './ui/watchBanner.ts';
 import { IndexWorker } from './search/indexClient.ts';
 import { SearchLibrary, type SearchHit } from './search/searchLibrary.ts';
@@ -1573,8 +1574,9 @@ async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> 
       else sheet.readOnly = readOnly;
       roomStateChanged(state, shown());
     },
+    // What the room holds is this session's own editing (alone in it): no copy kept of what it replaces (docs/unread.md).
     upload: async (bytes) => {
-      await saveDocument(cloudId, bytes);
+      await saveDocument(cloudId, bytes, undefined, undefined, true);
     },
     lost: () => {
       const d = open();
@@ -1637,8 +1639,9 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
     remoteEdit: () => {
       if (shown().doc === doc) documentEdited(shown());
     },
+    // What the room holds is this session's own editing (alone in it): no copy kept of what it replaces (docs/unread.md).
     upload: async (bytes) => {
-      await saveDocument(cloudId, bytes);
+      await saveDocument(cloudId, bytes, undefined, undefined, true);
     },
     lost: () => {
       if (shown().textRoomHandle === handle) leaveTextRoom(shown());
@@ -2292,9 +2295,87 @@ function markOpenSeen(): void {
   // A document closed and opened again is seen again; one still open keeps the version it was opened at.
   const before = openSeen;
   openSeen = new Map([...showing].map(([id, version]) => [id, before.has(id) && !live.has(id) ? before.get(id)! : version]));
+  // Opened unread: what changed since the version last seen is shown, once it is open (docs/unread.md, "What changed").
+  for (const [id, version] of showing) {
+    if (before.has(id) || live.has(id) || !isUnreadVersion(unread.state, id, version)) continue;
+    const mark = unread.state.marks[id];
+    // Marked unread by hand (0): there is no version to compare with.
+    if (mark !== 0) sinceWanted.set(id, { mark, before: unread.state.before });
+  }
+  if (sinceWanted.size) void compareWanted();
   unread.markRead([...showing].filter(([id, version]) => !before.has(id) || (live.has(id) && before.get(id) !== version)).map(([id, version]) => ({ id, version })));
 }
 library.subscribe(markOpenSeen);
+
+/** Documents opened unread, to be compared with the version last seen once the open copy shows the newest one: the mark then, or the baseline. */
+const sinceWanted = new Map<string, { mark: number | undefined; before: number }>();
+/** What changed since the person last looked, per open document shown it, until they close the note. */
+const sinceShown = new WeakMap<OpenDocument, ChangedSince>();
+const changedSinceNotice = new ChangedSinceNotice(document.body);
+/** Kinds that are not laid out as flowing text: nothing to compare word by word (docs/unread.md). */
+const NOT_COMPARED = new Set<DocumentKind>(['pdf', 'epub', 'largetext', 'txt', 'csv', 'tsv', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'xlsx', 'pptx', 'audio', 'video', 'page']);
+let comparing = false;
+
+/**
+ * Compares each document opened unread with the version the person last saw, which the account keeps for this (server/src/versions.ts,
+ * `pin`): the new text is highlighted and a note says what is gone. Only the person's own documents; one at a time.
+ */
+async function compareWanted(): Promise<void> {
+  if (comparing) return;
+  comparing = true;
+  try {
+    for (const [id, want] of [...sinceWanted]) {
+      const s = sessions().find((x) => !x.doc.shared && x.doc.localId && library.local.find((l) => l.id === x.doc.localId)?.cloudId === id);
+      if (!s || s.doc.shared || NOT_COMPARED.has(s.doc.kind)) {
+        sinceWanted.delete(id);
+        continue;
+      }
+      // The open copy is still catching up with the account: compared once it has (the library tells of it).
+      const info = library.local.find((l) => l.id === s.doc.localId);
+      const listed = library.cloud.find((c) => c.id === id)?.updatedAt ?? 0;
+      if (!info?.cloudUpdatedAt || info.cloudUpdatedAt < listed || s.doc.unsavedSince) continue;
+      sinceWanted.delete(id);
+      const doc = s.doc;
+      const versions = await listCloudVersions(id).catch(() => []);
+      const seen = want.mark ? versions.find((v) => v.version === want.mark) : versions.find((v) => v.version < want.before);
+      if (!seen) continue;
+      let bytes: Uint8Array = new Uint8Array(await downloadCloudVersion(id, seen.version).catch(() => new ArrayBuffer(0)));
+      if (!bytes.length) continue;
+      if (isSealed(bytes)) bytes = await openSealedFile(bytes).catch(() => new Uint8Array());
+      const source = bytes.length ? sourceFromFile(doc.name, bytes.slice().buffer) : null;
+      if (!source || s.doc !== doc) continue;
+      const result = await s.channel.changedSince(source).catch(() => null);
+      if (!result || s.doc !== doc) continue;
+      sinceShown.set(doc, result);
+      if (activeSession().doc === doc) showChangedSince(s);
+    }
+  } finally {
+    comparing = false;
+  }
+}
+
+/** The note about what changed, for the document `s` shows (or none). */
+function showChangedSince(s: DocumentSession): void {
+  const doc = s.doc;
+  const found = sinceShown.get(doc);
+  if (!found) return changedSinceNotice.hide();
+  changedSinceNotice.show(found, () => {
+    sinceShown.delete(doc);
+    if (s.doc === doc) s.channel.clearSince();
+  });
+}
+
+/** The note follows the active document: another one shown hides it, and coming back shows it again. */
+let sinceNoticeFor: OpenDocument | null = null;
+function followChangedSince(): void {
+  const s = activeSession();
+  if (s.doc === sinceNoticeFor) return;
+  sinceNoticeFor = s.doc;
+  showChangedSince(s);
+}
+library.subscribe(() => {
+  if (sinceWanted.size) void compareWanted();
+});
 document.addEventListener('visibilitychange', markOpenSeen);
 
 /** The id in the account that unread marks use for an open document (its own, or a shared one's), if it has one. */
@@ -6108,6 +6189,7 @@ function render(): void {
     if (debugFlags().fps) flashRenderLight();
   }
   const active = activeSession();
+  followChangedSince();
   chrome.update({
     documentName: active.doc.name,
     nothingOpen: !!active.doc.none,

@@ -4424,3 +4424,22 @@ body.wm-fullscreen .wm-keys {
     stroke: CanvasText;
   }
 }
+
+/* --- What changed since you last looked (changedSinceNotice.ts): the passages that are gone, in the delete list's field, whole. */
+
+.wm-dialog.wm-removed-since {
+  width: 520px;
+}
+
+.wm-removed-since .wm-delete-list {
+  max-height: 360px;
+}
+
+.wm-removed-since .wm-delete-list li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wm-removed-since .wm-delete-list li + li {
+  border-top: 1px solid var(--wm-field-border);
+}

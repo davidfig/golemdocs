@@ -46,6 +46,16 @@ Which comments in an open document are new (the comments UI draws them: a "New" 
 - **Encrypted documents** keep no comment record: no hash of their text goes to the account, and nothing in them shows as new.
 - A date the agent got wrong (behind the server's clock) can make a new reply look old in a document with no record yet. Once a document has a record, only the keys decide.
 
+## What changed
+
+Opening a document that is unread shows what changed since the version the person last saw: its new or changed text highlighted in green on the page, and a note at the bottom of the window saying how many changes are highlighted and how many passages are gone, with Show Removed Text… listing them. Closing the note takes the highlights away; so does typing in the document (the marks would no longer be on the text they were about).
+
+**Keeping the version last seen.** History thins its checkpoints (versions.ts), so the version the person saw would usually be gone. A save that replaces a version the person had seen (`sawVersion` in `seen.ts`: their mark is at it, or it is older than the baseline), when it is not the person's own, checkpoints it whatever the rules say, as `pinned` (migration 16). A pinned version is never thinned (`prune` leaves it) and goes last when the account needs room (`freeHistory`). It is let go of (back to the rules) once a newer version is seen (`/api/seen`'s `read`), and all of them by Mark All as Read. "Not the person's own": the app sends `mine=1` with what the person wrote (`saveDocument` / `saveChunked` from `library.ts`, unless `ownChange` says the AI chat or a script wrote it, and a room's upload while alone); the vault sync, the AI chat's writes, scripts and other accounts don't. So the person's typing never keeps a copy, and one outside change after another keeps only the one version they saw.
+
+**Comparing.** `markOpenSeen` notes each document opened unread (its mark, or the baseline), and `compareWanted` (main.ts) waits until the open copy holds the account's newest version, finds the version seen (the one at the mark, or the newest before the baseline), downloads it (opening it if it is sealed: an encrypted document is compared on the device, unlocked) and sends it to the layout worker (`changedSince`). The worker reads it as it reads any file, and `changesSince` (`ops/src/changesSince.ts`) compares the two bodies by their text: paragraphs matched whole, then a changed stretch paired old with new while a pair shares at least half of its telling words (four letters or more), each pair compared word by word (punctuation its own word). It always has an answer, unlike `diffDocuments`, which must rebuild the new document exactly. The marks (`sinceMarks`) are drawn like an outside change's flash, but not faded (`SelectionUpdate.changes.still`).
+
+**What is compared:** the person's own documents that are laid out as flowing text (Word, Markdown, and the other text formats). PDFs, pictures, workbooks, slides, drawings, plain text, audio and video only show as unread; so do documents shared with the person (their history is the owner's). A change only to formatting, pictures or comments has no text to show: the note says it changed, but not in its text.
+
 ## Moves in the vault folder
 
 The vault follows a moved file as a rename when its bytes match exactly one file (`renameCloud`), keeping its id. When it can't (two files alike), the move is a delete and a new document. `syncVault` pairs a document it deleted with one it made from the same bytes in the same sync (`pairReplaced`, `SyncReport.replaced`), and the app marks the new one read if the old one was (`UnreadStore.carryOver`). A file moved *and* edited is new content, so showing it unread is right.
@@ -54,7 +64,8 @@ The vault follows a moved file as a rename when its bytes match exactly one file
 
 - An edit made with another editor (Obsidian, vim) on the vault folder looks exactly like an agent's, so it is unread too.
 - A shared folder's documents (the folders shared with the person) and documents shared with them are marked by their `updatedAt` like any other, but `/api/changes` counts only the person's own documents: a change to someone else's shows at the next listing.
-- "What changed since I last looked" (the text, not only comments) is not done yet: it needs the version last seen kept in history.
+- What changed is shown for text only, and only for the person's own documents (see "What changed").
+- A document marked unread by hand has no version to compare with: it opens with no highlights.
 
 ## Key files
 
@@ -65,3 +76,6 @@ The vault follows a moved file as a rename when its bytes match exactly one file
 | `client/src/ui/filesPanel.ts` | the dots, Unread, Mark as Read / Unread, Mark Folder as Read, Mark All as Read |
 | `client/src/ui/dashboard.ts` | the "New" badges and the same menu items |
 | `client/src/desktop/vaultSync.ts` | `pairReplaced`, `SyncReport.replaced` |
+| `server/src/versions.ts`, `server/src/documents.ts` | `pin`: the version last seen kept by an outside save; `mine=1` on the app's own saves |
+| `ops/src/changesSince.ts` | the comparison: new text as ranges, gone text as passages |
+| `client/src/ui/changedSinceNotice.ts` | the note and Show Removed Text… |

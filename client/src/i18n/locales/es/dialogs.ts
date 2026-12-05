@@ -97,6 +97,16 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.message': 'Tu sesión ha caducado. Tus documentos están a salvo. Vuelve a iniciar sesión para verlos.',
   'dialogs.signInExpired.messageFor': 'Tu sesión de {account} ha caducado. Tus documentos están a salvo. Vuelve a iniciar sesión para verlos.',
   'dialogs.signInExpired.close': 'Cerrar',
+  'dialogs.changedSince.label': 'Qué ha cambiado',
+  'dialogs.changedSince.added.one': 'Desde la última vez que lo miró, {count} cambio está resaltado en verde.',
+  'dialogs.changedSince.added': 'Desde la última vez que lo miró, {count} cambios están resaltados en verde.',
+  'dialogs.changedSince.removed.one': 'Se eliminó {count} fragmento.',
+  'dialogs.changedSince.removed': 'Se eliminaron {count} fragmentos.',
+  'dialogs.changedSince.notText': 'Ha cambiado desde la última vez que lo miró, pero no en su texto.',
+  'dialogs.changedSince.showRemoved': 'Mostrar texto eliminado…',
+  'dialogs.changedSince.hide': 'Ocultar cambios',
+  'dialogs.changedSince.removedTitle': 'Eliminado desde la última vez',
+  'dialogs.changedSince.removedList': 'Texto eliminado',
 
   // Sync button and panel
   'dialogs.account.label': 'Cuenta',

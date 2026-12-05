@@ -397,6 +397,13 @@ export type ToWorker =
       /** The person's own edit (the Markdown Source view's text, put back): one step that Undo takes back. */
       undoable?: boolean;
     }
+  /**
+   * What changed since the person last looked (docs/unread.md): `source` is the document as they last saw it. Its new text is highlighted
+   * until they edit the document or `clearSince`; answered with `changedSince`.
+   */
+  | { type: 'changedSince'; doc: number; request: number; source: DocumentSource }
+  /** The highlights of `changedSince` go. */
+  | { type: 'clearSince'; doc: number }
   /** The stored document an embed asked for (`embed`), or none; its bytes are the file as stored. */
   | { type: 'embedFile'; request: number; file: { name: string; bytes: ArrayBuffer } | null }
   /** What is wrong in each of some lines of a plain text file (no document is involved): `sample` is the beginning of the file, which says its language. `at` asks instead for the problem under an offset of the line `texts[at.index]`. */
@@ -513,7 +520,7 @@ export interface SelectionUpdate {
   /** The thread (its first comment's id) each of `commentRects` belongs to, one per rectangle: the page draws the one being looked at stronger. */
   commentThreads?: string[];
   /** Text a change made outside the app just put in (its file changed on disk), highlighted for a moment: page id, x, y, width, height per rectangle, and how long ago it came (ms). */
-  changes?: { rects: Float64Array; age: number };
+  changes?: { rects: Float64Array; age: number; /** What changed since the person last looked: shown as it is until it is cleared, not faded. */ still?: boolean };
   /** A PDF shown as its own pages: its form fields on the pages laid out so far. */
   fields?: WireField[];
   /** A PDF shown as its own pages: the text picked to edit in place (null: none). */
@@ -608,6 +615,8 @@ export type FromWorker =
   | { type: 'journal'; doc: number; seq: number; ops: Operation[] | null }
   /** `typed`: not put in, because the document was edited here meanwhile (those edits win; `ok` is true, as nothing needs opening again). */
   | { type: 'refreshed'; request: number; ok: boolean; typed?: boolean }
+  /** The answer to `changedSince`: how many stretches of text are new and the passages that are gone, or null when it can't be compared. */
+  | { type: 'changedSince'; request: number; result: { added: number; removed: string[] } | null }
   /** The answer to a `spellText`: the marks of every line (a language whose dictionary is still loading has none yet, and `loading` says so), or the problem at `at`. */
   | { type: 'spellText'; request: number; marks: TextMark[][]; issue: SpellIssue | null; loading: boolean }
   /** The answer to a `thesaurus`: the word's meanings, null when the thesaurus doesn't have it, or `failed` when the thesaurus could not be loaded. */

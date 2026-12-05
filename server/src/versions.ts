@@ -22,6 +22,8 @@ export interface VersionRow {
   chunked: number;
   /** 1 for a version kept sealed: one of an encrypted document's (docs/encrypted-folders.md). */
   sealed?: number | null;
+  /** 1 for the version the owner last saw, kept until they see a newer one (docs/unread.md): never thinned. */
+  pinned?: number | null;
 }
 
 /** What the client sees of one. `sealed` lets the browser finish converting a document whose versions were not all done. */
@@ -90,6 +92,8 @@ export interface CheckpointOptions {
   force?: boolean;
   /** Keep it as a named version. */
   name?: string;
+  /** Keep it (whatever the gap says) as the version the owner last saw, out of the thinning's reach (docs/unread.md). */
+  pin?: boolean;
   now?: number;
 }
 
@@ -103,11 +107,12 @@ export async function checkpoint(env: Env, ownerId: string, db: UserDb, live: Li
     if (existing) {
       // This very version is kept already; a name asked for goes on it.
       if (options.name !== undefined && existing.name !== options.name) await db.run('UPDATE versions SET name = ? WHERE doc_id = ? AND version = ?', [options.name, live.id, live.updated_at]);
+      if (options.pin && !existing.pinned) await db.all('UPDATE versions SET pinned = 1 WHERE doc_id = ? AND version = ?', [live.id, live.updated_at]);
       return true;
     }
     const now = options.now ?? Date.now();
     const named = options.name !== undefined;
-    if (!options.force && !named) {
+    if (!options.force && !named && !options.pin) {
       const due = shouldCheckpoint({ lastAt: await lastVersion(db, live.id), replacedAt: live.updated_at, replacedSize: live.size, nextSize: options.nextSize ?? live.size, now });
       if (!due) return false;
     }
@@ -126,7 +131,15 @@ export async function checkpoint(env: Env, ownerId: string, db: UserDb, live: Li
       httpMetadata: object.httpMetadata ?? {},
       ...(object.customMetadata ? { customMetadata: object.customMetadata } : {}),
     });
-    await db.run('INSERT OR IGNORE INTO versions (doc_id, version, size, name, chunked, sealed) VALUES (?, ?, ?, ?, ?, ?)', [live.id, live.updated_at, size, options.name ?? null, chunked ? 1 : 0, live.encrypted ? 1 : 0]);
+    await db.run('INSERT OR IGNORE INTO versions (doc_id, version, size, name, chunked, sealed, pinned) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+      live.id,
+      live.updated_at,
+      size,
+      options.name ?? null,
+      chunked ? 1 : 0,
+      live.encrypted ? 1 : 0,
+      options.pin ? 1 : 0,
+    ]);
     return true;
   } catch (error) {
     console.error('checkpoint failed', error);
@@ -137,7 +150,8 @@ export async function checkpoint(env: Env, ownerId: string, db: UserDb, live: Li
 /** Lets go of the checkpoints the rules no longer keep (and chunks only they named). Run after a save, where it can wait for the response. */
 export async function prune(env: Env, ownerId: string, db: UserDb, docId: string, liveSize: number, now = Date.now()): Promise<void> {
   try {
-    const rows = await db.all<VersionRow>('SELECT * FROM versions WHERE doc_id = ?', [docId]);
+    // The version the owner last saw stays, whatever the rules say, until they see a newer one (docs/unread.md).
+    const rows = await db.all<VersionRow>('SELECT * FROM versions WHERE doc_id = ? AND pinned = 0', [docId]);
     if (!rows.length) return;
     const doomed = new Set(versionsToDrop(rows.map(stampOf), now, { ...CLOUD_LIMITS, maxBytes: byteBudget(liveSize) }));
     if (!doomed.size) return;

@@ -95,6 +95,16 @@ export const dialogs = {
   'dialogs.signInExpired.message': 'Your sign-in has expired. Your documents are safe. Sign in again to see them.',
   'dialogs.signInExpired.messageFor': 'Your sign-in for {account} has expired. Your documents are safe. Sign in again to see them.',
   'dialogs.signInExpired.close': 'Close',
+  'dialogs.changedSince.label': 'What changed',
+  'dialogs.changedSince.added.one': 'Since you last looked, {count} change is highlighted in green.',
+  'dialogs.changedSince.added': 'Since you last looked, {count} changes are highlighted in green.',
+  'dialogs.changedSince.removed.one': '{count} passage was removed.',
+  'dialogs.changedSince.removed': '{count} passages were removed.',
+  'dialogs.changedSince.notText': 'Changed since you last looked, but not in its text.',
+  'dialogs.changedSince.showRemoved': 'Show Removed Text…',
+  'dialogs.changedSince.hide': 'Hide Changes',
+  'dialogs.changedSince.removedTitle': 'Removed Since You Last Looked',
+  'dialogs.changedSince.removedList': 'Removed text',
 
   // Sync button and panel
   'dialogs.account.label': 'Account',

@@ -4,7 +4,7 @@
 // older version than the cloud's is merged with the cloud's when the two changed different
 // paragraphs (formats/merge.ts), and otherwise becomes a separate "(conflicted copy)" document.
 
-import { uploaded } from './unread.ts';
+import { ownChange, uploaded } from './unread.ts';
 import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, createChunked, createDocument, createDocuments, downloadDocument, listDocuments, moveDocuments, saveChunked, saveCloudVersion, saveDocument, uploadThumbnail, type ChunkSource, type CloudDocument } from './cloud.ts';
 import { CHUNK_ALGO } from './storage/chunker.ts';
 import type { Manifest } from './storage/chunker.ts';
@@ -178,7 +178,10 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
   let doc: CloudDocument;
   let conflictCopy = false;
   try {
-    doc = info.cloudId ? await (manifest ? saveChunked(info.cloudId, manifest, source, known, info.name, info.cloudUpdatedAt) : saveDocument(info.cloudId, bytes!, info.name, info.cloudUpdatedAt)) : await create(info.name);
+    const mine = ownChange(localId);
+    doc = info.cloudId
+      ? await (manifest ? saveChunked(info.cloudId, manifest, source, known, info.name, info.cloudUpdatedAt, mine) : saveDocument(info.cloudId, bytes!, info.name, info.cloudUpdatedAt, mine))
+      : await create(info.name);
   } catch (error) {
     if (!info.cloudId || !(error instanceof CloudError)) throw error;
     if (error.status === 404) {

@@ -466,6 +466,20 @@ export class LayoutChannel {
     );
   }
 
+  /** Compares the open document with `source`, the version the person last saw, and highlights what is new (docs/unread.md). */
+  changedSince(source: DocumentSource): Promise<{ added: number; removed: string[] } | null> {
+    const doc = this.doc;
+    return this.connection.ask(
+      (request) => ({ type: 'changedSince', doc, request, source }),
+      (answer) => (answer as Extract<Answer, { type: 'changedSince' }>).result,
+    );
+  }
+
+  /** Takes away the highlights of `changedSince`. */
+  clearSince(): void {
+    this.connection.send({ type: 'clearSince', doc: this.doc });
+  }
+
   /** A message about this channel's document (the connection routes them by number). */
   receive(message: Exclude<FromWorker, { request: number } | { type: 'embed' }>): void {
     if (message.doc !== this.doc || !this.listener) return;

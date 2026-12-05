@@ -97,6 +97,16 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.message': 'Ihre Anmeldung ist abgelaufen. Ihre Dokumente sind sicher. Melden Sie sich erneut an, um sie zu sehen.',
   'dialogs.signInExpired.messageFor': 'Ihre Anmeldung für {account} ist abgelaufen. Ihre Dokumente sind sicher. Melden Sie sich erneut an, um sie zu sehen.',
   'dialogs.signInExpired.close': 'Schließen',
+  'dialogs.changedSince.label': 'Was sich geändert hat',
+  'dialogs.changedSince.added.one': 'Seit Ihrem letzten Blick ist {count} Änderung grün hervorgehoben.',
+  'dialogs.changedSince.added': 'Seit Ihrem letzten Blick sind {count} Änderungen grün hervorgehoben.',
+  'dialogs.changedSince.removed.one': '{count} Abschnitt wurde entfernt.',
+  'dialogs.changedSince.removed': '{count} Abschnitte wurden entfernt.',
+  'dialogs.changedSince.notText': 'Seit Ihrem letzten Blick geändert, aber nicht im Text.',
+  'dialogs.changedSince.showRemoved': 'Entfernten Text anzeigen…',
+  'dialogs.changedSince.hide': 'Änderungen ausblenden',
+  'dialogs.changedSince.removedTitle': 'Seit Ihrem letzten Blick entfernt',
+  'dialogs.changedSince.removedList': 'Entfernter Text',
 
   // Sync button and panel
   'dialogs.account.label': 'Konto',

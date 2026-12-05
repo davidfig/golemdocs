@@ -57,6 +57,8 @@ export class SelectionLayer {
   /** Highlights over what a change made outside the app put in (page, x, y, width, height each), and when it came (performance.now()). */
   private changes: Float64Array | null = null;
   private changedAt = 0;
+  /** The highlights are of what changed since the person last looked: not faded. */
+  private still = false;
   private changeBatches: RectBatch[] = [];
 
   /** Caret width in points (Tools › Options › Accessibility); the rect shader keeps it at least one device pixel wide. */
@@ -80,6 +82,7 @@ export class SelectionLayer {
     this.buildHighlights();
     this.updateSquiggles(selection.spellMarks);
     this.changes = selection.changes?.rects.length ? selection.changes.rects : null;
+    this.still = !!selection.changes?.still;
     if (selection.changes) this.changedAt = performance.now() - selection.changes.age;
     this.caret = selection.caret;
     this.focus = selection.focus;
@@ -196,7 +199,7 @@ export class SelectionLayer {
 
   /** A change made outside the app is still highlighted: keep drawing frames while it fades. */
   get fading(): boolean {
-    return this.changes !== null;
+    return this.changes !== null && !this.still;
   }
 
   /** The highlights over what a change made outside the app put in, for visible pages, as faded as they are by now. */
@@ -205,7 +208,8 @@ export class SelectionLayer {
     this.changeBatches = [];
     const marks = this.changes;
     if (!marks) return [];
-    const alpha = changeAlpha(performance.now() - this.changedAt);
+    // What changed since the person last looked stays as it is, unfaded.
+    const alpha = changeAlpha(this.still ? 0 : performance.now() - this.changedAt);
     if (alpha <= 0) {
       this.changes = null;
       return [];

@@ -97,6 +97,14 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.message': '你的登入已過期。你的文件很安全。請重新登入以查看。',
   'dialogs.signInExpired.messageFor': '{account} 的登入已過期。你的文件很安全。請重新登入以查看。',
   'dialogs.signInExpired.close': '關閉',
+  'dialogs.changedSince.label': '變更內容',
+  'dialogs.changedSince.added': '自你上次查看以來，有 {count} 處變更以綠色醒目提示。',
+  'dialogs.changedSince.removed': '刪除了 {count} 段內容。',
+  'dialogs.changedSince.notText': '自你上次查看以來已變更，但內文沒有變化。',
+  'dialogs.changedSince.showRemoved': '顯示已刪除的文字…',
+  'dialogs.changedSince.hide': '隱藏變更',
+  'dialogs.changedSince.removedTitle': '自上次查看以來刪除的內容',
+  'dialogs.changedSince.removedList': '已刪除的文字',
 
   // Sync button and panel
   'dialogs.account.label': '帳戶',

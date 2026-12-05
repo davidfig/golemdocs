@@ -297,3 +297,60 @@ test('only the owner has a trash', async () => {
   assert.deepEqual(await (await call(EDITOR, 'GET', '/api/trash')).json(), []);
   assert.equal((await call(EDITOR, 'POST', `/api/trash/${doc.id}/restore`)).status, 404);
 });
+
+// The version the person last saw (docs/unread.md, "What changed"): a save from outside the app over it keeps it until they see a newer one.
+const seen = (body: unknown) => call(OWNER, 'POST', '/api/seen', json(body));
+async function saveAs(doc: { id: string; updatedAt: number }, data: Uint8Array, after: number, mine: boolean): Promise<{ id: string; updatedAt: number }> {
+  clock += after;
+  const response = await call(OWNER, 'PUT', `/api/documents/${doc.id}?base=${doc.updatedAt}${mine ? '&mine=1' : ''}`, { body: data, type: DOCX });
+  assert.equal(response.status, 200, await response.clone().text());
+  return (await response.json()) as any;
+}
+
+test('an outside save over the version last seen keeps it, past the history rules, until a newer one is seen', async () => {
+  const doc = await create(bytes(1));
+  await call(OWNER, 'GET', '/api/seen'); // the account starts keeping marks
+  let at = await saveAs(doc, bytes(2), MIN, true);
+  await seen({ read: [{ id: doc.id, version: at.updatedAt }] });
+  const lastSeen = at.updatedAt;
+  // Within a minute of the last checkpoint, which the rules alone would not keep.
+  at = await saveAs(at, bytes(3), 1000, false);
+  assert.ok((await versions(doc.id)).some((v) => v.version === lastSeen), 'the version last seen is kept');
+  // Months of the person's own saves later, it is still there.
+  for (let i = 0; i < 60; i++) at = await saveAs(at, bytes(10 + (i % 50)), 2 * DAY, true);
+  await Promise.all(w.background);
+  assert.ok((await versions(doc.id)).some((v) => v.version === lastSeen), 'thinning leaves it');
+  assert.deepEqual(new Set(await bytesOf(await call(OWNER, 'GET', `/api/documents/${doc.id}/versions/${lastSeen}`))), new Set([2]));
+  // Seen newer: it goes back to the rules, which let a version that old go at the next save.
+  await seen({ read: [{ id: doc.id, version: at.updatedAt }] });
+  at = await saveAs(at, bytes(99), DAY, true);
+  await Promise.all(w.background);
+  assert.ok(!(await versions(doc.id)).some((v) => v.version === lastSeen), 'released once a newer version is seen');
+});
+
+test('the person’s own saves, and saves over a version not seen, keep nothing extra', async () => {
+  const doc = await create(bytes(1));
+  await call(OWNER, 'GET', '/api/seen');
+  let at = await saveAs(doc, bytes(2), MIN, true);
+  await seen({ read: [{ id: doc.id, version: at.updatedAt }] });
+  const count = (await versions(doc.id)).length;
+  at = await saveAs(at, bytes(3), 1000, true); // the app's own save over what was seen
+  assert.equal((await versions(doc.id)).length, count);
+  await seen({ unread: [doc.id] }); // marked unread: nothing to keep
+  at = await saveAs(at, bytes(4), 1000, false);
+  assert.equal((await versions(doc.id)).length, count);
+});
+
+test('a document seen only through the baseline keeps the version before the first outside save; Mark All as Read lets it go', async () => {
+  const doc = await create(bytes(1));
+  clock += MIN;
+  await call(OWNER, 'GET', '/api/seen');
+  let at = await saveAs(doc, bytes(2), 1000, false);
+  assert.ok((await versions(doc.id)).some((v) => v.version === doc.updatedAt));
+  at = await saveAs(at, bytes(3), 1000, false); // unread already: no second one
+  assert.deepEqual((await versions(doc.id)).map((v) => v.version), [doc.updatedAt]);
+  await seen({ all: true });
+  for (let i = 0; i < 50; i++) at = await saveAs(at, bytes(10 + i), 3 * DAY, true);
+  await Promise.all(w.background);
+  assert.ok(!(await versions(doc.id)).some((v) => v.version === doc.updatedAt));
+});

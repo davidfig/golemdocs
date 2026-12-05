@@ -127,6 +127,11 @@ export function wroteFromOutside(localId: string): void {
   outside.add(localId);
 }
 
+/** Whether the next upload of this browser copy is the person's own change (not the AI chat's or a script's). */
+export function ownChange(localId: string): boolean {
+  return !outside.has(localId);
+}
+
 /** Who hears of the person's own uploads (the app's UnreadStore). */
 export function onOwnUpload(handler: typeof ownUpload): void {
   ownUpload = handler;

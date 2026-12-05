@@ -97,6 +97,16 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.message': 'Votre session a expiré. Vos documents sont en sécurité. Reconnectez-vous pour les voir.',
   'dialogs.signInExpired.messageFor': 'Votre session pour {account} a expiré. Vos documents sont en sécurité. Reconnectez-vous pour les voir.',
   'dialogs.signInExpired.close': 'Fermer',
+  'dialogs.changedSince.label': 'Ce qui a changé',
+  'dialogs.changedSince.added.one': 'Depuis votre dernière lecture, {count} modification est surlignée en vert.',
+  'dialogs.changedSince.added': 'Depuis votre dernière lecture, {count} modifications sont surlignées en vert.',
+  'dialogs.changedSince.removed.one': '{count} passage a été supprimé.',
+  'dialogs.changedSince.removed': '{count} passages ont été supprimés.',
+  'dialogs.changedSince.notText': 'Modifié depuis votre dernière lecture, mais pas dans son texte.',
+  'dialogs.changedSince.showRemoved': 'Afficher le texte supprimé…',
+  'dialogs.changedSince.hide': 'Masquer les modifications',
+  'dialogs.changedSince.removedTitle': 'Supprimé depuis votre dernière lecture',
+  'dialogs.changedSince.removedList': 'Texte supprimé',
 
   // Sync button and panel
   'dialogs.account.label': 'Compte',

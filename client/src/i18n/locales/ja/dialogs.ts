@@ -97,6 +97,14 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.message': 'サインインの有効期限が切れました。ドキュメントは安全です。表示するには、もう一度サインインしてください。',
   'dialogs.signInExpired.messageFor': '{account} のサインインの有効期限が切れました。ドキュメントは安全です。表示するには、もう一度サインインしてください。',
   'dialogs.signInExpired.close': '閉じる',
+  'dialogs.changedSince.label': '変更点',
+  'dialogs.changedSince.added': '前回見たときから変わった {count} 箇所が緑色で強調表示されています。',
+  'dialogs.changedSince.removed': '{count} 箇所が削除されました。',
+  'dialogs.changedSince.notText': '前回見たときから変更されていますが、本文は変わっていません。',
+  'dialogs.changedSince.showRemoved': '削除されたテキストを表示…',
+  'dialogs.changedSince.hide': '変更を隠す',
+  'dialogs.changedSince.removedTitle': '前回から削除されたテキスト',
+  'dialogs.changedSince.removedList': '削除されたテキスト',
 
   // Sync button and panel
   'dialogs.account.label': 'アカウント',

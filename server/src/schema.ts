@@ -162,4 +162,7 @@ export const USER_MIGRATIONS: string[][] = [
        PRIMARY KEY (doc_id, key)
      )`,
   ],
+  // 16: the version of each document the person last saw, kept until they see a newer one (docs/unread.md, "What changed"): `pinned` is set
+  // on the checkpoint a save from outside the app made of a version they had seen, and the history rules never let it go while it is set.
+  [`ALTER TABLE versions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`],
 ];

@@ -260,10 +260,11 @@ export async function createChunked(given: string, manifest: Manifest, source: C
 }
 
 /** Replaces a document's bytes with its chunks, sending those not in `known` (see `saveDocument` for `base`). */
-export async function saveChunked(id: string, manifest: Manifest, source: ChunkSource, known: ReadonlySet<string>, name?: string, base?: number): Promise<CloudDocument> {
+export async function saveChunked(id: string, manifest: Manifest, source: ChunkSource, known: ReadonlySet<string>, name?: string, base?: number, mine = false): Promise<CloudDocument> {
   const params = new URLSearchParams();
   if (name) params.set('name', await nameToSend(name, { id }));
   if (base !== undefined) params.set('base', String(base));
+  if (mine) params.set('mine', '1');
   return sendChunked('PUT', `/api/documents/${id}${params.size ? `?${params}` : ''}`, manifest, source, known);
 }
 
@@ -304,10 +305,12 @@ export async function createDocuments(documents: readonly NewDocument[]): Promis
  * Replaces a document's bytes. With `base` (the `updatedAt` this copy started from), fails with
  * status 409 if it was changed elsewhere since, instead of overwriting that.
  */
-export async function saveDocument(id: string, bytes: Uint8Array, name?: string, base?: number): Promise<CloudDocument> {
+export async function saveDocument(id: string, bytes: Uint8Array, name?: string, base?: number, mine = false): Promise<CloudDocument> {
   const params = new URLSearchParams();
   if (name) params.set('name', await nameToSend(name, { id }));
   if (base !== undefined) params.set('base', String(base));
+  // The person's own change, sent from the app: the account keeps no copy of what it replaces as the version they last saw (docs/unread.md).
+  if (mine) params.set('mine', '1');
   const query = params.size ? `?${params}` : '';
   const response = await send(`/api/documents/${id}${query}`, {
     method: 'PUT',

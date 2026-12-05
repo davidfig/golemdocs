@@ -5,7 +5,7 @@
 import { isMathInline, paragraphLength, sha256Hex, sharedMediaHash, sharedMediaPart, paragraphText, plainText, type DocumentProperties, type Inline, type Paragraph, runPropertiesAt, StyleResolver, WordDocument, type ParagraphProperties, type RunProperties } from '@golemdocs/docx';
 import { Editor, type Command } from '@golemdocs/editor';
 import { wordRange } from '@golemdocs/editor/textUnits';
-import { diffDocuments, Replica, ROOM_POLICY, type ClientMessage, type DocumentChange, type HistorySnapshot, type Pos, type Operation, type RunFormat, type Pointer, type Selection as OpSelection } from '@golemdocs/ops';
+import { changesSince, diffDocuments, Replica, ROOM_POLICY, type ClientMessage, type DocumentChange, type HistorySnapshot, type Pos, type Operation, type RunFormat, type Pointer, type Selection as OpSelection } from '@golemdocs/ops';
 import { cloudRoomTransport } from '../collab/cloudRoom.ts';
 import { RoomClient, type RoomHost, type RoomStart } from '../collab/roomClient.ts';
 import {
@@ -490,6 +490,8 @@ class OpenDocument {
   reveal = false;
   /** Text a change made outside the app put in (see `refresh`), highlighted for a moment from `at`. */
   private changeMarks: { marks: DocumentChange[]; at: number } | null = null;
+  /** What changed since the person last looked (docs/unread.md), highlighted until they type (`typedAt` moves) or it is cleared. */
+  private sinceMarks: { marks: DocumentChange[]; typed: number } | null = null;
   /** Where the top of the view was in the text before that change (a position, and how far below its line), kept there until it is laid out. */
   /** `screen`: how far below the top of the view it is kept, in points (none: at the top). */
   private keepView: { pos: Pos; dy: number; screen?: number } | null = null;
@@ -738,19 +740,44 @@ class OpenDocument {
     return caret ? { page: caret.page.id, y: caret.y + keepView.dy, ...(keepView.screen && { screen: keepView.screen }) } : undefined;
   }
 
-  /** The highlights over what a change made outside the app put in, while they last. */
+  /** The highlights over what a change made outside the app put in, while they last; then over what changed since the person last looked. */
   private changeRects(editor: Editor): SelectionUpdate['changes'] {
+    const pack = (list: readonly DocumentChange[]) => {
+      const rects = list.flatMap((m) => editor.rectsFor({ anchor: { paragraph: m.paragraph, offset: m.from }, focus: { paragraph: m.paragraph, offset: m.to } }));
+      const packed = new Float64Array(rects.length * 5);
+      rects.forEach((r, i) => packed.set([r.page.id, r.x, r.y, r.width, r.height], i * 5));
+      return packed;
+    };
     const marks = this.changeMarks;
-    if (!marks) return undefined;
-    const age = performance.now() - marks.at;
-    if (age >= CHANGE_MS) {
+    if (marks) {
+      const age = performance.now() - marks.at;
+      if (age < CHANGE_MS) return { rects: pack(marks.marks), age };
       this.changeMarks = null;
-      return undefined;
     }
-    const rects = marks.marks.flatMap((m) => editor.rectsFor({ anchor: { paragraph: m.paragraph, offset: m.from }, focus: { paragraph: m.paragraph, offset: m.to } }));
-    const packed = new Float64Array(rects.length * 5);
-    rects.forEach((r, i) => packed.set([r.page.id, r.x, r.y, r.width, r.height], i * 5));
-    return { rects: packed, age };
+    // Edited since: the marks would no longer be on the text they were about.
+    if (this.sinceMarks && this.sinceMarks.typed !== this.typedAt) this.sinceMarks = null;
+    return this.sinceMarks ? { rects: pack(this.sinceMarks.marks), age: 0, still: true } : undefined;
+  }
+
+  /** What changed since the person last looked: `source` is the version they last saw (docs/unread.md). Null when it can't be compared. */
+  async changedSince(source: DocumentSource): Promise<{ added: number; removed: string[] } | null> {
+    const { editor, document, replica } = this;
+    if (!this.isSetUp || this.closed || !editor || !document || !replica) return null;
+    if (this.annotator || this.layers || this.vectorLayers || this.format === 'pdf' || isLayeredFormat(this.format)) return null;
+    const typed = this.typedAt;
+    const loaded = await load(source, await fontsReady);
+    if (!loaded.document || loaded.lens !== this.format || this.closed || this.editor !== editor || this.document !== document) return null;
+    const found = changesSince(loaded.document.body, document.body);
+    const marks = found.added.map((a) => ({ paragraph: replica.id(a.paragraph), from: a.from, to: a.to }));
+    this.sinceMarks = marks.length && this.typedAt === typed ? { marks, typed } : null;
+    this.sendSelection();
+    return { added: marks.length, removed: found.removed };
+  }
+
+  clearSince(): void {
+    if (!this.sinceMarks) return;
+    this.sinceMarks = null;
+    this.sendSelection();
   }
 
   sendSelection(): void {
@@ -3874,6 +3901,17 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       break;
     case 'restoreLayerHistory':
       if (target) target.restoreLayerHistory(message.history);
+      break;
+    case 'changedSince':
+      void (target ? target.changedSince(message.source) : Promise.resolve(null))
+        .catch((e: unknown) => {
+          console.error(e);
+          return null;
+        })
+        .then((result) => post({ type: 'changedSince', request: message.request, result }));
+      break;
+    case 'clearSince':
+      target?.clearSince();
       break;
     case 'refresh':
       void (target ? target.refresh(message.source, message.view, message.changes, message.undoable) : Promise.resolve(false))

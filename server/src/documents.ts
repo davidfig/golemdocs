@@ -17,6 +17,7 @@ import { checkpoint, chunksToDelete, describeVersion, prune, removeVersions, rep
 import { editableFolder, forgetFolders } from './folderShares.ts';
 import { accessFor, canWrite, dropPublicLink, dropSharing, forgetDocuments, makePublicLink, person, publicLinkOf, sharer, publicShare, registerOwner, registerOwners, sharedWith, sharesOf, shareWith, unshare, userByEmail, viewShare, viewTokenFor, type Access, type Role, type ShareRole } from './sharing.ts';
 import { dropPublicListeners, endRooms, kickFromRoom, listenToRoom, rejoinRoom, roomAllowsSave, roomSaved } from './roomGate.ts';
+import { sawVersion } from './seen.ts';
 import { requireRoom } from './storage.ts';
 import { hasSync, subscriptionRequired } from './subscriptions.ts';
 import { cloudStorageConfigured, existingUserDb, userDb, type UserDb } from './userDb.ts';
@@ -959,7 +960,11 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     let added: string[] = [];
     let dropped: string[] = [];
     // Keep what this save replaces, when the rules say it is due (versions.ts). Before the bytes go in, and never a reason to refuse the save.
-    if (!converting) await checkpoint(env, ownerId, db, row, { nextSize, ...(current ? { etag: current.etag } : {}) });
+    // A save from outside the app (`mine=1` is the owner's app sending what they wrote) over a version the owner had seen keeps that version
+    // until they see a newer one, so the app can show what changed since (docs/unread.md).
+    const mine = url.searchParams.get('mine') === '1' && userId === ownerId;
+    const pin = !converting && !mine && (await sawVersion(db, id, row.updated_at).catch(() => false));
+    if (!converting) await checkpoint(env, ownerId, db, row, { nextSize, ...(current ? { etag: current.etag } : {}), ...(pin ? { pin: true } : {}) });
     if (delta) {
       const saved = await applyDelta(env, ownerId, id, row.r2_key, body, await previousManifest(env, row.r2_key), { maxBytes: MAX_BYTES, ...(encrypted ? { sealedWith: key } : {}), ...(current ? { etagMatches: current.etag } : {}) });
       ({ added, dropped } = saved);

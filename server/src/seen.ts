@@ -60,6 +60,17 @@ async function baseline(db: UserDb): Promise<{ before: number; changedAt: number
   return { before: row!.seen_before, changedAt: row!.changed_at };
 }
 
+/**
+ * Whether the person had seen this version of a document (its `updated_at`): their mark is at it or later, or, with no mark, it is older
+ * than the baseline. False while nothing is kept (they never asked for their marks).
+ */
+export async function sawVersion(db: UserDb, docId: string, version: number): Promise<boolean> {
+  const mark = await db.first<{ version: number }>('SELECT version FROM seen_marks WHERE doc_id = ?', [docId]);
+  if (mark) return mark.version > 0 && mark.version >= version;
+  const base = await db.first<{ seen_before: number }>('SELECT seen_before FROM seen_baseline WHERE id = 1', []);
+  return !!base && version < base.seen_before;
+}
+
 async function stampOf(db: UserDb, changedAt: number): Promise<number> {
   const row = await db.first<{ latest: number | null; comments: number | null }>(
     'SELECT (SELECT MAX(seen_at) FROM seen_marks) AS latest, (SELECT MAX(seen_at) FROM seen_comments) AS comments',
@@ -99,6 +110,8 @@ export async function handleSeen(request: Request, db: UserDb | null): Promise<R
       await db.all('DELETE FROM seen_marks', []);
       // Their comments fall back on the baseline too (client/src/unread.ts).
       await db.all('DELETE FROM seen_comments', []);
+      // Nothing is unread now, so no version needs keeping as the one last seen (the history rules take them back).
+      await db.all('UPDATE versions SET pinned = 0 WHERE pinned = 1', []);
     }
     for (const { id, version } of read) {
       // Only ever forward, and only a real change moves `seen_at` (which other devices watch).
@@ -106,6 +119,8 @@ export async function handleSeen(request: Request, db: UserDb | null): Promise<R
         'INSERT INTO seen_marks (doc_id, version, seen_at) VALUES (?, ?, ?) ON CONFLICT(doc_id) DO UPDATE SET version = excluded.version, seen_at = excluded.seen_at WHERE excluded.version > seen_marks.version',
         [id, version, now],
       );
+      // A version kept as the one last seen goes back to the history rules once a newer one is seen.
+      await db.all('UPDATE versions SET pinned = 0 WHERE doc_id = ? AND pinned = 1 AND version < (SELECT version FROM seen_marks WHERE doc_id = ?)', [id, id]);
     }
     for (const id of unread) {
       await db.all('INSERT INTO seen_marks (doc_id, version, seen_at) VALUES (?, 0, ?) ON CONFLICT(doc_id) DO UPDATE SET version = 0, seen_at = excluded.seen_at', [id, now]);

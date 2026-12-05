@@ -97,6 +97,16 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.message': 'Il tuo accesso è scaduto. I tuoi documenti sono al sicuro. Accedi di nuovo per vederli.',
   'dialogs.signInExpired.messageFor': 'Il tuo accesso per {account} è scaduto. I tuoi documenti sono al sicuro. Accedi di nuovo per vederli.',
   'dialogs.signInExpired.close': 'Chiudi',
+  'dialogs.changedSince.label': 'Cosa è cambiato',
+  'dialogs.changedSince.added.one': 'Dall’ultima volta che l’hai guardato, {count} modifica è evidenziata in verde.',
+  'dialogs.changedSince.added': 'Dall’ultima volta che l’hai guardato, {count} modifiche sono evidenziate in verde.',
+  'dialogs.changedSince.removed.one': '{count} passaggio è stato rimosso.',
+  'dialogs.changedSince.removed': '{count} passaggi sono stati rimossi.',
+  'dialogs.changedSince.notText': 'Cambiato dall’ultima volta che l’hai guardato, ma non nel testo.',
+  'dialogs.changedSince.showRemoved': 'Mostra testo rimosso…',
+  'dialogs.changedSince.hide': 'Nascondi modifiche',
+  'dialogs.changedSince.removedTitle': 'Rimosso dall’ultima volta',
+  'dialogs.changedSince.removedList': 'Testo rimosso',
 
   // Sync button and panel
   'dialogs.account.label': 'Account',

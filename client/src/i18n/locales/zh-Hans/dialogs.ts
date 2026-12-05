@@ -97,6 +97,14 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.message': '你的登录已过期。你的文档很安全。请重新登录以查看它们。',
   'dialogs.signInExpired.messageFor': '{account} 的登录已过期。你的文档很安全。请重新登录以查看它们。',
   'dialogs.signInExpired.close': '关闭',
+  'dialogs.changedSince.label': '更改内容',
+  'dialogs.changedSince.added': '自你上次查看以来，有 {count} 处更改以绿色突出显示。',
+  'dialogs.changedSince.removed': '删除了 {count} 段内容。',
+  'dialogs.changedSince.notText': '自你上次查看以来已更改，但正文没有变化。',
+  'dialogs.changedSince.showRemoved': '显示已删除的文本…',
+  'dialogs.changedSince.hide': '隐藏更改',
+  'dialogs.changedSince.removedTitle': '自上次查看以来删除的内容',
+  'dialogs.changedSince.removedList': '已删除的文本',
 
   // Sync button and panel
   'dialogs.account.label': '账户',

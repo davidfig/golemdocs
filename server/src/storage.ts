@@ -69,11 +69,14 @@ export async function roomForHistory(env: Env, ownerId: string, db: UserDb, byte
 /** How many of the oldest automatic versions to look at in one go. */
 const PAGE = 200;
 
-/** Lets go of the account's oldest automatic versions, whatever document they are of, until `excess` bytes are free. Returns whether they are. */
+/**
+ * Lets go of the account's oldest automatic versions, whatever document they are of, until `excess` bytes are free. Returns whether they are.
+ * The versions the person last saw (`pinned`, docs/unread.md) go last.
+ */
 async function freeHistory(env: Env, ownerId: string, db: UserDb, excess: number): Promise<boolean> {
   let freed = 0;
   while (freed < excess) {
-    const rows = await db.all<VersionRow>(`SELECT * FROM versions WHERE name IS NULL ORDER BY version ASC LIMIT ${PAGE}`);
+    const rows = await db.all<VersionRow>(`SELECT * FROM versions WHERE name IS NULL ORDER BY pinned ASC, version ASC LIMIT ${PAGE}`);
     if (!rows.length) return false;
     const going: VersionRow[] = [];
     for (const row of rows) {

@@ -69,3 +69,42 @@
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* What changed (changedSinceNotice.ts): Previous and Next around "2 of 5", and Review Changes… to the right. */
+.wm-version-notice.wm-changed-since {
+  width: 320px;
+}
+
+.wm-changed-since-actions {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.wm-changed-since-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wm-button.wm-changed-since-step {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  width: 28px;
+  padding: 0;
+}
+
+.wm-changed-since-step svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.wm-changed-since-position {
+  min-width: 3em;
+  text-align: center;
+}
+
+.wm-changed-since [hidden] {
+  display: none;
+}

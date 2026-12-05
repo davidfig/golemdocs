@@ -10,7 +10,7 @@ import type { LookUp } from '../spelling/thesaurus.ts';
 import type { A11yHeading, A11yPage, OutlineNode } from './a11y.ts';
 import { clock } from './taskLog.ts';
 import type { ObjectHistory } from './objectSync.ts';
-import { layoutWorkerName, type DocumentSource, type FromWorker, type LayoutTimings, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type TextMark, type ToWorker, type WireCommand } from './protocol.ts';
+import { layoutWorkerName, type DocumentSource, type FromWorker, type LayoutTimings, type LayoutUpdate, type ReviewSummary, type RoomOptions, type SectionAt, type RoomState, type SelectionUpdate, type SpellIssue, type TextMark, type ToWorker, type WireCommand } from './protocol.ts';
 
 /** Callbacks for one document. None fire after another document is opened. */
 /** A picture as it stands: its own file, the shapes over it, and this person's steps over them. */
@@ -46,8 +46,8 @@ export interface DocumentListener {
   roomFlush(): void;
   /** Another person's edit changed the document. */
   remoteEdit(): void;
-  /** The highlights of what changed since the person last looked went (they typed, or the text changed under them). */
-  sinceCleared?(): void;
+  /** The changes shown in the document changed: a change came from outside the app (`fresh`), or one went with its text; null when none are left. */
+  review?(review: ReviewSummary | null): void;
   /** Other people's mouse pointers moved. */
   pointers(pointers: { page: number; x: number; y: number; color: number; name: string; picture: string | null }[]): void;
   /** The document failed to open or update. `crashed`: the worker itself failed (not the file), and `message` is what it said or the app's own words for it. */
@@ -457,10 +457,10 @@ export class LayoutChannel {
    * the top of the view) where it is. False when that can't be done: open the document again instead. 'typed' when it was edited here
    * meanwhile: those edits win and nothing was put in.
    */
-  refresh(source: DocumentSource, view: { page: number; x: number; y: number } | null, changes?: number, undoable = false): Promise<boolean | 'typed'> {
+  refresh(source: DocumentSource, view: { page: number; x: number; y: number } | null, changes?: number, undoable = false, quiet = false): Promise<boolean | 'typed'> {
     const doc = this.doc;
     return this.connection.ask(
-      (request) => ({ type: 'refresh', doc, request, source, view, ...(changes !== undefined && { changes }), ...(undoable && { undoable }) }),
+      (request) => ({ type: 'refresh', doc, request, source, view, ...(changes !== undefined && { changes }), ...(undoable && { undoable }), ...(quiet && { quiet }) }),
       (answer) => {
         const refreshed = answer as Extract<Answer, { type: 'refreshed' }>;
         return refreshed.typed ? 'typed' : refreshed.ok;
@@ -468,8 +468,8 @@ export class LayoutChannel {
     );
   }
 
-  /** Compares the open document with `source`, the version the person last saw, and highlights what is new (docs/unread.md). */
-  changedSince(source: DocumentSource): Promise<{ added: number; removed: string[] } | null> {
+  /** Compares the open document with `source`, the version the person last saw, and shows what changed (docs/unread.md). */
+  changedSince(source: DocumentSource): Promise<ReviewSummary | null> {
     const doc = this.doc;
     return this.connection.ask(
       (request) => ({ type: 'changedSince', doc, request, source }),
@@ -477,17 +477,31 @@ export class LayoutChannel {
     );
   }
 
-  /** Takes away the highlights of `changedSince`. */
+  /** The changes shown in the document go: the person is done with them. */
   clearSince(): void {
     this.connection.send({ type: 'clearSince', doc: this.doc });
   }
 
-  /** Selects and shows the next (or previous) stretch of new text that `changedSince` highlighted. */
-  goToSince(backward: boolean): Promise<{ text: string; index: number; count: number } | null> {
+  /** Edits made for someone else (the AI chat's model) begin, or end: then what they changed is shown, as an outside change is. */
+  outsideChanges(begin: boolean): void {
+    this.connection.send({ type: 'outsideChanges', doc: this.doc, begin });
+  }
+
+  /** Puts the caret at the next (or previous) section of the changes shown, and shows it. */
+  goToSince(backward: boolean): Promise<SectionAt | null> {
     const doc = this.doc;
     return this.connection.ask(
       (request) => ({ type: 'goToSince', doc, request, backward }),
       (answer) => (answer as Extract<Answer, { type: 'goneToSince' }>).result,
+    );
+  }
+
+  /** A copy of the document with every change shown in place (new text underlined, gone text struck through), as .docx bytes. */
+  compareCopy(): Promise<ArrayBuffer | null> {
+    const doc = this.doc;
+    return this.connection.ask(
+      (request) => ({ type: 'compareCopy', doc, request }),
+      (answer) => (answer as Extract<Answer, { type: 'compareCopy' }>).bytes,
     );
   }
 
@@ -538,8 +552,8 @@ export class LayoutChannel {
       case 'remoteEdit':
         this.listener.remoteEdit();
         break;
-      case 'sinceCleared':
-        this.listener.sinceCleared?.();
+      case 'review':
+        this.listener.review?.(message.review);
         break;
       case 'pointers':
         this.listener.pointers(message.pointers);

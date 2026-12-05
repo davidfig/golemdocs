@@ -41,6 +41,11 @@ export class Replica {
   private client: CollabClient | null = null;
   /** Told of every change made here: edits, undo and redo, and edits from outside the app. Others' changes in a room are not (see `receive`). */
   onTransaction: ((transaction: Transaction) => void) | null = null;
+  /**
+   * Told how positions moved after every change to the document, whoever made it (here, outside the app, or others in a room): for
+   * things kept by position that should follow the text, such as the changes being shown (changeSet.ts).
+   */
+  onMapping: ((mapping: Mapping) => void) | null = null;
 
   constructor(readonly doc: WordDocument, options: ReplicaOptions = {}) {
     this.engine = new Engine(doc);
@@ -73,6 +78,7 @@ export class Replica {
     const transaction = this.transaction(ops);
     this.history.record(transaction.id, applied.inverse, options.before ?? null, options.after ?? null, options.group);
     this.client?.commit(transaction, applied.steps);
+    this.moved(applied);
     return { applied, transaction };
   }
 
@@ -89,6 +95,7 @@ export class Replica {
     if (options.undoable) this.history.record(transaction.id, applied.inverse, null, null);
     else this.history.map(mapping, 0, mapping.length);
     this.client?.commit(transaction, applied.steps);
+    this.onMapping?.(mapping);
     return { applied, mapping };
   }
 
@@ -111,7 +118,15 @@ export class Replica {
     const transaction = this.transaction(ops);
     done(entry, transaction.id, applied.inverse);
     this.client?.commit(transaction, applied.steps);
+    this.moved(applied);
     return { applied, transaction, selection: entry[restore] };
+  }
+
+  private moved(applied: Applied): void {
+    if (!this.onMapping) return;
+    const mapping = new Mapping();
+    mapping.appendAll(applied.maps);
+    this.onMapping(mapping);
   }
 
   // --- Collaboration ---------------------------------------------------------------------
@@ -155,6 +170,7 @@ export class Replica {
     if (change) {
       this.history.map(change.mapping, change.remoteFrom, change.remoteTo);
       for (const { tx, inverse } of change.rebased) this.history.rebased(tx, inverse);
+      this.onMapping?.(change.mapping);
     }
     return change;
   }

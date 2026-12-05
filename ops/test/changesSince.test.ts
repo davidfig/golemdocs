@@ -11,7 +11,7 @@ const body = (...texts: string[]): Block[] => texts.map(para);
 /** The new text, as the strings it marks. */
 const marked = (now: Block[], old: Block[]) => {
   const found = changesSince(old, now);
-  return { added: found.added.map((a) => paragraphText(a.paragraph).slice(a.from, a.to)), removed: found.removed };
+  return { added: found.added.map((a) => paragraphText(a.paragraph).slice(a.from, a.to)), removed: found.removed.map((r) => r.text) };
 };
 
 test('the same text: nothing changed', () => {
@@ -80,4 +80,42 @@ test('a long document with a paragraph added near the top and one changed near t
 
 test('a picture in removed text reads as a space', () => {
   assert.deepEqual(marked(body('One.'), body('One.', 'See ￼ here.')).removed, ['See here.']);
+});
+
+test('gone words are kept where they were: before the new words that took their place', () => {
+  const now = body('The quick red fox jumps over the dog.');
+  const found = changesSince(body('The quick brown fox jumps over the lazy dog.'), now);
+  assert.deepEqual(
+    found.removed.map((r) => [r.paragraph === now[0], r.offset, r.text, r.block]),
+    [
+      [true, 10, 'brown', undefined],
+      [true, 33, 'lazy', undefined],
+    ],
+  );
+});
+
+test('gone paragraphs are kept before the paragraph that follows them, with their own properties', () => {
+  const now = body('One.', 'Four.');
+  const old = body('One.', 'Two.', 'Three.', 'Four.');
+  (old[1] as Paragraph).properties = { style: 'Heading2' };
+  const [gone] = changesSince(old, now).removed;
+  assert.equal(gone!.paragraph, now[1]);
+  assert.equal(gone!.offset, 0);
+  assert.deepEqual(gone!.block, { properties: [{ style: 'Heading2' }, {}], after: false });
+});
+
+test('paragraphs gone from the end are kept after the last one', () => {
+  const now = body('One.', 'Two.');
+  const [gone] = changesSince(body('One.', 'Two.', 'Three.'), now).removed;
+  assert.equal(gone!.paragraph, now[1]);
+  assert.equal(gone!.offset, 4);
+  assert.equal(gone!.block?.after, true);
+});
+
+test('a paragraph replaced by a new one: the gone one is kept before the new one', () => {
+  const now = body('Pack.', 'Rent a car at the port.');
+  const [gone] = changesSince(body('Pack.', 'Call the hotel.'), now).removed;
+  assert.equal(gone!.paragraph, now[1]);
+  assert.equal(gone!.offset, 0);
+  assert.equal(gone!.block?.after, false);
 });

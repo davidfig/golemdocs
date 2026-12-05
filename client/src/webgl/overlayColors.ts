@@ -51,3 +51,20 @@ export function changeAlpha(age: number): number {
   if (age <= hold) return CHANGED_ALPHA;
   return Math.max(0, CHANGED_ALPHA * (1 - (age - hold) / (CHANGE_MS - hold)));
 }
+
+/** Where text is gone (the changes shown, docs/unread.md): a small red triangle pointing down at the place, over the top of its line. */
+export const REMOVED_MARK = packColor(0xd0312d);
+const WEDGE_WIDTH = 8;
+const WEDGE_ROWS = 6;
+const WEDGE_ROW = 1;
+
+/** The rows of that triangle for a caret at (x, y): [x, y, width, height] each, widest at the top. */
+export function wedgeRects(x: number, y: number): number[][] {
+  const out: number[][] = [];
+  const top = y - WEDGE_ROW * 2;
+  for (let i = 0; i < WEDGE_ROWS; i++) {
+    const width = Math.max(0.8, WEDGE_WIDTH * (1 - i / WEDGE_ROWS));
+    out.push([x - width / 2, top + i * WEDGE_ROW, width, WEDGE_ROW]);
+  }
+  return out;
+}

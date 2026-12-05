@@ -2,13 +2,14 @@
 // What changed in a document since the person last looked at it (docs/unread.md, "What changed"): the version they last saw compared with
 // the one open now, for showing, not for editing. Unlike `diffDocuments`, which has to rebuild the new document exactly and gives up on
 // anything it can't, this only reads the text, so it always has an answer: the text that is new (or changed), as ranges of the open
-// document's paragraphs, and the passages that are gone, as text.
+// document's paragraphs, and the passages that are gone, as text with the place they were (so they can be marked there, and put back
+// struck through in a copy made to show the changes, see changeSet.ts).
 //
 // Paragraphs are matched as wholes by their text (a longest common subsequence, after the common start and end). A stretch of paragraphs
 // that changed is paired up, old with new, in order, while each pair shares enough words to be "the same paragraph, edited"; a pair is then
 // compared word by word. Whatever is left over is all new, or all gone.
 
-import { paragraphsIn, paragraphText, type Block, type Paragraph } from '@golemdocs/docx';
+import { paragraphsIn, paragraphText, type Block, type Paragraph, type ParagraphProperties } from '@golemdocs/docx';
 
 /** Text that is new since: positions [from, to) of a paragraph of the open document. */
 export interface SinceAdded {
@@ -17,10 +18,29 @@ export interface SinceAdded {
   to: number;
 }
 
+/** Text that is gone, and where it was: before position `offset` of a paragraph of the open document. */
+export interface SinceRemoved {
+  paragraph: Paragraph;
+  offset: number;
+  /** The text; a run of whole paragraphs is one passage, its paragraphs on lines. */
+  text: string;
+  /**
+   * Whole paragraphs gone: each line's paragraph properties (its style, a heading's level). They were before `paragraph` (`offset` is
+   * 0), or after it with `after` (they were the document's last; `offset` is its end).
+   */
+  block?: { properties: ParagraphProperties[]; after: boolean };
+}
+
 export interface SinceChanges {
   added: SinceAdded[];
-  /** The text of each passage that is gone, in document order; a run of whole paragraphs is one passage, its paragraphs on lines. */
-  removed: string[];
+  /** The passages that are gone, in document order. */
+  removed: SinceRemoved[];
+}
+
+/** A paragraph of the version compared with: its text and its properties (read before the document changed, when it is the open one). */
+export interface OldParagraph {
+  text: string;
+  properties: ParagraphProperties;
 }
 
 /** Past this many cells, a stretch is not compared paragraph by paragraph (or a paragraph word by word): it is all new and all gone. */
@@ -33,12 +53,28 @@ const SAME_PARAGRAPH = 0.5;
 
 /** The changes from the document's body as it was (`old`) to as it is (`now`). */
 export function changesSince(old: readonly Block[], now: readonly Block[]): SinceChanges {
-  const before = paragraphsIn(old).map(paragraphText);
-  const paragraphs = paragraphsIn(now);
+  return changesFrom(oldParagraphs(old), paragraphsIn(now));
+}
+
+/** The paragraphs of a body as `changesFrom` compares them: taken before the body changes, when it is about to. */
+export function oldParagraphs(body: readonly Block[]): OldParagraph[] {
+  return paragraphsIn(body).map((p) => ({ text: paragraphText(p), properties: p.properties }));
+}
+
+/** The changes from paragraphs as they were (`old`) to the paragraphs of the open document (`paragraphs`). */
+export function changesFrom(old: readonly OldParagraph[], paragraphs: readonly Paragraph[]): SinceChanges {
+  const before = old.map((p) => p.text);
   const after = paragraphs.map(paragraphText);
   const out: SinceChanges = { added: [], removed: [] };
   const budget = { cells: MAX_TOTAL_WORD_CELLS };
-  for (const [a0, a1, b0, b1] of changedStretches(before, after)) stretch(before.slice(a0, a1), paragraphs.slice(b0, b1), after.slice(b0, b1), out, budget);
+  // Where whole paragraphs gone at new paragraph `k` were: at its start, or (gone from the end) after the last one.
+  const placeAt = (k: number): { paragraph: Paragraph; offset: number; after: boolean } | null => {
+    if (k < paragraphs.length) return { paragraph: paragraphs[k]!, offset: 0, after: false };
+    const last = paragraphs[paragraphs.length - 1];
+    return last ? { paragraph: last, offset: after[paragraphs.length - 1]!.length, after: true } : null;
+  };
+  for (const [a0, a1, b0, b1] of changedStretches(before, after))
+    stretch(old.slice(a0, a1), paragraphs.slice(b0, b1), after.slice(b0, b1), out, budget, (k) => placeAt(b0 + k));
   return out;
 }
 
@@ -175,12 +211,27 @@ function overlap(a: string, b: string): number {
 }
 
 /** One stretch of old paragraphs replaced by new ones. */
-function stretch(old: readonly string[], paragraphs: readonly Paragraph[], now: readonly string[], out: SinceChanges, budget: { cells: number }): void {
-  let gone: string[] = [];
-  const flush = () => {
-    const text = gone.filter((t) => !blank(t)).map(shown).join('\n');
-    if (text) out.removed.push(text);
+function stretch(
+  old: readonly OldParagraph[],
+  paragraphs: readonly Paragraph[],
+  now: readonly string[],
+  out: SinceChanges,
+  budget: { cells: number },
+  placeAt: (k: number) => { paragraph: Paragraph; offset: number; after: boolean } | null,
+): void {
+  let gone: OldParagraph[] = [];
+  // The paragraphs gone so far, as one passage where new paragraph `k` (of this stretch) is.
+  const flush = (k: number) => {
+    const kept = gone.filter((p) => !blank(p.text));
     gone = [];
+    const place = kept.length ? placeAt(k) : null;
+    if (!place) return;
+    out.removed.push({
+      paragraph: place.paragraph,
+      offset: place.offset,
+      text: kept.map((p) => shown(p.text)).join('\n'),
+      block: { properties: kept.map((p) => p.properties), after: place.after },
+    });
   };
   const added = (k: number) => {
     if (!blank(now[k]!)) out.added.push({ paragraph: paragraphs[k]!, from: 0, to: now[k]!.length });
@@ -188,15 +239,19 @@ function stretch(old: readonly string[], paragraphs: readonly Paragraph[], now: 
   let i = 0;
   let k = 0;
   while (i < old.length || k < now.length) {
-    if (i < old.length && k < now.length && overlap(old[i]!, now[k]!) >= SAME_PARAGRAPH) {
-      flush();
-      edited(old[i]!, paragraphs[k]!, now[k]!, out, budget);
+    if (i < old.length && k < now.length && overlap(old[i]!.text, now[k]!) >= SAME_PARAGRAPH) {
+      flush(k);
+      edited(old[i]!.text, paragraphs[k]!, now[k]!, out, budget);
       i++;
       k++;
     } else if (i < old.length && (k >= now.length || old.length - i >= now.length - k)) gone.push(old[i++]!);
-    else added(k++);
+    else {
+      // Gone before what is new in its place: shown before it, as a change reads (and as Word shows one).
+      flush(k);
+      added(k++);
+    }
   }
-  flush();
+  flush(k);
 }
 
 /** One paragraph edited: its new words, and what of it is gone. */
@@ -207,7 +262,7 @@ function edited(old: string, paragraph: Paragraph, now: string, out: SinceChange
   budget.cells -= cells;
   if (cells > MAX_WORD_CELLS || budget.cells < 0) {
     out.added.push({ paragraph, from: 0, to: now.length });
-    if (!blank(old)) out.removed.push(shown(old));
+    if (!blank(old)) out.removed.push({ paragraph, offset: 0, text: shown(old) });
     return;
   }
   const pairs = matches(a, b);
@@ -223,8 +278,8 @@ function edited(old: string, paragraph: Paragraph, now: string, out: SinceChange
   for (const [x, y] of [...pairs, [a.length, b.length] as [number, number]]) {
     // Gone: a[i..x); new: b[j..y). A gap of only spaces on either side is no change worth showing.
     const lost = a.slice(i, x).join('');
-    if (!blank(lost)) out.removed.push(shown(lost));
     const from = offsets[j]!;
+    if (!blank(lost)) out.removed.push({ paragraph, offset: from, text: shown(lost) });
     const to = offsets[y]!;
     if (!blank(now.slice(from, to))) {
       // Trimmed to the words: the spaces around new words aren't new text.

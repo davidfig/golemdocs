@@ -28,6 +28,9 @@ export const CLOSE_ICON = 'M3 3L9 9M9 3L3 9';
 /** A right-pointing chevron, for `iconButton`: turn it 90° to show something is open. */
 export const CHEVRON_ICON = 'M4 2.5l4 3.5-4 3.5';
 
+/** A left-pointing chevron, for `iconButton`: back, or previous. */
+export const CHEVRON_BACK_ICON = 'M8 2.5l-4 3.5 4 3.5';
+
 /** The chevron alone, drawn at 12px, for a tree's folder rows (`.wm-files-twist` in fileRows.css turns it while the folder is open). */
 /** Marks a field as holding a value that can't be used, or not: `aria-invalid="true"` (an empty value would read as false). */
 export function setInvalid(input: HTMLElement, invalid: boolean): void {

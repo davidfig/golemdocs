@@ -1,5 +1,6 @@
 // A document's file changed outside the app while it is open (in the desktop app, a file in the vault folder): what changed is put
-// into the open document in place, the caret and the view stay on the text they were on, and the new text is highlighted for a moment.
+// into the open document in place, the caret and the view stay on the text they were on, and what changed stays marked, with the What
+// changed note saying so (docs/unread.md), until the person closes the note.
 // The vault folder is only watched in the desktop app, so the change is handed to the page through its `refreshWith` hook.
 
 import { expect, test } from './fixtures';
@@ -16,7 +17,7 @@ const refresh = (page: import('@playwright/test').Page, name: string, content: s
 const focus = (page: import('@playwright/test').Page) => page.evaluate(() => (window as unknown as Hooks).selectionState.at?.focus ?? null);
 const fading = (page: import('@playwright/test').Page) => page.evaluate(() => (window as unknown as Hooks).selectionState.fading);
 
-test('a changed file is put in place: the caret stays on its text and the change is highlighted, then fades', async ({ app, page }) => {
+test('a changed file is put in place: the caret stays on its text and the change stays marked', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await importFile(app, text('Notes.md', '# Notes\n\nFirst point.\n\nSecond point, with the caret.\n'));
   await app.focus();
@@ -28,8 +29,14 @@ test('a changed file is put in place: the caret stays on its text and the change
   expect(await app.text()).toContain('An added paragraph.');
   // The caret's paragraph is one further down now, at the same place in its text.
   await expect.poll(() => focus(page)).toEqual([3, 29]);
-  await expect.poll(() => fading(page)).toBe(true);
-  await expect.poll(() => fading(page), { timeout: 5000 }).toBe(false);
+  // Marked to stay, not flashed: the note tells of it until it is closed.
+  const notice = page.getByRole('complementary', { name: 'What changed' });
+  await expect(notice).toContainText(/Changed outside the app/);
+  expect(await fading(page)).toBe(false);
+  await page.waitForTimeout(2500);
+  await expect(notice).toBeVisible();
+  await notice.getByRole('button', { name: 'Hide Changes' }).click();
+  await expect(notice).toBeHidden();
 });
 
 test('a document edited and saved here is still changed in place, not opened again', async ({ app, page }) => {
@@ -43,7 +50,7 @@ test('a document edited and saved here is still changed in place, not opened aga
 
   expect(await refresh(page, 'Edited.md', '# Edited\n\nFirst point, with [a link](https://example.com).\n\nSecond point. Typed here.\n')).toBe(true);
   await expect.poll(() => app.text()).toContain('a link');
-  await expect.poll(() => fading(page)).toBe(true);
+  await expect(page.getByRole('complementary', { name: 'What changed' })).toContainText(/Changed outside the app/);
 });
 
 test('text added above the view leaves the view on what it showed', async ({ app, page }) => {

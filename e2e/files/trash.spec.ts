@@ -152,8 +152,8 @@ test('a deleted document opens read-only beside Restore, and File › Trash open
   await expect(preview).toBeVisible();
   await expect(preview.getByText(/Deleted .* · Kept until .* · On this device/)).toBeVisible();
   // The viewer in the frame has it: the status line goes once it is laid out.
-  await expect(preview.locator('.wm-trash-preview-status')).toBeHidden({ timeout: 30_000 });
-  const frame = page.frameLocator('.wm-trash-preview-frame');
+  await expect(preview.locator('.wm-viewer-dialog-status')).toBeHidden({ timeout: 30_000 });
+  const frame = page.frameLocator('.wm-viewer-dialog-frame');
   await expect(frame.locator('.wm-footer')).toBeVisible();
 
   await preview.getByRole('button', { name: 'Restore' }).click();
@@ -185,7 +185,7 @@ test('Empty Trash counts the documents off in a progress card, and a document fr
   const name = (await cards(page).locator('.wm-card-title').textContent())!.trim();
   await cards(page).first().getByRole('button', { name: `Open ${name}` }).click();
   const preview = page.getByRole('dialog', { name });
-  await expect(preview.locator('.wm-trash-preview-status')).toBeHidden({ timeout: 30_000 });
+  await expect(preview.locator('.wm-viewer-dialog-status')).toBeHidden({ timeout: 30_000 });
   await preview.getByRole('button', { name: 'Close' }).last().click();
   await expect(preview).toBeHidden();
 

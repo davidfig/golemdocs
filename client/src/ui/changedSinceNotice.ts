@@ -1,75 +1,88 @@
-// What changed in a document since the person last looked (docs/unread.md, "What changed"): a note at the bottom of the window, as the other
-// notes there, saying how much is new (highlighted on the page) and how much is gone, with the gone text a click away. Previous Change and
-// Next Change select each stretch of new text in turn and read it out: the way to the highlights without a pointer, or without seeing them.
-// Closing it takes the highlights away too; so does typing in the document (the layout worker's call), after which the note only speaks of
-// what is gone.
+// The changes shown in a document (docs/unread.md, "What changed"): a note at the bottom of the window, as the other notes there, saying
+// how many sections changed, since the person last looked or from outside the app while the document was open (an agent at work: the
+// note says it is still updating while changes keep coming). Previous and Next put the caret at each section in turn and read out what is
+// in it: the way through the changes without a pointer, or without seeing them. Review Changes… shows every change in place, new text
+// underlined and gone text struck through (`showChangesCopy`). Closing it takes the changes away: the person is done with them.
 
 import { t } from '../i18n/index.ts';
+import type { ReviewSummary, SectionAt } from '../layout/protocol.ts';
 import { announce } from './announce.ts';
-import { CLOSE_ICON, h, iconButton, keepAboveFooter } from './dom.ts';
+import { CHEVRON_BACK_ICON, CHEVRON_ICON, CLOSE_ICON, h, iconButton, keepAboveFooter } from './dom.ts';
 import { showNotice } from './notice.ts';
-import { showDialog } from './popup.ts';
 import './newVersionNotice.css';
 
-export interface ChangedSince {
-  /** How many stretches of new text are highlighted. */
-  added: number;
-  /** The passages that are gone, as text. */
-  removed: string[];
+/** How long after a change from outside the app the note says it is still updating. */
+const UPDATING_MS = 4000;
+
+export interface ChangedSinceActions {
+  /** The person closed the note: the changes go too. */
+  closed(): void;
+  /** Puts the caret at the next section (or the one before). */
+  go(backward: boolean): Promise<SectionAt | null>;
+  /** Shows every change in place. */
+  review(): void;
 }
 
 export class ChangedSinceNotice {
   readonly el = h('aside', { class: 'wm-version-notice wm-changed-since', attrs: { 'aria-label': t('dialogs.changedSince.label') } });
   private readonly message = h('p');
-  private readonly showRemoved = h('button', { class: 'wm-button', text: t('dialogs.changedSince.showRemoved'), attrs: { type: 'button' } });
-  private readonly previous = h('button', { class: 'wm-button', text: t('dialogs.changedSince.previous'), attrs: { type: 'button' } });
-  private readonly next = h('button', { class: 'wm-button', text: t('dialogs.changedSince.next'), attrs: { type: 'button' } });
-  private removed: string[] = [];
-  /** Selects the next stretch of new text (or the one before) in the document: its text, which one, of how many. */
-  private go: ((backward: boolean) => Promise<{ text: string; index: number; count: number } | null>) | null = null;
-  /** Called when it is closed by the person: the highlights go too. */
-  private closed: (() => void) | null = null;
+  private readonly position = h('span', { class: 'wm-changed-since-position' });
+  private readonly previous = iconButton('wm-button wm-changed-since-step', CHEVRON_BACK_ICON, t('dialogs.changedSince.previous'));
+  private readonly next = iconButton('wm-button wm-changed-since-step', CHEVRON_ICON, t('dialogs.changedSince.next'));
+  private readonly reviewButton = h('button', { class: 'wm-button', text: t('dialogs.changedSince.review'), attrs: { type: 'button' } });
+  private actions: ChangedSinceActions | null = null;
+  private summary: ReviewSummary | null = null;
+  private updatingUntil = 0;
+  private updatingTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(parent: HTMLElement) {
     const close = iconButton('wm-version-notice-close', CLOSE_ICON, t('dialogs.changedSince.hide'));
-    this.el.append(close, this.message, h('div', { class: 'wm-version-notice-actions' }, this.previous, this.next, this.showRemoved));
+    this.el.append(
+      close,
+      this.message,
+      h('div', { class: 'wm-version-notice-actions wm-changed-since-actions' }, h('span', { class: 'wm-changed-since-steps' }, this.previous, this.position, this.next), this.reviewButton),
+    );
     for (const [button, backward] of [[this.previous, true], [this.next, false]] as const)
       button.addEventListener('click', async () => {
-        const at = await this.go?.(backward);
-        if (at) announce(t('dialogs.changedSince.at', { index: at.index + 1, count: at.count, text: at.text }));
+        const at = await this.actions?.go(backward);
+        if (!at) return;
+        this.position.textContent = t('dialogs.changedSince.position', { index: at.index + 1, count: at.count });
+        announce(spoken(at));
       });
     close.addEventListener('click', () => {
-      const closed = this.closed;
+      const actions = this.actions;
       this.hide();
-      closed?.();
+      actions?.closed();
     });
-    this.showRemoved.addEventListener('click', () => this.openRemoved());
+    this.reviewButton.addEventListener('click', () => this.actions?.review());
     this.el.hidden = true;
     parent.append(this.el);
     keepAboveFooter(this.el);
   }
 
-  /** Shows what changed; `closed` runs if the person closes the note, `go` steps through the new text. */
-  show(changes: ChangedSince, closed: () => void, go: (backward: boolean) => Promise<{ text: string; index: number; count: number } | null>): void {
-    this.removed = changes.removed;
-    this.closed = closed;
-    this.go = go;
-    const parts = [
-      ...(changes.added ? [t('dialogs.changedSince.added', { count: changes.added })] : []),
-      ...(changes.removed.length ? [t('dialogs.changedSince.removed', { count: changes.removed.length })] : []),
-    ];
-    this.message.textContent = parts.length ? parts.join(' ') : t('dialogs.changedSince.notText');
-    this.showRemoved.hidden = !changes.removed.length;
-    this.previous.hidden = this.next.hidden = !changes.added;
-    // Shown again with new content: read out again.
-    showNotice(this.el, false);
-    showNotice(this.el, true);
+  /** Shows the changes `summary` tells of (again, when they changed: read out then too). */
+  show(summary: ReviewSummary, actions: ChangedSinceActions): void {
+    const same = this.shown && this.actions === actions && this.summary?.sections === summary.sections && this.summary.outside === summary.outside;
+    this.actions = actions;
+    this.summary = summary;
+    if (summary.fresh) this.updating();
+    this.render();
+    if (same && !summary.fresh) return;
+    // Shown again with new content: read out again (but not for each save of an agent at work, which would talk over the person).
+    if (!summary.fresh || !this.shown) {
+      showNotice(this.el, false);
+      showNotice(this.el, true);
+    }
   }
 
   /** Takes the note away (the document it was about is no longer the one shown, say). */
   hide(): void {
-    this.closed = null;
-    this.go = null;
+    this.actions = null;
+    this.summary = null;
+    this.position.textContent = '';
+    if (this.updatingTimer) clearTimeout(this.updatingTimer);
+    this.updatingTimer = null;
+    this.updatingUntil = 0;
     showNotice(this.el, false);
   }
 
@@ -77,8 +90,35 @@ export class ChangedSinceNotice {
     return !this.el.hidden;
   }
 
-  private openRemoved(): void {
-    const list = h('ul', { class: 'wm-delete-list', attrs: { 'aria-label': t('dialogs.changedSince.removedList'), tabindex: '0' } }, ...this.removed.map((text) => h('li', { text })));
-    showDialog(t('dialogs.changedSince.removedTitle'), list, undefined, { className: 'wm-removed-since' });
+  private updating(): void {
+    this.updatingUntil = performance.now() + UPDATING_MS;
+    if (this.updatingTimer) clearTimeout(this.updatingTimer);
+    this.updatingTimer = setTimeout(() => {
+      this.updatingTimer = null;
+      this.render();
+    }, UPDATING_MS);
   }
+
+  private render(): void {
+    const summary = this.summary;
+    if (!summary) return;
+    const count = summary.sections;
+    const updating = this.updatingUntil > performance.now();
+    this.message.textContent = summary.outside
+      ? t(updating ? 'dialogs.changedSince.outsideUpdating' : 'dialogs.changedSince.outside', { count })
+      : count
+        ? t('dialogs.changedSince.since', { count })
+        : t('dialogs.changedSince.notText');
+    this.previous.hidden = this.next.hidden = this.position.hidden = this.reviewButton.hidden = !count;
+    if (!count) this.position.textContent = '';
+  }
+}
+
+/** What a screen reader hears on reaching a section: which one, and what is new and gone in it. */
+function spoken(at: SectionAt): string {
+  const parts = [t('dialogs.changedSince.position', { index: at.index + 1, count: at.count })];
+  if (at.added) parts.push(t('dialogs.changedSince.addedText', { text: at.added }));
+  if (at.removed) parts.push(t('dialogs.changedSince.removedText', { text: at.removed }));
+  // Each part a sentence: a full stop after it, unless it ends in one of its own.
+  return parts.map((part) => (/[.!?…。！？]$/.test(part) ? part : `${part}.`)).join(' ');
 }

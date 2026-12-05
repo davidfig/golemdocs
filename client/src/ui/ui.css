@@ -4015,18 +4015,18 @@ body.wm-fullscreen .wm-keys {
 
 /* --- A document in the trash, shown read-only (trashPreview.ts) ---------------------------------------------------------------- */
 
-.wm-dialog.wm-trash-preview {
+.wm-dialog.wm-viewer-dialog {
   width: min(960px, calc(100vw - 32px));
   max-width: none;
   height: min(900px, calc(100vh - 32px));
 }
 
-.wm-dialog.wm-trash-preview[open] {
+.wm-dialog.wm-viewer-dialog[open] {
   display: flex;
   flex-direction: column;
 }
 
-.wm-trash-preview-body {
+.wm-viewer-dialog-body {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -4034,17 +4034,17 @@ body.wm-fullscreen .wm-keys {
   min-height: 0;
 }
 
-.wm-trash-preview-meta,
-.wm-trash-preview-status {
+.wm-viewer-dialog-note,
+.wm-viewer-dialog-status {
   margin: 0;
   color: var(--wm-muted);
 }
 
-.wm-trash-preview-status[hidden] {
+.wm-viewer-dialog-status[hidden] {
   display: none;
 }
 
-.wm-trash-preview-frame {
+.wm-viewer-dialog-frame {
   flex: 1;
   min-height: 0;
   width: 100%;

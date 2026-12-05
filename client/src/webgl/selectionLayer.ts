@@ -4,7 +4,7 @@ import type { SelectionUpdate } from '../layout/protocol.ts';
 import { RectBatch } from './shapes/rectBatch.ts';
 import type { GpuPage } from './gpuPage.ts';
 import { forcedColors } from '../ui/accessibilityOptions.ts';
-import { CARET, CHANGED, changeAlpha, dashRects, REMOTE_ALPHA, REMOTE_FLAG as FLAG, REMOTE_WIDTH, SELECTION, SQUIGGLE_COLORS, squiggleRects } from './overlayColors.ts';
+import { CARET, CHANGED, changeAlpha, dashRects, REMOTE_ALPHA, REMOTE_FLAG as FLAG, REMOTE_WIDTH, REMOVED_MARK, SELECTION, SQUIGGLE_COLORS, squiggleRects, wedgeRects } from './overlayColors.ts';
 
 /** Commented text, under the selection; the thread being looked at (the caret is in it, or the pointer on its marker) stronger, with a line under it. */
 const COMMENTED = packColor(0xffc83d, 0.35);
@@ -61,6 +61,11 @@ export class SelectionLayer {
   /** The highlights are of what changed since the person last looked: not faded. */
   private still = false;
   private changeBatches: RectBatch[] = [];
+  /** Where text is gone (page, x, y, height each), and their triangles per page. */
+  private removed: Float64Array | null = null;
+  private removedBatches = new Map<number, RectBatch>();
+  /** How many places are marked as gone (for the end-to-end tests: the canvas can't be read). */
+  removedCount = 0;
 
   /** Caret width in points (Tools › Options › Accessibility); the rect shader keeps it at least one device pixel wide. */
   private caretWidth = 0.01;
@@ -85,6 +90,7 @@ export class SelectionLayer {
     this.changes = selection.changes?.rects.length ? selection.changes.rects : null;
     this.still = !!selection.changes?.still;
     if (selection.changes) this.changedAt = performance.now() - selection.changes.age;
+    this.updateRemoved(selection.changes?.removed);
     this.caret = selection.caret;
     this.focus = selection.focus;
     this.at = selection.at ?? null;
@@ -229,6 +235,40 @@ export class SelectionLayer {
     return this.changeBatches;
   }
 
+  /** The triangles where text is gone, built again only when the places differ. */
+  private updateRemoved(marks: Float64Array | undefined): void {
+    const list = marks?.length ? marks : null;
+    const same = list && this.removed && list.length === this.removed.length && list.every((v, i) => v === this.removed![i]);
+    if (same || (!list && !this.removed)) return;
+    this.removed = list;
+    this.removedCount = list ? list.length / 4 : 0;
+    for (const batch of this.removedBatches.values()) batch.dispose(this.gl);
+    this.removedBatches.clear();
+    if (!list) return;
+    // A contrast theme's own text colour: the shape says what it is, not its red.
+    const color = forcedColors() ? packColor(forcedColors()!.text) : REMOVED_MARK;
+    const byPage = new Map<number, number[][]>();
+    for (let i = 0; i < list.length; i += 4) {
+      let rows = byPage.get(list[i]);
+      if (!rows) byPage.set(list[i], (rows = []));
+      rows.push(...wedgeRects(list[i + 1], list[i + 2]));
+    }
+    for (const [page, rows] of byPage) this.removedBatches.set(page, rects(rows, color));
+  }
+
+  /** The triangles where text is gone, for visible pages, positioned at their pages. */
+  removedFor(pages: readonly GpuPage[]): RectBatch[] {
+    const out: RectBatch[] = [];
+    for (const page of pages) {
+      const batch = this.removedBatches.get(page.id);
+      if (!batch) continue;
+      batch.originX = page.x;
+      batch.originY = page.y;
+      out.push(batch);
+    }
+    return out;
+  }
+
   /** Highlight batches for visible pages, positioned at their pages. */
   highlightsFor(pages: readonly GpuPage[]): RectBatch[] {
     const out: RectBatch[] = [];
@@ -269,6 +309,7 @@ export class SelectionLayer {
     this.changes = null;
     for (const batch of this.changeBatches) batch.dispose(this.gl);
     this.changeBatches = [];
+    this.updateRemoved(undefined);
     for (const batch of this.squiggles.values()) batch.dispose(this.gl);
     this.squiggles.clear();
     this.builtFrom = undefined;

@@ -47,6 +47,8 @@ export interface OpenFlow extends OpenBase {
   delete(): void;
   /** Resolves once the worker has done what it was sent. */
   ping(): Promise<void>;
+  /** The edits from now until `false` are the model's: once made, they are shown as changes made outside the app (docs/unread.md). */
+  outsideChanges?(begin: boolean): void;
 }
 
 /** A text file in the text editor. */
@@ -187,6 +189,24 @@ export function chatHost(app: ChatApp): { host: ChatHost; readChat(key: string):
       return { outcome: found.fail, at: found.at };
     }
     const order = found.map((_, k) => k).sort((a, b) => found[b]!.paragraph - found[a]!.paragraph || found[b]!.from - found[a]!.from);
+    // The model's changes are marked in the document, as an agent's are, until the person is done with them.
+    open.outsideChanges?.(true);
+    try {
+      return await replacePassages(open, edits, found, order, chat, log);
+    } finally {
+      open.outsideChanges?.(false);
+    }
+  }
+
+  /** `editFlow`'s passages, found at `found`, replaced in `order`. */
+  async function replacePassages(
+    open: OpenFlow,
+    edits: readonly Edit[],
+    found: Passage[],
+    order: number[],
+    chat: Awaited<ReturnType<typeof chunk>>,
+    log: (outcome: string) => void,
+  ): Promise<EditResult> {
     let made = 0;
     for (const k of order) {
       const at = found[k]!;

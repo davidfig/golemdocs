@@ -5,6 +5,9 @@
 ### Changed
 
 - In the Mac app, View › Title Bar hides or shows the row with the document's name, as Tools › Options › View does; that option is now called Hide the title bar.
+- What changed since you last looked now goes section by section: the note says how many sections changed, and Previous Change and Next Change move between them rather than word by word, reading out what is new and what is gone in each. A small red triangle marks each place where text was removed.
+- Review Changes… in that note shows every change in place, in a copy of the document: new text underlined on green, removed text back where it was, struck through in red. It replaces Show Removed Text…, which listed removed words without saying where they were.
+- Changes an AI agent, the AI chat or another app makes to a document you have open now stay marked until you close the note, instead of fading after two seconds. A run of saves adds up in one note, which says it is still being changed while they keep coming. Typing in the document no longer takes the marks away: they follow the text, and what you type is never marked. Undoing an edit the AI chat made takes its marks away too.
 
 ### Fixed
 

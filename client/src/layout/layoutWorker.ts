@@ -2,10 +2,35 @@
 // (as transferable GPU-ready buffers) and selection geometry to the page. Everything heavy
 // happens here, so the page keeps rendering and responding while a document lays out.
 
-import { isMathInline, paragraphLength, sha256Hex, sharedMediaHash, sharedMediaPart, paragraphText, plainText, type DocumentProperties, type Inline, type Paragraph, runPropertiesAt, StyleResolver, WordDocument, type ParagraphProperties, type RunProperties } from '@golemdocs/docx';
+import { isMathInline, paragraphLength, paragraphsIn, sha256Hex, sharedMediaHash, sharedMediaPart, paragraphText, plainText, type DocumentProperties, type Inline, type Paragraph, runPropertiesAt, StyleResolver, WordDocument, type ParagraphProperties, type RunProperties } from '@golemdocs/docx';
 import { Editor, type Command } from '@golemdocs/editor';
 import { wordRange } from '@golemdocs/editor/textUnits';
-import { changesSince, diffDocuments, Replica, ROOM_POLICY, type ClientMessage, type DocumentChange, type HistorySnapshot, type Pos, type Operation, type RunFormat, type Pointer, type Selection as OpSelection } from '@golemdocs/ops';
+import {
+  changeSections,
+  changesFrom,
+  changesSince,
+  compareOps,
+  diffDocuments,
+  emptyChanges,
+  joinChanges,
+  mapChanges,
+  oldParagraphs,
+  Replica,
+  ROOM_POLICY,
+  type ChangeSection,
+  type ChangeSet,
+  type ClientMessage,
+  type DocumentChange,
+  type HistorySnapshot,
+  type Mapping,
+  type OldParagraph,
+  type Pos,
+  type Operation,
+  type RunFormat,
+  type Pointer,
+  type SinceChanges,
+  type Selection as OpSelection,
+} from '@golemdocs/ops';
 import { cloudRoomTransport } from '../collab/cloudRoom.ts';
 import { RoomClient, type RoomHost, type RoomStart } from '../collab/roomClient.ts';
 import {
@@ -88,7 +113,7 @@ async function changelogText(): Promise<string> {
   return (await import('../../../CHANGELOG.md?raw')).default;
 }
 import { CHANGE_MS } from '../webgl/overlayColors.ts';
-import { DICTIONARY_BASE, fontBaseOf, isPdfCommand, selectionKey, type LegalPage, type DocumentSource, type FromWorker, type LayoutUpdate, type RoomOptions, type SelectionUpdate, type SpellIssue, type TextMark, type ToWorker, type WireBox, type WireCommand, type WordStats, type WireField, type WirePickedObject, type WirePickedText } from './protocol.ts';
+import { DICTIONARY_BASE, fontBaseOf, isPdfCommand, selectionKey, type LegalPage, type DocumentSource, type FromWorker, type LayoutUpdate, type ReviewSummary, type RoomOptions, type SectionAt, type SelectionUpdate, type SpellIssue, type TextMark, type ToWorker, type WireBox, type WireCommand, type WordStats, type WireField, type WirePickedObject, type WirePickedText } from './protocol.ts';
 import { fontShowcase, plainTextDocument } from './samples.ts';
 import { FormatReader } from './selectionFormat.ts';
 import { bookmarksOf, stylesOf } from './dialogFormats.ts';
@@ -212,6 +237,15 @@ const liveSource: SourceLookup = async (title) => {
   const drawing = /\.svgz?$/i.test(file.name) ? await (await import('../formats/vectorDoc.ts')).storedDrawing(bytes) : null;
   return { name: file.name, bytes, ...(drawing && { drawing }) };
 };
+
+/**
+ * Changes shown in a document that came together (since the person last looked, one change from outside, the AI chat's edits). The
+ * chat's are undo steps of the document: `undoneBelow` is the undo depth below which they have been undone, and so go.
+ */
+interface ReviewPart {
+  set: ChangeSet;
+  undoneBelow?: number;
+}
 
 /** Puts the pictures and notes a Markdown document embeds in place. Whatever isn't found in time stays a link. */
 async function showEmbeds(document: WordDocument, fonts: FontSet): Promise<void> {
@@ -490,10 +524,17 @@ class OpenDocument {
   reveal = false;
   /** Text a change made outside the app put in (see `refresh`), highlighted for a moment from `at`. */
   private changeMarks: { marks: DocumentChange[]; at: number } | null = null;
-  /** What changed since the person last looked (docs/unread.md), highlighted until they type (`typedAt` moves) or it is cleared. */
-  private sinceMarks: { marks: DocumentChange[]; typed: number } | null = null;
-  /** Their rectangles, packed, while the pages stay as they were laid out (`flushes`): asked for with every move of the caret. */
-  private sincePacked: { flushes: number; rects: Float64Array } | null = null;
+  /**
+   * The changes being shown (docs/unread.md, "What changed"): since the person last looked, and those made outside the app while it was
+   * open (`outside`). They follow the text through every edit (`reviewMoved`) until the person is done with them (`clearSince`).
+   */
+  private review: { parts: ReviewPart[]; outside: boolean } | null = null;
+  /** All the parts of `review` together, while they stay as they are. */
+  private reviewJoined: ChangeSet | null = null;
+  /** Their rectangles and gone-text marks, packed, while the pages stay as they were laid out (`flushes`) and the set is the same. */
+  private reviewPacked: { flushes: number; set: ChangeSet; rects: Float64Array; removed: Float64Array } | null = null;
+  /** How many sections the page was last told of. */
+  private reviewTold = -1;
   /** Bumped each time laid-out pages are sent. */
   private flushes = 0;
   /** Where the top of the view was in the text before that change (a position, and how far below its line), kept there until it is laid out. */
@@ -745,9 +786,9 @@ class OpenDocument {
     return caret ? { page: caret.page.id, y: caret.y + keepView.dy, ...(keepView.screen && { screen: keepView.screen }) } : undefined;
   }
 
-  /** The highlights over what a change made outside the app put in, while they last; then over what changed since the person last looked. */
+  /** The highlights over what a change made outside the app put in, while they last; then over the changes being shown, and where text is gone. */
   private changeRects(editor: Editor): SelectionUpdate['changes'] {
-    const pack = (list: readonly DocumentChange[]) => {
+    const pack = (list: readonly { paragraph: string; from: number; to: number }[]) => {
       const rects = list.flatMap((m) => editor.rectsFor({ anchor: { paragraph: m.paragraph, offset: m.from }, focus: { paragraph: m.paragraph, offset: m.to } }));
       const packed = new Float64Array(rects.length * 5);
       rects.forEach((r, i) => packed.set([r.page.id, r.x, r.y, r.width, r.height], i * 5));
@@ -759,25 +800,107 @@ class OpenDocument {
       if (age < CHANGE_MS) return { rects: pack(marks.marks), age };
       this.changeMarks = null;
     }
-    // Edited since: the marks would no longer be on the text they were about.
-    if (this.sinceMarks && this.sinceMarks.typed !== this.typedAt) this.dropSince(false);
-    if (!this.sinceMarks) return undefined;
-    if (this.sincePacked?.flushes !== this.flushes) this.sincePacked = { flushes: this.flushes, rects: pack(this.sinceMarks.marks) };
-    // A copy: the one sent goes to the page.
-    return { rects: this.sincePacked.rects.slice(), age: 0, still: true };
+    const set = this.reviewSet();
+    if (!set) return undefined;
+    if (this.reviewPacked?.flushes !== this.flushes || this.reviewPacked.set !== set) {
+      const carets = set.removed.flatMap((r) => {
+        const at = editor.caretAt(r.at);
+        return at ? [at.page.id, at.x, at.y, at.height] : [];
+      });
+      this.reviewPacked = { flushes: this.flushes, set, rects: pack(set.added), removed: Float64Array.from(carets) };
+    }
+    // Copies: the ones sent go to the page.
+    return { rects: this.reviewPacked.rects.slice(), age: 0, still: true, removed: this.reviewPacked.removed.slice() };
   }
 
-  /** The highlights of `changedSince` go (the text they were on changed); the page is told, so its note stops speaking of them. */
-  private dropSince(send = true): void {
-    if (!this.sinceMarks) return;
-    this.sinceMarks = null;
-    this.sincePacked = null;
-    post({ type: 'sinceCleared', doc: this.doc });
-    if (send) this.sendSelection();
+  /** The document changed (anyone's edit): the changes being shown move with their text, and the page hears if their sections changed. */
+  reviewMoved(mapping: Mapping): void {
+    const review = this.review;
+    if (!review) return;
+    const sizes = (set: ChangeSet) => set.added.length + set.removed.length;
+    let gone = false;
+    for (const part of review.parts) {
+      const set = mapChanges(part.set, mapping);
+      gone ||= sizes(set) !== sizes(part.set);
+      part.set = set;
+    }
+    this.reviewJoined = null;
+    // A change gone with its text, or the model's changes undone: the sections may be fewer, or none. Looked at once the edit is done,
+    // since in the middle of one the editor's paragraphs (and its undo steps) are not yet the document's.
+    const depth = this.editor?.undoDepth ?? 0;
+    if (!gone && !review.parts.some((part) => part.undoneBelow !== undefined && depth < part.undoneBelow)) return;
+    if (this.reviewSettling) return;
+    this.reviewSettling = true;
+    queueMicrotask(() => {
+      this.reviewSettling = false;
+      const { review, editor } = this;
+      if (!review || !editor || this.closed) return;
+      // Undo went back past the model's change: its marks go with it (Redo doesn't bring them back).
+      const depth = editor.undoDepth;
+      const parts = review.parts.filter((part) => part.undoneBelow === undefined || depth >= part.undoneBelow);
+      if (parts.length !== review.parts.length) {
+        review.parts = parts;
+        this.reviewJoined = null;
+      }
+      this.tellReview();
+    });
+  }
+
+  /** `reviewMoved` will look at the changes shown once the edit is done. */
+  private reviewSettling = false;
+
+  /** The changes being shown, all parts together, or null for none. */
+  private reviewSet(): ChangeSet | null {
+    const review = this.review;
+    if (!review) return null;
+    this.reviewJoined ??= review.parts.reduce<ChangeSet>((all, part) => joinChanges(all, part.set), { added: [], removed: [] });
+    return this.reviewJoined;
+  }
+
+  /** The changes being shown, by section, in document order. */
+  private reviewSections(): ChangeSection[] {
+    const { editor, replica } = this;
+    const set = this.reviewSet();
+    if (!editor || !replica || !set) return [];
+    const order = new Map(editor.paragraphs().map((p, i) => [replica.id(p), i] as const));
+    return changeSections(set, (id) => order.get(id));
+  }
+
+  /** Tells the page of the changes being shown (none: they are gone, and the note goes). */
+  private tellReview(fresh = false): ReviewSummary | null {
+    const review = this.review;
+    const sections = review ? this.reviewSections().length : 0;
+    if (review && !sections && !fresh) {
+      this.review = null;
+      this.reviewJoined = null;
+    }
+    const summary = this.review ? { sections, outside: this.review.outside, ...(fresh && { fresh }) } : null;
+    if (sections === this.reviewTold && !fresh) return summary;
+    this.reviewTold = summary ? sections : -1;
+    post({ type: 'review', doc: this.doc, review: summary });
+    return summary;
+  }
+
+  /** Adds changes to those being shown (none shown yet: these are); `undoneBelow`: see `ReviewPart`. */
+  private showChanges(set: ChangeSet, outside: boolean, undoneBelow?: number): void {
+    if (emptyChanges(set)) return;
+    const part: ReviewPart = { set, ...(undoneBelow !== undefined && { undoneBelow }) };
+    this.review = this.review ? { parts: [...this.review.parts, part], outside: this.review.outside || outside } : { parts: [part], outside };
+    this.reviewJoined = null;
+    this.reviewPacked = null;
+  }
+
+  /** `changesSince`'s answer as a change set of the open document, by paragraph id. */
+  private changeSetOf(found: SinceChanges): ChangeSet {
+    const replica = this.replica!;
+    return {
+      added: found.added.map((a) => ({ paragraph: replica.id(a.paragraph), from: a.from, to: a.to })),
+      removed: found.removed.map((r) => ({ at: { paragraph: replica.id(r.paragraph), offset: r.offset }, text: r.text, ...(r.block && { block: r.block }) })),
+    };
   }
 
   /** What changed since the person last looked: `source` is the version they last saw (docs/unread.md). Null when it can't be compared. */
-  async changedSince(source: DocumentSource): Promise<{ added: number; removed: string[] } | null> {
+  async changedSince(source: DocumentSource): Promise<ReviewSummary | null> {
     // Asked for as soon as the old version is in hand, which may be before this document is.
     if (!this.isSetUp) await this.setUp;
     const { editor, document, replica } = this;
@@ -790,50 +913,104 @@ class OpenDocument {
     // A note's embeds (other notes, pictures) are shown in the open one: the old one is compared as it would show, too.
     if (loaded.lens === 'md') await showEmbeds(loaded.document, fonts);
     if (this.closed || this.editor !== editor || this.document !== document) return null;
-    const found = changesSince(loaded.document.body, document.body);
-    const marks = found.added.map((a) => ({ paragraph: replica.id(a.paragraph), from: a.from, to: a.to }));
-    // Typed meanwhile: the new text can't be told from theirs (and the gone text stands).
-    const kept = this.typedAt === typed ? marks : [];
-    this.sinceMarks = kept.length ? { marks: kept, typed } : null;
-    this.sincePacked = null;
+    // Typed meanwhile: the new text can't be told from theirs.
+    if (this.typedAt !== typed) return null;
+    this.showChanges(this.changeSetOf(changesSince(loaded.document.body, document.body)), false);
     this.sendSelection();
-    return { added: kept.length, removed: found.removed };
+    return this.tellReview() ?? { sections: 0, outside: false };
   }
 
+  /** The document's paragraphs, and its undo steps, when edits made for someone else began (`outsideChanges`). */
+  private outsideFrom: { paragraphs: OldParagraph[]; depth: number } | null = null;
+
+  /**
+   * Edits made for someone other than the person (the AI chat's model) begin, or end: at the end, what they changed is shown with the
+   * changes shown already, as a change made outside the app is (`refresh`).
+   */
+  outsideChanges(begin: boolean): void {
+    const { document, editor } = this;
+    if (!document || !editor || this.closed || this.readOnly) return;
+    if (begin) {
+      this.outsideFrom = { paragraphs: oldParagraphs(document.body), depth: editor.undoDepth };
+      return;
+    }
+    const from = this.outsideFrom;
+    this.outsideFrom = null;
+    if (!from) return;
+    // They are undo steps of this document: undone, they are no longer changes to show.
+    this.showChanges(this.changeSetOf(changesFrom(from.paragraphs, paragraphsIn(document.body))), true, from.depth + 1);
+    this.tellReview(true);
+    this.sendSelection();
+  }
+
+  /** The person is done with the changes being shown: they go. */
   clearSince(): void {
-    if (!this.sinceMarks) return;
-    this.sinceMarks = null;
-    this.sincePacked = null;
+    if (!this.review) return;
+    this.review = null;
+    this.reviewJoined = null;
+    this.reviewPacked = null;
+    this.reviewTold = -1;
     this.sendSelection();
   }
 
   /**
-   * Selects the next stretch of new text after the caret (or the one before it, `backward`), going round at the end, and shows it: the
-   * keyboard's (and a screen reader's) way through the highlights. Answers its text, which one it is, and how many there are.
+   * Puts the caret at the start of the next section of the changes being shown after it (or the one before, `backward`), going round at
+   * the end, and shows it: the way through the changes from the keyboard, read out by a screen reader. Answers what is in it.
    */
-  goToSince(backward: boolean): { text: string; index: number; count: number } | null {
+  goToSince(backward: boolean): SectionAt | null {
     const { editor, replica } = this;
-    const marks = this.sinceMarks?.marks;
-    if (!editor || !replica || !marks?.length || this.closed) return null;
+    if (!editor || !replica || this.closed) return null;
+    const sections = this.reviewSections();
+    if (!sections.length) return null;
     const paragraphs = editor.paragraphs();
     const order = new Map(paragraphs.map((p, i) => [replica.id(p), i] as const));
-    const at = (m: { paragraph: string }) => order.get(m.paragraph) ?? -1;
-    const sorted = marks.filter((m) => at(m) >= 0).sort((a, b) => at(a) - at(b) || a.from - b.from);
-    if (!sorted.length) return null;
+    const at = (pos: Pos) => order.get(pos.paragraph) ?? -1;
+    const before = (a: Pos, b: Pos) => at(a) < at(b) || (at(a) === at(b) && a.offset < b.offset);
     const { anchor, focus } = editor.selectionIds;
-    const start = backward ? (at(anchor) < at(focus) || (anchor.paragraph === focus.paragraph && anchor.offset < focus.offset) ? anchor : focus) : at(anchor) > at(focus) || (anchor.paragraph === focus.paragraph && anchor.offset > focus.offset) ? anchor : focus;
-    const here = at(start);
-    // Forward from the end of the selection, back from its start: from a stretch selected, the next or the one before.
+    const caret = before(anchor, focus) ? anchor : focus;
     let index = -1;
-    if (backward) sorted.forEach((m, i) => (at(m) < here || (at(m) === here && m.from < start.offset)) && (index = i));
-    else index = sorted.findIndex((m) => at(m) > here || (at(m) === here && m.from >= start.offset));
-    if (index < 0) index = backward ? sorted.length - 1 : 0;
-    const mark = sorted[index]!;
-    editor.setSelectionIds({ anchor: { paragraph: mark.paragraph, offset: mark.from }, focus: { paragraph: mark.paragraph, offset: mark.to } });
+    if (backward) sections.forEach((s, i) => before(s.start, caret) && (index = i));
+    else index = sections.findIndex((s) => before(caret, s.start));
+    if (index < 0) index = backward ? sections.length - 1 : 0;
+    const section = sections[index]!;
+    editor.setSelectionIds({ anchor: section.start, focus: section.start });
     this.reveal = true;
     this.sendSelection();
-    const paragraph = paragraphs[at(mark)]!;
-    return { text: paragraphText(paragraph).slice(mark.from, mark.to).replace(/\uFFFC/g, ' ').trim(), index, count: sorted.length };
+    const textOf = (paragraph: string, from: number, to: number) => {
+      const p = replica.paragraph(paragraph);
+      return p ? paragraphText(p).slice(from, to).replace(/\uFFFC/g, ' ').trim() : '';
+    };
+    const brief = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…` : text);
+    return {
+      index,
+      count: sections.length,
+      added: brief(section.added.map((a) => textOf(a.paragraph, a.from, a.to)).filter(Boolean).join(' … ')),
+      removed: brief(section.removed.map((r) => r.text.replace(/\n/g, ' ')).join(' … ')),
+    };
+  }
+
+  /** A copy of the document showing the changes being shown in place (changeSet.ts, `compareOps`), as a .docx, or null. */
+  async compareCopy(): Promise<Uint8Array | null> {
+    const { document, replica } = this;
+    const set = this.reviewSet();
+    if (!document || !replica || !set || this.closed) return null;
+    const copy = await WordDocument.read(await document.write());
+    const mine = paragraphsIn(document.body);
+    const theirs = paragraphsIn(copy.body);
+    // The copy's paragraphs are the document's, in the same order.
+    const copyReplica = new Replica(copy);
+    const index = new Map(mine.map((p, i) => [replica.id(p), i] as const));
+    const id = (paragraph: string) => {
+      const i = index.get(paragraph);
+      const p = i === undefined ? undefined : theirs[i];
+      return p ? copyReplica.id(p) : null;
+    };
+    const read = {
+      length: (paragraph: string) => paragraphLength(copyReplica.paragraph(paragraph)!),
+      properties: (paragraph: string) => copyReplica.paragraph(paragraph)!.properties,
+    };
+    copyReplica.edit(compareOps(set, id, read, () => copyReplica.newId()));
+    return copy.write();
   }
 
   sendSelection(): void {
@@ -2094,7 +2271,6 @@ class OpenDocument {
         const { change } = this.editor!.receive(message);
         if (change) {
           this.changes++;
-          this.dropSince(false);
           this.drawingChanged();
           // Other people's carets move with the text too.
           for (const person of this.people.values()) if (person.selection) person.selection = Replica.mapSelection(person.selection, change.mapping);
@@ -2294,12 +2470,13 @@ class OpenDocument {
 
   /**
    * The document's file changed outside the app (see the `refresh` message): what changed is put in as edits, so only that is laid out
-   * again, the caret stays on its text, the view stays on what it showed, and the new text is highlighted for a moment. False when it
+   * again, the caret stays on its text, the view stays on what it showed, and what it changed is shown until the person is done with it
+   * (docs/unread.md, "What changed"; `quiet`, or `undoable`: highlighted for a moment only). False when it
    * can't be done that way (not a flowing document, or a change operations can't make): the page opens the document again instead.
    * Edits made here meanwhile win: the file is left for the next sync to settle, and the answer is 'typed'. `undoable`: the person's
    * own edit made elsewhere (the Markdown Source view), one step that Undo takes back.
    */
-  async refresh(source: DocumentSource, view: { page: number; x: number; y: number } | null, changes?: number, undoable = false): Promise<boolean | 'typed'> {
+  async refresh(source: DocumentSource, view: { page: number; x: number; y: number } | null, changes?: number, undoable = false, quiet = false): Promise<boolean | 'typed'> {
     const { editor, session, document, replica } = this;
     if (!this.isSetUp || this.closed || !editor || !session || !document || !replica) return false;
     // Edited together, only a live update made from the document as it is now goes in (its own ops go to the room).
@@ -2331,12 +2508,19 @@ class OpenDocument {
       const caret = editor.caretAt(pos);
       if (caret?.page.id === view!.page) anchor = { pos, dy: view!.y - caret.y };
     }
+    // What the document said before, to show what this change did (the changes shown so far move with their text as it goes in).
+    const was = undoable || quiet ? null : oldParagraphs(document.body);
     const { mapping } = editor.external(diff.ops, { undoable });
-    // The text the highlights of what changed since were on has moved.
-    this.dropSince(false);
     if (anchor && mapping) {
       const { paragraph, offset } = mapping.map(anchor.pos, -1);
       this.keepView = { pos: { paragraph, offset }, dy: anchor.dy };
+    }
+    if (was) {
+      // Kept until the person is done with it, with any changes shown already: an agent's run of saves adds up.
+      this.showChanges(this.changeSetOf(changesFrom(was, paragraphsIn(document.body))), true);
+      this.tellReview(true);
+      void this.pump();
+      return true;
     }
     this.changeMarks = diff.changes.length ? { marks: diff.changes, at: performance.now() } : null;
     void this.pump();
@@ -3432,6 +3616,14 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
       entry.changes++;
       entry.journalEdit(transaction.ops);
     };
+    // Inside every edit: a fault in what follows the changes shown must never stop the edit itself.
+    replica.onMapping = (mapping) => {
+      try {
+        entry.reviewMoved(mapping);
+      } catch (e) {
+        console.error(e);
+      }
+    };
     entry.session = session;
     entry.setFlow(entry.ownFlow);
     entry.editor = new Editor(replica, session);
@@ -3972,11 +4164,25 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
     case 'clearSince':
       target?.clearSince();
       break;
+    case 'outsideChanges':
+      target?.outsideChanges(message.begin);
+      break;
     case 'goToSince':
       post({ type: 'goneToSince', request: message.request, result: target ? target.goToSince(message.backward) : null });
       break;
+    case 'compareCopy':
+      void (target ? target.compareCopy() : Promise.resolve(null))
+        .catch((e: unknown) => {
+          console.error(e);
+          return null;
+        })
+        .then((bytes) => {
+          const buffer = bytes ? bytes.slice().buffer : null;
+          post({ type: 'compareCopy', request: message.request, bytes: buffer }, buffer ? [buffer] : []);
+        });
+      break;
     case 'refresh':
-      void (target ? target.refresh(message.source, message.view, message.changes, message.undoable) : Promise.resolve(false))
+      void (target ? target.refresh(message.source, message.view, message.changes, message.undoable, message.quiet) : Promise.resolve(false))
         .catch((e: unknown) => {
           console.error(e);
           return false;

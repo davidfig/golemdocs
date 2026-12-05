@@ -944,10 +944,17 @@ test('a change to the open document replaces a whole numbered list with formatte
   await page.evaluate(() => window.golem.waitIdle());
   // The list is replaced, not added to: still a numbered list, in the new order, its bold bold (not asterisks).
   expect(await page.evaluate(() => window.golem.doc.markdown())).toBe('# Steps\n\n1. **Oil** the chain\n2. Wash the bike\n3. Dry it off\n\nDone when it shines.\n');
-  // One step of Undo puts the list back as it was.
+  // What the model changed is marked, as an agent's change is: oiling new at the top, and a mark where it was at the end.
+  const notice = page.getByRole('complementary', { name: 'What changed' });
+  await expect(notice).toContainText(/outside the app: 2 sections/);
+  const removedMarks = () => page.evaluate(() => (window as unknown as { selectionState: { removedMarks: number } }).selectionState.removedMarks);
+  await expect.poll(removedMarks).toBe(1);
+  // One step of Undo puts the list back as it was, and with it the marks go: nothing is changed any more.
   await app.menu('Edit', 'Undo');
   await page.evaluate(() => window.golem.waitIdle());
   expect(await page.evaluate(() => window.golem.doc.markdown())).toBe(before);
+  await expect(notice).toBeHidden();
+  await expect.poll(removedMarks).toBe(0);
 });
 
 test('one change to the open document can replace several passages: one card shows each, and all are made', async ({ app, page }) => {

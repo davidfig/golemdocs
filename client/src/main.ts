@@ -103,7 +103,8 @@ import { isChunkOfOldBuild, updateToOffer } from './buildCheck.ts';
 import { UpdateNotice } from './ui/updateNotice.ts';
 import { SharedDeviceNotice } from './ui/sharedDeviceNotice.ts';
 import { SignInExpiredNotice } from './ui/signInExpiredNotice.ts';
-import { ChangedSinceNotice, type ChangedSince } from './ui/changedSinceNotice.ts';
+import { ChangedSinceNotice } from './ui/changedSinceNotice.ts';
+import { showChangesCopy } from './ui/changesCopy.ts';
 import { WatchBanner } from './ui/watchBanner.ts';
 import { IndexWorker } from './search/indexClient.ts';
 import { SearchLibrary, type SearchHit } from './search/searchLibrary.ts';
@@ -119,7 +120,7 @@ import { arrangeGrid, arrangePages, joinedBand, nearestPage, onSeam, shownBottom
 import { LayoutClient, type PictureState } from './layout/layoutClient.ts';
 import { nearRange } from './webgl/pageShelf.ts';
 import { MAX_SHARED_TEXT_BYTES } from '@golemdocs/ops/textOps';
-import { FONT_BASE, selectionKey, type DocumentSource, type LayoutUpdate, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
+import { FONT_BASE, selectionKey, type DocumentSource, type LayoutUpdate, type ReviewSummary, type RoomOptions, type RoomState, type SelectionUpdate, type SpellIssue, type WireCommand } from './layout/protocol.ts';
 import { ImageRenderer } from './webgl/shapes/imageRenderer.ts';
 import { AtlasLibrary } from './webgl/text/gpuFace.ts';
 import { CSS_PX_PER_POINT, type Camera } from './view/camera.ts';
@@ -1281,8 +1282,8 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       // Other people's edits are part of this document too, so they're kept in this browser.
       documentEdited();
     },
-    sinceCleared() {
-      sinceGone(opening);
+    review(review) {
+      reviewChanged(opening, review);
     },
     error(message, crashed) {
       const fresh = !s.loaded && opening === s.doc;
@@ -2320,8 +2321,8 @@ unread.subscribe(markOpenSeen);
  * newest one; `version` is the one shown when it was opened, marked read once compared (or given up on).
  */
 const sinceWanted = new Map<string, { seen: number; version: number }>();
-/** What changed since the person last looked, per open document shown it, until they close the note. */
-const sinceShown = new WeakMap<OpenDocument, ChangedSince>();
+/** The changes shown in each open document (since the person last looked, and from outside the app while open), until they close the note. */
+const sinceShown = new WeakMap<OpenDocument, ReviewSummary>();
 const changedSinceNotice = new ChangedSinceNotice(document.body);
 /** Kinds that are not laid out as flowing text: nothing to compare word by word (docs/unread.md). */
 const NOT_COMPARED = new Set<DocumentKind>(['pdf', 'epub', 'largetext', 'txt', 'csv', 'tsv', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'xlsx', 'pptx', 'audio', 'video', 'page']);
@@ -2365,10 +2366,11 @@ async function compareWanted(): Promise<void> {
       if (isSealed(bytes)) bytes = await openSealedFile(bytes).catch(() => new Uint8Array());
       const source = bytes.length ? sourceFromFile(doc.name, bytes.slice().buffer) : null;
       if (!source || s.doc !== doc) continue;
+      // The note follows from the worker's `review` (with any changes from outside that came meanwhile); one that changed only in its
+      // formatting says so.
       const result = await s.channel.changedSince(source).catch(() => null);
       if (!result || s.doc !== doc) continue;
-      sinceShown.set(doc, result);
-      if (activeSession().doc === doc) showChangedSince(s);
+      if (!result.sections && !sinceShown.has(doc)) reviewChanged(doc, result);
     }
   } finally {
     comparing = false;
@@ -2377,26 +2379,24 @@ async function compareWanted(): Promise<void> {
   if ([...sinceWanted.keys()].some((id) => !tried.has(id))) void compareWanted();
 }
 
-/** The note about what changed, for the document `s` shows (or none). */
+/** The note about the changes shown, for the document `s` shows (or none). */
 function showChangedSince(s: DocumentSession): void {
   const doc = s.doc;
   const found = sinceShown.get(doc);
   if (!found) return changedSinceNotice.hide();
-  changedSinceNotice.show(
-    found,
-    () => {
+  changedSinceNotice.show(found, {
+    closed: () => {
       sinceShown.delete(doc);
       if (s.doc === doc) s.channel.clearSince();
     },
-    (backward) => (s.doc === doc ? s.channel.goToSince(backward) : Promise.resolve(null)),
-  );
+    go: (backward) => (s.doc === doc ? s.channel.goToSince(backward) : Promise.resolve(null)),
+    review: () => showChangesCopy(doc.name, s.doc === doc ? s.channel.compareCopy().catch(() => null) : Promise.resolve(null)),
+  });
 }
 
-/** The highlights went (the person typed, or the text changed under them): the note speaks only of what is gone, if anything. */
-function sinceGone(doc: OpenDocument): void {
-  const found = sinceShown.get(doc);
-  if (!found?.added) return;
-  if (found.removed.length) sinceShown.set(doc, { ...found, added: 0 });
+/** The changes shown in `doc` changed (a change came from outside the app, or one went with its text): its note says so, or goes. */
+function reviewChanged(doc: OpenDocument, review: ReviewSummary | null): void {
+  if (review) sinceShown.set(doc, review);
   else sinceShown.delete(doc);
   const s = activeSession();
   if (s.doc === doc) showChangedSince(s);
@@ -3998,7 +3998,8 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     const info = await saveSaved({ id: entry.local.id, name: entry.name, bytes, owner: account?.id });
     library.putLocal(info);
     if (account) scheduleUpload(info.id);
-    if (open && open.localId === info.id && open.unsavedSince === 0 && !(await refreshFromStore(open))) await openLocal(info.id);
+    // Brought up to date from its source, not changed by anyone: highlighted for a moment, not kept to review.
+    if (open && open.localId === info.id && open.unsavedSince === 0 && !(await refreshFromStore(open, true))) await openLocal(info.id);
     return true;
   },
   report(entry, report) {
@@ -8016,7 +8017,7 @@ async function refreshIfTouched(doc: OpenDocument, touched: string[]): Promise<v
  * the caret and the view stay on the text they were on, and the new text is highlighted for a moment. False when it has to be opened again;
  * 'typed' when it was edited here meanwhile (those edits win, and nothing was put in).
  */
-async function refreshFromStore(doc: OpenDocument): Promise<boolean | 'typed'> {
+async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boolean | 'typed'> {
   // Still opening (a vault sync or the account's save arriving at launch): waited for, or the document would be opened all over again.
   if (!session.loaded && doc === session.doc) await nextDocumentReady(30_000, null);
   if (session.doc !== doc) return true;
@@ -8026,13 +8027,13 @@ async function refreshFromStore(doc: OpenDocument): Promise<boolean | 'typed'> {
   if (!saved || session.doc !== doc || saved.info.name !== doc.name) return false;
   const source = sourceFromFile(saved.info.name, saved.bytes) ?? { kind: 'docx', name: saved.info.name, bytes: saved.bytes };
   if (usesTextEngine(source.kind, saved.bytes.byteLength)) return false;
-  return (await refreshWith(source)) || session.doc !== doc;
+  return (await refreshWith(source, undefined, quiet)) || session.doc !== doc;
 }
 
 /** Puts `source` (the open document's new content) into it in place, keeping the view on the text at its top; false if it can't be. */
-function refreshWith(source: DocumentSource, changes?: number): Promise<boolean | 'typed'> {
+function refreshWith(source: DocumentSource, changes?: number, quiet = false): Promise<boolean | 'typed'> {
   const top = pageAt(session.view.width / 2, 0);
-  return session.channel.refresh(source, top && { page: top.page.id, x: top.x, y: top.y }, changes);
+  return session.channel.refresh(source, top && { page: top.page.id, x: top.x, y: top.y }, changes, false, quiet);
 }
 
 /** Starts (or restarts, after signing in or out) keeping the vault folder in step. */
@@ -9866,6 +9867,7 @@ function chatDocumentOf(s: DocumentSession): ChatDocument | null {
     pasteHtml: (html, text) => send({ kind: 'pasteHtml', html, text }, s),
     delete: () => send({ kind: 'delete', direction: 'backward' }, s),
     ping: () => worker.ping(),
+    outsideChanges: (begin) => s.channel.outsideChanges(begin),
   };
 }
 
@@ -11456,7 +11458,7 @@ Object.defineProperties(window, {
   status: { get: () => status },
   room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
-  selectionState: { get: () => ({ caret: session.selection.caret, focus: session.selection.focus, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, strongCommentMarks: session.selection.strongCommentMarkCount, at: session.selection.at, fading: session.selection.fading }) },
+  selectionState: { get: () => ({ caret: session.selection.caret, focus: session.selection.focus, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, strongCommentMarks: session.selection.strongCommentMarkCount, removedMarks: session.selection.removedCount, at: session.selection.at, fading: session.selection.fading }) },
 });
 
 // Back and Forward: the document and the Documents screen the address names.

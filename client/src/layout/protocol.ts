@@ -396,16 +396,25 @@ export type ToWorker =
       changes?: number;
       /** The person's own edit (the Markdown Source view's text, put back): one step that Undo takes back. */
       undoable?: boolean;
+      /** Not a change to keep showing (a live block brought up to date): highlighted for a moment only. */
+      quiet?: boolean;
     }
   /**
-   * What changed since the person last looked (docs/unread.md): `source` is the document as they last saw it. Its new text is highlighted
-   * until they edit the document or `clearSince`; answered with `changedSince`.
+   * What changed since the person last looked (docs/unread.md): `source` is the document as they last saw it. Its changes are shown
+   * (with those made outside the app since it was opened) until `clearSince`; answered with `changedSince`.
    */
   | { type: 'changedSince'; doc: number; request: number; source: DocumentSource }
-  /** The highlights of `changedSince` go. */
+  /** The changes being shown go: the person is done with them. */
   | { type: 'clearSince'; doc: number }
-  /** Selects the next (or previous) stretch of `changedSince`'s new text and shows it; answered with `goneToSince`. */
+  /**
+   * The edits between `begin` and the end are made for someone other than the person (the AI chat's model): once they are made, what
+   * they changed is shown, as a change made outside the app is.
+   */
+  | { type: 'outsideChanges'; doc: number; begin: boolean }
+  /** Puts the caret at the next (or previous) section of the changes being shown; answered with `goneToSince`. */
   | { type: 'goToSince'; doc: number; request: number; backward: boolean }
+  /** A copy of the document showing every change being shown in place, as a .docx; answered with `compareCopy`. */
+  | { type: 'compareCopy'; doc: number; request: number }
   /** The stored document an embed asked for (`embed`), or none; its bytes are the file as stored. */
   | { type: 'embedFile'; request: number; file: { name: string; bytes: ArrayBuffer } | null }
   /** What is wrong in each of some lines of a plain text file (no document is involved): `sample` is the beginning of the file, which says its language. `at` asks instead for the problem under an offset of the line `texts[at.index]`. */
@@ -451,6 +460,24 @@ export interface LayoutUpdate {
 }
 
 /** Caret and selection highlight, in page-relative points. */
+/** The changes shown in a document (docs/unread.md, "What changed"), as the note about them tells of them. */
+export interface ReviewSummary {
+  /** Sections: changes that follow one another in the document. */
+  sections: number;
+  /** Some were made outside the app while the document was open (an agent, the vault, the AI chat). */
+  outside: boolean;
+  /** This summary is because of a change made outside the app just now. */
+  fresh?: boolean;
+}
+
+/** A section of the changes, gone to: which one, of how many, and its new and gone text. */
+export interface SectionAt {
+  index: number;
+  count: number;
+  added: string;
+  removed: string;
+}
+
 export interface SelectionUpdate {
   caret: { page: number; x: number; y: number; height: number } | null;
   /** Highlight rectangles: page id, x, y, width, height per rectangle. */
@@ -522,7 +549,14 @@ export interface SelectionUpdate {
   /** The thread (its first comment's id) each of `commentRects` belongs to, one per rectangle: the page draws the one being looked at stronger. */
   commentThreads?: string[];
   /** Text a change made outside the app just put in (its file changed on disk), highlighted for a moment: page id, x, y, width, height per rectangle, and how long ago it came (ms). */
-  changes?: { rects: Float64Array; age: number; /** What changed since the person last looked: shown as it is until it is cleared, not faded. */ still?: boolean };
+  changes?: {
+    rects: Float64Array;
+    age: number;
+    /** The changes being shown (docs/unread.md): shown as they are until the person is done with them, not faded. */
+    still?: boolean;
+    /** Where text is gone: page id, x, y, height per place (the caret there). */
+    removed?: Float64Array;
+  };
   /** A PDF shown as its own pages: its form fields on the pages laid out so far. */
   fields?: WireField[];
   /** A PDF shown as its own pages: the text picked to edit in place (null: none). */
@@ -586,8 +620,8 @@ export type FromWorker =
   | { type: 'pointers'; doc: number; pointers: { page: number; x: number; y: number; color: number; name: string; picture: string | null }[] }
   /** Someone else's edit changed the document (it needs saving here too). */
   | { type: 'remoteEdit'; doc: number }
-  /** The highlights of `changedSince` went: the text they were on changed. */
-  | { type: 'sinceCleared'; doc: number }
+  /** The changes being shown, as the note about them tells of them (null: none any more). */
+  | { type: 'review'; doc: number; review: ReviewSummary | null }
   | { type: 'media'; request: number; bytes: ArrayBuffer | null }
   /** A Markdown document being opened embeds a picture or note (`![[title]]`): the stored document of that title, as `embedFile`. */
   | { type: 'embed'; request: number; title: string }
@@ -619,10 +653,12 @@ export type FromWorker =
   | { type: 'journal'; doc: number; seq: number; ops: Operation[] | null }
   /** `typed`: not put in, because the document was edited here meanwhile (those edits win; `ok` is true, as nothing needs opening again). */
   | { type: 'refreshed'; request: number; ok: boolean; typed?: boolean }
-  /** The answer to `changedSince`: how many stretches of text are new and the passages that are gone, or null when it can't be compared. */
-  | { type: 'changedSince'; request: number; result: { added: number; removed: string[] } | null }
-  /** The answer to `goToSince`: the text selected, which stretch it is and how many there are (null: none). */
-  | { type: 'goneToSince'; request: number; result: { text: string; index: number; count: number } | null }
+  /** The answer to `changedSince`: the changes now shown, or null when it can't be compared. */
+  | { type: 'changedSince'; request: number; result: ReviewSummary | null }
+  /** The answer to `goToSince`: what is in the section the caret went to, which one it is and how many there are (null: none). */
+  | { type: 'goneToSince'; request: number; result: SectionAt | null }
+  /** The answer to `compareCopy` (null: nothing to show). */
+  | { type: 'compareCopy'; request: number; bytes: ArrayBuffer | null }
   /** The answer to a `spellText`: the marks of every line (a language whose dictionary is still loading has none yet, and `loading` says so), or the problem at `at`. */
   | { type: 'spellText'; request: number; marks: TextMark[][]; issue: SpellIssue | null; loading: boolean }
   /** The answer to a `thesaurus`: the word's meanings, null when the thesaurus doesn't have it, or `failed` when the thesaurus could not be loaded. */

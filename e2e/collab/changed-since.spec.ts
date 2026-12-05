@@ -1,5 +1,6 @@
-// What changed since the person last looked (docs/unread.md, "What changed"): a note saved from outside the app over a version they had
-// seen keeps that version in the account, and opening the note shows the new text highlighted and says what is gone.
+// What changed (docs/unread.md, "What changed"): a note saved from outside the app over a version the person had seen keeps that version
+// in the account, and opening the note shows its changes by section, new text highlighted and a mark where text is gone, with every change
+// a click away in a copy that shows them in place. Changes saved from outside while the note is open are shown the same way, and add up.
 
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
@@ -29,11 +30,14 @@ const fileRow = (page: Page, name: string) => files(page).getByRole('treeitem', 
 
 const seenMark = async (page: Page, id: string) => ((await (await page.request.get('/api/seen')).json()) as { marks: Record<string, number> }).marks[id];
 
-test('an outside edit to a note already read: its new text is highlighted, and what is gone is a click away', async ({ browser }) => {
+const removedMarks = (page: Page) => page.evaluate(() => (window as unknown as { selectionState: { removedMarks: number } }).selectionState.removedMarks);
+const spoken = (page: Page) => page.locator('.wm-sr-only[role="status"]');
+
+test('an outside edit to a note already read: its changes are shown by section, and every change can be reviewed in place', async ({ browser }) => {
   const person = await newPerson(browser, 'changed-since');
   const { page } = person;
   expect((await page.request.post('/api/seen', { data: {}, headers: { origin: CLIENT_ORIGIN } })).ok()).toBe(true);
-  const first = await saveFromOutside(page, 'Plan.md', '# Plan\n\nPack the bags.\n\nBook the ferry.\n\nCall the hotel.\n');
+  const first = await saveFromOutside(page, 'Plan.md', '# Plan\n\nPack the bags.\n\nBook the ferry.\n\nWalk the dog.\n\nWater the plants.\n\nCall the hotel.\n');
   let app = await openCloud(page, first.id);
   await expect.poll(() => app.text()).toContain('Call the hotel.');
   // Opened, so read: no note about changes.
@@ -43,7 +47,13 @@ test('an outside edit to a note already read: its new text is highlighted, and w
 
   // An agent edits it while it isn't open.
   await app.blank();
-  const second = await saveFromOutside(page, 'Plan.md', '# Plan\n\nPack the bags tonight.\n\nBook the ferry.\n\nRent a car at the port.\n', first.id, first.updatedAt);
+  const second = await saveFromOutside(
+    page,
+    'Plan.md',
+    '# Plan\n\nPack the bags tonight.\n\nBook the ferry.\n\nWalk the dog.\n\nWater the plants.\n\nRent a car at the port.\n',
+    first.id,
+    first.updatedAt,
+  );
   // The account kept the version last seen.
   const versions = (await (await page.request.get(`/api/documents/${first.id}/versions`)).json()) as { version: number }[];
   expect(versions.map((v) => v.version)).toContain(first.updatedAt);
@@ -54,24 +64,31 @@ test('an outside edit to a note already read: its new text is highlighted, and w
   await fileRow(page, 'Plan').click();
   await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('Rent a car at the port.');
   await expect(notice).toBeVisible({ timeout: 15_000 });
-  await expect(notice).toContainText('2 changes are highlighted');
-  await expect(notice).toContainText('1 passage was removed.');
-  // The keyboard's way through the highlights: each is selected and read out, going round at the end.
+  await expect(notice).toContainText('Since you last looked, 2 sections changed.');
+  // Where the hotel was, a mark says text is gone.
+  await expect.poll(() => removedMarks(page)).toBe(1);
+  // The keyboard's way through the changes: section by section, each read out, going round at the end.
   const next = notice.getByRole('button', { name: 'Next Change' });
   await next.focus();
   await page.keyboard.press('Enter');
-  await expect.poll(() => app.selectedText()).toBe('tonight');
-  await expect(page.locator('.wm-sr-only[role="status"]')).toHaveText('Change 1 of 2: tonight');
+  await expect(spoken(page)).toHaveText('1 of 2. New: tonight.');
+  await expect(notice).toContainText('1 of 2');
   await page.keyboard.press('Enter');
-  await expect.poll(() => app.selectedText()).toBe('Rent a car at the port.');
+  await expect(spoken(page)).toHaveText('2 of 2. New: Rent a car at the port. Removed: Call the hotel.');
   await notice.getByRole('button', { name: 'Previous Change' }).click();
-  await expect.poll(() => app.selectedText()).toBe('tonight');
-  await notice.getByRole('button', { name: 'Show Removed Text…' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Removed Since You Last Looked' });
-  await expect(dialog.getByRole('listitem')).toHaveText(['Call the hotel.']);
-  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(spoken(page)).toHaveText('1 of 2. New: tonight.');
+
+  // Every change in place, in a copy shown read-only.
+  await notice.getByRole('button', { name: 'Review Changes…' }).click();
+  const review = page.getByRole('dialog', { name: /^Changes in Plan/ });
+  await expect(review).toContainText('New text is underlined. Removed text is struck through.');
+  await expect(review.locator('.wm-viewer-dialog-status')).toBeHidden({ timeout: 30_000 });
+  await review.getByRole('button', { name: 'Close' }).last().click();
+  await expect(review).toBeHidden();
+
   await notice.getByRole('button', { name: 'Hide Changes' }).click();
   await expect(notice).toBeHidden();
+  await expect.poll(() => removedMarks(page)).toBe(0);
 
   // Seen now: opening it again shows nothing new.
   await expect.poll(() => seenMark(page, first.id), { timeout: 15_000 }).toBe(second.updatedAt);
@@ -79,6 +96,45 @@ test('an outside edit to a note already read: its new text is highlighted, and w
   app = await openCloud(page, first.id);
   await expect.poll(() => app.text()).toContain('Rent a car at the port.');
   await page.waitForTimeout(1500);
+  await expect(notice).toBeHidden();
+  await person.context.close();
+});
+
+test('changes made outside the app while the note is open are kept, add up, and stay through the person’s own typing', async ({ browser }) => {
+  const person = await newPerson(browser, 'changed-outside');
+  const { page } = person;
+  const text = (lines: string[]) => `# Notes\n\n${lines.join('\n\n')}\n`;
+  const lines = ['First line.', 'Second line.', 'Third line.', 'Fourth line.', 'Fifth line.', 'Sixth line.'];
+  const first = await saveFromOutside(page, 'Notes.md', text(lines));
+  const app = await openCloud(page, first.id);
+  await expect.poll(() => app.text()).toContain('Sixth line.');
+  const notice = page.getByRole('complementary', { name: 'What changed' });
+  await expect(notice).toBeHidden();
+
+  // An agent saves while the note is open: what it changed stays shown.
+  const second = await saveFromOutside(page, 'Notes.md', text(['First line, edited by an agent.', ...lines.slice(1)]), first.id, first.updatedAt);
+  await untilLooked(page, async () => expect(await app.text()).toContain('edited by an agent'));
+  await expect(notice).toBeVisible({ timeout: 15_000 });
+  await expect(notice).toContainText(/outside the app: 1 section/);
+  await page.waitForTimeout(2500);
+  await expect(notice).toBeVisible();
+
+  // It saves again: the changes add up.
+  await saveFromOutside(page, 'Notes.md', text(['First line, edited by an agent.', ...lines.slice(1, 5)]), first.id, second.updatedAt);
+  await untilLooked(page, async () => expect(await app.text()).not.toContain('Sixth line.'));
+  await expect(notice).toContainText(/outside the app: 2 sections/);
+  await expect.poll(() => removedMarks(page)).toBe(1);
+  // Once nothing has come for a while, it no longer says it is still changing.
+  await expect(notice).toContainText('Changed outside the app: 2 sections.', { timeout: 10_000 });
+
+  // The person types: the changes stay, and the typing is not one of them.
+  await app.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+End`);
+  await app.type(' My own words.');
+  await expect.poll(() => app.text()).toContain('My own words.');
+  await expect(notice).toContainText('Changed outside the app: 2 sections.');
+  await expect.poll(() => removedMarks(page)).toBe(1);
+
+  await notice.getByRole('button', { name: 'Hide Changes' }).click();
   await expect(notice).toBeHidden();
   await person.context.close();
 });

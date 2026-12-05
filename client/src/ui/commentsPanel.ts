@@ -131,7 +131,7 @@ export class CommentsPanel {
   /** Gives the keyboard to a new comment's box, if one is being written. */
   focus(): boolean {
     const box = this.list.querySelector<HTMLTextAreaElement>('.wm-comment-draft textarea');
-    if (!box || !box.checkVisibility()) return false;
+    if (!box || !shows(box)) return false;
     box.focus();
     box.setSelectionRange(box.value.length, box.value.length);
     return document.activeElement === box;
@@ -433,7 +433,7 @@ export class CommentsPanel {
   /** A thread with new comments that is open and shown in the pane counts as seen once it has stayed so for `SEEN_AFTER_MS`. */
   private watchSeen(): void {
     const open = this.openCard();
-    const thread = open && this.unreadThreads().has(open.root.id) && this.el.checkVisibility() ? open.root.id : null;
+    const thread = open && this.unreadThreads().has(open.root.id) && shows(this.el) ? open.root.id : null;
     if (this.seenWait?.id === thread) return;
     if (this.seenWait) window.clearTimeout(this.seenWait.timer);
     this.seenWait = thread
@@ -441,7 +441,7 @@ export class CommentsPanel {
           id: thread,
           timer: window.setTimeout(() => {
             this.seenWait = null;
-            if (this.openCard()?.root.id === thread && this.el.checkVisibility()) this.host.seen(thread);
+            if (this.openCard()?.root.id === thread && shows(this.el)) this.host.seen(thread);
           }, SEEN_AFTER_MS),
         }
       : null;
@@ -449,6 +449,9 @@ export class CommentsPanel {
 }
 
 /** A comment's text, with its [[wikilinks]] and web addresses as links that `follow` opens. Shared with the hover card (commentMarkers.ts). */
+/** Whether an element is shown (`checkVisibility` is missing before WebKit 17.4, which older Macs' and iPhones' shells use). */
+const shows = (el: HTMLElement): boolean => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.offsetParent !== null);
+
 export function commentText(text: string, follow: (href: string) => void): HTMLElement {
   const p = h('p');
   for (const run of commentRuns(text)) {
@@ -460,6 +463,13 @@ export function commentText(text: string, follow: (href: string) => void): HTMLE
     const web = /^https?:/i.test(href);
     const a = h('a', { class: 'wm-comment-link', text: run.text, attrs: { href, ...(web && { target: '_blank', rel: 'noopener noreferrer' }), title: web ? href : run.text } });
     a.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      follow(href);
+    });
+    // A middle click on a link to a document opens it here too: the browser can't open a `doc:` address itself.
+    a.addEventListener('auxclick', (e) => {
+      if (e.button !== 1 || web) return;
       e.preventDefault();
       e.stopPropagation();
       follow(href);

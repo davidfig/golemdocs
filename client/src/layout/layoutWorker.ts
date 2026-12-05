@@ -492,6 +492,10 @@ class OpenDocument {
   private changeMarks: { marks: DocumentChange[]; at: number } | null = null;
   /** What changed since the person last looked (docs/unread.md), highlighted until they type (`typedAt` moves) or it is cleared. */
   private sinceMarks: { marks: DocumentChange[]; typed: number } | null = null;
+  /** Their rectangles, packed, while the pages stay as they were laid out (`flushes`): asked for with every move of the caret. */
+  private sincePacked: { flushes: number; rects: Float64Array } | null = null;
+  /** Bumped each time laid-out pages are sent. */
+  private flushes = 0;
   /** Where the top of the view was in the text before that change (a position, and how far below its line), kept there until it is laid out. */
   /** `screen`: how far below the top of the view it is kept, in points (none: at the top). */
   private keepView: { pos: Pos; dy: number; screen?: number } | null = null;
@@ -676,6 +680,7 @@ class OpenDocument {
 
   /** Sends new pages, overlays and the page order. */
   private flush(): void {
+    this.flushes++;
     const session = this.session;
     const transfer: Transferable[] = [];
     const faces: FaceDescriptor[] = [];
@@ -755,29 +760,80 @@ class OpenDocument {
       this.changeMarks = null;
     }
     // Edited since: the marks would no longer be on the text they were about.
-    if (this.sinceMarks && this.sinceMarks.typed !== this.typedAt) this.sinceMarks = null;
-    return this.sinceMarks ? { rects: pack(this.sinceMarks.marks), age: 0, still: true } : undefined;
+    if (this.sinceMarks && this.sinceMarks.typed !== this.typedAt) this.dropSince(false);
+    if (!this.sinceMarks) return undefined;
+    if (this.sincePacked?.flushes !== this.flushes) this.sincePacked = { flushes: this.flushes, rects: pack(this.sinceMarks.marks) };
+    // A copy: the one sent goes to the page.
+    return { rects: this.sincePacked.rects.slice(), age: 0, still: true };
+  }
+
+  /** The highlights of `changedSince` go (the text they were on changed); the page is told, so its note stops speaking of them. */
+  private dropSince(send = true): void {
+    if (!this.sinceMarks) return;
+    this.sinceMarks = null;
+    this.sincePacked = null;
+    post({ type: 'sinceCleared', doc: this.doc });
+    if (send) this.sendSelection();
   }
 
   /** What changed since the person last looked: `source` is the version they last saw (docs/unread.md). Null when it can't be compared. */
   async changedSince(source: DocumentSource): Promise<{ added: number; removed: string[] } | null> {
+    // Asked for as soon as the old version is in hand, which may be before this document is.
+    if (!this.isSetUp) await this.setUp;
     const { editor, document, replica } = this;
-    if (!this.isSetUp || this.closed || !editor || !document || !replica) return null;
+    if (this.closed || !editor || !document || !replica) return null;
     if (this.annotator || this.layers || this.vectorLayers || this.format === 'pdf' || isLayeredFormat(this.format)) return null;
     const typed = this.typedAt;
-    const loaded = await load(source, await fontsReady);
-    if (!loaded.document || loaded.lens !== this.format || this.closed || this.editor !== editor || this.document !== document) return null;
+    const fonts = await fontsReady;
+    const loaded = await load(source, fonts);
+    if (!loaded.document || loaded.lens !== this.format) return null;
+    // A note's embeds (other notes, pictures) are shown in the open one: the old one is compared as it would show, too.
+    if (loaded.lens === 'md') await showEmbeds(loaded.document, fonts);
+    if (this.closed || this.editor !== editor || this.document !== document) return null;
     const found = changesSince(loaded.document.body, document.body);
     const marks = found.added.map((a) => ({ paragraph: replica.id(a.paragraph), from: a.from, to: a.to }));
-    this.sinceMarks = marks.length && this.typedAt === typed ? { marks, typed } : null;
+    // Typed meanwhile: the new text can't be told from theirs (and the gone text stands).
+    const kept = this.typedAt === typed ? marks : [];
+    this.sinceMarks = kept.length ? { marks: kept, typed } : null;
+    this.sincePacked = null;
     this.sendSelection();
-    return { added: marks.length, removed: found.removed };
+    return { added: kept.length, removed: found.removed };
   }
 
   clearSince(): void {
     if (!this.sinceMarks) return;
     this.sinceMarks = null;
+    this.sincePacked = null;
     this.sendSelection();
+  }
+
+  /**
+   * Selects the next stretch of new text after the caret (or the one before it, `backward`), going round at the end, and shows it: the
+   * keyboard's (and a screen reader's) way through the highlights. Answers its text, which one it is, and how many there are.
+   */
+  goToSince(backward: boolean): { text: string; index: number; count: number } | null {
+    const { editor, replica } = this;
+    const marks = this.sinceMarks?.marks;
+    if (!editor || !replica || !marks?.length || this.closed) return null;
+    const paragraphs = editor.paragraphs();
+    const order = new Map(paragraphs.map((p, i) => [replica.id(p), i] as const));
+    const at = (m: { paragraph: string }) => order.get(m.paragraph) ?? -1;
+    const sorted = marks.filter((m) => at(m) >= 0).sort((a, b) => at(a) - at(b) || a.from - b.from);
+    if (!sorted.length) return null;
+    const { anchor, focus } = editor.selectionIds;
+    const start = backward ? (at(anchor) < at(focus) || (anchor.paragraph === focus.paragraph && anchor.offset < focus.offset) ? anchor : focus) : at(anchor) > at(focus) || (anchor.paragraph === focus.paragraph && anchor.offset > focus.offset) ? anchor : focus;
+    const here = at(start);
+    // Forward from the end of the selection, back from its start: from a stretch selected, the next or the one before.
+    let index = -1;
+    if (backward) sorted.forEach((m, i) => (at(m) < here || (at(m) === here && m.from < start.offset)) && (index = i));
+    else index = sorted.findIndex((m) => at(m) > here || (at(m) === here && m.from >= start.offset));
+    if (index < 0) index = backward ? sorted.length - 1 : 0;
+    const mark = sorted[index]!;
+    editor.setSelectionIds({ anchor: { paragraph: mark.paragraph, offset: mark.from }, focus: { paragraph: mark.paragraph, offset: mark.to } });
+    this.reveal = true;
+    this.sendSelection();
+    const paragraph = paragraphs[at(mark)]!;
+    return { text: paragraphText(paragraph).slice(mark.from, mark.to).replace(/\uFFFC/g, ' ').trim(), index, count: sorted.length };
   }
 
   sendSelection(): void {
@@ -2038,6 +2094,7 @@ class OpenDocument {
         const { change } = this.editor!.receive(message);
         if (change) {
           this.changes++;
+          this.dropSince(false);
           this.drawingChanged();
           // Other people's carets move with the text too.
           for (const person of this.people.values()) if (person.selection) person.selection = Replica.mapSelection(person.selection, change.mapping);
@@ -2275,6 +2332,8 @@ class OpenDocument {
       if (caret?.page.id === view!.page) anchor = { pos, dy: view!.y - caret.y };
     }
     const { mapping } = editor.external(diff.ops, { undoable });
+    // The text the highlights of what changed since were on has moved.
+    this.dropSince(false);
     if (anchor && mapping) {
       const { paragraph, offset } = mapping.map(anchor.pos, -1);
       this.keepView = { pos: { paragraph, offset }, dy: anchor.dy };
@@ -3912,6 +3971,9 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       break;
     case 'clearSince':
       target?.clearSince();
+      break;
+    case 'goToSince':
+      post({ type: 'goneToSince', request: message.request, result: target ? target.goToSince(message.backward) : null });
       break;
     case 'refresh':
       void (target ? target.refresh(message.source, message.view, message.changes, message.undoable) : Promise.resolve(false))

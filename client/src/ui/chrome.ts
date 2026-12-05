@@ -363,8 +363,8 @@ export class Chrome {
     if (isFormField(e.target) || modalOpen()) return;
     // The Documents screen covers the editor and has its own keys (Ctrl/Cmd+A selects its cards).
     if (document.querySelector('.wm-dashboard:not([hidden])')) return;
-    // A list that can hold several rows (the Files sidebar, the layers panel) keeps Ctrl/Cmd+A, to pick all of its rows.
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && e.target instanceof Element && e.target.closest('[aria-multiselectable="true"]')) return;
+    // A list that picks all of its rows with Ctrl/Cmd+A (the Files sidebar, `data-own-select-all`) keeps the key; elsewhere it is Select All.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' && e.target instanceof Element && e.target.closest('[data-own-select-all]')) return;
     // The vector editor's own keys come first and may be bare letters (V, P…); they only claim a
     // key they can act on, so typing elsewhere is never swallowed.
     const scope = FORMATS[this.state.kind].vectorTools ? 'vector' : FORMATS[this.state.kind].imageTools ? 'picture' : null;

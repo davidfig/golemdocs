@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { pairReplaced } from '../src/desktop/vaultSync.ts';
 import type { Folder } from '../src/folders.ts';
 import type { LibraryEntry } from '../src/sync.ts';
-import { applyMarks, commentKey, commentSeen, foldersWithUnread, isUnreadEntry, isUnreadVersion, NOTHING_KEPT, onOwnUpload, uploaded, UnreadStore, wroteFromOutside, type SeenState } from '../src/unread.ts';
+import { applyMarks, commentKey, commentSeen, foldersWithUnread, isUnreadEntry, isUnreadVersion, lastSeenVersion, NOTHING_KEPT, onOwnUpload, takeOwnChange, uploaded, UnreadStore, wroteFromOutside, type SeenState } from '../src/unread.ts';
 
 const state = (marks: Record<string, number> = {}, before = 1000): SeenState => ({ kept: true, before, marks, stamp: 0 });
 
@@ -23,11 +23,17 @@ const entry = (id: string, updatedAt: number, folderId: string | null = null, ex
   }) as LibraryEntry;
 
 test('a document is unread when it changed after the version last seen, or after the baseline when never marked', () => {
-  const s = state({ a: 1500, b: 0 });
+  const s = state({ a: 1500, b: 0, e: -1200 });
   assert.equal(isUnreadVersion(s, 'a', 1500), false);
   assert.equal(isUnreadVersion(s, 'a', 1501), true);
   // Marked unread on purpose: unread whatever its version.
   assert.equal(isUnreadVersion(s, 'b', 1), true);
+  assert.equal(isUnreadVersion(s, 'e', 1), true);
+  // What was last seen stays known through a mark as unread (not through one from before that was kept).
+  assert.equal(lastSeenVersion(s, 'e'), 1200);
+  assert.equal(lastSeenVersion(s, 'a'), 1500);
+  assert.equal(lastSeenVersion(s, 'b'), undefined);
+  assert.equal(lastSeenVersion(s, 'c'), 1000);
   // Never marked: the baseline decides.
   assert.equal(isUnreadVersion(s, 'c', 900), false);
   assert.equal(isUnreadVersion(s, 'c', 1001), true);
@@ -56,9 +62,11 @@ test('a folder holding an unread document, at any depth, is marked; others are n
 });
 
 test('marks made here apply as the server would: forward only, unread until seen again', () => {
-  const s = state({ a: 1500 });
-  const after = applyMarks(s, new Map([['a', 1200], ['b', 1700]]), new Set(['c']));
-  assert.deepEqual(after.marks, { a: 1500, b: 1700, c: 0 });
+  const s = state({ a: 1500, d: -900 });
+  const after = applyMarks(s, new Map([['a', 1200], ['b', 1700]]), new Set(['c', 'a', 'd']));
+  // Unread keeps what was seen as its opposite (the baseline, for one never marked).
+  assert.deepEqual(after.marks, { a: -1500, b: 1700, c: -1000, d: -900 });
+  assert.deepEqual(applyMarks(after, new Map([['a', 1600]]), new Set()).marks.a, 1600);
   assert.equal(applyMarks(s, new Map(), new Set()), s);
 });
 
@@ -104,11 +112,11 @@ test('the person’s own upload is seen, unless it was based on a change they ha
   try {
     await store.load();
     onOwnUpload((doc, base) => store.ownSave(doc, base));
-    uploaded('local-1', { id: 'mine', updatedAt: 2000 }, 900);
+    uploaded({ id: 'mine', updatedAt: 2000 }, 900, takeOwnChange('local-1'));
     // Merged with an agent's change that is still unread: it stays unread.
-    uploaded('local-2', { id: 'agent', updatedAt: 2100 }, 2050);
+    uploaded({ id: 'agent', updatedAt: 2100 }, 2050, takeOwnChange('local-2'));
     wroteFromOutside('local-3');
-    uploaded('local-3', { id: 'byAi', updatedAt: 2200 }, undefined);
+    uploaded({ id: 'byAi', updatedAt: 2200 }, undefined, takeOwnChange('local-3'));
     await store.flush();
     assert.deepEqual(posts, [{ read: [{ id: 'mine', version: 2000 }] }]);
     assert.equal(store.isUnread(entry('mine', 2000)), false);
@@ -116,8 +124,12 @@ test('the person’s own upload is seen, unless it was based on a change they ha
     assert.equal(store.isUnread(entry('byAi', 2200)), true);
     // Only once: opened, and changed by the person, its next upload is theirs again.
     store.markRead([{ id: 'byAi', version: 2200 }]);
-    uploaded('local-3', { id: 'byAi', updatedAt: 2300 }, 2200);
+    uploaded({ id: 'byAi', updatedAt: 2300 }, 2200, takeOwnChange('local-3'));
     assert.equal(store.isUnread(entry('byAi', 2300)), false);
+    // An upload that fails gives the flag back (library.ts); one taken is not taken twice.
+    wroteFromOutside('local-4');
+    assert.equal(takeOwnChange('local-4'), false);
+    assert.equal(takeOwnChange('local-4'), true);
   } finally {
     onOwnUpload(null);
     restore();
@@ -205,6 +217,10 @@ test('an agent’s new reply is new until looked at, holds the document unread, 
     store.trackComments('doc', [old, question, answer]);
     assert.deepEqual([...store.unreadComments('doc', [old, question, answer])], ['c2']);
     assert.equal(store.isUnread(entry('doc', now)), true);
+    // Opening it again (main.ts marks it read) doesn't let it go while the answer is new; on another device read since, it is held again.
+    store.markRead([{ id: 'doc', version: now }]);
+    assert.equal(store.isUnread(entry('doc', now)), true);
+    assert.equal(lastSeenVersion(store.state, 'doc'), now);
     // Mark as Read by hand sees its comments too.
     store.markReadByHand([{ id: 'doc', version: now }]);
     assert.deepEqual([...store.unreadComments('doc', [old, question, answer])], []);

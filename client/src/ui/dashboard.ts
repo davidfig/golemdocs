@@ -1521,7 +1521,7 @@ export class Dashboard {
     await this.host.rename(entry, name);
   }
 
-  private relocate(item: Dragged, to: string | null): Promise<void> {
+  private relocate(item: Dragged, to: string | null): Promise<boolean> {
     // Into an encrypted folder, what isn't encrypted is encrypted first; out of one, it is decrypted, after asking (docs/encrypted-folders.md).
     return moveAcrossEncryption(item, to, () =>
       this.run(item.kind === 'doc' ? () => this.relocateEntries([item.entry], to) : () => this.changeFolders([{ folder: item.folder, parentId: to }])),

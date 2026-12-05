@@ -93,7 +93,7 @@ test('Mark as Read and Mark as Unread, the Unread list, and a move that leaves i
   await page.getByRole('menuitem', { name: 'Mark as Unread' }).click();
   await expect(fileRow(page, 'Notes')).toHaveAttribute('aria-description', 'Unread');
   await expect(archive).toHaveAttribute('aria-description', 'Has unread documents');
-  await expect.poll(async () => ((await (await page.request.get('/api/seen')).json()) as { marks: Record<string, number> }).marks[doc.id], { timeout: 15_000 }).toBe(0);
+  await expect.poll(async () => ((await (await page.request.get('/api/seen')).json()) as { marks: Record<string, number> }).marks[doc.id], { timeout: 15_000 }).toBeLessThan(0); // unread, keeping what was seen as its opposite
 
   // Opened, it is read; marked unread while open, it stays unread until it is opened again.
   await fileRow(page, 'Notes').click();
@@ -104,7 +104,7 @@ test('Mark as Read and Mark as Unread, the Unread list, and a move that leaves i
   await expect(fileRow(page, 'Notes')).toHaveAttribute('aria-description', 'Unread');
   await page.waitForTimeout(2000);
   await expect(fileRow(page, 'Notes')).toHaveAttribute('aria-description', 'Unread');
-  expect(((await (await page.request.get('/api/seen')).json()) as { marks: Record<string, number> }).marks[doc.id]).toBe(0);
+  expect(((await (await page.request.get('/api/seen')).json()) as { marks: Record<string, number> }).marks[doc.id]).toBeLessThan(0);
   await person.context.close();
 });
 

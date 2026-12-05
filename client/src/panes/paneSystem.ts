@@ -681,15 +681,18 @@ export class PaneSystem {
     this.order();
   }
 
-  /** Puts the window bar's extras in the header of the active document pane (else the last one that was active, else the first shown). */
+  /** Puts the window bar's extras in the header of the active document pane (else the last one that was active, else the first shown, else the first pane shown). */
   private placeWindowBar(placed: Placed): void {
     const bar = this.windowBar;
     if (!bar) return;
     const titled = (p: PaneRef | null): p is PaneRef => !!p && !!paneKind(p.kind)?.titledByWindow;
-    const shown = [...placed.groups.keys()].map((id) => ({ id, pane: this.shownPane(findGroup(this.layout, id)!) })).filter((g) => titled(g.pane) && !this.chromes.get(g.id)!.header.hidden);
+    const all = [...placed.groups.keys()].map((id) => ({ id, pane: this.shownPane(findGroup(this.layout, id)!) })).filter((g) => !this.chromes.get(g.id)!.header.hidden);
+    const shown = all.filter((g) => titled(g.pane));
     const active = findPane(this.layout, this.activeId)?.group;
     if (active && titled(this.shownPane(active))) this.lastDocument = this.activeId;
-    const owner = shown.find((g) => g.pane!.id === this.lastDocument) ?? shown[0];
+    // No document pane shows (another is maximized, or the document's was closed): the first header shown has them, so the save
+    // indicator and the account never go missing.
+    const owner = shown.find((g) => g.pane!.id === this.lastDocument) ?? shown[0] ?? all[0];
     for (const [id, chrome] of this.chromes) if (id !== owner?.id && chrome.window.childElementCount) chrome.window.replaceChildren();
     const box = owner && this.chromes.get(owner.id)!.window;
     if (box && (box.childElementCount !== bar.extras.length || bar.extras.some((el, i) => box.children[i] !== el))) box.replaceChildren(...bar.extras);

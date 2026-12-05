@@ -46,6 +46,8 @@ export interface DocumentListener {
   roomFlush(): void;
   /** Another person's edit changed the document. */
   remoteEdit(): void;
+  /** The highlights of what changed since the person last looked went (they typed, or the text changed under them). */
+  sinceCleared?(): void;
   /** Other people's mouse pointers moved. */
   pointers(pointers: { page: number; x: number; y: number; color: number; name: string; picture: string | null }[]): void;
   /** The document failed to open or update. `crashed`: the worker itself failed (not the file), and `message` is what it said or the app's own words for it. */
@@ -480,6 +482,15 @@ export class LayoutChannel {
     this.connection.send({ type: 'clearSince', doc: this.doc });
   }
 
+  /** Selects and shows the next (or previous) stretch of new text that `changedSince` highlighted. */
+  goToSince(backward: boolean): Promise<{ text: string; index: number; count: number } | null> {
+    const doc = this.doc;
+    return this.connection.ask(
+      (request) => ({ type: 'goToSince', doc, request, backward }),
+      (answer) => (answer as Extract<Answer, { type: 'goneToSince' }>).result,
+    );
+  }
+
   /** A message about this channel's document (the connection routes them by number). */
   receive(message: Exclude<FromWorker, { request: number } | { type: 'embed' }>): void {
     if (message.doc !== this.doc || !this.listener) return;
@@ -526,6 +537,9 @@ export class LayoutChannel {
         break;
       case 'remoteEdit':
         this.listener.remoteEdit();
+        break;
+      case 'sinceCleared':
+        this.listener.sinceCleared?.();
         break;
       case 'pointers':
         this.listener.pointers(message.pointers);

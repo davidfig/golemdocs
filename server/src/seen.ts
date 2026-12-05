@@ -5,7 +5,7 @@
 // What counts as seen is the app's call: it marks what is open on screen, and what the person made or brought in there. Saves from
 // outside the app (an agent writing in the vault folder, someone else's edit) are never marked, so they show as unread.
 
-import { HttpError, json } from './http.ts';
+import { HttpError, json, perChunk } from './http.ts';
 import type { UserDb } from './userDb.ts';
 
 /** Marks kept at most; the ones seen longest ago go first (those documents fall back on the baseline). */
@@ -18,6 +18,18 @@ export const MAX_COMMENTS_PER_DOC = 5_000;
 export const MAX_COMMENTS = 100_000;
 /** A comment's key (`commentKey` in client/src/unread.ts); '' only records that the document has a record. */
 const COMMENT_KEY = /^[0-9a-z]{0,32}$/;
+/** Rows one statement writes: D1 binds at most 100 parameters, and a row takes three. */
+const ROWS_PER_STATEMENT = 30;
+
+/** `rows` split into statements of at most ROWS_PER_STATEMENT rows: `sql` gets the `(…), (…)` list, `row` each row's parameters. */
+function perRows<T>(rows: readonly T[], sql: (values: string) => string, tuple: string, row: (r: T) => unknown[]): { sql: string; params: unknown[] }[] {
+  const out: { sql: string; params: unknown[] }[] = [];
+  for (let i = 0; i < rows.length; i += ROWS_PER_STATEMENT) {
+    const chunk = rows.slice(i, i + ROWS_PER_STATEMENT);
+    out.push({ sql: sql(chunk.map(() => tuple).join(', ')), params: chunk.flatMap(row) });
+  }
+  return out;
+}
 
 interface MarkRow {
   doc_id: string;
@@ -29,7 +41,7 @@ export interface SeenAnswer {
   kept: boolean;
   /** Everything changed before this counts as seen. */
   before: number;
-  /** Per document, the version last seen (0: marked unread). */
+  /** Per document, the version last seen; negative: marked unread since, the version last seen being its opposite (0: not known). */
   marks: Record<string, number>;
   /** Changes whenever any device marks something: compare with /api/changes' `seen` to know when to read this again. */
   stamp: number;
@@ -66,9 +78,10 @@ async function baseline(db: UserDb): Promise<{ before: number; changedAt: number
  */
 export async function sawVersion(db: UserDb, docId: string, version: number): Promise<boolean> {
   const mark = await db.first<{ version: number }>('SELECT version FROM seen_marks WHERE doc_id = ?', [docId]);
-  if (mark) return mark.version > 0 && mark.version >= version;
+  // Marked unread since (negative) still saw what it saw.
+  if (mark) return mark.version !== 0 && Math.abs(mark.version) >= version;
   const base = await db.first<{ seen_before: number }>('SELECT seen_before FROM seen_baseline WHERE id = 1', []);
-  return !!base && version < base.seen_before;
+  return !!base && version <= base.seen_before;
 }
 
 async function stampOf(db: UserDb, changedAt: number): Promise<number> {
@@ -113,18 +126,31 @@ export async function handleSeen(request: Request, db: UserDb | null): Promise<R
       // Nothing is unread now, so no version needs keeping as the one last seen (the history rules take them back).
       await db.all('UPDATE versions SET pinned = 0 WHERE pinned = 1', []);
     }
-    for (const { id, version } of read) {
-      // Only ever forward, and only a real change moves `seen_at` (which other devices watch).
-      await db.all(
-        'INSERT INTO seen_marks (doc_id, version, seen_at) VALUES (?, ?, ?) ON CONFLICT(doc_id) DO UPDATE SET version = excluded.version, seen_at = excluded.seen_at WHERE excluded.version > seen_marks.version',
-        [id, version, now],
-      );
-      // A version kept as the one last seen goes back to the history rules once a newer one is seen.
-      await db.all('UPDATE versions SET pinned = 0 WHERE doc_id = ? AND pinned = 1 AND version < (SELECT version FROM seen_marks WHERE doc_id = ?)', [id, id]);
-    }
-    for (const id of unread) {
-      await db.all('INSERT INTO seen_marks (doc_id, version, seen_at) VALUES (?, 0, ?) ON CONFLICT(doc_id) DO UPDATE SET version = 0, seen_at = excluded.seen_at', [id, now]);
-    }
+    // A few rows to a statement, not one each: a request may carry hundreds (`all`, not `run`: marks change no documents).
+    // Only ever forward, and only a real change moves `seen_at` (which other devices watch).
+    for (const { sql, params } of perRows(
+      read,
+      (values) =>
+        `INSERT INTO seen_marks (doc_id, version, seen_at) VALUES ${values} ON CONFLICT(doc_id) DO UPDATE SET version = excluded.version, seen_at = excluded.seen_at WHERE excluded.version > seen_marks.version`,
+      '(?, ?, ?)',
+      (r) => [r.id, r.version, now],
+    ))
+      await db.all(sql, params);
+    // A version kept as the one last seen goes back to the history rules once a newer one is seen.
+    for (const { sql, params } of perChunk(
+      [...new Set(read.map((r) => r.id))],
+      (marks) =>
+        `UPDATE versions SET pinned = 0 WHERE pinned = 1 AND doc_id IN (${marks}) AND version < (SELECT version FROM seen_marks WHERE seen_marks.doc_id = versions.doc_id)`,
+    ))
+      await db.all(sql, params);
+    // Unread keeps what was seen, as its opposite: the version to compare with when it is next opened (docs/unread.md, "What changed").
+    for (const { sql, params } of perRows(
+      unread,
+      (values) => `INSERT INTO seen_marks (doc_id, version, seen_at) VALUES ${values} ON CONFLICT(doc_id) DO UPDATE SET version = -ABS(seen_marks.version), seen_at = excluded.seen_at`,
+      '(?, -(SELECT seen_before FROM seen_baseline WHERE id = 1), ?)',
+      (id) => [id, now],
+    ))
+      await db.all(sql, params);
     if (read.length || unread.length) {
       // Bounded: past the limit, the marks made longest ago are forgotten.
       await db.all('DELETE FROM seen_marks WHERE doc_id IN (SELECT doc_id FROM seen_marks ORDER BY seen_at DESC LIMIT -1 OFFSET ?)', [MAX_MARKS]);
@@ -155,12 +181,14 @@ export async function handleSeenComments(request: Request, url: URL, db: UserDb 
   if (request.method === 'POST') {
     const now = Date.now();
     // '' first: an empty list still makes the record. Only a new key moves `seen_at` (which other devices watch).
-    for (const key of ['', ...keys]) await db.all('INSERT OR IGNORE INTO seen_comments (doc_id, key, seen_at) VALUES (?, ?, ?)', [doc, key, now]);
+    for (const { sql, params } of perRows(['', ...new Set(keys)], (values) => `INSERT OR IGNORE INTO seen_comments (doc_id, key, seen_at) VALUES ${values}`, '(?, ?, ?)', (key) => [doc, key, now]))
+      await db.all(sql, params);
     await db.all(
       "DELETE FROM seen_comments WHERE doc_id = ? AND key <> '' AND key IN (SELECT key FROM seen_comments WHERE doc_id = ? AND key <> '' ORDER BY seen_at DESC LIMIT -1 OFFSET ?)",
       [doc, doc, MAX_COMMENTS_PER_DOC],
     );
-    await db.all('DELETE FROM seen_comments WHERE rowid IN (SELECT rowid FROM seen_comments ORDER BY seen_at DESC LIMIT -1 OFFSET ?)', [MAX_COMMENTS]);
+    // A document's record ('') stays: without it, its comments dated before the version last seen would count as seen.
+    await db.all("DELETE FROM seen_comments WHERE rowid IN (SELECT rowid FROM seen_comments WHERE key <> '' ORDER BY seen_at DESC LIMIT -1 OFFSET ?)", [MAX_COMMENTS]);
   }
   const rows = await db.all<{ key: string }>('SELECT key FROM seen_comments WHERE doc_id = ?', [doc]);
   return json({ kept: true, doc, recorded: rows.length > 0, keys: rows.map((r) => r.key).filter((k) => k !== '') });

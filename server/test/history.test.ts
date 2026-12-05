@@ -336,9 +336,20 @@ test('the person’s own saves, and saves over a version not seen, keep nothing 
   const count = (await versions(doc.id)).length;
   at = await saveAs(at, bytes(3), 1000, true); // the app's own save over what was seen
   assert.equal((await versions(doc.id)).length, count);
-  await seen({ unread: [doc.id] }); // marked unread: nothing to keep
+  await seen({ unread: [doc.id] }); // marked unread: it still saw only the version before this one
   at = await saveAs(at, bytes(4), 1000, false);
   assert.equal((await versions(doc.id)).length, count);
+});
+
+test('a document marked unread over the version it saw still keeps that version', async () => {
+  const doc = await create(bytes(1));
+  await call(OWNER, 'GET', '/api/seen');
+  let at = await saveAs(doc, bytes(2), MIN, true);
+  await seen({ read: [{ id: doc.id, version: at.updatedAt }] });
+  await seen({ unread: [doc.id] }); // by hand, or held for a comment not seen yet
+  const lastSeen = at.updatedAt;
+  at = await saveAs(at, bytes(3), 1000, false);
+  assert.ok((await versions(doc.id)).some((v) => v.version === lastSeen));
 });
 
 test('a document seen only through the baseline keeps the version before the first outside save; Mark All as Read lets it go', async () => {

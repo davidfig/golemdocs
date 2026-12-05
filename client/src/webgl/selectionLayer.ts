@@ -3,6 +3,7 @@ import { commentMarkRects, type CommentMarkStyle } from '../layout/commentMarks.
 import type { SelectionUpdate } from '../layout/protocol.ts';
 import { RectBatch } from './shapes/rectBatch.ts';
 import type { GpuPage } from './gpuPage.ts';
+import { forcedColors } from '../ui/accessibilityOptions.ts';
 import { CARET, CHANGED, changeAlpha, dashRects, REMOTE_ALPHA, REMOTE_FLAG as FLAG, REMOTE_WIDTH, SELECTION, SQUIGGLE_COLORS, squiggleRects } from './overlayColors.ts';
 
 /** Commented text, under the selection; the thread being looked at (the caret is in it, or the pointer on its marker) stronger, with a line under it. */
@@ -214,7 +215,8 @@ export class SelectionLayer {
       this.changes = null;
       return [];
     }
-    const color = packColor(CHANGED, alpha);
+    // A contrast theme's own text colour, faint, where green may be all but invisible against its page.
+    const color = packColor(forcedColors()?.text ?? CHANGED, alpha);
     for (const page of pages) {
       const list: number[][] = [];
       for (let i = 0; i < marks.length; i += 5) if (marks[i] === page.id) list.push([marks[i + 1], marks[i + 2], marks[i + 3], marks[i + 4]]);

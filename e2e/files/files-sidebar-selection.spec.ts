@@ -9,7 +9,8 @@ import { moveTo, importFile, text, waitForSaved } from './helpers';
 const panel = (page: Page) => page.locator('.wm-files');
 const tree = (page: Page) => panel(page).getByRole('tree', { name: 'Files' });
 const row = (page: Page, name: string) => panel(page).locator('.wm-files-file', { hasText: name });
-const picked = (page: Page) => tree(page).locator('[aria-selected="true"]');
+/** The rows shown as a selection of several (a row picked alone is selected to a screen reader, but not tinted). */
+const picked = (page: Page) => tree(page).locator('.wm-files-selected');
 
 async function setup(app: App): Promise<void> {
   await app.goto('?doc=welcome');
@@ -32,6 +33,8 @@ test('Ctrl/Cmd-click and Shift-click pick rows without opening them; the menu th
   await expect(row(page, 'alpha')).toHaveClass(/wm-files-current/);
   await row(page, 'gamma').click({ modifiers: ['ControlOrMeta'] });
   await expect(picked(page)).toHaveCount(0); // one row alone is not shown as a selection
+  await expect(row(page, 'alpha')).toHaveAttribute('aria-selected', 'true');
+  await expect(row(page, 'gamma')).toHaveAttribute('aria-selected', 'false');
   // Shift-click: every row from the anchor (alpha) to beta.
   await row(page, 'alpha').click();
   await row(page, 'beta').click({ modifiers: ['Shift'] });

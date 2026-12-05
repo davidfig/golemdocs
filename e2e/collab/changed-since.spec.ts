@@ -43,7 +43,7 @@ test('an outside edit to a note already read: its new text is highlighted, and w
 
   // An agent edits it while it isn't open.
   await app.blank();
-  await saveFromOutside(page, 'Plan.md', '# Plan\n\nPack the bags tonight.\n\nBook the ferry.\n\nRent a car at the port.\n', first.id, first.updatedAt);
+  const second = await saveFromOutside(page, 'Plan.md', '# Plan\n\nPack the bags tonight.\n\nBook the ferry.\n\nRent a car at the port.\n', first.id, first.updatedAt);
   // The account kept the version last seen.
   const versions = (await (await page.request.get(`/api/documents/${first.id}/versions`)).json()) as { version: number }[];
   expect(versions.map((v) => v.version)).toContain(first.updatedAt);
@@ -56,6 +56,16 @@ test('an outside edit to a note already read: its new text is highlighted, and w
   await expect(notice).toBeVisible({ timeout: 15_000 });
   await expect(notice).toContainText('2 changes are highlighted');
   await expect(notice).toContainText('1 passage was removed.');
+  // The keyboard's way through the highlights: each is selected and read out, going round at the end.
+  const next = notice.getByRole('button', { name: 'Next Change' });
+  await next.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => app.selectedText()).toBe('tonight');
+  await expect(page.locator('.wm-sr-only[role="status"]')).toHaveText('Change 1 of 2: tonight');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => app.selectedText()).toBe('Rent a car at the port.');
+  await notice.getByRole('button', { name: 'Previous Change' }).click();
+  await expect.poll(() => app.selectedText()).toBe('tonight');
   await notice.getByRole('button', { name: 'Show Removed Text…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Removed Since You Last Looked' });
   await expect(dialog.getByRole('listitem')).toHaveText(['Call the hotel.']);
@@ -64,6 +74,7 @@ test('an outside edit to a note already read: its new text is highlighted, and w
   await expect(notice).toBeHidden();
 
   // Seen now: opening it again shows nothing new.
+  await expect.poll(() => seenMark(page, first.id), { timeout: 15_000 }).toBe(second.updatedAt);
   await app.blank();
   app = await openCloud(page, first.id);
   await expect.poll(() => app.text()).toContain('Rent a car at the port.');

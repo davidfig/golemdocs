@@ -278,16 +278,20 @@ function leavesEncryption(item: { kind: 'doc'; entry: LibraryEntry } | { kind: '
  * while it is inside an encrypted folder), then decrypted, file, name and versions. Cancel leaves it where it was. `move` makes the move.
  * (Moves made in the vault folder never decrypt: nobody is there to ask, so a document moved out there stays encrypted.)
  */
-export async function moveAcrossEncryption(item: { kind: 'doc'; entry: LibraryEntry } | { kind: 'folder'; folder: Folder }, to: string | null, move: () => Promise<void>): Promise<void> {
-  if (!(await encryptForMove(item, to))) return;
-  if (!leavesEncryption(item, to)) return move();
+export async function moveAcrossEncryption(item: { kind: 'doc'; entry: LibraryEntry } | { kind: 'folder'; folder: Folder }, to: string | null, move: () => Promise<void>): Promise<boolean> {
+  if (!(await encryptForMove(item, to))) return false;
+  if (!leavesEncryption(item, to)) {
+    await move();
+    return true;
+  }
   const name = item.kind === 'doc' ? item.entry.name : item.folder.name;
   const asked = await showChoice(t('encryption.moveOutTitle', { name }), h('p', { text: t(item.kind === 'doc' ? 'encryption.moveOutIntro' : 'encryption.moveOutFolderIntro') }), [{ label: t('encryption.moveOutButton'), value: true, primary: true }]);
-  if (!asked) return;
-  if (!isUnlocked() && !(await showUnlock())) return;
+  if (!asked) return false;
+  if (!isUnlocked() && !(await showUnlock())) return false;
   await move();
   if (item.kind === 'doc') await decryptDocuments([item.entry], false);
   else await decryptFolderNow(item.folder, false);
+  return true;
 }
 
 /** Whether moving these to `to` crosses the edge of an encrypted folder, either way (each is then moved on its own, through `moveAcrossEncryption`). */

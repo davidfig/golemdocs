@@ -40,6 +40,10 @@ const GAP = 6;
 /** How long the card stays after the pointer leaves the marker, so it can move onto the card. */
 const HIDE_MS = 200;
 
+/** What a marker's card shows: when it is the same, the card stays as it is. */
+const groupKey = (group: MarkerGroup<CommentInfo>): string =>
+  JSON.stringify(group.threads.map(({ root, replies }) => [root, ...replies].map((c) => [c.id, c.author, c.date, c.text, c.resolved, c.unread])));
+
 export class CommentMarkers {
   readonly el = h('div', { class: 'wm-comment-markers' });
   private readonly card = h('div', { class: 'wm-comment wm-comment-hover', attrs: { role: 'tooltip', id: 'wm-comment-hover' } });
@@ -48,6 +52,9 @@ export class CommentMarkers {
   private shown = '';
   /** The marker whose card is showing. */
   private hovered: HTMLButtonElement | null = null;
+  /** Its thread (the first root), which it is found by again when the markers are made anew, and what its card shows. */
+  private hoveredRoot: string | null = null;
+  private hoveredKey = '';
   private hideTimer = 0;
   private seenTimer = 0;
 
@@ -61,6 +68,10 @@ export class CommentMarkers {
     this.card.addEventListener('pointerleave', () => this.hideSoon());
     // A press on the card's text is for selecting it, not for the document underneath.
     this.card.addEventListener('pointerdown', (e) => e.stopPropagation());
+    // Escape takes the card away, wherever the keyboard is (a card shown by the pointer must be dismissable: WCAG 1.4.13).
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !this.card.hidden) this.hide();
+    });
   }
 
   /** Moves the markers to another document pane's view. */
@@ -73,12 +84,14 @@ export class CommentMarkers {
     if (key === this.shown) return;
     this.shown = key;
     this.groups = markerGroups(comments);
-    const hoveredAt = this.hovered ? this.markers.indexOf(this.hovered) : -1;
     this.markers = this.groups.map((group) => this.marker(group));
     this.el.replaceChildren(...this.markers);
-    // The card that was showing follows its marker (a reply came in while it was open), or goes with it.
-    if (hoveredAt >= 0 && this.markers[hoveredAt]) this.show(this.markers[hoveredAt], this.groups[hoveredAt]);
-    else this.hide();
+    // The card that was showing follows its thread (found by its root, not its place: a comment added above moves it down). Only what it
+    // shows changing (a reply came in) shows it again; its line moving only moves it, so the time to count it as seen goes on.
+    const at = this.hoveredRoot === null ? -1 : this.groups.findIndex((g) => g.threads[0].root.id === this.hoveredRoot);
+    if (at < 0) this.hide();
+    else if (groupKey(this.groups[at]!) === this.hoveredKey) this.hovered = this.markers[at]!;
+    else this.show(this.markers[at]!, this.groups[at]!);
     this.position();
   }
 
@@ -114,14 +127,17 @@ export class CommentMarkers {
     window.clearTimeout(this.hideTimer);
     if (!this.host.wanted()) return;
     this.hovered = marker;
-    this.host.point(group.threads[0].root.id);
+    const root = group.threads[0].root.id;
+    this.hoveredRoot = root;
+    this.hoveredKey = groupKey(group);
+    this.host.point(root);
     // Threads with new comments count as seen once their card has stayed up long enough to read.
     window.clearTimeout(this.seenTimer);
     const unread = unreadOf(group).map((c) => c.id);
     if (unread.length) {
       const threads = group.threads.filter((th) => [th.root, ...th.replies].some((c) => unread.includes(c.id))).map((th) => th.root.id);
       this.seenTimer = window.setTimeout(() => {
-        if (this.hovered === marker && !this.card.hidden) this.host.seen(threads);
+        if (this.hoveredRoot === root && !this.card.hidden) this.host.seen(threads);
       }, SEEN_AFTER_MS);
     }
     // A link in the card is followed as in the Comments pane; the card goes away first.
@@ -164,6 +180,8 @@ export class CommentMarkers {
     window.clearTimeout(this.seenTimer);
     if (this.hovered) this.host.point(null);
     this.hovered = null;
+    this.hoveredRoot = null;
+    this.hoveredKey = '';
     this.card.hidden = true;
   }
 

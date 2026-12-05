@@ -27,7 +27,7 @@ import { isSealed, isSealedName } from '@golemdocs/ops';
 import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
 import { conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
-import { foldersWithUnread, isUnreadVersion, onOwnUpload, UnreadStore, wroteFromOutside } from './unread.ts';
+import { foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, wroteFromOutside } from './unread.ts';
 import {
   adoptGuestDocuments,
   releaseToGuest,
@@ -1281,6 +1281,9 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       // Other people's edits are part of this document too, so they're kept in this browser.
       documentEdited();
     },
+    sinceCleared() {
+      sinceGone(opening);
+    },
     error(message, crashed) {
       const fresh = !s.loaded && opening === s.doc;
       s.loaded = true;
@@ -2290,25 +2293,33 @@ let openSeen = new Map<string, number>();
  * watched each change come in, so every version is seen.
  */
 function markOpenSeen(): void {
-  if (!account || document.visibilityState !== 'visible') return;
+  // Not before the account's marks are known: what is unread decides whether to compare.
+  if (!account || document.visibilityState !== 'visible' || !unread.state.kept) return;
   const { showing, live } = openVersions();
   // A document closed and opened again is seen again; one still open keeps the version it was opened at.
   const before = openSeen;
   openSeen = new Map([...showing].map(([id, version]) => [id, before.has(id) && !live.has(id) ? before.get(id)! : version]));
-  // Opened unread: what changed since the version last seen is shown, once it is open (docs/unread.md, "What changed").
+  // Opened unread: what changed since the version last seen is shown, once it is open (docs/unread.md, "What changed"). It is marked read
+  // once that version is in hand (`compareWanted`): the account keeps it only until then.
   for (const [id, version] of showing) {
     if (before.has(id) || live.has(id) || !isUnreadVersion(unread.state, id, version)) continue;
-    const mark = unread.state.marks[id];
-    // Marked unread by hand (0): there is no version to compare with.
-    if (mark !== 0) sinceWanted.set(id, { mark, before: unread.state.before });
+    const seen = lastSeenVersion(unread.state, id);
+    if (seen !== undefined && seen < version) sinceWanted.set(id, { seen, version });
   }
   if (sinceWanted.size) void compareWanted();
-  unread.markRead([...showing].filter(([id, version]) => !before.has(id) || (live.has(id) && before.get(id) !== version)).map(([id, version]) => ({ id, version })));
+  unread.markRead(
+    [...showing].filter(([id, version]) => !sinceWanted.has(id) && (!before.has(id) || (live.has(id) && before.get(id) !== version))).map(([id, version]) => ({ id, version })),
+  );
 }
 library.subscribe(markOpenSeen);
+// Once the account's marks first arrive (the documents open when the page loads are unread or not only then).
+unread.subscribe(markOpenSeen);
 
-/** Documents opened unread, to be compared with the version last seen once the open copy shows the newest one: the mark then, or the baseline. */
-const sinceWanted = new Map<string, { mark: number | undefined; before: number }>();
+/**
+ * Documents opened unread, to be compared with the version last seen (`seen`: the mark, or the baseline) once the open copy shows the
+ * newest one; `version` is the one shown when it was opened, marked read once compared (or given up on).
+ */
+const sinceWanted = new Map<string, { seen: number; version: number }>();
 /** What changed since the person last looked, per open document shown it, until they close the note. */
 const sinceShown = new WeakMap<OpenDocument, ChangedSince>();
 const changedSinceNotice = new ChangedSinceNotice(document.body);
@@ -2323,23 +2334,33 @@ let comparing = false;
 async function compareWanted(): Promise<void> {
   if (comparing) return;
   comparing = true;
+  const tried = new Set(sinceWanted.keys());
+  // Seen, compared or not: the open document showed it (`now`: the newer version it caught up with since it was opened).
+  const done = (id: string, want: { version: number }, now = 0) => {
+    sinceWanted.delete(id);
+    unread.markRead([{ id, version: Math.max(want.version, now) }]);
+  };
   try {
     for (const [id, want] of [...sinceWanted]) {
       const s = sessions().find((x) => !x.doc.shared && x.doc.localId && library.local.find((l) => l.id === x.doc.localId)?.cloudId === id);
-      if (!s || s.doc.shared || NOT_COMPARED.has(s.doc.kind)) {
-        sinceWanted.delete(id);
+      // Closed, or edited before it could be compared (the person's own typing would show as new): no comparing.
+      if (!s || s.doc.shared || NOT_COMPARED.has(s.doc.kind) || s.doc.unsavedSince) {
+        done(id, want);
         continue;
       }
       // The open copy is still catching up with the account: compared once it has (the library tells of it).
       const info = library.local.find((l) => l.id === s.doc.localId);
       const listed = library.cloud.find((c) => c.id === id)?.updatedAt ?? 0;
-      if (!info?.cloudUpdatedAt || info.cloudUpdatedAt < listed || s.doc.unsavedSince) continue;
-      sinceWanted.delete(id);
+      if (!info?.cloudUpdatedAt || info.cloudUpdatedAt < listed) continue;
       const doc = s.doc;
-      const versions = await listCloudVersions(id).catch(() => []);
-      const seen = want.mark ? versions.find((v) => v.version === want.mark) : versions.find((v) => v.version < want.before);
-      if (!seen) continue;
-      let bytes: Uint8Array = new Uint8Array(await downloadCloudVersion(id, seen.version).catch(() => new ArrayBuffer(0)));
+      const versions = await listCloudVersions(id).catch(() => null);
+      // Offline: tried again with the next change of the library.
+      if (!versions) continue;
+      // Newest first: the version seen, or the newest one before it.
+      const seen = versions.find((v) => v.version <= want.seen);
+      let bytes: Uint8Array = seen ? new Uint8Array(await downloadCloudVersion(id, seen.version).catch(() => new ArrayBuffer(0))) : new Uint8Array();
+      // In hand (or not there to have): the account may let go of it now.
+      done(id, want, info.cloudUpdatedAt);
       if (!bytes.length) continue;
       if (isSealed(bytes)) bytes = await openSealedFile(bytes).catch(() => new Uint8Array());
       const source = bytes.length ? sourceFromFile(doc.name, bytes.slice().buffer) : null;
@@ -2352,6 +2373,8 @@ async function compareWanted(): Promise<void> {
   } finally {
     comparing = false;
   }
+  // Opened while these were compared.
+  if ([...sinceWanted.keys()].some((id) => !tried.has(id))) void compareWanted();
 }
 
 /** The note about what changed, for the document `s` shows (or none). */
@@ -2359,10 +2382,24 @@ function showChangedSince(s: DocumentSession): void {
   const doc = s.doc;
   const found = sinceShown.get(doc);
   if (!found) return changedSinceNotice.hide();
-  changedSinceNotice.show(found, () => {
-    sinceShown.delete(doc);
-    if (s.doc === doc) s.channel.clearSince();
-  });
+  changedSinceNotice.show(
+    found,
+    () => {
+      sinceShown.delete(doc);
+      if (s.doc === doc) s.channel.clearSince();
+    },
+    (backward) => (s.doc === doc ? s.channel.goToSince(backward) : Promise.resolve(null)),
+  );
+}
+
+/** The highlights went (the person typed, or the text changed under them): the note speaks only of what is gone, if anything. */
+function sinceGone(doc: OpenDocument): void {
+  const found = sinceShown.get(doc);
+  if (!found?.added) return;
+  if (found.removed.length) sinceShown.set(doc, { ...found, added: 0 });
+  else sinceShown.delete(doc);
+  const s = activeSession();
+  if (s.doc === doc) showChangedSince(s);
 }
 
 /** The note follows the active document: another one shown hides it, and coming back shows it again. */
@@ -2526,6 +2563,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'word.toolbarsOneRow': () => chrome.rereadToolbarRow(),
   'word.fullScreenMenus': rereadFullScreenOptions,
   'golem.macInAppMenu': rereadFullScreenOptions,
+  'golem.macHideTitleRow': rereadFullScreenOptions,
   'word.scrollPastEnd': rereadScrollPastEnd,
   'word.flow': rereadFlowOptions,
   'wm.largeWrap': () => textView.rereadWrap(),
@@ -5717,7 +5755,7 @@ function commandItems(ids: readonly (string | 'separator')[]): PopupItem[] {
     const command = registry.get(id);
     // Labelled as in the menu bar: one that opens a dialog keeps its "…".
     // With its shortcut, as in the menu bar, so the keys are found where the command is (Comment's ⌥⌘M).
-    return registry.isAvailable(command) ? [{ label: stripMnemonic(command.label), run: () => void registry.execute(command), disabled: !registry.isEnabled(command), shortcut: command.shortcutText }] : [];
+    return registry.isAvailable(command) ? [{ label: stripMnemonic(registry.labelOf(command)), run: () => void registry.execute(command), disabled: !registry.isEnabled(command), shortcut: command.shortcutText }] : [];
   });
 }
 
@@ -10927,17 +10965,34 @@ useCommentRecord(unread, () => unreadDocId(activeSession().doc));
 
 /** What the record was last told the comments were, per document: told again only when they change. */
 let trackedComments = '';
+/** The document whose comments the record was last told of: told again when its last comment goes, so it is no longer held unread. */
+let trackedDoc: string | undefined;
+
+/** The comments that are in a resolved thread: never new (they are hidden, and have no marker), so they don't hold a document unread. */
+function inResolvedThread(comments: readonly CommentInfo[]): Set<string> {
+  const byId = new Map(comments.map((c) => [c.id, c]));
+  const out = new Set<string>();
+  for (const c of comments) {
+    let root: CommentInfo | undefined = c;
+    for (let hops = 0; root?.parentId && hops < 100; hops++) root = byId.get(root.parentId);
+    if (c.resolved || root?.resolved) out.add(c.id);
+  }
+  return out;
+}
 /** The comments of a selection update, each saying whether it is unread, to the Comments pane and the margin markers. */
 function showComments(update: SelectionUpdate): void {
   const docId = commentRecord.docId();
   let comments: CommentInfo[] = update.comments;
-  if (docId && comments.length) {
-    const tracked = JSON.stringify([docId, comments.map((c) => [c.id, c.author, c.date, c.text])]);
+  if (docId && (comments.length || trackedDoc === docId)) {
+    const resolved = inResolvedThread(comments);
+    const open = resolved.size ? comments.filter((c) => !resolved.has(c.id)) : comments;
+    const tracked = JSON.stringify([docId, open.map((c) => [c.id, c.author, c.date, c.text])]);
     if (tracked !== trackedComments) {
       trackedComments = tracked;
-      commentRecord.source.trackComments(docId, comments);
+      trackedDoc = docId;
+      commentRecord.source.trackComments(docId, open);
     }
-    const unread = commentRecord.source.unreadComments(docId, comments);
+    const unread = commentRecord.source.unreadComments(docId, open);
     if (unread.size) comments = comments.map((c) => (unread.has(c.id) ? { ...c, unread: true } : c));
   }
   commentsPanel.update(comments, update.activeComment);

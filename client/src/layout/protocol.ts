@@ -404,6 +404,8 @@ export type ToWorker =
   | { type: 'changedSince'; doc: number; request: number; source: DocumentSource }
   /** The highlights of `changedSince` go. */
   | { type: 'clearSince'; doc: number }
+  /** Selects the next (or previous) stretch of `changedSince`'s new text and shows it; answered with `goneToSince`. */
+  | { type: 'goToSince'; doc: number; request: number; backward: boolean }
   /** The stored document an embed asked for (`embed`), or none; its bytes are the file as stored. */
   | { type: 'embedFile'; request: number; file: { name: string; bytes: ArrayBuffer } | null }
   /** What is wrong in each of some lines of a plain text file (no document is involved): `sample` is the beginning of the file, which says its language. `at` asks instead for the problem under an offset of the line `texts[at.index]`. */
@@ -584,6 +586,8 @@ export type FromWorker =
   | { type: 'pointers'; doc: number; pointers: { page: number; x: number; y: number; color: number; name: string; picture: string | null }[] }
   /** Someone else's edit changed the document (it needs saving here too). */
   | { type: 'remoteEdit'; doc: number }
+  /** The highlights of `changedSince` went: the text they were on changed. */
+  | { type: 'sinceCleared'; doc: number }
   | { type: 'media'; request: number; bytes: ArrayBuffer | null }
   /** A Markdown document being opened embeds a picture or note (`![[title]]`): the stored document of that title, as `embedFile`. */
   | { type: 'embed'; request: number; title: string }
@@ -617,6 +621,8 @@ export type FromWorker =
   | { type: 'refreshed'; request: number; ok: boolean; typed?: boolean }
   /** The answer to `changedSince`: how many stretches of text are new and the passages that are gone, or null when it can't be compared. */
   | { type: 'changedSince'; request: number; result: { added: number; removed: string[] } | null }
+  /** The answer to `goToSince`: the text selected, which stretch it is and how many there are (null: none). */
+  | { type: 'goneToSince'; request: number; result: { text: string; index: number; count: number } | null }
   /** The answer to a `spellText`: the marks of every line (a language whose dictionary is still loading has none yet, and `loading` says so), or the problem at `at`. */
   | { type: 'spellText'; request: number; marks: TextMark[][]; issue: SpellIssue | null; loading: boolean }
   /** The answer to a `thesaurus`: the word's meanings, null when the thesaurus doesn't have it, or `failed` when the thesaurus could not be loaded. */

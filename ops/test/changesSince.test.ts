@@ -69,3 +69,15 @@ test('text in a table counts too', () => {
   const table = (...texts: string[]): Block => ({ kind: 'table', properties: {}, grid: texts.map(() => 3000), rows: [{ kind: 'row', properties: {}, attrs: {}, cells: texts.map(cell) }] });
   assert.deepEqual(marked([table('a', 'b new')], [table('a', 'b')]).added, ['new']);
 });
+
+test('a long document with a paragraph added near the top and one changed near the end marks only those', () => {
+  const old = Array.from({ length: 3000 }, (_, i) => `Paragraph number ${i} of the long book.`);
+  const now = ['A new opening line.', ...old.slice(0, 2999), 'Paragraph number 2999 of the long book, revised.'];
+  const found = marked(body(...now), body(...old));
+  assert.deepEqual(found.added, ['A new opening line.', ', revised']);
+  assert.deepEqual(found.removed, []);
+});
+
+test('a picture in removed text reads as a space', () => {
+  assert.deepEqual(marked(body('One.'), body('One.', 'See ￼ here.')).removed, ['See here.']);
+});

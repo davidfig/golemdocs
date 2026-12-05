@@ -15,7 +15,10 @@ export interface SeenState {
   kept: boolean;
   /** Everything changed before this counts as seen. */
   before: number;
-  /** Per cloud document, the version last seen (0: marked unread). */
+  /**
+   * Per cloud document, the version last seen. Negative: marked unread (by hand, or held for its comments), the version last seen being
+   * its opposite (0: not known).
+   */
   marks: Record<string, number>;
   stamp: number;
 }
@@ -26,9 +29,22 @@ export const NOTHING_KEPT: SeenState = { kept: false, before: 0, marks: {}, stam
 export function isUnreadVersion(state: SeenState, id: string, version: number): boolean {
   if (!state.kept) return false;
   const mark = state.marks[id];
-  if (mark === 0) return true;
+  if (mark !== undefined && mark <= 0) return true;
   return version > Math.max(mark ?? 0, state.before);
 }
+
+/** The version of a document last seen, whether or not it is marked unread since (undefined: not known). */
+export function lastSeenVersion(state: SeenState, id: string): number | undefined {
+  const mark = state.marks[id];
+  if (mark === undefined) return state.before || undefined;
+  return Math.abs(mark) || undefined;
+}
+
+/** A document's mark once marked unread: the opposite of the version last seen, so that stays known (server/src/seen.ts does the same). */
+const unreadMark = (state: SeenState, id: string): number => {
+  const mark = state.marks[id];
+  return mark === undefined ? -state.before : -Math.abs(mark);
+};
 
 /** Whether a library entry is unread: its account copy changed since it was seen. One only here (never sent) or in the vault only is never. */
 export function isUnreadEntry(state: SeenState, entry: Pick<LibraryEntry, 'cloud' | 'vault'>): boolean {
@@ -52,7 +68,7 @@ export function applyMarks(state: SeenState, read: ReadonlyMap<string, number>, 
   if (!read.size && !unread.size) return state;
   const marks = { ...state.marks };
   for (const [id, version] of read) if (marks[id] === undefined || marks[id]! < version) marks[id] = version;
-  for (const id of unread) marks[id] = 0;
+  for (const id of unread) marks[id] = unreadMark({ ...state, marks }, id);
   return { ...state, marks };
 }
 
@@ -112,9 +128,9 @@ export function commentSeen(
 ): boolean {
   if (isOwnComment(c.author, me)) return true;
   if (record.keys.has(commentKey(c))) return true;
-  if (prior && version !== undefined && prior >= version) return true;
+  if (prior && prior > 0 && version !== undefined && prior >= version) return true;
   const date = c.date ? Date.parse(c.date) : NaN;
-  if (!Number.isNaN(date)) return date <= Math.max(prior ?? 0, baseline);
+  if (!Number.isNaN(date)) return date <= Math.max(Math.abs(prior ?? 0), baseline);
   return !record.recorded;
 }
 
@@ -127,9 +143,12 @@ export function wroteFromOutside(localId: string): void {
   outside.add(localId);
 }
 
-/** Whether the next upload of this browser copy is the person's own change (not the AI chat's or a script's). */
-export function ownChange(localId: string): boolean {
-  return !outside.has(localId);
+/**
+ * Whether the upload starting now of this browser copy is the person's own change (not the AI chat's or a script's). Takes the answer: a
+ * write from outside after this goes with the next upload. An upload that fails gives it back (`wroteFromOutside`).
+ */
+export function takeOwnChange(localId: string): boolean {
+  return !outside.delete(localId);
 }
 
 /** Who hears of the person's own uploads (the app's UnreadStore). */
@@ -139,11 +158,10 @@ export function onOwnUpload(handler: typeof ownUpload): void {
 
 /**
  * A browser copy was sent to the account as `doc`, from `base` (the account's version it started from; undefined for a new document).
- * The person's own change, so seen, unless the AI chat or a script made it.
+ * Seen if it was the person's own change (`mine`, from `takeOwnChange`), not the AI chat's or a script's.
  */
-export function uploaded(localId: string, doc: { id: string; updatedAt: number }, base: number | undefined): void {
-  if (outside.delete(localId)) return;
-  ownUpload?.(doc, base);
+export function uploaded(doc: { id: string; updatedAt: number }, base: number | undefined, mine: boolean): void {
+  if (mine) ownUpload?.(doc, base);
 }
 
 export interface UnreadHost {
@@ -245,6 +263,8 @@ export class UnreadStore {
       if (document.visibilityState === 'visible') void this.look();
     });
     window.addEventListener('focus', () => void this.look());
+    // Leaving the page (a reload, another document in its place): what is waiting goes now.
+    window.addEventListener('pagehide', () => void this.flush());
   }
 
   /** Asks whether the account's documents or the marks changed (cheap), and reads again what did. */
@@ -269,9 +289,11 @@ export class UnreadStore {
     let changed = false;
     for (const { id, version } of docs) {
       if (!this.host.active() || !(version > 0)) continue;
+      // Held unread for comments not seen yet: read once they are (`settle`), or by hand (`markReadByHand`).
+      if (this.held.has(id)) continue;
       const known = this.shown.marks[id];
       // Already seen this far: nothing to tell the account.
-      if (known !== undefined && known !== 0 && known >= version) continue;
+      if (known !== undefined && known > 0 && known >= version) continue;
       if (known === undefined && version <= this.shown.before && !this.pendingUnread.has(id)) continue;
       this.pendingUnread.delete(id);
       this.pendingRead.set(id, Math.max(this.pendingRead.get(id) ?? 0, version));
@@ -325,31 +347,31 @@ export class UnreadStore {
 
   private queue(): void {
     this.update();
-    clearTimeout(this.sendTimer);
-    this.sendTimer = setTimeout(() => void this.flush(), SEND_DELAY_MS);
+    // Sent within SEND_DELAY_MS of the first mark, not of the last: marks made one after another must not put it off for good.
+    this.sendTimer ??= setTimeout(() => void this.flush(), SEND_DELAY_MS);
   }
 
   /** Sends the marks made here. One that doesn't arrive (offline) stays, and goes with the next. */
   async flush(): Promise<void> {
     clearTimeout(this.sendTimer);
-    // After Mark All as Read, which forgets every comment record, not before.
-    if (!this.pendingAll) await this.flushComments();
-    if (!this.pendingAll && !this.pendingRead.size && !this.pendingUnread.size) return;
+    this.sendTimer = undefined;
+    if (!this.pendingAll && !this.pendingRead.size && !this.pendingUnread.size) return this.flushComments();
     const all = this.pendingAll;
     const read = [...this.pendingRead].slice(0, MAX_PER_REQUEST).map(([id, version]) => ({ id, version }));
     const unread = [...this.pendingUnread].slice(0, MAX_PER_REQUEST);
     try {
+      // Kept alive, so marks sent as the page goes (a reload, pagehide) still arrive.
       const response = await send('/api/seen', {
         method: 'POST',
+        keepalive: true,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ ...(all && { all: true }), ...(read.length && { read }), ...(unread.length && { unread }) }),
       });
       if (!response.ok) return;
       this.kept = (await response.json()) as SeenState;
-      if (all) {
-        this.pendingAll = false;
-        await this.flushComments();
-      }
+      // The comments seen after the marks (after Mark All as Read, which forgets every comment record, not before).
+      this.pendingAll = false;
+      await this.flushComments();
       for (const { id, version } of read) if (this.pendingRead.get(id) === version) this.pendingRead.delete(id);
       for (const id of unread) this.pendingUnread.delete(id);
       // What the account answered is the last word on marks: another device's look needn't read them again.
@@ -460,9 +482,12 @@ export class UnreadStore {
       else unseen++;
     }
     if (quietly.length || !record.recorded) this.keep(docId, record, quietly);
-    if (unseen && !this.held.has(docId)) {
+    if (unseen) {
       this.held.add(docId);
-      this.markUnread([docId]);
+      // Unless it is unread already: on another device, it may have been marked read since.
+      const mark = this.shown.marks[docId];
+      if (mark === undefined || mark > 0) this.markUnread([docId]);
+      else if (quietly.length) this.queue();
     } else if (!unseen && this.held.delete(docId)) {
       const version = this.host.version?.(docId);
       if (version) this.markRead([{ id: docId, version }]);

@@ -4,7 +4,7 @@
 // older version than the cloud's is merged with the cloud's when the two changed different
 // paragraphs (formats/merge.ts), and otherwise becomes a separate "(conflicted copy)" document.
 
-import { ownChange, uploaded } from './unread.ts';
+import { takeOwnChange, uploaded, wroteFromOutside } from './unread.ts';
 import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, createChunked, createDocument, createDocuments, downloadDocument, listDocuments, moveDocuments, saveChunked, saveCloudVersion, saveDocument, uploadThumbnail, type ChunkSource, type CloudDocument } from './cloud.ts';
 import { CHUNK_ALGO } from './storage/chunker.ts';
 import type { Manifest } from './storage/chunker.ts';
@@ -163,14 +163,19 @@ async function placedAsHere(localId: string, sentFolder: string | undefined, doc
 
 /** Uploads the saved browser copy to the cloud (creating the cloud document the first time). `host` decides about a merge (see MergeHost). */
 export async function uploadToCloud(localId: string, retry = true, host: MergeHost = CLOSED, merges = MERGES): Promise<Uploaded> {
+  // Taken now, not when it is sent: a change the AI chat makes while this is on its way goes with the next upload, and keeps its flag.
+  const mine = takeOwnChange(localId);
   try {
-    return await sendToCloud(localId, retry, host, merges);
+    return await sendToCloud(localId, retry, host, merges, mine);
+  } catch (error) {
+    if (!mine) wroteFromOutside(localId);
+    throw error;
   } finally {
     madeInAccount(localId);
   }
 }
 
-async function sendToCloud(localId: string, retry: boolean, host: MergeHost, merges: number): Promise<Uploaded> {
+async function sendToCloud(localId: string, retry: boolean, host: MergeHost, merges: number, mine: boolean): Promise<Uploaded> {
   const { info, bytes, manifest, source, known, create } = await sendable(localId);
   // An ordinary document left in an encrypted folder (its folder's encryption cut short) is never sent readable, which the account refuses
   // anyway: it waits here until it is encrypted (convert.ts `finishEncrypting`, while unlocked). docs/encrypted-folders.md
@@ -178,7 +183,6 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
   let doc: CloudDocument;
   let conflictCopy = false;
   try {
-    const mine = ownChange(localId);
     doc = info.cloudId
       ? await (manifest ? saveChunked(info.cloudId, manifest, source, known, info.name, info.cloudUpdatedAt, mine) : saveDocument(info.cloudId, bytes!, info.name, info.cloudUpdatedAt, mine))
       : await create(info.name);
@@ -189,13 +193,13 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
       doc = await create(info.name);
     } else if (error.status === 409 && retry && (await getSaved(localId, { sealed: true }))?.info.cloudUpdatedAt !== info.cloudUpdatedAt) {
       // Another tab uploaded this copy meanwhile, so the cloud moved on from here: go again from there.
-      return uploadToCloud(localId, false, host, merges);
+      return sendToCloud(localId, false, host, merges, mine);
     } else if (error.status === 409 && !info.encrypted && (await encryptedInAccount(info.cloudId))) {
       // Encrypted on another device meanwhile (docs/encrypted-folders.md): this copy's changes are kept, never sent readable.
       return keepEncrypted(localId, host);
     } else if (error.status === 409 && merges > 0 && bytes && (await mergeWithCloud(info, bytes, host).catch(() => false))) {
       // Changed elsewhere too, in other paragraphs: this copy has both now, on top of the cloud's version. Sent as any other save.
-      return { ...(await uploadToCloud(localId, true, host, merges - 1)), merged: true };
+      return { ...(await sendToCloud(localId, true, host, merges - 1, mine)), merged: true };
     } else if (error.status === 409) {
       // Changed elsewhere too: keep both, unless they turn out to be the same. This copy carries on as the conflicted one.
       const cloud = (await listDocuments().catch(() => [])).find((d) => d.id === info.cloudId);
@@ -211,7 +215,7 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
   }
   await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, ...(manifest && { syncedHashes: manifest.chunks.map((c) => c.h) }), ...(bytes && { base: bytes }) });
   // Sent from this app: seen by the person, unless it was the AI's or a script's change, or what it was based on hadn't been seen (docs/unread.md).
-  uploaded(localId, doc, conflictCopy ? undefined : info.cloudUpdatedAt);
+  uploaded(doc, conflictCopy ? undefined : info.cloudUpdatedAt, mine);
   if (!conflictCopy) doc = await placedAsHere(localId, info.folderId, doc);
   // This copy is the conflicted one now, so it is filed where that went (beside the original), not where it last thought it was.
   else if (doc.folderId !== undefined && (doc.folderId ?? undefined) !== info.folderId) await setSavedFolder(localId, doc.folderId ?? null);
@@ -273,7 +277,7 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
         if ('error' in result) continue;
         const { id, info } = sending[i]!;
         await markSynced(id, { cloudId: result.id, syncedAt: info.updatedAt, cloudUpdatedAt: result.updatedAt, base: sending[i]!.bytes });
-        uploaded(id, result, undefined);
+        uploaded(result, undefined, takeOwnChange(id));
         made.set(id, await placedAsHere(id, info.folderId, result));
       }
     } finally {

@@ -26,6 +26,8 @@ export interface SinceChanges {
 /** Past this many cells, a stretch is not compared paragraph by paragraph (or a paragraph word by word): it is all new and all gone. */
 const MAX_CELLS = 4_000_000;
 const MAX_WORD_CELLS = 250_000;
+/** All paragraphs compared word by word together: past this, the rest are marked whole (it runs in the layout worker, which others share). */
+const MAX_TOTAL_WORD_CELLS = 20_000_000;
 /** How much of a paragraph's words two paragraphs must share to count as one paragraph edited. */
 const SAME_PARAGRAPH = 0.5;
 
@@ -35,7 +37,8 @@ export function changesSince(old: readonly Block[], now: readonly Block[]): Sinc
   const paragraphs = paragraphsIn(now);
   const after = paragraphs.map(paragraphText);
   const out: SinceChanges = { added: [], removed: [] };
-  for (const [a0, a1, b0, b1] of changedStretches(before, after)) stretch(before.slice(a0, a1), paragraphs.slice(b0, b1), after.slice(b0, b1), out);
+  const budget = { cells: MAX_TOTAL_WORD_CELLS };
+  for (const [a0, a1, b0, b1] of changedStretches(before, after)) stretch(before.slice(a0, a1), paragraphs.slice(b0, b1), after.slice(b0, b1), out, budget);
   return out;
 }
 
@@ -50,7 +53,7 @@ function changedStretches(a: readonly string[], b: readonly string[]): [number, 
     endB--;
   }
   if (start === endA && start === endB) return [];
-  const pairs = (endA - start) * (endB - start) <= MAX_CELLS ? matches(a.slice(start, endA), b.slice(start, endB)) : [];
+  const pairs = anchored(a.slice(start, endA), b.slice(start, endB));
   const out: [number, number, number, number][] = [];
   let i = start;
   let j = start;
@@ -60,6 +63,62 @@ function changedStretches(a: readonly string[], b: readonly string[]): [number, 
     j = y + 1;
   }
   return out;
+}
+
+/**
+ * Matched paragraphs, in order. Small enough, a longest common subsequence; too long for that, the paragraphs found once on each side
+ * (and in the same order) are matched first, and what lies between them is matched the same way: a long book with a few changes is still
+ * compared paragraph by paragraph.
+ */
+function anchored(a: readonly string[], b: readonly string[], depth = 0): [number, number][] {
+  if (!a.length || !b.length) return [];
+  if (a.length * b.length <= MAX_CELLS) return matches(a, b);
+  if (depth > 8) return [];
+  const count = (list: readonly string[]) => {
+    const seen = new Map<string, number>();
+    list.forEach((text, i) => seen.set(text, seen.has(text) ? -1 : i));
+    return seen;
+  };
+  const inA = count(a);
+  const inB = count(b);
+  const unique: [number, number][] = [];
+  for (const [text, i] of inA) {
+    const j = inB.get(text);
+    if (i >= 0 && j !== undefined && j >= 0) unique.push([i, j]);
+  }
+  unique.sort((x, y) => x[0] - y[0]);
+  const anchors = increasing(unique);
+  if (!anchors.length) return [];
+  const out: [number, number][] = [];
+  let i = 0;
+  let j = 0;
+  for (const [x, y] of [...anchors, [a.length, b.length] as [number, number]]) {
+    for (const [p, q] of anchored(a.slice(i, x), b.slice(j, y), depth + 1)) out.push([p + i, q + j]);
+    if (x < a.length) out.push([x, y]);
+    i = x + 1;
+    j = y + 1;
+  }
+  return out;
+}
+
+/** The longest run of pairs, sorted by their first, whose seconds go up too (patience sorting). */
+function increasing(pairs: readonly [number, number][]): [number, number][] {
+  const tails: number[] = [];
+  const back: number[] = new Array(pairs.length).fill(-1);
+  pairs.forEach(([, y], k) => {
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tails[mid]!]![1] < y) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) back[k] = tails[lo - 1]!;
+    tails[lo] = k;
+  });
+  const out: [number, number][] = [];
+  for (let k = tails.length ? tails[tails.length - 1]! : -1; k >= 0; k = back[k]!) out.push(pairs[k]!);
+  return out.reverse();
 }
 
 /** The pairs (i, j) with a[i] === b[j] of a longest common subsequence, in order. */
@@ -87,6 +146,8 @@ function matches<T>(a: readonly T[], b: readonly T[]): [number, number][] {
 /** Words, the spaces between them, and each mark of punctuation on its own (so "bags." and "bags tonight." share "bags" and "."). */
 const words = (text: string): string[] => text.match(/\s+|[\p{L}\p{N}\p{M}_'’-]+|[^\s\p{L}\p{N}\p{M}_'’-]/gu) ?? [];
 const blank = (text: string) => !text.replace(/￼/g, '').trim();
+/** Removed text as it reads: an object (a picture, a drawing) in it is a space. */
+const shown = (text: string) => text.replace(/￼/g, ' ').replace(/ {2,}/g, ' ').trim();
 
 /** The words that say what a paragraph is about: those of four letters or more (all its words, if it has none so long). */
 function telling(text: string): string[] {
@@ -114,10 +175,10 @@ function overlap(a: string, b: string): number {
 }
 
 /** One stretch of old paragraphs replaced by new ones. */
-function stretch(old: readonly string[], paragraphs: readonly Paragraph[], now: readonly string[], out: SinceChanges): void {
+function stretch(old: readonly string[], paragraphs: readonly Paragraph[], now: readonly string[], out: SinceChanges, budget: { cells: number }): void {
   let gone: string[] = [];
   const flush = () => {
-    const text = gone.filter((t) => !blank(t)).join('\n');
+    const text = gone.filter((t) => !blank(t)).map(shown).join('\n');
     if (text) out.removed.push(text);
     gone = [];
   };
@@ -129,7 +190,7 @@ function stretch(old: readonly string[], paragraphs: readonly Paragraph[], now: 
   while (i < old.length || k < now.length) {
     if (i < old.length && k < now.length && overlap(old[i]!, now[k]!) >= SAME_PARAGRAPH) {
       flush();
-      edited(old[i]!, paragraphs[k]!, now[k]!, out);
+      edited(old[i]!, paragraphs[k]!, now[k]!, out, budget);
       i++;
       k++;
     } else if (i < old.length && (k >= now.length || old.length - i >= now.length - k)) gone.push(old[i++]!);
@@ -139,12 +200,14 @@ function stretch(old: readonly string[], paragraphs: readonly Paragraph[], now: 
 }
 
 /** One paragraph edited: its new words, and what of it is gone. */
-function edited(old: string, paragraph: Paragraph, now: string, out: SinceChanges): void {
+function edited(old: string, paragraph: Paragraph, now: string, out: SinceChanges, budget: { cells: number }): void {
   const a = words(old);
   const b = words(now);
-  if (a.length * b.length > MAX_WORD_CELLS) {
+  const cells = a.length * b.length;
+  budget.cells -= cells;
+  if (cells > MAX_WORD_CELLS || budget.cells < 0) {
     out.added.push({ paragraph, from: 0, to: now.length });
-    if (!blank(old)) out.removed.push(old);
+    if (!blank(old)) out.removed.push(shown(old));
     return;
   }
   const pairs = matches(a, b);
@@ -160,7 +223,7 @@ function edited(old: string, paragraph: Paragraph, now: string, out: SinceChange
   for (const [x, y] of [...pairs, [a.length, b.length] as [number, number]]) {
     // Gone: a[i..x); new: b[j..y). A gap of only spaces on either side is no change worth showing.
     const lost = a.slice(i, x).join('');
-    if (!blank(lost)) out.removed.push(lost.trim());
+    if (!blank(lost)) out.removed.push(shown(lost));
     const from = offsets[j]!;
     const to = offsets[y]!;
     if (!blank(now.slice(from, to))) {

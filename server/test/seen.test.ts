@@ -42,10 +42,31 @@ test('the baseline starts when first asked; marks only move forward; unread is k
   await post(ALICE, { read: [{ id: doc.id, version: 50 }] }); // a device behind: stays
   assert.equal((await get(ALICE)).marks[doc.id], 100);
 
+  // Unread keeps the version last seen, as its opposite; again changes nothing.
   await post(ALICE, { unread: [doc.id] });
-  assert.equal((await get(ALICE)).marks[doc.id], 0);
+  assert.equal((await get(ALICE)).marks[doc.id], -100);
+  await post(ALICE, { unread: [doc.id] });
+  assert.equal((await get(ALICE)).marks[doc.id], -100);
   await post(ALICE, { read: [{ id: doc.id, version: 60 }] });
   assert.equal((await get(ALICE)).marks[doc.id], 60);
+  // Never marked: the baseline is what was seen.
+  await post(ALICE, { unread: ['fresh'] });
+  assert.equal((await get(ALICE)).marks.fresh, -first.before);
+});
+
+test('many marks in one request', async () => {
+  await create(ALICE);
+  await get(ALICE);
+  const read = Array.from({ length: MAX_PER_REQUEST }, (_, i) => ({ id: `d${i}`, version: 1000 + i }));
+  const unread = Array.from({ length: 70 }, (_, i) => `d${i}`);
+  const response = await post(ALICE, { read, unread });
+  assert.equal(response.status, 200, await response.clone().text());
+  const answer = (await response.json()) as SeenAnswer;
+  assert.equal(Object.keys(answer.marks).length, MAX_PER_REQUEST);
+  assert.equal(answer.marks.d0, -1000);
+  assert.equal(answer.marks.d69, -1069);
+  assert.equal(answer.marks.d70, 1070);
+  assert.equal(answer.marks[`d${MAX_PER_REQUEST - 1}`], 1000 + MAX_PER_REQUEST - 1);
 });
 
 test('marking all as read moves the baseline and forgets the marks', async () => {
@@ -55,7 +76,7 @@ test('marking all as read moves the baseline and forgets the marks', async () =>
   await new Promise((resolve) => setTimeout(resolve, 5));
   const all = (await (await post(ALICE, { all: true, unread: ['again'] })).json()) as SeenAnswer;
   assert.ok(all.before > old);
-  assert.deepEqual(all.marks, { again: 0 });
+  assert.deepEqual(all.marks, { again: -all.before });
 });
 
 test('/api/changes moves with documents and with marks, and not otherwise', async () => {

@@ -43,6 +43,7 @@ export const panels = {
   'panels.files.markUnread': 'Mark as Unread',
   'panels.files.markFolderRead': 'Mark Folder as Read',
   'panels.files.markAllRead': 'Mark All as Read',
+  'panels.files.selectionCleared': 'Selection cleared',
 
   // Status bar (View > Status Bar)
   'panels.footer.page': 'Page {current} of {count}',

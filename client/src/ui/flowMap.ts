@@ -105,6 +105,11 @@ export class FlowMap {
   private pieces: readonly MapPiece[] = [];
   /** The pieces last given while the map was hidden: nothing is built for them until it is shown. */
   private unshown: readonly MapPiece[] | null = null;
+  /**
+   * The pieces are a new layout of the document already shown (`setPages` with `relaid`): a tile whose piece was laid out again
+   * keeps showing its old picture until the new one is drawn, rather than going blank with each keystroke.
+   */
+  private relaid = false;
   private tops: Float64Array<ArrayBuffer> = new Float64Array(16);
   private width = 0;
   private readonly tiles = new Map<number, Tile>();
@@ -161,13 +166,17 @@ export class FlowMap {
     this.schedule(0);
   }
 
-  /** The pieces, in order. Pictures of pieces that are the same objects as before are kept. */
-  setPages(pieces: readonly MapPiece[]): void {
+  /**
+   * The pieces, in order. Pictures of pieces that are the same objects as before are kept. With `relaid` they are a new layout of
+   * the same document (it was typed into): a piece laid out again (a new id in the same place) keeps showing its old picture until
+   * its new one is drawn, once the typing pauses. Without it (another document), such a tile is cleared at once.
+   */
+  setPages(pieces: readonly MapPiece[], relaid = false): void {
     if (this.el.hidden) {
       this.unshown = pieces;
       return;
     }
-    this.update(pieces);
+    this.update(pieces, relaid);
   }
 
   /** The document's headings, with where each starts (headings with no place are left off the map). */
@@ -208,14 +217,16 @@ export class FlowMap {
     this.drawSome(true);
   }
 
-  private update(pieces: readonly MapPiece[]): void {
+  private update(pieces: readonly MapPiece[], relaid = false): void {
     this.pieces = pieces;
+    this.relaid = relaid;
     for (const [index, tile] of this.tiles) {
       const piece = pieces[index];
       if (!piece) this.recycle(tile);
       else if (piece !== tile.piece) {
-        // Another piece now at this place: its picture is not this one's, so it shows blank until drawn (as in `make`).
-        if (piece.id !== tile.piece.id) {
+        // Another piece now at this place: unless it is the same document laid out again (its old picture is shown, stretched to
+        // the new size, until it is drawn again), its picture is not this one's, so it shows blank until drawn (as in `make`).
+        if (piece.id !== tile.piece.id && !relaid) {
           tile.canvas.width = tile.canvas.width;
           tile.blank = true;
         }
@@ -223,6 +234,8 @@ export class FlowMap {
         tile.stale = true;
       }
     }
+    // Another document's pictures are never stand-ins for this one's.
+    if (!relaid) this.spare.length = 0;
     this.changedAt = performance.now();
     this.relayout(false);
     this.schedule(REDRAW_DELAY);
@@ -344,9 +357,15 @@ export class FlowMap {
     // The tile that last showed this piece (or an earlier layout of it, shown until it is drawn again), else the one kept longest.
     let at = this.spare.findIndex((t) => t.piece === piece);
     if (at < 0) at = this.spare.findIndex((t) => t.piece.id === piece.id);
+    // In a document laid out again, the picture last shown at this place stands in for its piece until that is drawn.
+    let standIn = false;
+    if (at < 0 && this.relaid) {
+      at = this.spare.findIndex((t) => t.index === index && !t.blank);
+      standIn = at >= 0;
+    }
     const kept = at >= 0 ? this.spare.splice(at, 1)[0] : this.spare.shift();
     const tile = kept ?? { canvas: h('canvas', { class: 'wm-flowmap-piece' }), piece, index, stale: true, blank: true };
-    if (tile.piece.id !== piece.id) {
+    if (tile.piece.id !== piece.id && !standIn) {
       tile.canvas.width = tile.canvas.width; // clears another piece's picture
       tile.stale = true;
       tile.blank = true;

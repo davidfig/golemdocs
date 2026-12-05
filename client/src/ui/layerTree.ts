@@ -6,6 +6,7 @@
 // differ. See "Consistent UI" in AGENTS.md.
 
 import { t } from '../i18n/index.ts';
+import { pickRow } from './rowPicking.ts';
 import { CHEVRON_ICON, h, iconButton, PADLOCK, PADLOCK_OPEN } from './dom.ts';
 import { showPopupMenu } from './popupMenu.ts';
 import type { PopupItem } from './popupMenu.ts';
@@ -337,21 +338,19 @@ export class LayerTree {
   /** A click on a row: it alone is picked; with Ctrl or Cmd it is added (or taken away again); with Shift every row from the last one clicked to it is picked. */
   private click(row: LayerRow, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): void {
     const { adapter } = this;
-    const picked = this.visible.filter((r) => r.selected).map((r) => r.id);
     const add = e.ctrlKey || e.metaKey;
-    if (e.shiftKey && this.anchor !== null) {
-      const from = this.visible.findIndex((r) => r.id === this.anchor);
-      const to = this.visible.findIndex((r) => r.id === row.id);
-      if (from >= 0 && to >= 0) {
-        const range = this.visible.slice(Math.min(from, to), Math.max(from, to) + 1).filter((r) => !adapter.pickable || adapter.pickable(r)).map((r) => r.id);
-        adapter.select(add ? [...new Set([...picked, ...range])] : range, row);
-        return;
-      }
-    }
-    this.anchor = row.id;
-    if (add) adapter.select(row.selected ? picked.filter((id) => id !== row.id) : [...picked, row.id], row);
-    else adapter.select([row.id], row);
-    if (!add) adapter.activated?.(row);
+    const byId = new Map(this.visible.map((r) => [r.id, r] as const));
+    const next = pickRow(
+      this.visible.map((r) => r.id),
+      { picked: new Set(this.visible.filter((r) => r.selected).map((r) => r.id)), anchor: this.anchor },
+      row.id,
+      { add, range: e.shiftKey },
+      (id) => !adapter.pickable || adapter.pickable(byId.get(id)!),
+    );
+    const ranged = e.shiftKey && this.anchor !== null && next.anchor === this.anchor && byId.has(this.anchor);
+    this.anchor = next.anchor;
+    adapter.select([...next.picked], row);
+    if (!add && !ranged) adapter.activated?.(row);
   }
 
   /** Where in a row a drag is: the top quarter puts it above, the bottom quarter below, and the middle of a group's row puts it inside. */

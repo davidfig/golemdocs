@@ -10,6 +10,56 @@ async function openPanel(app: App): Promise<void> {
 
 const cameraY = (page: Page) => page.evaluate(() => (window as unknown as { camera: { y: number } }).camera.y);
 
+/**
+ * Watches the map from the start: after every change to it, how many of the pictures on screen there are and how many have nothing
+ * drawn on them (`window.mapSamples`).
+ */
+async function watchMapPictures(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const drawn = new WeakSet<HTMLCanvasElement>();
+    const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width')!;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'width', {
+      configurable: true,
+      get() {
+        return width.get!.call(this);
+      },
+      set(value: number) {
+        drawn.delete(this);
+        width.set!.call(this, value);
+      },
+    });
+    const put = CanvasRenderingContext2D.prototype.putImageData;
+    CanvasRenderingContext2D.prototype.putImageData = function (this: CanvasRenderingContext2D, ...args: Parameters<typeof put>) {
+      drawn.add(this.canvas);
+      return put.apply(this, args);
+    } as typeof put;
+    const samples: [shown: number, blank: number][] = [];
+    (window as unknown as { mapSamples: typeof samples }).mapSamples = samples;
+    const check = () => {
+      const map = document.querySelector<HTMLElement>('.wm-flowmap:not([hidden])');
+      if (!map || map.hidden) return;
+      const r = map.getBoundingClientRect();
+      const shown = [...map.querySelectorAll<HTMLCanvasElement>('canvas.wm-flowmap-piece')].filter((c) => {
+        const b = c.getBoundingClientRect();
+        return b.bottom > r.top && b.top < r.bottom;
+      });
+      samples.push([shown.length, shown.filter((c) => !drawn.has(c)).length]);
+    };
+    const watch = setInterval(() => {
+      const map = document.querySelector('.wm-flowmap:not([hidden])');
+      if (!map) return;
+      clearInterval(watch);
+      new MutationObserver(check).observe(map, { attributes: true, childList: true, subtree: true });
+    }, 5);
+  });
+}
+
+/** The samples `watchMapPictures` took, from the `from`th on: any where more pictures on screen were blank than in the one before. */
+async function wentBlank(page: Page, from = 0): Promise<[number, number][]> {
+  const samples = (await page.evaluate(() => (window as unknown as { mapSamples: [number, number][] }).mapSamples)).slice(from);
+  return samples.filter(([, blank], i) => i > 0 && blank > samples[i - 1][1]);
+}
+
 test.describe("Flow's map", () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
@@ -32,6 +82,28 @@ test.describe("Flow's map", () => {
     await app.idle();
     await expect(page.getByRole('listbox', { name: 'Pages' })).toBeVisible();
     await expect(map).toBeHidden();
+  });
+
+  test('typing leaves the pictures on screen as they are until they are drawn again', async ({ app, page }) => {
+    await watchMapPictures(page);
+    await app.goto('?doc=welcome');
+    await app.run('view.flow');
+    await app.idle();
+    await openPanel(app);
+    await expect(page.locator('.wm-flowmap:not([hidden]) .wm-flowmap-piece').first()).toBeVisible();
+    await page.waitForTimeout(500); // every picture drawn
+    const from = await page.evaluate(() => (window as unknown as { mapSamples: unknown[] }).mapSamples.length);
+    // Each keystroke lays the paragraph's piece out again: its picture is kept until the typing pauses, never cleared.
+    await page.evaluate(() => window.golem.doc.select(1, 0));
+    await app.idle();
+    for (const ch of 'Typing here.') {
+      await page.keyboard.type(ch);
+      await page.waitForTimeout(40);
+    }
+    await app.idle();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as unknown as { mapSamples: unknown[] }).mapSamples.length)).toBeGreaterThan(from);
+    expect(await wentBlank(page, from)).toEqual([]);
   });
 
   test('a press on the map scrolls the document there, and a heading\'s label goes to the heading', { tag: '@heavy' }, async ({ app, page }) => {
@@ -70,46 +142,9 @@ test.describe("Flow's map", () => {
 
   test('while a long book is laid out, no picture on screen goes blank', { tag: '@heavy' }, async ({ app, page }) => {
     test.setTimeout(120_000);
-    // Opens in Flow, and watches the map from the start: after every change to it, how many of the pictures
-    // on screen have nothing drawn on them.
-    await page.addInitScript(() => {
-      localStorage.setItem('word.viewMode', 'flow');
-      const drawn = new WeakSet<HTMLCanvasElement>();
-      const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width')!;
-      Object.defineProperty(HTMLCanvasElement.prototype, 'width', {
-        configurable: true,
-        get() {
-          return width.get!.call(this);
-        },
-        set(value: number) {
-          drawn.delete(this);
-          width.set!.call(this, value);
-        },
-      });
-      const put = CanvasRenderingContext2D.prototype.putImageData;
-      CanvasRenderingContext2D.prototype.putImageData = function (this: CanvasRenderingContext2D, ...args: Parameters<typeof put>) {
-        drawn.add(this.canvas);
-        return put.apply(this, args);
-      } as typeof put;
-      const samples: [shown: number, blank: number][] = [];
-      (window as unknown as { mapSamples: typeof samples }).mapSamples = samples;
-      const check = () => {
-        const map = document.querySelector<HTMLElement>('.wm-flowmap:not([hidden])');
-        if (!map || map.hidden) return;
-        const r = map.getBoundingClientRect();
-        const shown = [...map.querySelectorAll<HTMLCanvasElement>('canvas.wm-flowmap-piece')].filter((c) => {
-          const b = c.getBoundingClientRect();
-          return b.bottom > r.top && b.top < r.bottom;
-        });
-        samples.push([shown.length, shown.filter((c) => !drawn.has(c)).length]);
-      };
-      const watch = setInterval(() => {
-        const map = document.querySelector('.wm-flowmap:not([hidden])');
-        if (!map) return;
-        clearInterval(watch);
-        new MutationObserver(check).observe(map, { attributes: true, childList: true, subtree: true });
-      }, 5);
-    });
+    // Opens in Flow, and watches the map from the start.
+    await page.addInitScript(() => localStorage.setItem('word.viewMode', 'flow'));
+    await watchMapPictures(page);
     const load = async () => {
       await page.waitForFunction(() => (window as unknown as { loaded: boolean }).loaded === true, null, { timeout: 100_000 });
       await page.evaluate(() => (window as unknown as { golem: { waitIdle(ms: number): Promise<void> } }).golem.waitIdle(100_000));
@@ -130,8 +165,7 @@ test.describe("Flow's map", () => {
     const samples = await page.evaluate(() => (window as unknown as { mapSamples: [number, number][] }).mapSamples);
     // Pictures are only ever added: the number of blank ones on screen never goes up, and none is left at the end.
     expect(samples.length).toBeGreaterThan(0);
-    const wentBlank = samples.filter(([, blank], i) => i > 0 && blank > samples[i - 1][1]);
-    expect(wentBlank).toEqual([]);
+    expect(await wentBlank(page)).toEqual([]);
     expect(samples.at(-1)![1]).toBe(0);
   });
 

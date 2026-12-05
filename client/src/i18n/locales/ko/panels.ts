@@ -221,6 +221,7 @@ export const panels: Partial<Messages> = {
   'panels.files.markUnread': '읽지 않음으로 표시',
   'panels.files.markFolderRead': '폴더를 읽음으로 표시',
   'panels.files.markAllRead': '모두 읽음으로 표시',
+  'panels.files.selectionCleared': '선택 해제됨',
   'panels.analytics.loading': '불러오는 중…',
   'panels.analytics.failed': '분석을 가져오지 못했습니다: {reason}',
   'panels.analytics.status': '상태 {status}',

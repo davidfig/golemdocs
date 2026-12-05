@@ -257,6 +257,7 @@ export const panels: Catalog = {
   'panels.files.markUnread': 'Отметить как непрочитанное',
   'panels.files.markFolderRead': 'Отметить папку как прочитанную',
   'panels.files.markAllRead': 'Отметить всё как прочитанное',
+  'panels.files.selectionCleared': 'Выделение снято',
   'panels.analytics.loading': 'Загрузка…',
   'panels.analytics.failed': 'Не удалось получить аналитику: {reason}',
   'panels.analytics.status': 'статус {status}',

@@ -7,9 +7,11 @@
 import { takeDropped, type Dropped } from '../storage/droppedFiles.ts';
 import { warmOnHover } from './warmOnHover.ts';
 import { canDrop, createFolder, moveEntries, outOfReach, removeFolderTree, updateFolder, withMoved, withoutDeleted, type Dragged } from '../folderOps.ts';
-import { documentItems, folderItems as encryptionFolderItems, moveAcrossEncryption, showUnlock } from '../encryption/ui.ts';
+import { pickRow } from './rowPicking.ts';
+import { announce } from './announce.ts';
+import { crossesEncryption, documentItems, folderItems as encryptionFolderItems, moveAcrossEncryption, showUnlock } from '../encryption/ui.ts';
 import { isEncryptedFolder } from '../encryption/session.ts';
-import { deletionList, folderOf, isInside, treeRows, type Folder, type TreeRow } from '../folders.ts';
+import { deletionList, folderContents, folderOf, isInside, outermost, treeRows, type Folder, type TreeRow } from '../folders.ts';
 import { t } from '../i18n/index.ts';
 import type { LibraryStore } from '../libraryStore.ts';
 import type { LibraryEntry } from '../sync.ts';
@@ -103,7 +105,7 @@ const shownKey = (entry: LibraryEntry): string => entry.cloud?.id ?? entry.key;
 
 export class FilesPanel {
   readonly el = h('aside', { class: 'wm-files', attrs: { 'aria-label': t('panels.files.label') } });
-  private readonly tree = h('div', { class: 'wm-files-tree', attrs: { role: 'tree', 'aria-label': t('panels.files.label') } });
+  private readonly tree = h('div', { class: 'wm-files-tree', attrs: { role: 'tree', 'aria-label': t('panels.files.label'), 'aria-multiselectable': 'true' } });
   private readonly empty = h('p', { class: 'wm-files-empty', text: t('panels.files.empty') });
   private readonly notice = h('p', { class: 'wm-files-notice', attrs: { role: 'status' } });
   /** Back from Trash to the documents. */
@@ -134,6 +136,14 @@ export class FilesPanel {
   /** What has been typed in the name field so far (and where the caret is), kept when the rows are rebuilt under it. */
   private renameDraft: { id: string; value: string; start: number; end: number } | null = null;
   private dragged: Dragged | null = null;
+  /** Dragging one of several picked rows: all of them go (`dragged` is the one under the pointer). */
+  private draggedGroup: Dragged[] | null = null;
+  /**
+   * The rows picked (`f:<folder id>`, `d:<document key>`) with Ctrl/Cmd-click, Shift-click or Shift+arrows (`pickRow`), and where a
+   * Shift range starts. One row picked is just the row last clicked; two or more are a selection that menus, Delete and dragging act on.
+   */
+  private picked = new Set<string>();
+  private anchor: string | null = null;
   private readonly expanded = new Set<string>();
   /** The open document the tree was last opened up to, so a folder closed afterwards stays closed. */
   private revealed = '';
@@ -253,6 +263,7 @@ export class FilesPanel {
 
   /** Shows what was deleted in place of the tree, with the keyboard on the first of it (or on the way back, if there is none). */
   private enterTrash(): void {
+    this.clearPicked();
     this.inUnread = false;
     this.inTrash = true;
     this.saveView();
@@ -280,6 +291,7 @@ export class FilesPanel {
   /** Shows the unread documents, newest first, in place of the tree. */
   private enterUnread(): void {
     if (this.inTrash) this.leaveTrash();
+    this.clearPicked();
     this.inUnread = true;
     this.unreadShown = new Set(this.unreadEntries().map(shownKey));
     this.render();
@@ -288,6 +300,7 @@ export class FilesPanel {
 
   /** Back to the tree, with the keyboard on Unread (or Trash, when nothing is unread any more). */
   private leaveUnread(): void {
+    this.clearPicked();
     this.inUnread = false;
     this.unreadShown.clear();
     this.render();
@@ -377,6 +390,8 @@ export class FilesPanel {
     const rows = this.inUnread ? this.unreadRows() : treeRows(this.folders, this.entries, this.expanded);
     const unreadFolders = this.host.unread?.active() ? this.host.unread.folders() : null;
     this.unreadFolders = unreadFolders;
+    const ids = new Set(rows.map((row) => (row.kind === 'folder' ? `f:${row.folder.id}` : `d:${row.item.key}`)));
+    for (const id of [...this.picked]) if (!ids.has(id)) this.picked.delete(id);
     this.tree.replaceChildren(...rows.map((row) => this.row(row, here)));
     // Only folders that show count: an id kept for a folder since deleted or moved away leaves nothing to collapse.
     this.anyOpen = rows.some((row) => row.kind === 'folder' && row.open);
@@ -472,6 +487,7 @@ export class FilesPanel {
       if (where) el.title = `${name}\n${where}`;
     }
     el.style.paddingLeft = `${6 + row.depth * 18}px`;
+    this.showPickedOn(el);
     if (folder) el.setAttribute('aria-expanded', String(row.open));
     else {
       const { item } = row;
@@ -488,16 +504,18 @@ export class FilesPanel {
     if (!folder) warmOnHover(el, () => this.host.warm(row.item));
     el.addEventListener('click', (event) => {
       const e = event as MouseEvent;
-      // Command-click (like a right click) opens the menu instead.
-      if (e.metaKey) {
+      // Ctrl/Cmd-click picks the row too (or drops it), Shift-click every row from the last one clicked: nothing opens.
+      const add = e.metaKey || e.ctrlKey;
+      if (add || e.shiftKey) {
         e.preventDefault();
-        this.menuAt(e.clientX, e.clientY, folder ? this.folderItems(row.folder, row.open) : this.fileItems(row.item));
+        this.pick(id, { add, range: e.shiftKey });
         return;
       }
+      this.pick(id, { add: false, range: false });
       // A locked encrypted folder opens by being unlocked (a locked document does, through `open`).
       if (folder && row.folder.locked) void showUnlock();
       else if (folder) this.toggleFolder(row.folder.id);
-      // Alt-click (Option on a Mac) opens it in a pane beside, since Command-click is the menu; Alt+Enter from the keyboard.
+      // Alt-click (Option on a Mac) opens it in a pane beside, since Ctrl/Cmd-click picks; Alt+Enter from the keyboard.
       else if (e.altKey && this.host.canOpenToSide?.()) this.host.openToSide?.(row.item);
       else this.host.open(row.item);
     });
@@ -511,10 +529,13 @@ export class FilesPanel {
       });
     onContextMenu(el, (e) => {
       el.focus({ preventScroll: true });
+      // On one of several picked rows, the menu is for all of them; on another row, that row alone is picked.
+      if (this.selecting && this.picked.has(id)) return this.menuAt(e.clientX, e.clientY, this.selectionItems(), el);
+      if (!this.picked.has(id)) this.pick(id, { add: false, range: false });
       this.menuAt(e.clientX, e.clientY, folder ? this.folderItems(row.folder, row.open) : this.fileItems(row.item), el);
     });
     // A vault-only file stays where it is in the vault (it can still be dragged onto a note, as a link).
-    if (folder || !row.item.vault) this.makeDraggable(el, folder ? { kind: 'folder', folder: row.folder } : { kind: 'doc', entry: row.item });
+    if (folder || !row.item.vault) this.makeDraggable(el, folder ? { kind: 'folder', folder: row.folder } : { kind: 'doc', entry: row.item }, id);
     // Dropped on a document, a thing goes in the folder that document is in.
     this.makeDropTarget(el, folder ? row.folder.id : folderOf(row.item, this.folders));
     return el;
@@ -607,10 +628,13 @@ export class FilesPanel {
     el.addEventListener('drop', (e) => {
       el.classList.remove('wm-drop');
       const item = this.dragged;
+      const group = this.draggedGroup;
       this.dragged = null;
+      this.draggedGroup = null;
       if (!item) return;
       e.preventDefault();
       e.stopPropagation();
+      if (group) return void this.deleteItems(group);
       if (item.kind === 'doc') {
         if (!item.entry.vault) void this.ask([], [item.entry], () => this.host.delete([item.entry]));
       } else void this.ask([item.folder], [], (before) => removeFolderTree(before.folders, before.entries, [item.folder], (entries, folderIds) => this.host.delete(entries, folderIds)));
@@ -739,6 +763,142 @@ export class FilesPanel {
   /** Collapse All for a right click, as the button on the pane's bar does. */
   private collapseItem(): PopupItem {
     return { label: t('panels.files.collapseAll'), run: () => this.collapseAll(), disabled: !this.anyOpen };
+  }
+
+  // --- Several at once ------------------------------------------------------------------------
+
+  /** Two or more rows picked: menus, Delete and dragging act on all of them. */
+  private get selecting(): boolean {
+    return this.picked.size >= 2;
+  }
+
+  /** Picks a row (`pickRow`), and shows it; `say`: from the keyboard, so the count is said. */
+  private pick(id: string, keys: { add: boolean; range: boolean }, say = false): void {
+    const order = [...this.tree.querySelectorAll<HTMLElement>('.wm-files-row')].map((r) => r.dataset.row!).filter(Boolean);
+    const next = pickRow(order, { picked: this.picked, anchor: this.anchor }, id, keys);
+    this.picked = next.picked;
+    this.anchor = next.anchor;
+    this.showPicked(say || keys.add || keys.range);
+  }
+
+  /** An arrow key without Shift: the row reached is the one picked, as a click would. */
+  private keyMoved(): void {
+    const id = (document.activeElement as HTMLElement | null)?.dataset.row;
+    if (!id || this.inTrash) return;
+    const was = this.selecting;
+    this.picked = new Set([id]);
+    this.anchor = id;
+    this.showPicked(false);
+    if (was) announce(t('panels.files.selectionCleared'));
+  }
+
+  private clearPicked(): void {
+    this.picked.clear();
+    this.anchor = null;
+    this.showPicked(false);
+  }
+
+  /** Marks the picked rows (without drawing the list again); `say`: says how many are picked. */
+  private showPicked(say: boolean): void {
+    for (const el of this.tree.querySelectorAll<HTMLElement>('.wm-files-row')) this.showPickedOn(el);
+    if (say && this.selecting) announce(t('panels.dashboard.selected', { count: this.picked.size }));
+  }
+
+  private showPickedOn(el: HTMLElement): void {
+    const on = this.selecting && this.picked.has(el.dataset.row ?? '');
+    el.classList.toggle('wm-files-selected', on);
+    if (el.getAttribute('role') === 'treeitem') el.setAttribute('aria-selected', String(on));
+  }
+
+  /** The folders and documents of these rows, those that can be moved and deleted here (a file in the vault only can't). */
+  private itemsOf(ids: Iterable<string>): Dragged[] {
+    const items: Dragged[] = [];
+    for (const id of ids) {
+      if (id.startsWith('f:')) {
+        const folder = this.folders.find((f) => f.id === id.slice(2));
+        if (folder) items.push({ kind: 'folder', folder });
+      } else {
+        const entry = this.entries.find((e) => `d:${e.key}` === id);
+        if (entry && !entry.vault) items.push({ kind: 'doc', entry });
+      }
+    }
+    return items;
+  }
+
+  private pickedItems(): Dragged[] {
+    return this.itemsOf(this.picked);
+  }
+
+  /** The menu of several picked rows: Mark as Read or Unread (their documents), Move…, Delete. One group, as few items as do the job. */
+  private selectionItems(): PopupItem[] {
+    const items = this.pickedItems();
+    const docs = items.flatMap((i) => (i.kind === 'doc' ? [i.entry] : []));
+    const unread = this.host.unread;
+    const markable = unread?.active() ? docs.filter((e) => e.cloud && !e.vault) : [];
+    // Mark as Read while any of them is unread; once all are read, Mark as Unread.
+    const anyUnread = markable.some((e) => unread!.isUnread(e));
+    return [
+      ...(markable.length ? [{ label: anyUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread!.mark(markable, anyUnread) }] : []),
+      { label: t('panels.dashboard.move'), run: () => this.askMove(items), disabled: !items.length },
+      { label: t('panels.dashboard.delete'), run: () => void this.deleteItems(items), disabled: !items.length },
+    ];
+  }
+
+  /** Move… for several: one folder picked for all; what is inside a picked folder goes with it. */
+  private askMove(items: Dragged[]): void {
+    const { folders, items: docs } = this.outermostOf(items);
+    const count = folders.length + docs.length;
+    if (!count) return;
+    // A folder can't go into itself or anything inside it.
+    const excluded = (id: string | null) =>
+      folders.some((f) => isInside(this.folders, id, f.id) || outOfReach(this.folders, { kind: 'folder', folder: f }, id)) || docs.some((entry) => outOfReach(this.folders, { kind: 'doc', entry }, id));
+    pickFolder(this.folders, t('panels.dashboard.moveSelectedTitle', { count }), excluded, undefined, (to) => void this.moveItems(items, to));
+  }
+
+  private outermostOf(items: Dragged[]): { folders: Folder[]; items: LibraryEntry[] } {
+    return outermost(this.folders, {
+      folders: items.flatMap((i) => (i.kind === 'folder' ? [i.folder] : [])),
+      items: items.flatMap((i) => (i.kind === 'doc' ? [i.entry] : [])),
+    });
+  }
+
+  /** Moves several into `to` (null: the top level), each that isn't there already. */
+  private async moveItems(items: Dragged[], to: string | null): Promise<void> {
+    const { folders, items: docs } = this.outermostOf(items);
+    const moving: Dragged[] = [
+      ...docs.filter((entry) => folderOf(entry, this.folders) !== to).map((entry) => ({ kind: 'doc' as const, entry })),
+      ...folders.filter((folder) => folder.parentId !== to && folder.id !== to).map((folder) => ({ kind: 'folder' as const, folder })),
+    ];
+    if (!moving.length) return;
+    this.clearPicked();
+    // Across the edge of an encrypted folder, each goes on its own, encrypted or decrypted (asked) on the way.
+    if (crossesEncryption(moving, to)) {
+      for (const item of moving) await this.relocate(item, to);
+      return;
+    }
+    await this.run(async () => {
+      const entries = moving.flatMap((i) => (i.kind === 'doc' ? [i.entry] : []));
+      if (entries.length) {
+        this.entries = withMoved(this.entries, entries, to);
+        this.render();
+        await moveEntries(entries, to);
+      }
+      for (const item of moving) if (item.kind === 'folder') await this.changeFolder(item.folder, { parentId: to });
+      if (to !== null) this.toggleFolder(to, true);
+    });
+  }
+
+  /** Deletes several, after asking once: folders with everything in them, and the documents not already inside one of them. */
+  private deleteItems(items: Dragged[]): Promise<void> {
+    const { folders, items: docs } = this.outermostOf(items);
+    if (!folders.length && !docs.length) return Promise.resolve();
+    return this.ask(folders, docs, async (before) => {
+      this.clearPicked();
+      const inFolders = new Set(folders.flatMap((f) => folderContents(before.folders, before.entries, f).items));
+      const loose = docs.filter((e) => !inFolders.has(e));
+      if (folders.length) await removeFolderTree(before.folders, before.entries, folders, (entries, folderIds) => this.host.delete([...loose, ...entries], folderIds));
+      else await this.host.delete(loose);
+    });
   }
 
   // --- Changes -------------------------------------------------------------------------------
@@ -881,10 +1041,11 @@ export class FilesPanel {
     return canDrop(this.folders, item, to);
   }
 
-  private makeDraggable(el: HTMLElement, item: Dragged): void {
+  private makeDraggable(el: HTMLElement, item: Dragged, id: string): void {
     el.draggable = true;
     el.addEventListener('dragstart', (e) => {
       this.dragged = item;
+      this.draggedGroup = this.selecting && this.picked.has(id) ? this.pickedItems() : null;
       if (e.dataTransfer) {
         if (item.kind === 'doc') setDocumentDrag(e.dataTransfer, item.entry.key, item.entry.name);
         else {
@@ -893,7 +1054,10 @@ export class FilesPanel {
         }
       }
     });
-    el.addEventListener('dragend', () => (this.dragged = null));
+    el.addEventListener('dragend', () => {
+      this.dragged = null;
+      this.draggedGroup = null;
+    });
   }
 
   /**
@@ -902,7 +1066,7 @@ export class FilesPanel {
    */
   private makeDropTarget(el: HTMLElement, folderId: string | null): void {
     const isRow = el !== this.tree;
-    const accepts = (e: DragEvent) => (this.dragged !== null ? this.canDrop(this.dragged, folderId) : isFileDrag(e));
+    const accepts = (e: DragEvent) => (this.dragged !== null ? (this.draggedGroup ?? [this.dragged]).every((item) => this.canDrop(item, folderId)) : isFileDrag(e));
     const lit = (): HTMLElement => (folderId === null ? this.tree : (this.tree.querySelector<HTMLElement>(`[data-row="f:${CSS.escape(folderId)}"]`) ?? el));
     el.addEventListener('dragover', (e) => {
       if (!accepts(e)) {
@@ -922,7 +1086,10 @@ export class FilesPanel {
       e.preventDefault();
       e.stopPropagation();
       const item = this.dragged;
+      const group = this.draggedGroup;
       this.dragged = null;
+      this.draggedGroup = null;
+      if (group) return void this.moveItems(group, folderId);
       if (item) return void this.relocate(item, folderId);
       const drop = takeDropped(e.dataTransfer);
       if (!drop) return;
@@ -995,8 +1162,11 @@ export class FilesPanel {
     e.stopPropagation();
     if (e.target instanceof HTMLInputElement) return;
     if (e.key === 'Escape') {
-      // In Trash or Unread, Escape goes back to the documents; there, to the document.
-      if (this.inTrash) this.leaveTrash();
+      // A selection goes first; then, in Trash or Unread, Escape goes back to the documents; there, to the document.
+      if (this.selecting && !this.inTrash) {
+        this.clearPicked();
+        announce(t('panels.files.selectionCleared'));
+      } else if (this.inTrash) this.leaveTrash();
       else if (this.inUnread) this.leaveUnread();
       else this.host.focusEditor();
       return;
@@ -1005,12 +1175,38 @@ export class FilesPanel {
     const at = rows.indexOf(document.activeElement as HTMLElement);
     const folderOf = (el: HTMLElement | undefined) => (el?.dataset.row?.startsWith('f:') ? el.dataset.row.slice(2) : null);
     const moveTo = (i: number) => rows[Math.max(0, Math.min(rows.length - 1, i))]?.focus();
+    // Picking with the keyboard (not in Trash): Shift+arrows from where it started, Ctrl/Cmd+A all, Delete what is picked.
+    const picking = !this.inTrash;
+    if (picking && e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      const from = rows[at]?.dataset.row;
+      if (from && (this.anchor === null || !this.picked.has(this.anchor))) this.anchor = from;
+      moveTo(at + (e.key === 'ArrowDown' ? 1 : -1));
+      const to = (document.activeElement as HTMLElement | null)?.dataset.row;
+      if (to) this.pick(to, { add: false, range: true }, true);
+      e.preventDefault();
+      return;
+    }
+    if (picking && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      this.picked = new Set(rows.map((r) => r.dataset.row!).filter(Boolean));
+      this.anchor = rows[at]?.dataset.row ?? null;
+      this.showPicked(true);
+      e.preventDefault();
+      return;
+    }
+    if (picking && (e.key === 'Delete' || e.key === 'Backspace') && at >= 0) {
+      const items = this.selecting ? this.pickedItems() : this.itemsOf([rows[at]!.dataset.row!]);
+      if (items.length) void this.deleteItems(items);
+      e.preventDefault();
+      return;
+    }
     switch (e.key) {
       case 'ArrowDown':
         moveTo(at + 1);
+        this.keyMoved();
         break;
       case 'ArrowUp':
         moveTo(at - 1);
+        this.keyMoved();
         break;
       case 'Home':
         moveTo(0);

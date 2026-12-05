@@ -87,3 +87,17 @@ test('deleting several ticked folders deletes them for good, not just off the sc
   await expect(folders(page)).toHaveCount(0);
   await expect(cards(page)).toHaveCount(0);
 });
+
+test('the menu of a ticked card, while several are ticked, is for all of them', async ({ app, page }) => {
+  await setup(app);
+  await dashboard(page).getByRole('heading').click();
+  await page.keyboard.press('Control+a');
+  await expect(dashboard(page).getByRole('status').filter({ hasText: 'selected' })).toHaveText('2 selected');
+  await card(page, 'alpha.txt').click({ button: 'right' });
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem')).toHaveText(['Move…', 'Delete']);
+  await menu.getByRole('menuitem', { name: 'Delete' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.locator('.wm-delete-list li')).toHaveCount(2);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+});

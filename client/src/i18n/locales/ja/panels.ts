@@ -221,6 +221,7 @@ export const panels: Partial<Messages> = {
   'panels.files.markUnread': '未読にする',
   'panels.files.markFolderRead': 'フォルダーを既読にする',
   'panels.files.markAllRead': 'すべて既読にする',
+  'panels.files.selectionCleared': '選択を解除しました',
   'panels.analytics.loading': '読み込み中…',
   'panels.analytics.failed': '分析を取得できませんでした: {reason}',
   'panels.analytics.status': 'ステータス {status}',

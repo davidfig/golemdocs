@@ -197,3 +197,28 @@ test('File › Mark as Unread and Mark as Read, and Shift+Mod+U, on the open doc
   await page.keyboard.press('Escape');
   await person.context.close();
 });
+
+test('several picked documents are marked read, and unread again, together', async ({ browser }) => {
+  const person = await newPerson(browser, 'unread-group');
+  const { page, app } = person;
+  await app.blank();
+  await expect.poll(async () => ((await (await page.request.get('/api/seen')).json()) as { kept: boolean }).kept, { timeout: 15_000 }).toBe(true);
+  await uploadDoc(page, 'One.docx', await makeDocx(browser, ['First.']));
+  await uploadDoc(page, 'Two.docx', await makeDocx(browser, ['Second.']));
+  await filesSidebar(app);
+  await untilLooked(page, async () => {
+    await expect(fileRow(page, 'One')).toHaveAttribute('aria-description', 'Unread');
+    await expect(fileRow(page, 'Two')).toHaveAttribute('aria-description', 'Unread');
+  });
+  await fileRow(page, 'One').click({ modifiers: ['ControlOrMeta'] });
+  await fileRow(page, 'Two').click({ modifiers: ['ControlOrMeta'] });
+  await fileRow(page, 'Two').click({ button: 'right' });
+  await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText(['Mark as Read', 'Move…', 'Delete']);
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Mark as Read' }).click();
+  for (const name of ['One', 'Two']) await expect(fileRow(page, name)).not.toHaveAttribute('aria-description', /Unread/);
+  // Still picked: the menu now offers the other way.
+  await fileRow(page, 'One').click({ button: 'right' });
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Mark as Unread' }).click();
+  for (const name of ['One', 'Two']) await expect(fileRow(page, name)).toHaveAttribute('aria-description', 'Unread');
+  await person.context.close();
+});

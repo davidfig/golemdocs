@@ -225,6 +225,7 @@ export const panels: Partial<Messages> = {
   'panels.files.markUnread': 'Als ungelesen markieren',
   'panels.files.markFolderRead': 'Ordner als gelesen markieren',
   'panels.files.markAllRead': 'Alle als gelesen markieren',
+  'panels.files.selectionCleared': 'Auswahl aufgehoben',
   'panels.analytics.loading': 'Wird geladen…',
   'panels.analytics.failed': 'Analyse konnte nicht abgerufen werden: {reason}',
   'panels.analytics.status': 'Status {status}',

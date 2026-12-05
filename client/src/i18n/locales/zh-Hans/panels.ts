@@ -221,6 +221,7 @@ export const panels: Partial<Messages> = {
   'panels.files.markUnread': '标为未读',
   'panels.files.markFolderRead': '将文件夹标为已读',
   'panels.files.markAllRead': '全部标为已读',
+  'panels.files.selectionCleared': '已取消选择',
   'panels.analytics.loading': '正在加载…',
   'panels.analytics.failed': '无法获取分析数据:{reason}',
   'panels.analytics.status': '状态 {status}',

@@ -1752,7 +1752,7 @@ function applyLayout(update: LayoutUpdate, s: DocumentSession = session): void {
   if (active) {
     screenReader.layout(update.drop);
     pagesPanel.setPages(s.pages);
-    flowMap.setPages(s.pages);
+    flowMap.setPages(s.pages, true);
   }
   arrange(s);
   // The file changed outside the app: the text that was at the top of the view stays there. In a book, the place being read is brought there.

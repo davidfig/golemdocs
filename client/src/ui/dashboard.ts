@@ -8,6 +8,7 @@
 // when its card scrolls into view.
 
 import { deleteSharedDocument, deleteSharedSubfolder, leaveSharedFolder, putSharedSubfolder, removeShare, renameCloudDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument, type SharedFolderTree } from '../cloud.ts';
+import { pickRow } from './rowPicking.ts';
 import { canDrop, createFolder, moveEntries, outOfReach, removeFolderTree, updateFolders, withMoved, withoutDeleted, type Dragged } from '../folderOps.ts';
 import { crossesEncryption, documentItems, folderItems as encryptionFolderItems, moveAcrossEncryption, showUnlock } from '../encryption/ui.ts';
 import { isEncryptedFolder } from '../encryption/session.ts';
@@ -174,6 +175,8 @@ export class Dashboard {
   private inTrash = false;
   /** Documents (`doc:<key>`) and folders (`folder:<id>`) ticked for a bulk Move or Delete. */
   private readonly selected = new Set<string>();
+  /** The selection bar's Delete, also run from the menu of a ticked card. */
+  private deleteSelected: HTMLButtonElement | null = null;
   /** Where a Shift-click range starts: the card ticked last. */
   private anchor: string | null = null;
   private readonly selectionBar: HTMLElement;
@@ -329,6 +332,7 @@ export class Dashboard {
     this.emptyTrashButton.hidden = true;
     const moveSelected = action('moveToFolder', t('panels.dashboard.move'), t('panels.dashboard.moveSelected'), () => this.moveSelection());
     const deleteSelected = this.deleteButton(() => this.selectedItems(), (before, items) => this.deleteSelection(before, items), 'trash');
+    this.deleteSelected = deleteSelected;
     const clearSelection = action('close', t('panels.dashboard.clearSelection'), t('panels.dashboard.clearSelection'), () => this.setSelection([]));
     this.selectionCount = h('span', { class: 'wm-dash-selected', attrs: { role: 'status' } });
     this.selectionBar = h('div', { class: 'wm-dash-selection' }, this.selectionCount, moveSelected, deleteSelected, clearSelection);
@@ -1061,6 +1065,19 @@ export class Dashboard {
     return [{ label: isUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread.mark([entry], isUnread) }];
   }
 
+  /** The menu of several ticked cards: the same commands, in the same order, as for several picked rows in the Files pane. */
+  private selectionItems(): PopupItem[] {
+    const { docs } = this.selectedItems();
+    const unread = this.host.unread;
+    const markable = unread?.active() ? docs.filter((e) => e.cloud && !e.vault) : [];
+    const anyUnread = markable.some((e) => unread!.isUnread(e));
+    return [
+      ...(markable.length ? [{ label: anyUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread!.mark(markable, anyUnread) }] : []),
+      { label: t('panels.dashboard.move'), run: () => this.moveSelection() },
+      { label: t('panels.dashboard.delete'), run: () => this.deleteSelected?.click() },
+    ];
+  }
+
   /** Mark Folder as Read, as in the Files pane: only when something in it is unread. */
   private markFolderItems(folder: Folder): PopupItem[] {
     const unread = this.host.unread;
@@ -1158,7 +1175,7 @@ export class Dashboard {
       // Encrypt… or Decrypt… (a locked document opens by being unlocked, so Open stands for Unlock…).
       ...(entry.locked ? [] : documentItems(entry)),
       { label: t('panels.dashboard.delete'), run: () => remove.click() },
-    ], entry.name);
+    ], entry.name, `doc:${entry.key}`);
     this.makeDraggable(card, { kind: 'doc', entry });
     this.makeSelectable(card, `doc:${entry.key}`, entry.name);
     return card;
@@ -1243,7 +1260,7 @@ export class Dashboard {
       'separator',
       { label: menuText(t('chrome.file.import')), run: () => this.host.importFile(folder.id) },
       { label: menuText(t('chrome.file.importFolder')), run: () => this.host.importFolder(folder.id) },
-    ], folder.name);
+    ], folder.name, `folder:${folder.id}`);
     this.makeDraggable(card, { kind: 'folder', folder });
     this.makeDropTarget(card, folder.id);
     this.makeSelectable(card, `folder:${folder.id}`, folder.name);
@@ -1267,8 +1284,7 @@ export class Dashboard {
         if (!(e.ctrlKey || e.metaKey || e.shiftKey) || e.target === box) return;
         e.preventDefault();
         e.stopPropagation();
-        if (e.shiftKey && this.anchor !== null) this.selectRange(this.anchor, key);
-        else this.toggleSelected(key, !this.selected.has(key));
+        this.pick(key, e.shiftKey);
       },
       true,
     );
@@ -1343,14 +1359,13 @@ export class Dashboard {
     });
   }
 
-  /** Ticks every card from `from` to `to`, in the order shown (keeping what is ticked already). */
-  private selectRange(from: string, to: string): void {
+  /** Ctrl/Cmd-click ticks a card (or unticks it); Shift-click ticks every card from the last one clicked, in the order shown, keeping what is ticked already (`pickRow`). */
+  private pick(key: string, range: boolean): void {
     const keys = [...this.grid.querySelectorAll<HTMLElement>('[data-select]')].map((el) => el.dataset.select!);
-    const a = keys.indexOf(from);
-    const b = keys.indexOf(to);
-    if (a < 0 || b < 0) return this.toggleSelected(to, true);
-    for (const key of keys.slice(Math.min(a, b), Math.max(a, b) + 1)) this.selected.add(key);
-    this.anchor = to;
+    const next = pickRow(keys, { picked: this.selected, anchor: this.anchor }, key, { add: true, range });
+    this.selected.clear();
+    for (const k of next.picked) this.selected.add(k);
+    this.anchor = next.anchor;
     this.syncSelection();
   }
 
@@ -1678,7 +1693,10 @@ export class Dashboard {
    * A right click (or Shift+F10, or a long press) on a card: its commands as a menu, so they are reachable without the small icons.
    * In List the menu is also a button at the end of the row (in place of the icons), named for the card.
    */
-  private cardMenu(card: HTMLElement, items: () => PopupItem[], name: string): void {
+  private cardMenu(card: HTMLElement, items: () => PopupItem[], name: string, key?: string): void {
+    // On one of several ticked cards, the menu is for all of them, as in the Files pane (filesPanel.ts, selectionItems).
+    const ofCard = items;
+    items = () => (key !== undefined && this.selected.size > 1 && this.selected.has(key) ? this.selectionItems() : ofCard());
     onContextMenu(card, (e) => {
       // A name being typed keeps the browser's own menu (copy, paste).
       if (e.target instanceof Element && e.target.closest('input, textarea')) return false;

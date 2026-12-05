@@ -168,3 +168,19 @@ details[open] > .wm-files-row > .wm-files-twist svg {
     min-height: 40px;
   }
 }
+
+/* Several rows picked (Ctrl/Cmd-click, Shift-click, Shift+arrows): tinted like a selection elsewhere, without the open document's bar
+   and bold, so the two are told apart; in forced colours, the system's own selection colours. */
+.wm-files-selected,
+.wm-files-selected:hover {
+  background: var(--wm-hot);
+}
+
+@media (forced-colors: active) {
+  .wm-files-selected,
+  .wm-files-selected:hover {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}

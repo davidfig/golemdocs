@@ -20,6 +20,7 @@
 ### Fixed
 
 - A PDF locked with a password now opens when it is shared with you to view, or by a public link: the page asks for its password, as the app does, instead of saying it needs one.
+- Renaming or moving a document in a large vault no longer freezes the app for a few seconds while the links to it are updated.
 - In Flow, the map in the Overview pane no longer flashes as you type: it keeps showing the text as it was until you pause, then shows the new version.
 
 ## 0.57.0 - 2026-12-04

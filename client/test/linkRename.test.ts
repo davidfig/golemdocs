@@ -66,6 +66,21 @@ test('nothing moved, nothing to do', () => {
   assert.deepEqual(plan({ kind: 'folders', changes: [] }, { home: ['Plan'] }), {});
 });
 
+test('a vault-sized library is planned without stalling the page', () => {
+  // Renaming runs this on the page: it once read every document's name for every link (seconds for a vault of a few thousand links).
+  const folders: Folder[] = Array.from({ length: 60 }, (_, i) => ({ id: `f${i}`, name: `Folder ${i}`, parentId: i < 10 ? null : `f${i % 10}` }));
+  const docs = Array.from({ length: 2000 }, (_, i) => ({ key: `k${i}`, name: `Note ${i}.md`, folderId: `f${i % 60}` }));
+  const before: LibrarySnapshot = { docs, folders };
+  const after = afterChange(before, { kind: 'rename', key: 'k7', name: 'Renamed.md' });
+  const links = new Map(docs.map((d, i) => [d.key, [`Note ${(i * 7) % 2000}`, `Note ${(i * 13) % 2000}`, `Folder ${i % 60}/Note ${i}`]]));
+  const start = performance.now();
+  const plan = retargets(placedDocs(before), placedDocs(after), links);
+  assert.ok(performance.now() - start < 300, `took ${Math.round(performance.now() - start)} ms`);
+  const linkers = [...links].filter(([, titles]) => titles.some((t) => t.endsWith('/Note 7') || t === 'Note 7')).map(([key]) => key);
+  assert.deepEqual([...plan.keys()].sort(), linkers.sort());
+  for (const renames of plan.values()) for (const [old, next] of renames) assert.equal(next, old.replace(/Note 7$/, 'Renamed'));
+});
+
 test('the search index lists the documents a document links to', async () => {
   const doc = await markdownToDocument('See [[Notes/Plan]] and [[Plan#Budget]].\n\n![[Diagram.png]] and [x](doc:Idea).\n');
   const index = buildIndex(paragraphSegments(doc));

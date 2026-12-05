@@ -52,7 +52,7 @@ export function splitLink(title: string, from: readonly string[] = []): { name: 
  * level, and `./Note` or `../Note` are relative to the linking document's folder. `documents` are in order of preference,
  * most recent first.
  */
-export function findByTitle<T extends { name: string }>(title: string, documents: readonly T[], places?: LinkPlaces<T>): T | undefined {
+export function findByTitle<T extends { name: string }>(title: string, documents: readonly T[] | TitleLookup<T>, places?: LinkPlaces<T>): T | undefined {
   const from = places?.from ?? [];
   const { name, folders, exact } = splitLink(title, from);
   const wanted = normalizeTitle(name);
@@ -65,14 +65,43 @@ export function findByTitle<T extends { name: string }>(title: string, documents
     const need = norm(folders);
     return exact ? sameFolder(have, need) : have.length >= need.length && sameFolder(have.slice(have.length - need.length), need);
   };
-  const named = (test: (d: T) => boolean) => {
-    const matches = documents.filter((d) => test(d) && fits(d));
+  const named = (candidates: readonly T[]) => {
+    const matches = candidates.filter(fits);
     if (matches.length < 2) return matches[0];
     // Of several, the one beside the link, else the one nearest the top (ties stay in the order given).
     const here = norm(from);
     return matches.find((d) => sameFolder(folderOf(d), here)) ?? matches.reduce((best, d) => (folderOf(d).length < folderOf(best).length ? d : best));
   };
-  return named((d) => normalizeTitle(titleOfName(d.name)) === wanted) ?? named((d) => normalizeTitle(d.name) === wanted);
+  if (!Array.isArray(documents)) {
+    const lookup = documents as TitleLookup<T>;
+    return named(lookup.byTitle.get(wanted) ?? []) ?? named(lookup.byName.get(wanted) ?? []);
+  }
+  const list = documents as readonly T[];
+  return named(list.filter((d) => normalizeTitle(titleOfName(d.name)) === wanted)) ?? named(list.filter((d) => normalizeTitle(d.name) === wanted));
+}
+
+/** Documents by their titles as links compare them, made once to resolve many links (`findByTitle` would otherwise read every name for each). */
+export interface TitleLookup<T> {
+  /** By title without the extension (`plan`), in the order given. */
+  byTitle: Map<string, T[]>;
+  /** By whole name (`plan.md`), in the order given. */
+  byName: Map<string, T[]>;
+}
+
+/** The lookup `findByTitle` takes in place of `documents`: the same answers, without reading every document's name for each link. */
+export function titleLookup<T extends { name: string }>(documents: readonly T[]): TitleLookup<T> {
+  const byTitle = new Map<string, T[]>();
+  const byName = new Map<string, T[]>();
+  const add = (map: Map<string, T[]>, key: string, d: T) => {
+    const list = map.get(key);
+    if (list) list.push(d);
+    else map.set(key, [d]);
+  };
+  for (const d of documents) {
+    add(byTitle, normalizeTitle(titleOfName(d.name)), d);
+    add(byName, normalizeTitle(d.name), d);
+  }
+  return { byTitle, byName };
 }
 
 /**

@@ -8,7 +8,7 @@ import { parseMediaWiki } from '../src/formats/mediawiki.ts';
 import { documentToOutline, outlineToDocument } from '../src/formats/outline.ts';
 import { parseTextile } from '../src/formats/textile.ts';
 import type { Node, Span } from '../src/formats/outline.ts';
-import { docAddress, findByTitle, splitLink, normalizeTitle, parseDocAddress, titleOfName } from '../src/formats/wikiLinks.ts';
+import { docAddress, findByTitle, splitLink, normalizeTitle, parseDocAddress, titleLookup, titleOfName } from '../src/formats/wikiLinks.ts';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const str = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -34,6 +34,11 @@ test('a title finds the stored document, ignoring case, underscores and the exte
   assert.equal(findByTitle('budget', docs)?.name, 'Budget.xlsx');
   assert.equal(findByTitle('Project Plan.md', docs)?.name, 'project plan.md');
   assert.equal(findByTitle('Missing', docs), undefined);
+  // A lookup made once answers the same.
+  const lookup = titleLookup(docs);
+  assert.equal(findByTitle('Project_Plan', lookup)?.name, 'Project Plan.docx');
+  assert.equal(findByTitle('Project Plan.md', lookup)?.name, 'project plan.md');
+  assert.equal(findByTitle('Missing', lookup), undefined);
 });
 
 test('a link can name folders, as in Obsidian', () => {
@@ -44,8 +49,11 @@ test('a link can name folders, as in Obsidian', () => {
     { name: 'Idea.md', path: ['Home', 'Notes'] },
   ];
   const places = (from: string[]) => ({ folderNames: (d: (typeof docs)[number]) => d.path, from });
+  const lookup = titleLookup(docs);
   const at = (title: string, from: string[] = []) => {
     const d = findByTitle(title, docs, places(from));
+    // A lookup made once (as for a whole vault's links) answers the same as the list.
+    assert.equal(findByTitle(title, lookup, places(from)), d, title);
     return d && [...d.path, d.name].join('/');
   };
   assert.equal(at('Plan'), 'Plan.md', 'nearest the top when none is beside the link');

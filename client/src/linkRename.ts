@@ -8,7 +8,7 @@
 
 import { folderRenameKey } from '@golemdocs/docx';
 import { folderPath, resolveFolder, type Folder } from './folders.ts';
-import { findByTitle, normalizeTitle, splitLink, titleOfName } from './formats/wikiLinks.ts';
+import { findByTitle, normalizeTitle, splitLink, titleLookup, titleOfName, type TitleLookup } from './formats/wikiLinks.ts';
 import { parseBuiltin } from './live/builtinAddress.ts';
 
 /** A document and the folders it is in, from the top level down. */
@@ -66,7 +66,7 @@ const same = (a: readonly string[], b: readonly string[]) => a.length === b.leng
 const movedOrRenamed = (a: PlacedDoc, b: PlacedDoc | undefined) => !!b && (a.name !== b.name || !same(a.folders, b.folders));
 
 /** How to write a link to `doc` from a document in `from`, in the style (name, `/path` or `./relative`) of the link it replaces. */
-function titleFor(old: string, was: PlacedDoc, doc: PlacedDoc, documents: readonly PlacedDoc[], from: readonly string[]): string {
+function titleFor(old: string, was: PlacedDoc, doc: PlacedDoc, documents: TitleLookup<PlacedDoc>, from: readonly string[]): string {
   const { name: oldName, folders: oldFolders, exact } = splitLink(old, from);
   // `Plan.md` stays `Plan.md`, and `Plan` stays `Plan`.
   const whole = normalizeTitle(titleOfName(was.name)) !== normalizeTitle(oldName) && normalizeTitle(was.name) === normalizeTitle(oldName);
@@ -85,7 +85,13 @@ function titleFor(old: string, was: PlacedDoc, doc: PlacedDoc, documents: readon
  * How to write a link to `doc` from a document in `from` so that it means this document: its name when that is enough, else with as few
  * folders before it as will do (at least `folders`). `name` is the document's name as the link shows it (default: without its extension).
  */
-export function shortestTitle(doc: PlacedDoc, documents: readonly PlacedDoc[], from: readonly string[], folders = 0, name = titleOfName(doc.name)): string {
+export function shortestTitle(
+  doc: PlacedDoc,
+  documents: readonly PlacedDoc[] | TitleLookup<PlacedDoc>,
+  from: readonly string[],
+  folders = 0,
+  name = titleOfName(doc.name),
+): string {
   const places = { folderNames: (d: PlacedDoc) => d.folders, from };
   for (let k = Math.min(folders, doc.folders.length); k <= doc.folders.length; k++) {
     const candidate = [...doc.folders.slice(doc.folders.length - k), name].join('/');
@@ -103,6 +109,9 @@ export function retargets(before: readonly PlacedDoc[], after: readonly PlacedDo
   const afterByKey = new Map(after.map((d) => [d.key, d]));
   const beforeByKey = new Map(before.map((d) => [d.key, d]));
   if (!anyMoved(before, after)) return new Map();
+  // Looked up by title once, rather than reading every document's name for each link: a vault's links are thousands (this runs on the page).
+  const beforeTitles = titleLookup(before);
+  const afterTitles = titleLookup(after);
   const out = new Map<string, Map<string, string>>();
   for (const [key, titles] of links) {
     const linkerBefore = beforeByKey.get(key);
@@ -111,10 +120,10 @@ export function retargets(before: readonly PlacedDoc[], after: readonly PlacedDo
     const fromBefore = { folderNames: (d: PlacedDoc) => d.folders, from: linkerBefore.folders };
     const fromAfter = { folderNames: (d: PlacedDoc) => d.folders, from: linkerAfter.folders };
     for (const title of titles) {
-      const was = findByTitle(title, before, fromBefore);
+      const was = findByTitle(title, beforeTitles, fromBefore);
       const now = was && afterByKey.get(was.key);
-      if (!was || !now || findByTitle(title, after, fromAfter)?.key === now.key) continue;
-      const next = titleFor(title, was, now, after, linkerAfter.folders);
+      if (!was || !now || findByTitle(title, afterTitles, fromAfter)?.key === now.key) continue;
+      const next = titleFor(title, was, now, afterTitles, linkerAfter.folders);
       if (next === title) continue;
       if (!out.has(key)) out.set(key, new Map());
       out.get(key)!.set(title, next);
@@ -157,6 +166,7 @@ export function folderRetargets(before: LibrarySnapshot, after: LibrarySnapshot,
   const afterDocs = placedDocs(after);
   const beforeByKey = new Map(beforeDocs.map((d) => [d.key, d]));
   const afterByKey = new Map(afterDocs.map((d) => [d.key, d]));
+  const beforeTitles = titleLookup(beforeDocs);
   const kept = new Set(after.folders.map((f) => f.id));
   for (const [key, titles] of links) {
     const linkerBefore = beforeByKey.get(key);
@@ -165,7 +175,7 @@ export function folderRetargets(before: LibrarySnapshot, after: LibrarySnapshot,
     for (const title of titles) {
       const builtin = parseBuiltin(title);
       // A count's target is listed alone: a folder only when it names no document (a count reads the document first).
-      const target = builtin ? builtin.target : findByTitle(title, beforeDocs, { folderNames: (d) => d.folders, from: linkerBefore.folders }) ? '' : title.trim();
+      const target = builtin ? builtin.target : findByTitle(title, beforeTitles, { folderNames: (d) => d.folders, from: linkerBefore.folders }) ? '' : title.trim();
       if (!target) continue;
       const id = resolveFolder(before.folders, target, linkerBefore.folders);
       if (!id || !kept.has(id) || resolveFolder(after.folders, target, linkerAfter.folders) === id) continue;

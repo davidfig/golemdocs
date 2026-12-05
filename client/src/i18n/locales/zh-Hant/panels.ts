@@ -48,6 +48,13 @@ export const panels: Partial<Messages> = {
   'panels.comments.next': '下一則註解',
   'panels.comments.replies.one': '{count} 則回覆',
   'panels.comments.replies': '{count} 則回覆',
+  'panels.comments.marker.one': '{count} 則註解',
+  'panels.comments.marker': '{count} 則註解',
+  'panels.comments.markerHint': '按一下以在註解中開啟',
+  'panels.comments.new': '新',
+  'panels.comments.titleNew': '註解 ({count} · {unread} 則新)',
+  'panels.comments.markerNew.one': '{count} 則新註解',
+  'panels.comments.markerNew': '{count} 則新註解',
 
   'panels.search.title': '搜尋所有文件',
   'panels.search.placeholder': '在每份文件中搜尋文字或 #標籤',

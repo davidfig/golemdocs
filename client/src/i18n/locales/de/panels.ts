@@ -52,6 +52,13 @@ export const panels: Partial<Messages> = {
   'panels.comments.next': 'Nächster Kommentar',
   'panels.comments.replies.one': '{count} Antwort',
   'panels.comments.replies': '{count} Antworten',
+  'panels.comments.marker.one': '{count} Kommentar',
+  'panels.comments.marker': '{count} Kommentare',
+  'panels.comments.markerHint': 'Zum Öffnen in Kommentaren klicken',
+  'panels.comments.new': 'Neu',
+  'panels.comments.titleNew': 'Kommentare ({count} · {unread} neu)',
+  'panels.comments.markerNew.one': '{count} neu',
+  'panels.comments.markerNew': '{count} neu',
 
   'panels.search.title': 'Alle Dokumente durchsuchen',
   'panels.search.placeholder': 'Wörter oder #Tags in jedem Dokument suchen',

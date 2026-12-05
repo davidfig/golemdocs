@@ -48,7 +48,7 @@ test.describe('right-click menu in every kind of file', () => {
     await app.goto('?doc=welcome');
     await convert(app, 'txt', 'largetext');
     await rightClickMiddle(app);
-    await expect(rows(app)).toHaveText(['Cut', 'Copy', 'Paste', 'Select All']);
+    await expect(rows(app).locator('.label')).toHaveText(['Cut', 'Copy', 'Paste', 'Select All']);
     await expect(popup(app).getByRole('menuitem', { name: 'Copy', exact: true })).toHaveAttribute('aria-disabled', 'true');
     await popup(app).getByRole('menuitem', { name: 'Select All', exact: true }).click();
     await expect(app.page.getByRole('menu')).toHaveCount(0);
@@ -106,6 +106,6 @@ test.describe('right-click menu in every kind of file', () => {
     await app.goto('?doc=welcome');
     await convert(app, 'pdf', 'pdf');
     await rightClickMiddle(app);
-    await expect(rows(app)).toHaveText(['Copy', 'Select All']);
+    await expect(rows(app).locator('.label')).toHaveText(['Copy', 'Select All']);
   });
 });

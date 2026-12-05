@@ -502,14 +502,16 @@ export interface SelectionUpdate {
   remote: { page: number; x: number; y: number; height: number; color: number; name: string }[];
   /** What other people have selected: rectangles per person, as (page, x, y, width, height) runs. */
   remoteRects: { color: number; rects: number[] }[];
-  /** The document's comments, in order, and where each one's text starts (page id and y), if laid out. */
-  comments: { id: string; author: string; initials?: string; date?: string; parentId?: string; resolved?: boolean; text: string; page: number | null; y: number }[];
+  /** The document's comments, in order, and where each one's text starts (page id, y, and its first line's x, width and height), if laid out. */
+  comments: { id: string; author: string; initials?: string; date?: string; parentId?: string; resolved?: boolean; text: string; page: number | null; y: number; x?: number; width?: number; height?: number }[];
   /** Focus mode: the band each page gives the paragraph the selection ends in (page id, top and bottom from the page's top). */
   band?: { page: number; top: number; bottom: number }[];
   /** The thread (its first comment's id) the caret is in. */
   activeComment: string | null;
   /** Highlight over commented text: page id, x, y, width, height per rectangle. */
   commentRects: Float64Array;
+  /** The thread (its first comment's id) each of `commentRects` belongs to, one per rectangle: the page draws the one being looked at stronger. */
+  commentThreads?: string[];
   /** Text a change made outside the app just put in (its file changed on disk), highlighted for a moment: page id, x, y, width, height per rectangle, and how long ago it came (ms). */
   changes?: { rects: Float64Array; age: number };
   /** A PDF shown as its own pages: its form fields on the pages laid out so far. */

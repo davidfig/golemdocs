@@ -12,11 +12,12 @@ import { searchFilter } from './searchFilter.ts';
 /**
  * A row of the menu. A row's `icon` is SVG markup, drawn in the gutter before its label. A submenu's `items` can be a promise
  * (rows still being looked up): its row is there at once, and its menu says `pending` until they arrive, then shows them in place.
- * A submenu's `search` puts a search box at its top, with that text as its placeholder and name.
+ * A submenu's `search` puts a search box at its top, with that text as its placeholder and name. A row's `shortcut` is shown at
+ * its right, as the menu bar shows a command's.
  */
 export type PopupItem =
   | 'separator'
-  | { label: string; run: () => void; disabled?: boolean; icon?: string }
+  | { label: string; run: () => void; disabled?: boolean; icon?: string; shortcut?: string }
   | { label: string; items: readonly PopupItem[] | Promise<readonly PopupItem[]>; pending?: string; search?: string };
 
 let open: { close: () => void } | null = null;
@@ -98,6 +99,8 @@ export function showPopupMenu(items: readonly PopupItem[], x: number, y: number,
         gutter.append(icon);
       }
       const el = h('div', { class: `wm-item${disabled ? ' disabled' : ''}`, attrs: { role: 'menuitem', tabindex: '-1', ...(disabled ? { 'aria-disabled': 'true' } : {}) } }, gutter, text);
+      // Seen, not part of the row's name: the row stays "Copy" to a screen reader and to getByRole.
+      if ('shortcut' in item && item.shortcut) el.append(h('span', { class: 'wm-shortcut', text: item.shortcut, attrs: { 'aria-hidden': 'true' } }));
       const hasItems = 'items' in item;
       // A submenu still coming: a row that says so until it arrives, then its rows (in place, if it is open by then).
       let rowsOf: readonly PopupItem[] | null = null;

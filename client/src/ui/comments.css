@@ -165,3 +165,185 @@
   color: #23572b;
   font-size: 10px;
 }
+
+/* Comment markers (see commentMarkers.ts): a speech bubble beside each commented line while the Comments pane is closed, and
+   the card that shows its thread when it is pointed at. */
+
+.wm-comment-markers {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.wm-comment-markers[hidden] {
+  display: none;
+}
+
+.wm-comment-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--wm-note-border);
+  border-radius: 6px;
+  background: var(--wm-note);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  pointer-events: auto;
+  will-change: transform;
+}
+
+.wm-comment-marker:hover,
+.wm-comment-marker:focus-visible {
+  border-color: var(--wm-hot-border);
+  outline: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.wm-comment-marker svg {
+  width: 16px;
+  height: 16px;
+}
+
+.wm-comment-marker-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--wm-hot-border);
+  color: #fff;
+  font: 600 9px/14px var(--wm-font, system-ui, sans-serif);
+  text-align: center;
+}
+
+.wm-comment.wm-comment-hover {
+  position: fixed;
+  right: auto;
+  z-index: 900;
+  width: 260px;
+  max-height: 320px;
+  overflow: auto;
+  font: 12px/1.4 var(--wm-font, system-ui, sans-serif);
+  cursor: default;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.wm-comment.wm-comment-hover[hidden] {
+  display: none;
+}
+
+.wm-comment-hover-thread + .wm-comment-hover-thread {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--wm-note-border);
+}
+
+.wm-comment-hover > .wm-comment-count {
+  margin: 6px 0 0;
+  font-size: 11px;
+}
+
+@media (forced-colors: active) {
+  .wm-comment-marker {
+    border-color: ButtonText;
+    background: ButtonFace;
+    forced-color-adjust: none;
+  }
+
+  .wm-comment-marker svg * {
+    stroke: ButtonText;
+  }
+
+  .wm-comment-marker-count {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .wm-comment.wm-comment-hover {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* The line from the open comment's card to its text (see commentConnector.ts). */
+
+.wm-comment-connector {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wm-comment-connector polyline {
+  fill: none;
+  stroke: var(--wm-hot-border);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  stroke-linejoin: round;
+}
+
+@media (forced-colors: active) {
+  .wm-comment-connector polyline {
+    stroke: Highlight;
+  }
+}
+
+/* Links in a comment's text: [[wikilinks]] and web addresses (see commentLinks.ts). */
+
+.wm-comment-link {
+  color: var(--wm-link);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.wm-comment-link:focus-visible {
+  outline: 2px solid var(--wm-hot-border);
+  outline-offset: 1px;
+}
+
+/* Comments not seen yet (see commentUnread.ts): a dot on the margin marker and a "New" badge on the comment, like the Files panel's
+   unread mark: the accent works in every theme, and "New" says it in words. (Not the card's edge: that marks the open thread.) */
+
+.wm-comment-marker-unread::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--wm-note);
+  border-radius: 50%;
+  background: var(--wm-accent);
+}
+
+.wm-comment-badge.wm-comment-badge-new {
+  background: var(--wm-accent-ring);
+  color: var(--wm-text);
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .wm-comment-marker-unread::before {
+    background: CanvasText;
+    border-color: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .wm-comment-badge.wm-comment-badge-new {
+    border: 1px solid CanvasText;
+  }
+}

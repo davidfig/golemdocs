@@ -76,6 +76,13 @@ export const panels = {
   'panels.comments.next': 'Next comment',
   'panels.comments.replies.one': '{count} reply',
   'panels.comments.replies': '{count} replies',
+  'panels.comments.marker.one': '{count} comment',
+  'panels.comments.marker': '{count} comments',
+  'panels.comments.markerHint': 'Click to open in Comments',
+  'panels.comments.new': 'New',
+  'panels.comments.titleNew': 'Comments ({count} · {unread} new)',
+  'panels.comments.markerNew.one': '{count} new',
+  'panels.comments.markerNew': '{count} new',
 
   // Search all documents (Edit > Search All Documents)
   'panels.search.title': 'Search All Documents',

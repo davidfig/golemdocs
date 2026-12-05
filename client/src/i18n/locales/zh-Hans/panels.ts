@@ -48,6 +48,13 @@ export const panels: Partial<Messages> = {
   'panels.comments.next': '下一条批注',
   'panels.comments.replies.one': '{count} 条回复',
   'panels.comments.replies': '{count} 条回复',
+  'panels.comments.marker.one': '{count} 条批注',
+  'panels.comments.marker': '{count} 条批注',
+  'panels.comments.markerHint': '点击在批注中打开',
+  'panels.comments.new': '新',
+  'panels.comments.titleNew': '批注 ({count} · {unread} 条新)',
+  'panels.comments.markerNew.one': '{count} 条新批注',
+  'panels.comments.markerNew': '{count} 条新批注',
 
   'panels.search.title': '搜索所有文档',
   'panels.search.placeholder': '在每个文档中搜索文字或 #标签',

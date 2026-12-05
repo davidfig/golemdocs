@@ -48,6 +48,13 @@ export const panels: Partial<Messages> = {
   'panels.comments.next': '次のコメント',
   'panels.comments.replies.one': '返信 {count} 件',
   'panels.comments.replies': '返信 {count} 件',
+  'panels.comments.marker.one': 'コメント {count} 件',
+  'panels.comments.marker': 'コメント {count} 件',
+  'panels.comments.markerHint': 'クリックするとコメントで開きます',
+  'panels.comments.new': '新着',
+  'panels.comments.titleNew': 'コメント ({count} · 新着 {unread})',
+  'panels.comments.markerNew.one': '新着 {count} 件',
+  'panels.comments.markerNew': '新着 {count} 件',
 
   'panels.search.title': 'すべてのドキュメントを検索',
   'panels.search.placeholder': 'すべてのドキュメントから単語や #タグ を検索',

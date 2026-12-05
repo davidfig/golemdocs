@@ -4,6 +4,10 @@
 
 ### Added
 
+- With the Comments pane closed, a speech bubble in the page's margin marks each line that has a comment. Point at it to read the thread over the page; click it to open the thread in the Comments pane.
+- The comment you are looking at stands out: its text turns a deeper yellow with a line under it, both for the thread open in the Comments pane and while the pointer is on its speech bubble, and a dashed line joins the open card to its text.
+- Links in comments can be followed: a [[Note]] in a comment's text opens that document, and a web address opens in a new tab, in the Comments pane and in the card shown over the page.
+- Right-click menus show each command's keyboard shortcut, as the menu bar does, so Comment shows ⌥⌘M (Ctrl+Alt+M on Windows and Linux).
 - The Mac app can hide the row with the document's name (Tools › Options › View). The document's name moves to a tab above it, with the save indicator and your account beside it, and a side panel in the window's top left corner keeps clear of its close, minimize and zoom buttons.
 
 ### Changed

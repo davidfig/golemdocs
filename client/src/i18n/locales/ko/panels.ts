@@ -48,6 +48,13 @@ export const panels: Partial<Messages> = {
   'panels.comments.next': '다음 댓글',
   'panels.comments.replies.one': '답글 {count}개',
   'panels.comments.replies': '답글 {count}개',
+  'panels.comments.marker.one': '메모 {count}개',
+  'panels.comments.marker': '메모 {count}개',
+  'panels.comments.markerHint': '클릭하면 메모에서 열립니다',
+  'panels.comments.new': '새 메모',
+  'panels.comments.titleNew': '메모({count} · 새 메모 {unread}개)',
+  'panels.comments.markerNew.one': '새 메모 {count}개',
+  'panels.comments.markerNew': '새 메모 {count}개',
 
   'panels.search.title': '모든 문서 검색',
   'panels.search.placeholder': '모든 문서에서 단어 또는 #태그 검색',

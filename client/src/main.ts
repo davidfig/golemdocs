@@ -64,7 +64,11 @@ import { rereadFullScreenOptions } from './ui/fullScreen.ts';
 import { forgetCatalogue, forgetInCatalogue, hasUnsentChanges, loadLocalLibrary, localCopies, putDocInCatalogue, type LibraryEntry } from './sync.ts';
 import { traced } from './quietRunner.ts';
 import { capturePageThumbnail, drawPages, pictureLayout, readPage, textThumbnail } from './thumbnail.ts';
-import { CommentsPanel } from './ui/commentsPanel.ts';
+import { CommentsPanel, type CommentInfo } from './ui/commentsPanel.ts';
+import { threadRoots } from './layout/commentMarks.ts';
+import { CommentMarkers } from './ui/commentMarkers.ts';
+import { CommentConnector, connectorPoints } from './ui/commentConnector.ts';
+import { memoryCommentRecord, NO_COMMENT_RECORD, type CommentSeenSource } from './ui/commentUnread.ts';
 import { loadView, saveView, type SavedView } from './viewMemory.ts';
 import { BookReading, type ReadingPlace } from './reading.ts';
 import { FilesPanel } from './ui/filesPanel.ts';
@@ -990,6 +994,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   session.selection.clear();
   screenReader.opened(name);
   commentsPanel.reset();
+  commentMarkers.update([]);
   session.comments = [];
   formLayer.update(null);
   pdfTextLayer.update(null);
@@ -5536,7 +5541,8 @@ function commandItems(ids: readonly (string | 'separator')[]): PopupItem[] {
     if (id === 'separator') return [id];
     const command = registry.get(id);
     // Labelled as in the menu bar: one that opens a dialog keeps its "…".
-    return registry.isAvailable(command) ? [{ label: stripMnemonic(command.label), run: () => void registry.execute(command), disabled: !registry.isEnabled(command) }] : [];
+    // With its shortcut, as in the menu bar, so the keys are found where the command is (Comment's ⌥⌘M).
+    return registry.isAvailable(command) ? [{ label: stripMnemonic(command.label), run: () => void registry.execute(command), disabled: !registry.isEnabled(command), shortcut: command.shortcutText }] : [];
   });
 }
 
@@ -5622,7 +5628,7 @@ function selectedHtml(): string | undefined {
 /** A selection the session has taken (`DocumentSession.takeSelection`): what shows it and what waited for it follow. */
 function showSelection(update: SelectionUpdate): void {
   selectionHandles.update(update.rects, byFinger && !!update.at && !textView.active);
-  commentsPanel.update(update.comments, update.activeComment);
+  showComments(update);
   liveCard.caretIn(update.live?.source ?? null, caretLineOnScreen());
   setSelectedPicture(update.picture ?? null);
   // A double click on an equation edits it. The first click's selection can arrive after the double click: only the one
@@ -6050,6 +6056,7 @@ function render(): void {
   // A pane's having something to show may have changed (Pages for a document with pages, Layers for a picture).
   paneSystem?.refresh();
   commentsPanel.position();
+  placeCommentConnector();
   syncPagesPanel();
   syncOutlinePanel();
   updateFooter();
@@ -6133,6 +6140,8 @@ function placeOverlays(session: DocumentSession): void {
   pictureFrame.position();
   cropLayer.position();
   drawLayer.position();
+  commentMarkers.attach(session.viewport);
+  commentMarkers.position();
   screenReader.render({ x: session.view.camera.x, y: session.view.camera.y, scale: session.view.camera.zoom * CSS_PX_PER_POINT, width: session.view.width, height: session.view.height }, textView.active ? [] : session.pages);
   // Keep the (invisible) input at the caret, so IME candidate windows appear next to it.
   const caret = session.selection.caret;
@@ -10686,7 +10695,101 @@ const commentsPanel = new CommentsPanel({
   },
   viewTop: commentsShift,
   focusEditor: focusInput,
+  openLink: (href) => followLink(href),
+  seen: (id) => seeCommentThreads([id]),
 });
+// While the Comments pane is closed, a marker beside each commented line, which shows its thread when pointed at (see ui/commentMarkers.ts).
+const commentMarkers = new CommentMarkers(session.viewport, {
+  get camera() {
+    return session.view.camera;
+  },
+  page: (id) => session.pagesById.get(id),
+  wanted: () => !paneShowing('comments') && !textView.active && !sheetView.active && !slidesView.active,
+  open: (id) => {
+    send({ kind: 'selectComment', id });
+    paneSystem?.show('comments', { focus: false });
+    focusInput();
+  },
+  point: (id) => {
+    if (session.selection.lookAtComment('pointed', id)) requestRender();
+  },
+  openLink: (href) => followLink(href),
+  seen: (ids) => seeCommentThreads(ids),
+});
+
+// --- Unread comments (ui/commentUnread.ts, docs/unread.md) ---
+// Which of the open document's comments the person hasn't seen: the account's record, by the account's id for the document. Until
+// that record is wired in here (`UnreadStore` and `unreadDocId` from the unread work), nothing is unread. In development,
+// `window.useMemoryCommentRecord()` puts in one kept in memory, for trying it out and for the end-to-end tests.
+let commentRecord: { source: CommentSeenSource; docId: () => string | undefined } = { source: NO_COMMENT_RECORD, docId: () => undefined };
+let stopCommentRecord = commentRecord.source.subscribe(() => refreshComments());
+function useCommentRecord(source: CommentSeenSource, docId: () => string | undefined): void {
+  stopCommentRecord();
+  commentRecord = { source, docId };
+  stopCommentRecord = source.subscribe(() => refreshComments());
+  refreshComments();
+}
+if (import.meta.env.DEV) Object.assign(window, { useMemoryCommentRecord: () => useCommentRecord(memoryCommentRecord(), () => session.viewKey || undefined) });
+
+/** What the record was last told the comments were, per document: told again only when they change. */
+let trackedComments = '';
+/** The comments of a selection update, each saying whether it is unread, to the Comments pane and the margin markers. */
+function showComments(update: SelectionUpdate): void {
+  const docId = commentRecord.docId();
+  let comments: CommentInfo[] = update.comments;
+  if (docId && comments.length) {
+    const tracked = JSON.stringify([docId, comments.map((c) => [c.id, c.author, c.date, c.text])]);
+    if (tracked !== trackedComments) {
+      trackedComments = tracked;
+      commentRecord.source.trackComments(docId, comments);
+    }
+    const unread = commentRecord.source.unreadComments(docId, comments);
+    if (unread.size) comments = comments.map((c) => (unread.has(c.id) ? { ...c, unread: true } : c));
+  }
+  commentsPanel.update(comments, update.activeComment);
+  commentMarkers.update(comments);
+}
+/** Shows again which comments are unread (the record changed: seen here, or on another device). */
+function refreshComments(): void {
+  if (session.lastSelection) showComments(session.lastSelection);
+  paneSystem?.refresh();
+}
+/** Marks every comment of these threads (their first comments' ids) seen. */
+function seeCommentThreads(ids: readonly string[]): void {
+  const docId = commentRecord.docId();
+  const comments = session.lastSelection?.comments;
+  if (!docId || !comments) return;
+  const rootOf = threadRoots(comments);
+  const list = comments.filter((c) => ids.includes(rootOf(c).id));
+  if (list.length) commentRecord.source.markCommentsSeen(docId, list);
+}
+
+// The line from the thread open in the Comments pane to its text (see ui/commentConnector.ts).
+const commentConnector = new CommentConnector();
+function placeCommentConnector(): void {
+  const open = paneShowing('comments') && !textView.active && !sheetView.active && !slidesView.active ? commentsPanel.openCard() : null;
+  const root = open?.root;
+  // Its text is drawn stronger too, even with the caret elsewhere (a comment just posted opens with the caret past its text).
+  if (session.selection.lookAtComment('open', root?.id ?? null)) requestRender();
+  const page = root && root.page !== null ? session.pagesById.get(root.page) : undefined;
+  if (!open || !root || !page || root.x === undefined || root.width === undefined || root.height === undefined) return commentConnector.draw(null);
+  const surface = session.surface.getBoundingClientRect();
+  const view = session.viewport.getBoundingClientRect();
+  const { camera } = session.view;
+  const scale = camera.zoom * CSS_PX_PER_POINT;
+  const at = (x: number, y: number): [number, number] => [surface.left + (page.x + x - camera.x) * scale, surface.top + (page.y + y - camera.y) * scale];
+  const [left, top] = at(root.x, root.y);
+  const [right, bottom] = at(root.x + root.width, root.y + root.height);
+  // Only while its text is in the document's view, and the line meets the card where the pane shows it.
+  const card = open.card.getBoundingClientRect();
+  const pane = commentsPanel.el.getBoundingClientRect();
+  const meets = card.top + 14;
+  if (bottom < view.top || top > view.bottom || right < view.left || left > view.right || meets < pane.top || meets > pane.bottom) return commentConnector.draw(null);
+  const pageLeft = Math.max(at(0, 0)[0], view.left);
+  const pageRight = Math.min(at(page.width, 0)[0], view.right);
+  const text = { left: Math.max(left, view.left), top, right: Math.min(right, view.right), bottom };
+  commentConnector.draw(connectorPoints(text, { left: pageLeft, right: pageRight }, card));
+}
 
 // --- Getting around from the keyboard (ui/focusRegions.ts) -----------------------------------------------------
 
@@ -11104,7 +11207,7 @@ Object.defineProperties(window, {
   status: { get: () => status },
   room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
-  selectionState: { get: () => ({ caret: session.selection.caret, focus: session.selection.focus, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, at: session.selection.at, fading: session.selection.fading }) },
+  selectionState: { get: () => ({ caret: session.selection.caret, focus: session.selection.focus, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, strongCommentMarks: session.selection.strongCommentMarkCount, at: session.selection.at, fading: session.selection.fading }) },
 });
 
 // Back and Forward: the document and the Documents screen the address names.

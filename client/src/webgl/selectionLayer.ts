@@ -1,11 +1,15 @@
 import { packColor, RECT_INSTANCE_BYTES } from '@golemdocs/layout';
+import { commentMarkRects, type CommentMarkStyle } from '../layout/commentMarks.ts';
 import type { SelectionUpdate } from '../layout/protocol.ts';
 import { RectBatch } from './shapes/rectBatch.ts';
 import type { GpuPage } from './gpuPage.ts';
 import { CARET, CHANGED, changeAlpha, dashRects, REMOTE_ALPHA, REMOTE_FLAG as FLAG, REMOTE_WIDTH, SELECTION, SQUIGGLE_COLORS, squiggleRects } from './overlayColors.ts';
 
-/** Commented text, under the selection. */
+/** Commented text, under the selection; the thread being looked at (the caret is in it, or the pointer on its marker) stronger, with a line under it. */
 const COMMENTED = packColor(0xffc83d, 0.35);
+const COMMENTED_STRONG = packColor(0xffb000, 0.6);
+const COMMENTED_LINE = packColor(0xd98a00);
+const COMMENT_COLORS: Record<CommentMarkStyle, number> = { pale: COMMENTED, strong: COMMENTED_STRONG, line: COMMENTED_LINE };
 
 
 /** Rect instances, each with its own color. */
@@ -72,20 +76,8 @@ export class SelectionLayer {
 
   update(selection: SelectionUpdate): void {
     this.clearSelection();
-    const byPage = new Map<number, { rect: number[]; color: number }[]>();
-    const add = (r: Float64Array, color: number) => {
-      for (let i = 0; i < r.length; i += 5) {
-        let list = byPage.get(r[i]);
-        if (!list) byPage.set(r[i], (list = []));
-        list.push({ rect: [r[i + 1], r[i + 2], r[i + 3], r[i + 4]], color });
-      }
-    };
-    add(selection.commentRects, COMMENTED);
-    this.commentMarkCount = selection.commentRects.length / 5;
-    // Other people's selections, behind the text in their colors, and behind this user's own.
-    for (const person of selection.remoteRects) add(Float64Array.from(person.rects), packColor(person.color, REMOTE_ALPHA));
-    add(selection.rects, SELECTION);
-    for (const [page, list] of byPage) this.highlights.set(page, coloredRects(list));
+    this.highlightsFrom = selection;
+    this.buildHighlights();
     this.updateSquiggles(selection.spellMarks);
     this.changes = selection.changes?.rects.length ? selection.changes.rects : null;
     if (selection.changes) this.changedAt = performance.now() - selection.changes.age;
@@ -111,6 +103,54 @@ export class SelectionLayer {
       this.caretPage = c.page;
     }
   }
+
+  /** The update the highlights were built from, to build them again when the comment being looked at changes. */
+  private highlightsFrom: SelectionUpdate | null = null;
+  /** The thread whose marker the pointer is on (commentMarkers.ts), and the one open in the Comments pane: looked at, though the caret is elsewhere. */
+  private readonly lookedAt = { pointed: null as string | null, open: null as string | null };
+
+  /**
+   * Draws this thread's text stronger while the pointer is on its marker (`pointed`) or it is open in the Comments pane (`open`);
+   * null when neither any more. The pointer's thread comes first, then the open one, then the one the caret is in. Whether anything changed.
+   */
+  lookAtComment(why: 'pointed' | 'open', id: string | null): boolean {
+    if (id === this.lookedAt[why]) return false;
+    this.lookedAt[why] = id;
+    if (!this.highlightsFrom) return false;
+    for (const batch of this.highlights.values()) batch.dispose(this.gl);
+    this.highlights.clear();
+    this.buildHighlights();
+    return true;
+  }
+
+  /** The highlights behind the text: commented text, other people's selections, then this person's own. */
+  private buildHighlights(): void {
+    const selection = this.highlightsFrom!;
+    const byPage = new Map<number, { rect: number[]; color: number }[]>();
+    const push = (page: number, rect: number[], color: number) => {
+      let list = byPage.get(page);
+      if (!list) byPage.set(page, (list = []));
+      list.push({ rect, color });
+    };
+    const add = (r: Float64Array, color: number) => {
+      for (let i = 0; i < r.length; i += 5) push(r[i], [r[i + 1], r[i + 2], r[i + 3], r[i + 4]], color);
+    };
+    const looked = this.lookedAt.pointed ?? this.lookedAt.open ?? selection.activeComment;
+    let strong = 0;
+    for (const mark of commentMarkRects(selection.commentRects, selection.commentThreads, looked)) {
+      push(mark.page, mark.rect, COMMENT_COLORS[mark.style]);
+      if (mark.style === 'strong') strong++;
+    }
+    this.commentMarkCount = selection.commentRects.length / 5;
+    this.strongCommentMarkCount = strong;
+    // Other people's selections, behind the text in their colors, and behind this user's own.
+    for (const person of selection.remoteRects) add(Float64Array.from(person.rects), packColor(person.color, REMOTE_ALPHA));
+    add(selection.rects, SELECTION);
+    for (const [page, list] of byPage) this.highlights.set(page, coloredRects(list));
+  }
+
+  /** How many rectangles mark the text of the thread being looked at (for the end-to-end tests). */
+  strongCommentMarkCount = 0;
 
   /** How many squiggles are drawn (for the end-to-end tests: the canvas can't be read). */
   squiggleCount = 0;
@@ -219,6 +259,7 @@ export class SelectionLayer {
 
   clear(): void {
     this.clearSelection();
+    this.highlightsFrom = null;
     this.changes = null;
     for (const batch of this.changeBatches) batch.dispose(this.gl);
     this.changeBatches = [];

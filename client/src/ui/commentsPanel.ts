@@ -8,9 +8,12 @@ import type { SelectionUpdate } from '../layout/protocol.ts';
 import { t } from '../i18n/index.ts';
 import { relativeTime } from './dashboardFormat.ts';
 import { CHEVRON_ICON, h, iconButton } from './dom.ts';
+import { commentRuns } from './commentLinks.ts';
+import { SEEN_AFTER_MS, stepThread } from './commentUnread.ts';
 import './comments.css';
 
-type CommentInfo = SelectionUpdate['comments'][number];
+/** A comment as the layout worker reports it, and whether the person has seen it yet (commentUnread.ts). */
+export type CommentInfo = SelectionUpdate['comments'][number] & { unread?: boolean };
 
 export interface CommentsHost {
   select(id: string): void;
@@ -28,6 +31,10 @@ export interface CommentsHost {
   viewTop(): number;
   /** Gives the keyboard back to the document. */
   focusEditor(): void;
+  /** Follows a link in a comment's text: a `doc:` address opens that document, a web address a new tab (as Ctrl+click on a document's link). */
+  openLink(href: string): void;
+  /** A thread with comments not seen yet (its first comment's id) has been open in the pane long enough to have been read. */
+  seen(threadId: string): void;
 }
 
 interface Thread {
@@ -91,7 +98,13 @@ export class CommentsPanel {
 
   /** Its pane's title, with how many comments there are. */
   title(): string {
-    return t('panels.comments.title', { count: this.comments.length });
+    const unread = this.comments.filter((c) => c.unread).length;
+    return unread ? t('panels.comments.titleNew', { count: this.comments.length, unread }) : t('panels.comments.title', { count: this.comments.length });
+  }
+
+  /** The threads (first comments' ids) with a comment not seen yet. */
+  private unreadThreads(threads: Thread[] = this.threads()): Set<string> {
+    return new Set(threads.filter((th) => th.root.unread || th.replies.some((r) => r.unread)).map((th) => th.root.id));
   }
 
   /** Whether there is anything to show: a comment, or one being written. */
@@ -104,6 +117,15 @@ export class CommentsPanel {
     this.drafting = true;
     this.focusBox = '';
     this.render();
+  }
+
+  /** The open thread's first comment and its card, while the card shows in the pane (for the line to its text, commentConnector.ts). */
+  openCard(): { root: CommentInfo; card: HTMLElement } | null {
+    if (this.el.hidden || !this.active) return null;
+    const item = this.items.find((i) => i.active && i.el.dataset.thread === this.active);
+    if (!item || item.el.style.visibility === 'hidden' || Number.isNaN(item.top)) return null;
+    const root = this.comments.find((c) => c.id === this.active);
+    return root ? { root, card: item.el } : null;
   }
 
   /** Gives the keyboard to a new comment's box, if one is being written. */
@@ -182,11 +204,10 @@ export class CommentsPanel {
     const toggle = h('input', { attrs: { type: 'checkbox' } });
     toggle.checked = this.showResolved;
     const ids = threads.filter((th) => this.showResolved || !th.root.resolved).map((th) => th.root.id);
-    const step = (by: number) => {
-      if (!ids.length) return;
-      const at = this.active ? ids.indexOf(this.active) : -1;
-      const id = ids[at < 0 ? (by > 0 ? 0 : ids.length - 1) : (at + by + ids.length) % ids.length];
-      this.open(id);
+    // The threads with new comments come first, while there are any.
+    const step = (by: 1 | -1) => {
+      const id = stepThread(ids, this.unreadThreads(threads), this.active, by);
+      if (id) this.open(id);
     };
     previous.addEventListener('click', () => step(-1));
     next.addEventListener('click', () => step(1));
@@ -203,13 +224,14 @@ export class CommentsPanel {
 
   private threadItem({ root, replies }: Thread): Item {
     const open = this.active === root.id;
-    const card = h('article', { class: `wm-comment${open ? ' wm-comment-active' : ''}${root.resolved ? ' wm-comment-resolved' : ''}`, attrs: { tabindex: '0', 'data-thread': root.id } });
+    const unread = root.unread || replies.some((r) => r.unread);
+    const card = h('article', { class: `wm-comment${open ? ' wm-comment-active' : ''}${root.resolved ? ' wm-comment-resolved' : ''}${unread ? ' wm-comment-unread' : ''}`, attrs: { tabindex: '0', 'data-thread': root.id } });
     card.append(this.comment(root, open));
     if (open) for (const reply of replies) card.append(this.comment(reply, true));
     else if (replies.length) card.append(h('p', { class: 'wm-comment-count', text: t('panels.comments.replies', { count: replies.length }) }));
     if (open) card.append(this.threadFooter(root));
     card.addEventListener('click', (e) => {
-      if (this.active === root.id || (e.target instanceof Element && e.target.closest('button'))) return;
+      if (this.active === root.id || (e.target instanceof Element && e.target.closest('button, a'))) return;
       this.open(root.id);
     });
     card.addEventListener('keydown', (e) => {
@@ -223,13 +245,7 @@ export class CommentsPanel {
 
   /** One comment in a thread: who and when, then its text (or a box to change it in). */
   private comment(c: CommentInfo, open: boolean): HTMLElement {
-    const name = c.author || t('panels.comments.unknown');
-    const avatar = h('span', { class: 'wm-comment-avatar', text: initialsOf(c.initials, name), attrs: { 'aria-hidden': 'true' } });
-    avatar.style.background = colorOf(name);
-    // A date the document got wrong isn't shown (rather than "Invalid Date").
-    const when = c.date ? relativeTime(Date.parse(c.date)) : '';
-    const head = h('header', {}, avatar, h('strong', { text: name }), c.resolved ? h('span', { class: 'wm-comment-badge', text: t('panels.comments.resolved') }) : null, when ? h('time', { text: when, attrs: { datetime: c.date! } }) : null);
-    const out = h('div', { class: 'wm-comment-entry' }, head);
+    const out = h('div', { class: 'wm-comment-entry' }, commentHeader(c));
     if (this.editing === c.id) {
       const box = this.box(`edit:${c.id}`, c.text);
       const save = h('button', { text: t('panels.comments.save'), class: 'wm-comment-primary', attrs: { type: 'button' } });
@@ -253,7 +269,7 @@ export class CommentsPanel {
       out.append(box, h('div', { class: 'wm-comment-buttons' }, save, cancel));
       return out;
     }
-    out.append(h('p', { text: c.text }));
+    out.append(commentText(c.text, (href) => this.host.openLink(href)));
     if (open) {
       const edit = h('button', { text: t('panels.comments.edit'), attrs: { type: 'button' } });
       const remove = h('button', { text: t('panels.comments.delete'), attrs: { type: 'button' } });
@@ -408,7 +424,60 @@ export class CommentsPanel {
       const off = item.top + item.height < BAR || item.top > viewport;
       item.el.style.visibility = off ? 'hidden' : '';
     }
+    this.watchSeen();
   }
+
+  /** The thread waiting to count as seen, and its timer. */
+  private seenWait: { id: string; timer: number } | null = null;
+
+  /** A thread with new comments that is open and shown in the pane counts as seen once it has stayed so for `SEEN_AFTER_MS`. */
+  private watchSeen(): void {
+    const open = this.openCard();
+    const thread = open && this.unreadThreads().has(open.root.id) && this.el.checkVisibility() ? open.root.id : null;
+    if (this.seenWait?.id === thread) return;
+    if (this.seenWait) window.clearTimeout(this.seenWait.timer);
+    this.seenWait = thread
+      ? {
+          id: thread,
+          timer: window.setTimeout(() => {
+            this.seenWait = null;
+            if (this.openCard()?.root.id === thread && this.el.checkVisibility()) this.host.seen(thread);
+          }, SEEN_AFTER_MS),
+        }
+      : null;
+  }
+}
+
+/** A comment's text, with its [[wikilinks]] and web addresses as links that `follow` opens. Shared with the hover card (commentMarkers.ts). */
+export function commentText(text: string, follow: (href: string) => void): HTMLElement {
+  const p = h('p');
+  for (const run of commentRuns(text)) {
+    if (!run.href) {
+      p.append(run.text);
+      continue;
+    }
+    const href = run.href;
+    const web = /^https?:/i.test(href);
+    const a = h('a', { class: 'wm-comment-link', text: run.text, attrs: { href, ...(web && { target: '_blank', rel: 'noopener noreferrer' }), title: web ? href : run.text } });
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      follow(href);
+    });
+    p.append(a);
+  }
+  return p;
+}
+
+/** A comment's first line: who wrote it (an avatar and their name), whether it is resolved, and when. Shared with the hover card (commentMarkers.ts). */
+export function commentHeader(c: CommentInfo): HTMLElement {
+  const name = c.author || t('panels.comments.unknown');
+  const avatar = h('span', { class: 'wm-comment-avatar', text: initialsOf(c.initials, name), attrs: { 'aria-hidden': 'true' } });
+  avatar.style.background = colorOf(name);
+  // A date the document got wrong isn't shown (rather than "Invalid Date").
+  const when = c.date ? relativeTime(Date.parse(c.date)) : '';
+  const unread = c.unread ? h('span', { class: 'wm-comment-badge wm-comment-badge-new', text: t('panels.comments.new') }) : null;
+  return h('header', {}, avatar, h('strong', { text: name }), unread, c.resolved ? h('span', { class: 'wm-comment-badge', text: t('panels.comments.resolved') }) : null, when ? h('time', { text: when, attrs: { datetime: c.date! } }) : null);
 }
 
 /** How often the comments' times are said again. */
@@ -416,7 +485,7 @@ const TIMES_MS = 30_000;
 
 /** What a redraw depends on: the comments and the open thread. */
 function renderKey(comments: readonly CommentInfo[], active: string | null): string {
-  return JSON.stringify([comments.map(({ id, author, initials, date, text, parentId, resolved }) => [id, author, initials, date, text, parentId, resolved]), active]);
+  return JSON.stringify([comments.map(({ id, author, initials, date, text, parentId, resolved, unread }) => [id, author, initials, date, text, parentId, resolved, unread]), active]);
 }
 
 /** Enter sends (Shift+Enter is a new line), Escape gives up. */

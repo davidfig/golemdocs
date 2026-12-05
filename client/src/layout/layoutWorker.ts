@@ -116,7 +116,7 @@ import { APP_WORDS } from '../spelling/appWords.ts';
 import { affixEncoding, Dictionary, ENGLISH_SMALL_WORDS } from '../spelling/dictionary.ts';
 import { loadThesaurus } from '../spelling/thesaurus.ts';
 import { clock, TaskLog, type TaskTime } from './taskLog.ts';
-import { commentsToMark } from './commentMarks.ts';
+import { commentsToMark, threadRoots } from './commentMarks.ts';
 import { DICTIONARY_FILES, documentLanguage, paragraphLanguage, type SpellLanguage, type Unchecked } from '../spelling/languages.ts';
 
 /** Milliseconds of layout between updates: small enough that the first pages show quickly. */
@@ -781,17 +781,24 @@ class OpenDocument {
     // A resolved thread's text is no longer marked (as in Word), unless the caret is in it.
     const marked = commentsToMark(commented, activeComment);
     const commentRects = new Float64Array(marked.reduce((n, c) => n + c.rects.length, 0) * 5);
+    const commentThreads: string[] = [];
+    const rootOf = threadRoots(commented);
     let k = 0;
-    for (const c of marked) for (const r of c.rects) commentRects.set([r.page.id, r.x, r.y, r.width, r.height], 5 * k++);
+    for (const c of marked)
+      for (const r of c.rects) {
+        commentRects.set([r.page.id, r.x, r.y, r.width, r.height], 5 * k++);
+        commentThreads.push(rootOf(c).id);
+      }
     const spellStart = performance.now();
     const spellMarks = this.spellMarks(editor);
     const spellMs = performance.now() - spellStart;
     const update: SelectionUpdate = {
       caret: caret(g.caret),
       rects,
-      comments: commented.map((c) => ({ id: c.id, author: c.author, initials: c.initials, date: c.date, parentId: c.parentId, resolved: c.resolved, text: c.text, page: c.rects[0]?.page.id ?? null, y: c.rects[0]?.y ?? 0 })),
+      comments: commented.map((c) => ({ id: c.id, author: c.author, initials: c.initials, date: c.date, parentId: c.parentId, resolved: c.resolved, text: c.text, page: c.rects[0]?.page.id ?? null, y: c.rects[0]?.y ?? 0, ...(c.rects[0] && { x: c.rects[0].x, width: c.rects[0].width, height: c.rects[0].height }) })),
       activeComment,
       commentRects,
+      commentThreads,
       changes: this.changeRects(editor),
       spellMarks,
       focus: caret(g.focus),

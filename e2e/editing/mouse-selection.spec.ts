@@ -147,7 +147,7 @@ test.describe('mouse on the canvas', () => {
     await expect.poll(() => app.selectedText()).toMatch(/^.+\n.+$/);
   });
 
-  test('Shift+click extends the selection from the caret', async ({ app }) => {
+  test('Shift+click extends the selection from the caret', { tag: '@heavy' }, async ({ app }) => {
     const gaps = await oneLine(app);
     await clickAt(app, gaps[0]);
     await clickAt(app, gaps[5], { modifiers: ['Shift'] });

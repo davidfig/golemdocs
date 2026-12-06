@@ -17,7 +17,13 @@ async function macShell(page: Page, hidden: boolean): Promise<void> {
     // is in the Mac's own full screen (fillsScreen).
     Object.defineProperty(screen, 'width', { configurable: true, get: () => 1920 });
     Object.defineProperty(screen, 'height', { configurable: true, get: () => 1080 });
-    const invoke = async () => null;
+    // The rows the page asks the shell to centre the window's buttons in (window_buttons_center).
+    const rows: (number | null)[] = [];
+    (window as unknown as { buttonRows: typeof rows }).buttonRows = rows;
+    const invoke = async (command: string, args?: { height: number | null }) => {
+      if (command === 'window_buttons_center') rows.push(args!.height);
+      return null;
+    };
     const listen = async () => () => {};
     (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen } };
   }, hidden);
@@ -129,4 +135,20 @@ test('View › Title Bar hides and shows the row, and is ticked while it shows',
   await app.run('view.titleBar');
   await app.idle();
   await expect(page.getByLabel('Document name')).toBeVisible();
+});
+
+test('hidden, the window buttons are centred in what is at the top: the first toolbar, else the pane headers; shown, macOS places them', async ({ app, page }) => {
+  await macShell(page, true);
+  await app.goto('?doc=welcome');
+  const last = () => page.evaluate(() => (window as unknown as { buttonRows: (number | null)[] }).buttonRows.at(-1));
+  const first = page.locator('.wm-toolbar:not([hidden])').first();
+  const box = (await first.boundingBox())!;
+  await expect.poll(last).toBe(Math.round(2 * (box.y + box.height / 2)));
+  await app.run('view.toolbars');
+  await app.idle();
+  // A pane header is 28px: centred above its 1px border and 2px accent line.
+  await expect.poll(last).toBe(25);
+  await app.run('view.titleBar');
+  await app.idle();
+  await expect.poll(last).toBe(null);
 });

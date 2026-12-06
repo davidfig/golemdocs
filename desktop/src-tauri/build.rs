@@ -49,6 +49,7 @@ fn main() {
             "ollama_pull",
             "ollama_open_download",
             "web_fetch",
+            "window_buttons_center",
         ])),
     )
     .expect("failed to run tauri-build");

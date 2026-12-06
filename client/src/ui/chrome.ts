@@ -66,13 +66,13 @@ import { DocumentTitle } from './documentTitle.ts';
 import { displayDocumentName, shownExtension } from '../documentName.ts';
 import { DEFAULT_LAYOUT, MOBILE_KEYS, MOBILE_PRIMARY, SEPARATOR, loadLayout, saveLayout, type ToolbarLayout } from './toolbarLayout.ts';
 import { ROW_TOOLBARS, rowCut, setToolbarsOneRow, toolbarsOneRow, type RowPart } from './toolbarRow.ts';
-import { desktopBridge, desktopMenu, isDesktopApp, showInFileManagerLabel } from '../desktop/bridge.ts';
+import { desktopBridge, desktopMenu, isDesktopApp, macWindowButtons, showInFileManagerLabel } from '../desktop/bridge.ts';
 import { aiOn } from '../chat/enabled.ts';
 import { anyLocked, isUnlocked } from '../encryption/session.ts';
 import { decryptDocuments, documentItems, encryptDocuments, lockNow, showUnlock } from '../encryption/ui.ts';
 import { NativeMenuSync } from '../desktop/nativeMenu.ts';
 import { paneCommands, windowMenu } from '../panes/commands.ts';
-import type { PaneSystem } from '../panes/paneSystem.ts';
+import { HEADER, type PaneSystem } from '../panes/paneSystem.ts';
 import './ui.css';
 
 export interface ChromeOptions {
@@ -169,6 +169,8 @@ export class Chrome {
   private macWindow = false;
   /** That row is hidden: the panes show the document's name, the save indicator and the account (titleRowExtras). */
   private titleRowHidden = false;
+  /** The height of the row the window's buttons were last centred in (placeWindowButtons); null, where macOS has them. */
+  private buttonRow: number | null = null;
   private readonly titleRowListeners = new Set<() => void>();
 
   constructor(private readonly options: ChromeOptions) {
@@ -260,6 +262,7 @@ export class Chrome {
     for (const el of [this.toolbarsEl, ...this.toolbars.map((toolbar) => toolbar.el)]) this.dragsWindow(el);
     // The panes let go of the save indicator and account before they come back here (and take them only once they are free).
     for (const listener of this.titleRowListeners) listener();
+    this.placeWindowButtons();
     if (!hidden) {
       this.docMeta.append(this.syncButton.el);
       this.corner.append(this.accountButton.el);
@@ -344,10 +347,29 @@ export class Chrome {
     this.toolbarsEl.hidden = !this.state.toolbars || this.toolbars.every((t) => t.el.hidden || t.el.classList.contains('wm-mobile-only'));
   }
 
+  /**
+   * Mac app with the title row hidden: the window's buttons sit in whatever is now at the window's top, so they are centred in it,
+   * with as much room above them as below. That is the first toolbar, or with none shown, the panes' headers (above their bottom
+   * line: 1px of border and 2px of accent when active, panes.css). With the row shown, macOS places them for it.
+   */
+  private placeWindowButtons(): void {
+    if (!this.macWindow) return;
+    let row: number | null = null;
+    if (this.titleRowHidden) {
+      const toolbar = this.toolbarsEl.hidden ? undefined : this.toolbars.find((t) => !t.el.hidden && t.el.getClientRects().length > 0);
+      const rect = toolbar?.el.getBoundingClientRect();
+      row = rect && rect.height > 0 ? Math.round(2 * (rect.top + rect.height / 2)) : HEADER - 3;
+    }
+    if (row === this.buttonRow) return;
+    this.buttonRow = row;
+    macWindowButtons()?.center(row);
+  }
+
   /** Brings the toolbars and menus up to date with the state (their check marks, say). */
   refresh(): void {
     for (const toolbar of this.toolbars) toolbar.refresh(this.state);
     this.syncToolbarsHidden();
+    this.placeWindowButtons();
     this.fitRow();
     this.menuBar.refresh();
     this.nativeMenu?.schedule();

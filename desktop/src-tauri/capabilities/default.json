@@ -39,6 +39,7 @@
     "allow-ollama-pull",
     "allow-ollama-open-download",
     "allow-web-fetch",
+    "allow-window-buttons-center",
     "allow-set-native-menu",
     "allow-print-open-pdf",
     "allow-update-check",

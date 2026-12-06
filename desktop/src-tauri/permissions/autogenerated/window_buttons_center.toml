@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-window-buttons-center"
+description = "Enables the window_buttons_center command without any pre-configured scope."
+commands.allow = ["window_buttons_center"]
+
+[[permission]]
+identifier = "deny-window-buttons-center"
+description = "Denies the window_buttons_center command without any pre-configured scope."
+commands.deny = ["window_buttons_center"]

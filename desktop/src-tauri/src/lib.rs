@@ -12,6 +12,8 @@ mod print;
 mod update;
 #[cfg(desktop)]
 mod web;
+#[cfg(desktop)]
+mod window_buttons;
 mod icloud;
 mod incoming;
 #[cfg(any(desktop, target_os = "ios"))]
@@ -72,6 +74,8 @@ fn builder() -> tauri::Builder<tauri::Wry> {
         .manage(incoming::Incoming::default())
         // The AI chat's model calls (llm.rs).
         .manage(llm::Requests::default())
+        // The Mac window's buttons, centred in the page's top row (window_buttons.rs).
+        .manage(window_buttons::WindowButtons::default())
         // A click in the native menu bar goes to the page, which knows what each item does.
         .on_menu_event(|app, event| {
             let _ = app.emit("native-menu", event.id().0.clone());
@@ -80,6 +84,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             app.state::<vault::Vault>().restore(app.handle());
             if let Some(window) = app.get_webview_window("main") {
                 save_window_state_on_change(&window);
+                window_buttons::follow(&window);
             }
             Ok(())
         })
@@ -125,6 +130,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             llm::ollama_pull,
             llm::ollama_open_download,
             web::web_fetch,
+            window_buttons::window_buttons_center,
         ])
 }
 

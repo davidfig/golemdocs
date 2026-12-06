@@ -9,6 +9,7 @@
 ### Fixed
 
 - A document's name in its pane's title bar is no longer cut short while there is room to show all of it.
+- In the Mac app with the title bar hidden, the close, minimize and zoom buttons now sit in the middle of the bar at the top, with as much room above them as below.
 
 ## 0.60.1 - 2026-12-06
 

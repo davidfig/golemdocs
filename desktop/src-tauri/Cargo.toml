@@ -34,3 +34,7 @@ tempfile = "3"
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # Model providers' API keys, in the Keychain (src/llm.rs). Already built in, for TLS certificate checks.
 security-framework = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Moving the window's close, minimize and zoom buttons (src/window_buttons.rs). Already built in, through Tauri's windowing.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }

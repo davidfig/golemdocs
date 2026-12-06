@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { copyText, desktopBridge, fileManagerName, fromBase64, isMissingCommand, linkBridge, LlmError, llmBridge, macPrinter, ShellTooOldError, toBase64 } from '../src/desktop/bridge.ts';
+import { copyText, desktopBridge, fileManagerName, fromBase64, isMissingCommand, linkBridge, LlmError, llmBridge, macPrinter, macWindowButtons, ShellTooOldError, toBase64 } from '../src/desktop/bridge.ts';
 import { incomingBridge } from '../src/desktop/incoming.ts';
 
 /** A shell with only the commands in `have`; any other call rejects the way Tauri does. */
@@ -191,6 +191,27 @@ test('printing in the Mac app sends the PDF as base64, and a shell without the c
 
 test('there is no Mac printer in a browser', () => {
   assert.equal(macPrinter(), null);
+});
+
+test('the Mac app centres its window buttons in a row, and a shell too old to move them is left alone', async (t) => {
+  t.mock.getter(navigator, 'platform', () => 'MacIntel');
+  const calls: unknown[] = [];
+  (globalThis as Record<string, unknown>).__TAURI__ = { core: { invoke: async (command: string, args: unknown) => void calls.push([command, args]) } };
+  macWindowButtons()!.center(25);
+  macWindowButtons()!.center(null);
+  assert.deepEqual(calls, [
+    ['window_buttons_center', { height: 25 }],
+    ['window_buttons_center', { height: null }],
+  ]);
+  const warn = t.mock.method(console, 'warn', () => {});
+  shell({});
+  macWindowButtons()!.center(25);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+test('there are no window buttons to move in a browser', () => {
+  assert.equal(macWindowButtons(), null);
 });
 
 test('links the app was opened with are taken from the shell, and a shell too old to keep them gives none', async () => {

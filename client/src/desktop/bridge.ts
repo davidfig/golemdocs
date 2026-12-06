@@ -292,6 +292,22 @@ export function macPrinter(): { open(name: string, bytes: Uint8Array): Promise<v
   return { open: (name, bytes) => needsNewerShell(() => core.invoke<void>('print_open_pdf', { name, data: toBase64(bytes) })) };
 }
 
+/**
+ * The Mac app's close, minimize and zoom buttons: `center` puts them in the middle of a row `height` points tall at the window's top
+ * (the page's own top row), or with null where macOS has them. Null anywhere else. A shell too old to move them leaves them where
+ * they are.
+ */
+export function macWindowButtons(): { center(height: number | null): void } | null {
+  const core = tauriCore();
+  if (!core || !/Mac/.test(navigator.platform)) return null;
+  return {
+    center: (height) =>
+      void core.invoke<void>('window_buttons_center', { height }).catch((error: unknown) => {
+        if (!isMissingCommand(error)) console.warn('Could not move the window buttons:', error);
+      }),
+  };
+}
+
 /** True inside the desktop app. */
 export const isDesktopApp = (): boolean => tauriCore() !== null;
 

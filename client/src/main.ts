@@ -62,7 +62,7 @@ import { UploadQueue } from './uploadQueue.ts';
 import { LibraryStore } from './libraryStore.ts';
 import { settingsProfile, stopSettingsSync, syncSettings, type SyncedKey } from './settingsSync.ts';
 import { rereadDrawingOptions } from './ui/drawingOptions.ts';
-import { rereadFullScreenOptions } from './ui/fullScreen.ts';
+import { isFullScreen, onFullScreenChange, rereadFullScreenOptions } from './ui/fullScreen.ts';
 import { forgetCatalogue, forgetInCatalogue, hasUnsentChanges, loadLocalLibrary, localCopies, putDocInCatalogue, type LibraryEntry } from './sync.ts';
 import { traced } from './quietRunner.ts';
 import { capturePageThumbnail, drawPages, pictureLayout, readPage, textThumbnail } from './thumbnail.ts';
@@ -11390,12 +11390,14 @@ paneSystem = new PaneSystem({
   },
 });
 // The Mac window's title row hidden (Tools › Options): the panes name the document and hold its save indicator and the account.
+// Not in full screen, where the document has the screen to itself: no headers beyond what the panes need without the bar.
 const followTitleRow = (): void => {
-  const extras = chrome.titleRowExtras();
+  const extras = isFullScreen() ? null : chrome.titleRowExtras();
   paneSystem?.setWindowBar(extras && { extras, inset: MAC_WINDOW_BUTTONS });
 };
 followTitleRow();
 chrome.onTitleRowChange(followTitleRow);
+onFullScreenChange(followTitleRow);
 // View › Outline turned on (here or on another computer): its pane comes back if it was closed.
 onFlowOptionsChange(() => {
   if (flowOptions().outline && !paneOpen('outline')) paneSystem?.show('outline', { focus: false });

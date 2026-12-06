@@ -6,6 +6,10 @@
 
 - Words you paste no longer count toward the words you wrote today (this week, month or year) in the status bar and Tools › Word Count, and moving text with Cut and Paste no longer counts as deleting it.
 
+### Fixed
+
+- In the Mac app with the title bar hidden, View › Full Screen once again shows nothing but your document: the bar with the document's name, the save indicator and your account no longer stays at the top.
+
 ## 0.59.0 - 2026-12-05
 
 ### Added

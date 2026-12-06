@@ -35,6 +35,19 @@ test('hidden, the document pane is named in its header, which holds the save ind
   await expect(first).toHaveAttribute('data-tauri-drag-region', '');
 });
 
+test('hidden, full screen leaves nothing but the document: no pane header', async ({ app, page }) => {
+  await macShell(page, true);
+  await app.goto('?doc=welcome');
+  await expect(header(page)).toBeVisible();
+  await app.run('view.fullScreen');
+  await app.idle();
+  await expect(page.locator('.wm-pane-header:not([hidden])')).toHaveCount(0);
+  await app.run('view.fullScreen');
+  await app.idle();
+  await expect(header(page)).toBeVisible();
+  await expect(header(page).locator('.wm-sync')).toBeVisible();
+});
+
 test('with no toolbars, the header in the top left corner keeps clear of the window buttons and drags the window', async ({ app, page }) => {
   await macShell(page, true);
   await app.goto('?doc=welcome');

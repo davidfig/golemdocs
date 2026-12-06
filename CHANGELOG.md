@@ -1,5 +1,12 @@
 # What’s New in Golem Docs
 
+## 0.63.1 - Unreleased
+
+### Fixed
+
+- A document changed in your vault folder while it was open (by an ai app, say) no longer turns into a "(conflicted copy)" the next time the app reloads or updates. The copy held the change a second time, sometimes with text cut short.
+- A "(conflicted copy)" made when a document is reopened, or while you type during a merge, now goes in the same folder as the original instead of the top level.
+
 ## 0.63.0 - 2026-12-06
 
 ### Added

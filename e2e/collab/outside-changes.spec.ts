@@ -64,6 +64,32 @@ test('a change saved elsewhere shows in the document open here, and the next sav
   await person.context.close();
 });
 
+test('a change saved elsewhere into the open document makes no conflicted copy when the page is reloaded', async ({ browser }) => {
+  const person = await newPerson(browser, 'outside-reload');
+  const { page } = person;
+  const journalKeys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('golemdocs.journal.')));
+  const doc = await uploadDoc(page, 'Notes.docx', await makeDocx(browser, ['First line.', 'Second line.']));
+  const app = await openCloud(page, doc.id);
+  await expect.poll(() => app.text()).toContain('Second line.');
+  await expect.poll(async () => ((await roomOf(page)) as { mode?: string } | null)?.mode ?? null, { timeout: 15_000 }).toBe('solo');
+
+  // An agent changes the note on another computer; it is put into the open document here.
+  await saveElsewhere(page, doc.id, await makeDocx(browser, ['First line.', 'Second line.', 'Added by an agent.']));
+  await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('Added by an agent.');
+  // Nothing typed here, so nothing is waiting to come back.
+  await expect.poll(journalKeys).toEqual([]);
+
+  // The page goes away (Reload for a new version, say) and the document is opened again: as it was, once, with no copy.
+  await page.reload();
+  await app.ready();
+  await expect.poll(() => app.text()).toContain('Added by an agent.');
+  // A conflicted copy would be made on opening and sent a moment later.
+  await page.waitForTimeout(3000);
+  expect((await app.text()).match(/Added by an agent\./g)).toHaveLength(1);
+  expect(await conflicted(page)).toEqual([]);
+  await person.context.close();
+});
+
 test('edits made here and elsewhere at the same time, in different paragraphs, are merged instead of kept apart', async ({ browser }) => {
   const person = await newPerson(browser, 'outside-merge');
   const { page, context } = person;

@@ -177,6 +177,16 @@ export class EditJournal {
     for (const { n } of entries) this.store.removeItem(`${sessionKey(doc, this.session)}.${n}`);
   }
 
+  /**
+   * The open document is now exactly the saved copy at `base`, put in from outside (a vault file an agent changed, the account's
+   * save): whatever was kept is in it, or was answered by it, and what comes next follows it. Without this the journal would still
+   * follow the copy before, and the next opening would take the outside change for edits made over someone else's copy.
+   */
+  replaced(base: number): void {
+    this.base = base;
+    this.clear();
+  }
+
   /** Others hold the edits from now on (the document is shared, and the room has them): none of it is needed. */
   clear(): void {
     this.remove(this.entries);

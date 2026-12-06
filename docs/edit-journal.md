@@ -76,6 +76,8 @@ Each writes a barrier and asks for an immediate save. Replay stops at a barrier,
 - **The older shell:** nothing here touches the shell.
 - **Privacy:** the journal is document text in `localStorage`, next to the IndexedDB copy on the same origin. `clearLocalData` already calls `localStorage.clear()`. Deleting a document removes its journals. `settingsSync.ts` only syncs `SYNCED_KEYS`, so none of this leaves the browser.
 - **Other pages' sweep:** at startup, journals of documents that no longer exist are removed. See the open questions for the ones that do.
+- **Changes put in from outside while it is open** (a vault file an agent changed, the account's save from another device, a merge with it): `refreshFromStore` makes the open document exactly the saved copy, and the outside change goes through the editor as edits, so it reaches the journal like typing. Once the refresh is in (`true`), `EditJournal.replaced` drops everything kept and moves `base` to that copy's `updatedAt`, before anything else can run. Without it the journal kept the outside change with the old `base`, and the next opening (a reload for a new version, say) replayed it over the copy that already held it, as a garbled "(conflicted copy)". A refresh that answers `'typed'` changes nothing: the next save settles it.
+- **A conflicted copy made on opening, or while merging typing** (`keepKeptEdits`, `keepTyping` in `main.ts`), is filed in the original's folder, as an upload's is.
 
 ## Limits, stated plainly
 
@@ -83,7 +85,6 @@ Each writes a barrier and asks for an immediate save. Replay stops at a barrier,
 - **A crash.** A reload or a closed tab keeps everything that has reached the journal. A tab killed outright can also lose its last tenth of a second or so (5 keys at 20 ms each, in one test run of ten), apparently writes still on their way out of the dying process. Browsers flush `localStorage` to disk on their own schedule, so a browser crash or power loss can lose recent edits too.
 - **Edits not yet on other devices.** Journaled edits stay in this browser until the document is next opened here. The usual case is a reload, which opens it straight away.
 - **A new document before its first save.** Its edits wait in memory for an id to keep them under, so a reload in that first moment still loses them.
-- **Changes put in from the store while it is open** (a merge with the account's copy) leave the journal's `base` behind. A crash just then gives a conflicted copy, which is safe, rather than a replay.
 
 ## Other editors
 

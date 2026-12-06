@@ -2248,7 +2248,8 @@ async function keepKeptEdits(info: SavedInfo, plan: RecoveryPlan): Promise<void>
     if (!stored) return;
     const source = sourceFromFile(stored.info.name, stored.bytes) ?? { kind: 'docx' as const, name: stored.info.name, bytes: stored.bytes };
     const bytes = await worker.journalCopy(source, plan.conflict);
-    const copy = await saveSaved({ name: conflictCopyName(info.name), bytes, owner: account?.id });
+    // Beside the original, wherever it is now (not at the top level).
+    const copy = await saveSaved({ name: conflictCopyName(info.name), bytes, owner: account?.id, folderId: stored.info.folderId ?? undefined });
     library.putLocal(copy);
     if (account) uploads.add(copy.id);
     for (const journalSession of plan.conflicted) removeJournal(localStorage, info.id, journalSession);
@@ -2885,7 +2886,9 @@ const mergeHost: MergeHost = {
 
 /** What was typed during a merge couldn't be merged: it becomes a "(conflicted copy)" of its own, and the merged document is opened. */
 async function keepTyping(doc: OpenDocument, onScreen: Uint8Array): Promise<boolean> {
-  const copy = await saveSaved({ name: conflictCopyName(doc.name), bytes: onScreen, owner: account?.id });
+  // Beside the original, wherever it is now (not at the top level).
+  const folderId = doc.localId ? (await getSaved(doc.localId).catch(() => null))?.info.folderId : undefined;
+  const copy = await saveSaved({ name: conflictCopyName(doc.name), bytes: onScreen, owner: account?.id, folderId: folderId ?? undefined });
   library.putLocal(copy);
   if (account) uploads.add(copy.id);
   doc.unsavedSince = 0;
@@ -8119,7 +8122,11 @@ async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boole
   if (!saved || session.doc !== doc || saved.info.name !== doc.name) return false;
   const source = sourceFromFile(saved.info.name, saved.bytes) ?? { kind: 'docx', name: saved.info.name, bytes: saved.bytes };
   if (usesTextEngine(source.kind, saved.bytes.byteLength)) return false;
-  return (await refreshWith(source, undefined, quiet)) || session.doc !== doc;
+  const put = await refreshWith(source, undefined, quiet);
+  // In, and the document is the saved copy now: its journal follows that copy, and holds nothing (the outside change put in included).
+  // Done before anything else can run, so an edit made just after is kept on top of it (docs/edit-journal.md).
+  if (put === true && session.doc === doc) doc.journal?.replaced(saved.info.updatedAt);
+  return put || session.doc !== doc;
 }
 
 /** Puts `source` (the open document's new content) into it in place, keeping the view on the text at its top; false if it can't be. */

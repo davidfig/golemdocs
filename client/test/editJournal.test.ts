@@ -137,6 +137,28 @@ test('clear leaves nothing behind; removeJournal takes one session and leaves th
   assert.deepEqual([...journalDocuments(store)], [DOC]);
 });
 
+test('a change from outside put into the open document leaves nothing to bring back, and later edits follow the new copy', () => {
+  const store = memory();
+  const journal = new EditJournal(store, S1, 'page');
+  journal.attach(DOC, 100);
+  // The outside change, applied in the editor, reaches the journal like any edit before the page hears the refresh is done.
+  journal.add(1, type('agent'));
+  journal.barrier(2);
+  journal.replaced(200);
+  assert.equal(store.map.size, 0);
+  assert.equal(journal.blocked, false);
+  // Opened again now: nothing to replay, and no conflicted copy.
+  const none = planRecovery({ updatedAt: 200 }, readJournals(store, DOC), new Set());
+  assert.deepEqual([none.replay, none.conflict], [[], []]);
+  // Typed after it, then the page went away: it goes back on the copy it was typed over, not into a conflicted copy.
+  journal.add(3, type('mine'));
+  const [kept] = readJournals(store, DOC);
+  assert.equal(kept.base, 200);
+  const plan = planRecovery({ updatedAt: 200 }, [kept], new Set());
+  assert.deepEqual(plan.replay, [type('mine')]);
+  assert.deepEqual(plan.conflict, []);
+});
+
 test('an edit this version does not know stops the replay there, and it says so', () => {
   const store = memory();
   const journal = new EditJournal(store, S1, 'page');

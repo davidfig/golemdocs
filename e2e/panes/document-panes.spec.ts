@@ -312,4 +312,41 @@ test.describe('Several document panes', () => {
     await expect.poll(async () => (await documentPanes(page))[1]!.active).toBe(true);
     await a1Shown();
   });
+
+  test('a document pane’s title takes the room its header has, and double-click or F2 renames the document there', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    await app.run('file.new');
+    await app.idle();
+    await app.menu('Window', 'Split Right');
+    // A new document's name is the next free one (Document1, Document2...).
+    await expect.poll(() => titles(page)).toEqual([expect.stringMatching(/^Document\d/), 'Document']);
+    const first = (await documentPanes(page))[0]!;
+    const tab = page.locator(`.wm-pane-tab[data-pane="${first.id}"]`);
+    await expect(tab).toHaveAttribute('aria-keyshortcuts', 'F2');
+    // A document pane with nothing open has no name to rename.
+    await expect(page.locator(`.wm-pane-tab:not([data-pane="${first.id}"])`)).not.toHaveAttribute('aria-keyshortcuts', /F2/);
+
+    const long = 'Quarterly planning notes for the whole engineering team review';
+    await tab.locator('.wm-pane-tab-label').dblclick();
+    const field = tab.getByRole('textbox', { name: 'Document name' });
+    await expect(field).toBeFocused();
+    await field.fill(long);
+    await field.press('Enter');
+    await expect.poll(() => titles(page)).toEqual([long, 'Document']);
+    // Enter gives the document the keyboard back.
+    await expect(field).toHaveCount(0);
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('TEXTAREA');
+    // Shown in full while the header has the room: no cap on a lone title.
+    const label = tab.locator('.wm-pane-tab-label');
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth && el.clientWidth > 220)).toBe(true);
+
+    // F2 on the tab asks too; Escape leaves the name as it was.
+    await tab.focus();
+    await page.keyboard.press('F2');
+    await expect(field).toBeFocused();
+    await field.fill('Something else');
+    await field.press('Escape');
+    await expect(field).toHaveCount(0);
+    expect(await titles(page)).toEqual([long, 'Document']);
+  });
 });

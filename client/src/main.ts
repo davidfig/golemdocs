@@ -2979,19 +2979,23 @@ function rememberInUrl(doc: string, s: DocumentSession = session): void {
 
 /** Whether the open document can be renamed: not one of the built-in pages, nor one shared by someone else. */
 const NO_PEOPLE: ChromeState['people'] = [];
-const renamable = () => !session.doc.builtIn && !session.doc.shared;
+const renamable = (s: DocumentSession = session) => !s.doc.builtIn && !s.doc.shared;
 
-/** Gives the open document a new name (cleaned for a file name) and saves it under that name. Returns the name kept, or null. */
-function renameDocument(input: string): string | null {
+/**
+ * Gives the open document (or the one session `s` shows, renamed from its pane's header) a new name, cleaned for a file name, and
+ * saves it under that name. Returns the name kept, or null.
+ */
+function renameDocument(input: string, s: DocumentSession = session): string | null {
   let name = cleanDocumentName(input);
   // Audio and video keep the extension they came with (a .mov is no .mp4), unless a new one is given.
-  if (name && isMediaName(session.doc.name) && !isMediaName(name)) name += session.doc.name.slice(session.doc.name.lastIndexOf('.'));
-  if (!name || !renamable()) return null;
-  if (name === session.doc.name) return name;
-  session.doc.name = name;
-  chrome.update({ documentName: name });
-  documentEdited(); // saved under the new name, which goes on to the account too
-  return session.doc.name;
+  if (name && isMediaName(s.doc.name) && !isMediaName(name)) name += s.doc.name.slice(s.doc.name.lastIndexOf('.'));
+  if (!name || !renamable(s)) return null;
+  if (name === s.doc.name) return name;
+  s.doc.name = name;
+  if (s === session) chrome.update({ documentName: name });
+  documentEdited(s); // saved under the new name, which goes on to the account too
+  paneSystem?.refresh();
+  return s.doc.name;
 }
 
 /** The name a download or save gets: the format's extension, except that a text file keeps the one it came with ("config.json", "main.py"). */
@@ -11139,6 +11143,18 @@ const paneObservers = new Map<string, ResizeObserver>();
 registerDocumentPane({
   get: (id) => paneSessions.get(id ?? 'main'),
   create: (pane) => makePaneSession(pane),
+  renamable: (id) => {
+    const s = paneSessions.get(id);
+    // Not a pane with nothing open (a new pane's placeholder has no name yet, before it is marked as none).
+    return !!s && !s.doc.none && !!s.doc.name && renamable(s);
+  },
+  rename: (id, name) => {
+    const s = paneSessions.get(id);
+    if (!s) return;
+    // Renamed from its header, it is the document being worked on: the window's title and the menus follow it.
+    activate(s, { focus: false });
+    renameDocument(name, s);
+  },
   splits: () => severalPanes(),
   release: (id) => {
     const s = paneSessions.get(id);

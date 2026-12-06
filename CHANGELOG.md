@@ -1,5 +1,15 @@
 # What’s New in Golem Docs
 
+## 0.60.2 - Unreleased
+
+### Added
+
+- Double-click a document's name in its pane's title bar (or press F2 on it) to rename the document right there.
+
+### Fixed
+
+- A document's name in its pane's title bar is no longer cut short while there is room to show all of it.
+
 ## 0.60.1 - 2026-12-06
 
 ### Fixed

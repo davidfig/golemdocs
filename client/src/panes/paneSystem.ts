@@ -786,6 +786,14 @@ export class PaneSystem {
       chrome.tabs.replaceChildren(...list.map((p) => this.tab(p, p.id === shown?.id)));
       chrome.tabs.classList.toggle('wm-pane-single', list.length === 1);
     }
+    // A tab whose title can be renamed says F2 does it (whether it can changes without a new title: a document opened or closed).
+    for (const tab of Array.from(chrome.tabs.children) as HTMLElement[]) {
+      const pane = list.find((p) => p.id === tab.dataset.pane);
+      if (!pane) continue;
+      const keys = [this.fixed(pane) ? '' : 'Delete', this.frames.get(pane.id)?.view?.renamable?.() ? 'F2' : ''].filter(Boolean).join(' ');
+      if (keys) tab.setAttribute('aria-keyshortcuts', keys);
+      else tab.removeAttribute('aria-keyshortcuts');
+    }
     const view = shown && this.frames.get(shown.id)?.view;
     const lead = view?.lead ?? [];
     const actions = view?.actions ?? [];
@@ -815,8 +823,7 @@ export class PaneSystem {
     const label = h('span', { class: 'wm-pane-tab-label', text: this.title(pane) });
     const tab = h('div', { class: 'wm-pane-tab', attrs: { role: 'tab', 'aria-selected': String(selected), 'aria-controls': `wm-pane-${pane.id}`, tabindex: selected ? '0' : '-1', 'data-pane': pane.id } }, label);
     if (!this.fixed(pane)) {
-      // The keyboard closes a tab with Delete; the cross is for the pointer.
-      tab.setAttribute('aria-keyshortcuts', 'Delete');
+      // The keyboard closes a tab with Delete (aria-keyshortcuts, set in drawHeader); the cross is for the pointer.
       const x = iconButton('wm-pane-tab-close', CLOSE_ICON, t('panes.closeNamed', { title: this.title(pane) }));
       x.tabIndex = -1;
       x.setAttribute('aria-hidden', 'true');
@@ -827,6 +834,11 @@ export class PaneSystem {
       tab.append(x);
     }
     tab.addEventListener('pointerdown', (e) => this.dragTab(pane.id, tab, e));
+    // A document's name is renamed where it shows: double-click it (or F2 on its tab).
+    tab.addEventListener('dblclick', (e) => {
+      if ((e.target as HTMLElement).closest('.wm-pane-tab-close, .wm-pane-tab-input')) return;
+      this.renameTab(pane.id, tab);
+    });
     tab.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       this.showMenu(pane.id, e.clientX, e.clientY, tab);
@@ -964,6 +976,9 @@ export class PaneSystem {
         e.preventDefault();
         this.focus(list[at].id);
         return;
+      case 'F2':
+        if (this.renameTab(list[at].id, tab)) e.preventDefault();
+        return;
       case 'Delete':
         e.preventDefault();
         if (this.close(list[at].id)) this.focusTabs(groupId) || this.focus(this.activeId);
@@ -1078,6 +1093,50 @@ export class PaneSystem {
       apply(d, remember(this.layout, this.placed.sizes), by);
       el.focus();
     });
+  }
+
+  /**
+   * Puts a field over the title of tab `tab` (pane `paneId`) to rename what it shows, when its view can be renamed: Enter or a press
+   * elsewhere keeps the new name, Escape leaves it as it was. The pane gets the keyboard back after Enter or Escape.
+   */
+  private renameTab(paneId: string, tab: HTMLElement): boolean {
+    const view = this.frames.get(paneId)?.view;
+    const label = tab.querySelector<HTMLElement>('.wm-pane-tab-label');
+    if (!view?.renamable?.() || !view.rename || !label || tab.querySelector('.wm-pane-tab-input')) return false;
+    const before = label.textContent ?? '';
+    const input = h('input', { class: 'wm-pane-tab-input', attrs: { type: 'text', spellcheck: 'false', autocomplete: 'off', maxlength: '120', 'aria-label': t('chrome.title.label') } });
+    input.value = before;
+    // As wide as the name was, and wider as it is typed, within the room the header gives the tab.
+    const fit = () => {
+      input.style.width = '0';
+      input.style.width = `${Math.max(48, input.scrollWidth + 2)}px`;
+    };
+    let done = false;
+    const finish = (keep: boolean, refocus: boolean) => {
+      if (done) return;
+      done = true;
+      const value = input.value;
+      input.replaceWith(label);
+      if (keep && value.trim() && value !== before) view.rename!(value);
+      this.refresh();
+      if (refocus) this.focus(paneId);
+    };
+    // The field is not a handle to drag the pane by, and its keys are its own (not the tab strip's).
+    input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        finish(e.key === 'Enter', true);
+      }
+    });
+    input.addEventListener('input', fit);
+    label.replaceWith(input);
+    fit();
+    input.focus();
+    input.select();
+    input.addEventListener('blur', () => finish(true, false));
+    return true;
   }
 
   /** Dragging a tab: onto an edge of a group to split it there, onto its middle or its tabs to stack it, onto an edge of the window to put it along that side. */

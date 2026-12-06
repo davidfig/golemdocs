@@ -187,7 +187,10 @@ How it differs from the plan above, and the rules it keeps:
   (a kind with `titledByWindow`) alone in its group has no header either, since the window's title already names it; it gets one
   when it shares its group with other tabs, or when another document is showing beside it. With the Mac app's title row hidden
   (`PaneSystem.setWindowBar`), every pane on the screen has a header, the document's included, and the active document's holds
-  the save indicator and the account (docs/architecture/desktop.md, Title bar).
+  the save indicator and the account (docs/architecture/desktop.md, Title bar). A single tab's title has all the room the header
+  leaves (tabs among several are capped at 220 px) and ends in "…" only without it. A view that can be renamed (`PaneView.renamable`
+  and `rename`: the document's) is renamed in place on its tab: double-click the title, or F2 on the tab, puts a field over it;
+  Enter or a press elsewhere keeps the name (the pane's session becomes the active one), Escape leaves it.
 - **Drop targets**: within 24 px of a side another group is beyond (the divider between them included, and the header row
   too), the pane goes beside the group on that side: aiming for the line between two panes puts it between them, even while
   the tab is dragged along the headers. Otherwise, over a group, its tab bar stacks; the quarter of it nearest an edge splits

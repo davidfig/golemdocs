@@ -28,6 +28,10 @@ export interface PaneView {
   readonly lead?: readonly HTMLElement[];
   /** The title shown on its tab; the kind's own when left out. */
   title?(): string;
+  /** Whether its title can be renamed in place, from its tab (double-click, or F2): a document's name. */
+  renamable?(): boolean;
+  /** Takes the name typed on its tab (asked only while `renamable`). */
+  rename?(name: string): void;
   /** Gives it the keyboard; false when it has nothing to focus. */
   focus(): boolean;
   /** Its F6 stops, in order; one stop, the whole pane, when left out. */

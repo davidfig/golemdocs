@@ -33,6 +33,10 @@ export interface DocumentSessions {
   release(id: string): void;
   /** Whether Split Right and Split Down make another document pane (docs/panes-stage-4.md). */
   splits(): boolean;
+  /** Whether the document session `id` shows can be renamed from its pane's header (not a built-in page, nor one shared with you). */
+  renamable(id: string): boolean;
+  /** Renames the document session `id` shows (the app cleans the name). */
+  rename(id: string, name: string): void;
 }
 
 /** The pane state a document pane keeps: which session it shows. */
@@ -71,6 +75,8 @@ export function registerDocumentPane(sessions: DocumentSessions): void {
           if (host.id !== DOCUMENT_PANE && shown.viewport.getAttribute('aria-label') !== name) shown.viewport.setAttribute('aria-label', name);
           return name;
         },
+        renamable: () => sessions.renamable(session().id),
+        rename: (name) => sessions.rename(session().id, name),
         focus: () => session().focus(),
         regions: () => session().regions(),
         setVisible: (visible) => session().setVisible?.(visible),

@@ -110,12 +110,29 @@
   outline-offset: -2px;
 }
 
-/* A group of one: its tab is its title, with nothing to choose. */
+/* A group of one: its tab is its title, with nothing to choose. It has all the room the header leaves (the cap above is for
+   tabs to choose between), and ends in "…" only when there is none. */
 .wm-pane-single .wm-pane-tab {
   flex: 0 1 auto;
   min-width: 0;
+  max-width: none;
   border-right: 0;
   font-weight: 600;
+}
+
+/* Renaming what the tab shows (double-click, or F2): the title becomes a field in the same place and type. */
+.wm-pane-tab-input {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 0 0 -4px;
+  padding: 1px 3px;
+  border: 1px solid var(--wm-accent);
+  border-radius: 3px;
+  background: var(--wm-field-bg);
+  color: var(--wm-text);
+  font: inherit;
+  outline: none;
+  cursor: text;
 }
 
 .wm-pane-single .wm-pane-tab[aria-selected='true'] {

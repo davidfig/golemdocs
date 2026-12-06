@@ -172,7 +172,7 @@ test.describe('menu bar with the keyboard', () => {
     await expect(underline).toHaveCSS('text-decoration-line', 'underline');
   });
 
-  test('ArrowDown opens the menu on its first item; arrows, Home and End move and skip disabled items', async ({ app, page }) => {
+  test('ArrowDown opens the menu on its first item; arrows, Home and End move and skip disabled items', { tag: '@heavy' }, async ({ app, page }) => {
     await app.blank();
     await page.mouse.move(900, 600); // a parked pointer would hover rows under it and take the highlight
     await page.keyboard.press('F10');
@@ -206,7 +206,7 @@ test.describe('menu bar with the keyboard', () => {
     await expect(menuTitle(app, 'File')).toHaveAttribute('aria-expanded', 'true');
   });
 
-  test('Enter runs the highlighted item and returns to the document', async ({ app, page }) => {
+  test('Enter runs the highlighted item and returns to the document', { tag: '@heavy' }, async ({ app, page }) => {
     await app.blank();
     await page.mouse.move(900, 600); // a parked pointer would hover rows under it and take the highlight
     await app.type('enter key');

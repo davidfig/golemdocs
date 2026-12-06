@@ -91,7 +91,7 @@ test.describe('two devices in one document', () => {
     await context.close();
   });
 
-  test('deleting text propagates, including a selection replaced by typing', async ({ browser }) => {
+  test('deleting text propagates, including a selection replaced by typing', { tag: '@heavy' }, async ({ browser }) => {
     const { a, b, context } = await roomPair(browser, 'one two three');
     await expectText(b, 'one two three');
     await a.press('Home');

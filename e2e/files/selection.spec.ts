@@ -88,7 +88,7 @@ test('deleting several ticked folders deletes them for good, not just off the sc
   await expect(cards(page)).toHaveCount(0);
 });
 
-test('the menu of a ticked card, while several are ticked, is for all of them', async ({ app, page }) => {
+test('the menu of a ticked card, while several are ticked, is for all of them', { tag: '@heavy' }, async ({ app, page }) => {
   await setup(app);
   await dashboard(page).getByRole('heading').click();
   await page.keyboard.press('Control+a');

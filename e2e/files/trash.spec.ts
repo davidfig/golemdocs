@@ -45,7 +45,7 @@ async function deleteFirstCard(page: Page): Promise<void> {
   await confirm(page);
 }
 
-test('File › Open shows Trash as a folder: a deleted document is there, Restore brings it back, Delete Forever ends it', async ({ browser }) => {
+test('File › Open shows Trash as a folder: a deleted document is there, Restore brings it back, Delete Forever ends it', { tag: '@heavy' }, async ({ browser }) => {
   const { page, app, close } = await guestWithDocument(browser, 'only on this device');
   await app.menu('File', 'Open…');
   await deleteFirstCard(page);
@@ -78,7 +78,7 @@ test('File › Open shows Trash as a folder: a deleted document is there, Restor
   await close();
 });
 
-test('Trash is pinned below the Files tree, opens in its place, restores from its menu, and goes back', async ({ browser }) => {
+test('Trash is pinned below the Files tree, opens in its place, restores from its menu, and goes back', { tag: '@heavy' }, async ({ browser }) => {
   const { page, app, close } = await guestWithDocument(browser, 'kept for later');
   await showSidebar(app);
   // Below the tree, outside it, at the bottom: always in view however long the tree is.

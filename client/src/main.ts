@@ -108,7 +108,7 @@ import { ChangedSinceNotice } from './ui/changedSinceNotice.ts';
 import { WatchBanner } from './ui/watchBanner.ts';
 import { IndexWorker } from './search/indexClient.ts';
 import { SearchLibrary, type SearchHit } from './search/searchLibrary.ts';
-import { searchableDocuments, type SourceDeps } from './search/sources.ts';
+import { searchableDocuments, searchableEntry, type SourceDeps } from './search/sources.ts';
 import { SearchPanel } from './ui/searchPanel.ts';
 import { countText, embedTitle, liveTitle, parseTagAddress } from '@golemdocs/docx';
 import { LoadingScreen } from './ui/loadingScreen.ts';
@@ -3965,6 +3965,12 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     await searchLibrary.sync(own);
     return searchLibrary.links(own, true);
   },
+  // Opening a document asks only about it: its own index, not a sync of every document's (which fetches each one the account has).
+  async linksOf(key) {
+    const entry = library.entries.find((e) => e.key === key);
+    if (!entry || entry.local?.encrypted || entry.cloud?.encrypted) return [];
+    return searchLibrary.liveLinksOf(searchableEntry(entry, searchSources));
+  },
   find: (title, from) => findByTitle(title, library.entries, linkPlacesFrom(from)),
   folder(path, from) {
     const id = resolveFolder(library.folders, path, linkPlacesFrom(from).from ?? []);
@@ -4255,15 +4261,28 @@ function checkLive(localId: string, opened = true): void {
     const giveUp = window.setTimeout(stop, 30_000);
     return;
   }
-  void liveKeeper
-    .mayHaveLive(entry.key)
-    .then(async (may) => {
-      if (!may) return;
-      const updated = await liveKeeper.check(entry.key);
-      // Counted only when a document is opened (how often blocks were out of date then).
-      if (opened) liveChecks.record(updated);
-    })
-    .catch((e: unknown) => console.error(e));
+  // In the background once the page is idle: nothing about opening waits for it, and it doesn't compete with the first pages.
+  const key = entry.key;
+  whenIdle(() => {
+    // Closed meanwhile: it is checked when opened again.
+    if (!sessions().some((x) => x.doc.localId === localId)) return;
+    void liveKeeper
+      .mayHaveLive(key)
+      .then(async (may) => {
+        if (!may) return;
+        const updated = await liveKeeper.check(key);
+        // Counted only when a document is opened (how often blocks were out of date then).
+        if (opened) liveChecks.record(updated);
+      })
+      .catch((e: unknown) => console.error(e));
+  });
+}
+
+/** Runs `task` once the page has nothing else to do (or after a second at most). */
+function whenIdle(task: () => void): void {
+  // Safari before 18 has no requestIdleCallback.
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(task, { timeout: 1000 });
+  else setTimeout(task, 200);
 }
 
 // --- Scripts (docs/live-blocks.md §8) -----------------------------------------------------------

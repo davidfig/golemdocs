@@ -180,3 +180,22 @@ test('entries are searched as the account\'s copy when that is what opens, else 
   await list[1]!.fromCloud!();
   assert.ok(calls.includes('index:S'));
 });
+
+test('one document’s live sources come from its own index, made if needed, without a sync of the others', async () => {
+  const store = memoryStore();
+  const lib = new SearchLibrary(store, indexFromBytes);
+  let othersRead = 0;
+  const other = doc('b', 'Other.md', 'plain words', 'l:1', { bytes: async () => (othersRead++, bytesOf('plain words')) });
+  const note = doc('a', 'Note.md', 'So far:\n\n![[Budget.xlsx]]');
+  assert.deepEqual(await lib.liveLinksOf(note), ['Budget.xlsx']);
+  assert.deepEqual(await lib.liveLinksOf(doc('c', 'Plain.md', 'no blocks here')), []);
+  assert.equal(othersRead, 0);
+  assert.equal(store.puts, 2);
+  // Asked again at the same version: the index kept is used, nothing is read or stored.
+  assert.deepEqual(await lib.liveLinksOf(doc('a', 'Note.md', 'never read', 'l:1', { bytes: async () => assert.fail('read again') })), ['Budget.xlsx']);
+  assert.equal(store.puts, 2);
+  // The same index serves a later sync, which then only makes the other one's.
+  await lib.sync([note, other]);
+  assert.equal(othersRead, 1);
+  assert.equal(store.puts, 3);
+});

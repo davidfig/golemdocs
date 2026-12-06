@@ -1546,3 +1546,20 @@ test('a workbook’s live range filled from another workbook keeps numbers, curr
   assert.equal(cell(4, 1).kind, Kind.String);
   assert.deepEqual((await cellsOfBook(out!)).rows[3].slice(1), ['2026-11-15', '$2,100.50']);
 });
+
+test('whether a document has live blocks is asked of that document alone, without every document’s links', async () => {
+  const asked: string[] = [];
+  const keeper = new LiveKeeper({
+    entries: () => [],
+    links: async () => assert.fail('every document’s links were asked for'),
+    linksOf: async (key) => (asked.push(key), key === 'n' ? ['Budget.xlsx'] : []),
+    find: () => undefined,
+    folder: () => null,
+    read: async () => null,
+    drawing: async () => null,
+    write: async () => false,
+  });
+  assert.equal(await keeper.mayHaveLive('n'), true);
+  assert.equal(await keeper.mayHaveLive('o'), false);
+  assert.deepEqual(asked, ['n', 'o']);
+});

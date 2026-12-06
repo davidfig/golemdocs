@@ -34,6 +34,11 @@ export interface KeeperDeps<E extends KeeperEntry> {
   owner?(): Promise<LiveOwner>;
   /** For each document with live blocks, the titles of their sources as written. */
   links(): Promise<ReadonlyMap<string, readonly string[]>>;
+  /**
+   * The titles one document's live blocks show, without bringing every document's index up to date as `links` does (a document
+   * being opened asks only about itself). Missing: taken from `links`.
+   */
+  linksOf?(key: string): Promise<readonly string[]>;
   /** The document a title names, as written in the document `from` (its folder counts for plain and relative titles). */
   find(title: string, from: E): E | undefined;
   /** The documents in the folder a path names, as written in `from`, and in its subfolders; null when there is no such folder. */
@@ -142,7 +147,8 @@ export class LiveKeeper<E extends KeeperEntry> {
 
   /** Whether a document has live blocks (so opening it is worth a check). */
   async mayHaveLive(key: string): Promise<boolean> {
-    return ((await this.deps.links()).get(key) ?? []).length > 0;
+    const titles = this.deps.linksOf ? await this.deps.linksOf(key) : (await this.deps.links()).get(key);
+    return (titles ?? []).length > 0;
   }
 
   /** The documents a document's blocks show, as written (for the public link's note: visitors see their last results). */

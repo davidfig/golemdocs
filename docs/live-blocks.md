@@ -257,7 +257,10 @@ background update leaves the open document deferred, unless this session updates
    second or two), it waits until editing pauses (about 30 seconds, to be tuned), or until the sheet is closed or the app is
    hidden.
 2. **Every app checks on open.** Opening a document compares its blocks' stamps with their sources and updates the stale
-   ones.
+   ones. It runs in the background once the page is idle, after the document is shown, and asks first whether the document
+   has live blocks from its own search index alone (`LiveKeeper.mayHaveLive` through `linksOf`, `SearchLibrary.liveLinksOf`):
+   never a sync of every document's index, which would fetch each one the account has. Only a document with blocks goes on
+   to the whole vault graph (for cycles).
 3. **The desktop app updates after a sync.** When a sync brings in a changed source (edited on the phone or the web), the
    desktop app updates its dependents in the vault, so an agent reading the folder sees current numbers without anyone
    opening the note.

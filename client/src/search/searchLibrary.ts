@@ -178,6 +178,24 @@ export class SearchLibrary {
   }
 
   /**
+   * The titles one document's live blocks show, from its own index, made first if it is missing or out of date (one document's
+   * worth of work, the account's index of it at most). Unlike `sync`, it leaves any pass that is running alone.
+   */
+  async liveLinksOf(doc: SearchableDocument): Promise<string[]> {
+    const all = await this.load();
+    let stored = all.get(doc.key);
+    if (stored?.stamp !== doc.stamp || stored.index.v !== INDEX_VERSION) {
+      const made = await this.make(doc).catch(() => null);
+      if (made) {
+        all.set(doc.key, made);
+        await this.store.put(doc.key, made).catch(() => {});
+        stored = made;
+      }
+    }
+    return Object.keys(stored?.index.s ?? {});
+  }
+
+  /**
    * The titles each of `docs` links to, as written in its links (from its index, so none is read; a document with no index yet is
    * absent). With `live`, only the titles its live blocks show (the vault graph: docs/live-blocks.md §5).
    */

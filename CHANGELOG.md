@@ -10,6 +10,10 @@
 
 - The "What changed" note's Review Changes… button is now Show Removed Text: it shows removed text struck through in red where it was, in the document itself, which you can keep editing. It used to open a read-only copy in a separate window.
 
+### Fixed
+
+- Opening a document no longer downloads the search index of every document in your account to check the opened one for live blocks. The check now reads only that document, in the background once it is open, so opening stays quick in a large vault, especially on a new computer.
+
 ## 0.61.0 - 2026-12-06
 
 ### Added

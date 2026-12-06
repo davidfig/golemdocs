@@ -191,11 +191,11 @@ A test that fails in the full run but passes when run alone (several times, on t
 | 2026-12-06 | `e2e/collab/changed-since.spec.ts` › changes made outside the app while the note is open are kept, add up, and stay through the person’s own typing | Failed again in the 0.60.1 release run, its heavy-pass retry too: the agent's second outside save (dropping "Sixth line.") had not reached the open note after 20 s. Passed alone. Twice in a row now: worth a look at how an outside save reaches an open note under load |
 | 2026-12-05 | `e2e/collab/comments.spec.ts` › comments panel › resolving marks a thread; it is hidden once another is open, until "Show resolved"; Reopen undoes it | Failed in pass one of the 0.60.0 release run, with side runs going (several timed out at 1 min together); passed its retry, and alone |
 | 2026-12-05 | `e2e/collab/comments.spec.ts` › comments panel › clicking a card selects the text the comment is on | Failed in pass one of the 0.60.0 release run, with side runs going (several timed out at 1 min together); passed its retry, and alone |
-| 2026-12-06 | `e2e/shell/app-shell.spec.ts` › accessibility basics › the page has header and main landmarks, a menu bar and labelled toolbars | Failed in pass one of the 0.60.2 release run (side runs going), passed its retry; alone, passed |
-| 2026-12-06 | `e2e/shell/debug.spec.ts` › debug overlays › corrupt saved flags are ignored and everything stays off | Failed in pass one of the 0.60.2 release run (side runs going), passed its retry; alone, passed |
-| 2026-12-06 | `e2e/files/new-kinds.spec.ts` › New never reuses a name already in the library, after a reload too | Failed in pass one of the 0.60.2 release run (side runs going), passed its retry; alone, passed |
-| 2026-12-06 | `e2e/collab/settings-sync.spec.ts` › a phone has settings of its own | Failed in pass one of the 0.60.2 release run (side runs going), passed its retry; alone, passed |
-| 2026-12-06 | `e2e/collab/signin.spec.ts` › signed in › the save indicator says saved to the cloud and the account menu names the account | Failed in pass one of the 0.60.2 release run (side runs going), passed its retry; alone, passed |
+| 2026-12-06 | `e2e/shell/app-shell.spec.ts` › accessibility basics › the page has header and main landmarks, a menu bar and labelled toolbars | Failed in pass one of the 0.61.0 release run (side runs going), passed its retry; alone, passed |
+| 2026-12-06 | `e2e/shell/debug.spec.ts` › debug overlays › corrupt saved flags are ignored and everything stays off | Failed in pass one of the 0.61.0 release run (side runs going), passed its retry; alone, passed |
+| 2026-12-06 | `e2e/files/new-kinds.spec.ts` › New never reuses a name already in the library, after a reload too | Failed in pass one of the 0.61.0 release run (side runs going), passed its retry; alone, passed |
+| 2026-12-06 | `e2e/collab/settings-sync.spec.ts` › a phone has settings of its own | Failed in pass one of the 0.61.0 release run (side runs going), passed its retry; alone, passed |
+| 2026-12-06 | `e2e/collab/signin.spec.ts` › signed in › the save indicator says saved to the cloud and the account menu names the account | Failed in pass one of the 0.61.0 release run (side runs going), passed its retry; alone, passed |
 
 ## Performance traces (`golem:*`)
 

@@ -93,7 +93,9 @@ function bump(version: string, site: boolean): string[] {
     replaceOnce('desktop/src-tauri/Cargo.lock', /(name = "golemdocs-desktop"\nversion = ")[^"]+(")/, `$1${version}$2`);
     touched.push(conf, 'desktop/src-tauri/Cargo.toml', 'desktop/src-tauri/Cargo.lock');
   }
-  const today = new Date().toISOString().slice(0, 10);
+  // Today on this computer's calendar (toISOString is UTC: tomorrow in a Pacific evening).
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   replaceOnce('CHANGELOG.md', heading, `## ${version} - ${today}`);
   touched.push('CHANGELOG.md');
   console.log(`Version ${version} set in ${touched.length} files${site ? ' (website only: the app stays as it is)' : ''}; the changelog entry is dated ${today}.`);

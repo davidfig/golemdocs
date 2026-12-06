@@ -98,7 +98,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.messageFor': '{account} のサインインの有効期限が切れました。ドキュメントは安全です。表示するには、もう一度サインインしてください。',
   'dialogs.signInExpired.close': '閉じる',
   'dialogs.changedSince.label': '変更点',
-  'dialogs.changedSince.notText': '前回見たときから変更されていますが、本文は変わっていません。',
+  'dialogs.changedSince.noText': '本文は変わっていません。',
   'dialogs.changedSince.since': '前回見たときから {count} 箇所のセクションが変わりました。',
   'dialogs.changedSince.outside': 'アプリの外で変更されました: {count} 箇所のセクション。',
   'dialogs.changedSince.outsideUpdating': 'アプリの外で変更中: これまでに {count} 箇所のセクション…',

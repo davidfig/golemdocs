@@ -98,7 +98,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.messageFor': 'Tu sesión de {account} ha caducado. Tus documentos están a salvo. Vuelve a iniciar sesión para verlos.',
   'dialogs.signInExpired.close': 'Cerrar',
   'dialogs.changedSince.label': 'Qué ha cambiado',
-  'dialogs.changedSince.notText': 'Ha cambiado desde la última vez que lo miró, pero no en su texto.',
+  'dialogs.changedSince.noText': 'El texto no ha cambiado.',
   'dialogs.changedSince.since.one': 'Desde la última vez que lo miró, ha cambiado {count} sección.',
   'dialogs.changedSince.since': 'Desde la última vez que lo miró, han cambiado {count} secciones.',
   'dialogs.changedSince.outside.one': 'Cambiado fuera de la aplicación: {count} sección.',

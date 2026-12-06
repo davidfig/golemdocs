@@ -98,7 +98,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.messageFor': '{account}의 로그인이 만료되었습니다. 문서는 안전합니다. 문서를 보려면 다시 로그인하세요.',
   'dialogs.signInExpired.close': '닫기',
   'dialogs.changedSince.label': '변경된 내용',
-  'dialogs.changedSince.notText': '마지막으로 본 이후 변경되었지만 본문은 바뀌지 않았습니다.',
+  'dialogs.changedSince.noText': '본문은 바뀌지 않았습니다.',
   'dialogs.changedSince.since': '마지막으로 본 이후 {count}개 섹션이 변경되었습니다.',
   'dialogs.changedSince.outside': '앱 밖에서 변경됨: {count}개 섹션.',
   'dialogs.changedSince.outsideUpdating': '앱 밖에서 변경 중: 지금까지 {count}개 섹션…',

@@ -119,7 +119,7 @@ export class ChangedSinceNotice {
       ? t(updating ? 'dialogs.changedSince.outsideUpdating' : 'dialogs.changedSince.outside', { count })
       : count
         ? t('dialogs.changedSince.since', { count })
-        : t('dialogs.changedSince.notText');
+        : t('dialogs.changedSince.noText');
     this.previous.hidden = this.next.hidden = this.position.hidden = this.removedButton.hidden = !count;
     if (!count) this.position.textContent = '';
   }

@@ -98,7 +98,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.signInExpired.messageFor': '{account} 的登录已过期。你的文档很安全。请重新登录以查看它们。',
   'dialogs.signInExpired.close': '关闭',
   'dialogs.changedSince.label': '更改内容',
-  'dialogs.changedSince.notText': '自你上次查看以来已更改，但正文没有变化。',
+  'dialogs.changedSince.noText': '正文没有变化。',
   'dialogs.changedSince.since': '自你上次查看以来，有 {count} 个部分发生了更改。',
   'dialogs.changedSince.outside': '在应用外更改：{count} 个部分。',
   'dialogs.changedSince.outsideUpdating': '正在应用外更改：目前 {count} 个部分…',

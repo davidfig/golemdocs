@@ -96,7 +96,7 @@ export const dialogs = {
   'dialogs.signInExpired.messageFor': 'Your sign-in for {account} has expired. Your documents are safe. Sign in again to see them.',
   'dialogs.signInExpired.close': 'Close',
   'dialogs.changedSince.label': 'What changed',
-  'dialogs.changedSince.notText': 'Changed since you last looked, but not in its text.',
+  'dialogs.changedSince.noText': 'No text changed.',
   'dialogs.changedSince.since.one': 'Since you last looked, {count} section changed.',
   'dialogs.changedSince.since': 'Since you last looked, {count} sections changed.',
   'dialogs.changedSince.outside.one': 'Changed outside the app: {count} section.',

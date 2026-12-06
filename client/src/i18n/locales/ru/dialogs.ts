@@ -98,7 +98,7 @@ export const dialogs: Catalog = {
   'dialogs.signInExpired.messageFor': 'Срок действия входа для {account} истёк. Ваши документы в безопасности. Войдите снова, чтобы увидеть их.',
   'dialogs.signInExpired.close': 'Закрыть',
   'dialogs.changedSince.label': 'Что изменилось',
-  'dialogs.changedSince.notText': 'Изменён с тех пор, как вы смотрели в последний раз, но не в тексте.',
+  'dialogs.changedSince.noText': 'Текст не изменился.',
   'dialogs.changedSince.since.one': 'С тех пор как вы смотрели в последний раз, изменился {count} раздел.',
   'dialogs.changedSince.since.few': 'С тех пор как вы смотрели в последний раз, изменилось {count} раздела.',
   'dialogs.changedSince.since.many': 'С тех пор как вы смотрели в последний раз, изменилось {count} разделов.',

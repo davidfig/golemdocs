@@ -9,6 +9,7 @@
 ### Fixed
 
 - An open document now always takes in a save made elsewhere (an agent writing to the vault folder, another device). When the app was busy, a second save could be missed, and the document kept showing the older text until it was opened again.
+- Tools › Thesaurus (Shift+F7) pressed straight after moving the caret now looks up the word at the caret, rather than what was selected a moment before.
 
 ## 0.62.0 - 2026-12-06
 

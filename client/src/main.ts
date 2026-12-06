@@ -8255,6 +8255,9 @@ const thesaurusDialog = new ThesaurusDialog(document.body, {
       if (!textView.selectedText) textView.selectWord();
       return textView.selectedText ?? '';
     }
+    // The selection shown here lags the keys pressed before Shift+F7 (moving the caret off a selection, say): it is read once the
+    // worker has answered every one of them, or a word that is no longer selected would be looked up.
+    await worker.ping().catch(() => {});
     if (!session.selection.text) {
       // Updates for earlier commands (moving the caret) may come first: wait for the word, for a second at most.
       const until = performance.now() + 1000;

@@ -349,8 +349,9 @@ export class Chrome {
 
   /**
    * Mac app with the title row hidden: the window's buttons sit in whatever is now at the window's top, so they are centred in it,
-   * with as much room above them as below. That is the first toolbar, or with none shown, the panes' headers (above their bottom
-   * line: 1px of border and 2px of accent when active, panes.css). With the row shown, macOS places them for it.
+   * with as much room above them as below. That is the first toolbar, or with none shown, the panes' headers above their 1px
+   * border, where their titles are centred (the active pane's accent line is an inset shadow over that, panes.css). With the row
+   * shown, macOS places them for it.
    */
   private placeWindowButtons(): void {
     if (!this.macWindow) return;
@@ -358,7 +359,7 @@ export class Chrome {
     if (this.titleRowHidden) {
       const toolbar = this.toolbarsEl.hidden ? undefined : this.toolbars.find((t) => !t.el.hidden && t.el.getClientRects().length > 0);
       const rect = toolbar?.el.getBoundingClientRect();
-      row = rect && rect.height > 0 ? Math.round(2 * (rect.top + rect.height / 2)) : HEADER - 3;
+      row = rect && rect.height > 0 ? Math.round(2 * (rect.top + rect.height / 2)) : HEADER - 1;
     }
     if (row === this.buttonRow) return;
     this.buttonRow = row;

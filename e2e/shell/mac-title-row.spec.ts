@@ -146,8 +146,8 @@ test('hidden, the window buttons are centred in what is at the top: the first to
   await expect.poll(last).toBe(Math.round(2 * (box.y + box.height / 2)));
   await app.run('view.toolbars');
   await app.idle();
-  // A pane header is 28px: centred above its 1px border and 2px accent line.
-  await expect.poll(last).toBe(25);
+  // A pane header is 28px: centred above its 1px border, like its title.
+  await expect.poll(last).toBe(27);
   await app.run('view.titleBar');
   await app.idle();
   await expect.poll(last).toBe(null);

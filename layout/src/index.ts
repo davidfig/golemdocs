@@ -8,6 +8,7 @@ export { FontSet, FALLBACK_FAMILY, type FontFileLoader, type FontJsonLoader, typ
 export type * from './fonts/fontTypes.ts';
 export { invalidateStyles, layoutDocument, LayoutSession, type DocumentLayout, type LayoutOptions, type PageStart, type RunResult, type SectionGeometry } from './document.ts';
 export * from './offsets.ts';
+export type { ShownText } from './runs.ts';
 export { formattingMarksOn, setFormattingMarks } from './marks.ts';
 export { reflowBreaks, reflowDefaults, reflowMeasure, reflowPieceWidth, reflowWidth, setReflow, setReflowWidth, withReflow, type Reflow, type ReflowSettings } from './reflow.ts';
 export { layoutParagraph, type LineLayout, type ParagraphLayout } from './paragraph.ts';

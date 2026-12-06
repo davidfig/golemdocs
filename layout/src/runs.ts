@@ -35,6 +35,17 @@ export interface CollectedText {
   spans: SourceSpan[];
 }
 
+/**
+ * Text drawn in a paragraph that is not in it (docs/track-changes.md): removed text shown where it was. It stands for no model
+ * positions: it is laid out at `offset`, before the paragraph's own text there, in `properties` (resolved through the paragraph's
+ * style). A line break in it starts a new line.
+ */
+export interface ShownText {
+  offset: number;
+  text: string;
+  properties: RunProperties;
+}
+
 /** w:ptab: a tab to a position relative to the margins or indents, not to tab stops. */
 export interface PositionalTab {
   alignment: 'left' | 'center' | 'right';
@@ -105,11 +116,17 @@ export class TextCollector {
   private model = 0;
   /** The runs being collected are the text of a tag. */
   private inTag = false;
+  /** Shown text still to come, by offset (see `ShownText`), and the next one's index. */
+  private readonly shown: readonly ShownText[];
+  private nextShown = 0;
 
   constructor(
     private readonly ctx: LayoutContext,
     private readonly paragraphStyle: string | undefined,
-  ) {}
+    shown: readonly ShownText[] = [],
+  ) {
+    this.shown = shown.length > 1 ? [...shown].sort((a, b) => a.offset - b.offset) : shown;
+  }
 
   /** Index of a run's style, from its direct formatting (resolved through styles, cached). */
   style(direct: RunProperties): number {
@@ -138,11 +155,37 @@ export class TextCollector {
     this.length += text.length;
   }
 
-  /** Appends text that stands for model positions [model, model + modelLength). */
+  /** Appends text that stands for model positions [model, model + modelLength). Shown text at those positions goes in where it belongs. */
   private emit(text: string, style: number, model: number, modelLength: number, isText: boolean): void {
     if (!text) return;
+    this.showUpTo(model);
+    // Shown text inside a stretch of text: the text is split around it.
+    while (isText && this.nextShown < this.shown.length) {
+      const at = this.shown[this.nextShown].offset - model;
+      if (at <= 0 || at >= modelLength) break;
+      this.emit(text.slice(0, at), style, model, at, true);
+      text = text.slice(at);
+      model += at;
+      modelLength -= at;
+      this.showUpTo(model);
+    }
     this.spans.push({ visible: this.length, model, length: text.length, modelLength, text: isText });
     this.append(text, style);
+  }
+
+  /** Puts in the shown text at or before model offset `model` not put in yet: each a span that stands for no model positions. */
+  private showUpTo(model: number): void {
+    while (this.nextShown < this.shown.length && this.shown[this.nextShown].offset <= model) {
+      const shown = this.shown[this.nextShown++];
+      if (!shown.text) continue;
+      this.spans.push({ visible: this.length, model: shown.offset, length: shown.text.length, modelLength: 0, text: false });
+      this.append(shown.text, this.style(shown.properties));
+    }
+  }
+
+  /** Puts in the shown text left after the paragraph's last content (call once the inlines are collected). */
+  endShown(): void {
+    this.showUpTo(Infinity);
   }
 
   get position(): number {

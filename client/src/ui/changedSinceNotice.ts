@@ -1,8 +1,9 @@
 // The changes shown in a document (docs/unread.md, "What changed"): a note at the bottom of the window, as the other notes there, saying
 // how many sections changed, since the person last looked or from outside the app while the document was open (an agent at work: the
 // note says it is still updating while changes keep coming). Previous and Next put the caret at each section in turn and read out what is
-// in it: the way through the changes without a pointer, or without seeing them. Review Changes… shows every change in place, new text
-// underlined and gone text struck through (`showChangesCopy`). Closing it takes the changes away: the person is done with them.
+// in it: the way through the changes without a pointer, or without seeing them. Show Removed Text draws the gone text where it was, struck
+// through, in the document itself (docs/track-changes.md); off, a small triangle marks where it was. Closing the note takes the changes
+// away: the person is done with them.
 
 import { t } from '../i18n/index.ts';
 import type { ReviewSummary, SectionAt } from '../layout/protocol.ts';
@@ -19,8 +20,8 @@ export interface ChangedSinceActions {
   closed(): void;
   /** Puts the caret at the next section (or the one before). */
   go(backward: boolean): Promise<SectionAt | null>;
-  /** Shows every change in place. */
-  review(): void;
+  /** Removed text is drawn where it was, struck through (or marked by a triangle). */
+  showRemoved(on: boolean): void;
 }
 
 export class ChangedSinceNotice {
@@ -29,7 +30,9 @@ export class ChangedSinceNotice {
   private readonly position = h('span', { class: 'wm-changed-since-position' });
   private readonly previous = iconButton('wm-button wm-changed-since-step', CHEVRON_BACK_ICON, t('dialogs.changedSince.previous'));
   private readonly next = iconButton('wm-button wm-changed-since-step', CHEVRON_ICON, t('dialogs.changedSince.next'));
-  private readonly reviewButton = h('button', { class: 'wm-button', text: t('dialogs.changedSince.review'), attrs: { type: 'button' } });
+  private readonly removedButton = h('button', { class: 'wm-button', text: t('dialogs.changedSince.showRemoved'), attrs: { type: 'button', 'aria-pressed': 'false', title: t('dialogs.changedSince.showRemovedTip') } });
+  /** Removed text is shown where it was: the person's choice, kept for every document while the app is open. */
+  private removedShown = false;
   private actions: ChangedSinceActions | null = null;
   private summary: ReviewSummary | null = null;
   private updatingUntil = 0;
@@ -40,7 +43,7 @@ export class ChangedSinceNotice {
     this.el.append(
       close,
       this.message,
-      h('div', { class: 'wm-version-notice-actions wm-changed-since-actions' }, h('span', { class: 'wm-changed-since-steps' }, this.previous, this.position, this.next), this.reviewButton),
+      h('div', { class: 'wm-version-notice-actions wm-changed-since-actions' }, h('span', { class: 'wm-changed-since-steps' }, this.previous, this.position, this.next), this.removedButton),
     );
     for (const [button, backward] of [[this.previous, true], [this.next, false]] as const)
       button.addEventListener('click', async () => {
@@ -54,7 +57,11 @@ export class ChangedSinceNotice {
       this.hide();
       actions?.closed();
     });
-    this.reviewButton.addEventListener('click', () => this.actions?.review());
+    this.removedButton.addEventListener('click', () => {
+      this.removedShown = !this.removedShown;
+      this.removedButton.setAttribute('aria-pressed', String(this.removedShown));
+      this.actions?.showRemoved(this.removedShown);
+    });
     this.el.hidden = true;
     parent.append(this.el);
     keepAboveFooter(this.el);
@@ -63,6 +70,10 @@ export class ChangedSinceNotice {
   /** Shows the changes `summary` tells of (again, when they changed: read out then too). */
   show(summary: ReviewSummary, actions: ChangedSinceActions): void {
     const same = this.shown && this.actions === actions && this.summary?.sections === summary.sections && this.summary.outside === summary.outside;
+    // A document shown for the first time draws its removed text as the person last chose.
+    if (this.actions !== actions) actions.showRemoved(this.removedShown);
+    // Fewer or more sections (one accepted or rejected): the place among them is no longer known.
+    if (this.summary && this.summary.sections !== summary.sections) this.position.textContent = '';
     this.actions = actions;
     this.summary = summary;
     if (summary.fresh) this.updating();
@@ -109,7 +120,7 @@ export class ChangedSinceNotice {
       : count
         ? t('dialogs.changedSince.since', { count })
         : t('dialogs.changedSince.notText');
-    this.previous.hidden = this.next.hidden = this.position.hidden = this.reviewButton.hidden = !count;
+    this.previous.hidden = this.next.hidden = this.position.hidden = this.removedButton.hidden = !count;
     if (!count) this.position.textContent = '';
   }
 }

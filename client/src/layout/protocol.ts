@@ -411,8 +411,12 @@ export type ToWorker =
   | { type: 'outsideChanges'; doc: number; begin: boolean }
   /** Puts the caret at the next (or previous) section of the changes being shown; answered with `goneToSince`. */
   | { type: 'goToSince'; doc: number; request: number; backward: boolean }
-  /** A copy of the document showing every change being shown in place, as a .docx; answered with `compareCopy`. */
-  | { type: 'compareCopy'; doc: number; request: number }
+  /** Removed text among the changes being shown is drawn where it was, struck through (else marked by a triangle). */
+  | { type: 'showRemoved'; doc: number; on: boolean }
+  /** Accepts the change at the point of the last right-click menu (`spellAt`), or every change (`all`): it is no longer shown. */
+  | { type: 'acceptChange'; doc: number; all: boolean }
+  /** Rejects the change at the point of the last right-click menu, or every change (`all`): an edit undoes it (docs/track-changes.md). */
+  | { type: 'rejectChange'; doc: number; all: boolean }
   /** The stored document an embed asked for (`embed`), or none; its bytes are the file as stored. */
   | { type: 'embedFile'; request: number; file: { name: string; bytes: ArrayBuffer } | null }
   /** What is wrong in each of some lines of a plain text file (no document is involved): `sample` is the beginning of the file, which says its language. `at` asks instead for the problem under an offset of the line `texts[at.index]`. */
@@ -492,7 +496,7 @@ export interface SelectionUpdate {
   /** Formatting at the caret or across the selection, for the toolbar. */
   format: FormatState;
   /** Set once after a `spellNext`: what is wrong at the selection, or null when nothing more is. */
-  spell?: { issue: SpellIssue | null; /** After a `spellAt`: for the right-click menu, not the dialog. */ menu?: boolean; /** After a `spellAt`: the point is in an editable table (the caret is moved there unless it was already in the selection), so the menu can offer the table's commands. */ table?: boolean; /** After a right-click `spellAt` on no mistake in editable text: the word under the point (its paragraph among the document's, and where it is in it), for its synonyms. */ word?: { text: string; paragraph: number; from: number; to: number }; /** After a right-click `spellAt` in a live block of an editable document: its source, for Stop Updating (the caret is put in it). */ live?: string };
+  spell?: { issue: SpellIssue | null; /** After a `spellAt`: for the right-click menu, not the dialog. */ menu?: boolean; /** After a `spellAt`: the point is in an editable table (the caret is moved there unless it was already in the selection), so the menu can offer the table's commands. */ table?: boolean; /** After a right-click `spellAt` on no mistake in editable text: the word under the point (its paragraph among the document's, and where it is in it), for its synonyms. */ word?: { text: string; paragraph: number; from: number; to: number }; /** After a right-click `spellAt` in a live block of an editable document: its source, for Stop Updating (the caret is put in it). */ live?: string; /** After a right-click `spellAt` on a change being shown in an editable document (new text, or removed text): for Accept and Reject Change. */ change?: 'added' | 'removed' };
   /** The squiggles under what is wrong (check-as-you-type): page id, x, y, width, height, kind (0 spelling, 1 grammar) per mark. */
   spellMarks?: Float64Array;
   /** Set once after `getProperties`. */
@@ -655,8 +659,6 @@ export type FromWorker =
   | { type: 'changedSince'; request: number; result: ReviewSummary | null }
   /** The answer to `goToSince`: what is in the section the caret went to, which one it is and how many there are (null: none). */
   | { type: 'goneToSince'; request: number; result: SectionAt | null }
-  /** The answer to `compareCopy` (null: nothing to show). */
-  | { type: 'compareCopy'; request: number; bytes: ArrayBuffer | null }
   /** The answer to a `spellText`: the marks of every line (a language whose dictionary is still loading has none yet, and `loading` says so), or the problem at `at`. */
   | { type: 'spellText'; request: number; marks: TextMark[][]; issue: SpellIssue | null; loading: boolean }
   /** The answer to a `thesaurus`: the word's meanings, null when the thesaurus doesn't have it, or `failed` when the thesaurus could not be loaded. */

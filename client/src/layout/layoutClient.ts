@@ -496,13 +496,19 @@ export class LayoutChannel {
     );
   }
 
-  /** A copy of the document with every change shown in place (new text underlined, gone text struck through), as .docx bytes. */
-  compareCopy(): Promise<ArrayBuffer | null> {
-    const doc = this.doc;
-    return this.connection.ask(
-      (request) => ({ type: 'compareCopy', doc, request }),
-      (answer) => (answer as Extract<Answer, { type: 'compareCopy' }>).bytes,
-    );
+  /** Removed text among the changes shown is drawn where it was, struck through (else a triangle marks where it was). */
+  showRemoved(on: boolean): void {
+    this.connection.send({ type: 'showRemoved', doc: this.doc, on });
+  }
+
+  /** Accepts the change at the point of the last right-click menu, or every change shown (`all`). */
+  acceptChange(all: boolean): void {
+    this.connection.send({ type: 'acceptChange', doc: this.doc, all });
+  }
+
+  /** Rejects the change at the point of the last right-click menu, or every change shown (`all`): an edit puts it back as it was. */
+  rejectChange(all: boolean): void {
+    this.connection.send({ type: 'rejectChange', doc: this.doc, all });
   }
 
   /** A message about this channel's document (the connection routes them by number). */

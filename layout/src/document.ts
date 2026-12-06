@@ -31,6 +31,7 @@ import { isCjk, type CjkLang } from './fonts/cjk.ts';
 import { addEmoji, emojiAt, isInvisible, MAYBE_EMOJI } from './fonts/emoji.ts';
 import type { FaceMetrics } from './fonts/faceMetrics.ts';
 import { REFLOW_BREAK_GAP, REFLOW_SIDE, REFLOW_VERTICAL, REFLOW_VERTICAL_MEASURED, reflowDefaults, reflowPieceWidth, type Reflow } from './reflow.ts';
+import type { ShownText } from './runs.ts';
 import { emitLine, layoutParagraph, ParagraphCache, type FloatSpec, type ParagraphLayout, emitBoxBottom, emitBoxJoin, emitBoxTop, sameBox, type BorderBox } from './paragraph.ts';
 import { clearTableStyles, cutBox, emitBox, emitRow, emitRowSlice, flattenBlocks, layoutBox, layoutTable, type BoxLayout, type TableLayout } from './table.ts';
 
@@ -590,6 +591,7 @@ export class LayoutSession {
       lists: new ListCounter(resolver),
       defaultTabStop: doc.settings.defaultTabStop / 20,
       paragraphCache: this.paragraphCache,
+      shown: new Map(),
     };
     this.measureCtx = { ...this.ctx, lists: null, fields: { page: 1, pages: 1 } };
     for (const [part, hf] of doc.headersFooters) if (hasFields(hf.children)) this.partsWithFields.add(part);
@@ -781,6 +783,23 @@ export class LayoutSession {
       for (const bold of [false, true]) for (const italic of [false, true]) faces.add(this.fonts.resolve({ font, bold, italic }).face);
     }
     await this.fonts.ensure(faces);
+  }
+
+  /**
+   * Sets the text shown in paragraphs that is not in them (`ShownText`: removed text drawn where it was), all of it: paragraphs not in
+   * `shown` show none. Lays out again only the paragraphs whose shown text changed.
+   */
+  setShownText(shown: ReadonlyMap<Paragraph, readonly ShownText[]>): void {
+    const current = this.ctx.shown!;
+    const key = (list: readonly ShownText[] | undefined) => (list?.length ? JSON.stringify(list) : '');
+    const changed = new Set<Paragraph>();
+    // One no longer laid out (gone from the document) has nothing to lay out again.
+    for (const [paragraph, list] of current) if (key(list) !== key(shown.get(paragraph)) && (shown.has(paragraph) || this.pageOfParagraph.has(paragraph))) changed.add(paragraph);
+    for (const [paragraph, list] of shown) if (key(list) !== key(current.get(paragraph))) changed.add(paragraph);
+    // Changed in place: every context made from this one (the measuring one, a table cell's) holds the same map.
+    current.clear();
+    for (const [paragraph, list] of shown) if (list.length) current.set(paragraph, list);
+    if (changed.size) this.invalidate(changed);
   }
 
   /** Call after changing styles, numbering or the theme. */

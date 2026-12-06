@@ -369,9 +369,10 @@ function layoutParagraphUncached(
   label: import('@golemdocs/docx').ListLabel | undefined,
 ): ParagraphLayout {
   const resolver = ctx.resolver;
-  const collector = new TextCollector(ctx, props.style);
+  const collector = new TextCollector(ctx, props.style, ctx.shown?.get(paragraph));
   const markStyle = collector.style(props.runProperties ?? {});
   collector.inlines(paragraph.children);
+  collector.endShown();
 
   // List label, drawn in the paragraph mark's formatting plus the level's.
   let labelLength = 0;

@@ -2,21 +2,25 @@
 // (as transferable GPU-ready buffers) and selection geometry to the page. Everything heavy
 // happens here, so the page keeps rendering and responding while a document lays out.
 
-import { isMathInline, paragraphLength, paragraphsIn, sha256Hex, sharedMediaHash, sharedMediaPart, paragraphText, plainText, type DocumentProperties, type Inline, type Paragraph, runPropertiesAt, StyleResolver, WordDocument, type ParagraphProperties, type RunProperties } from '@golemdocs/docx';
+import { findContainer, isMathInline, paragraphLength, paragraphsIn, sha256Hex, sharedMediaHash, sharedMediaPart, paragraphText, plainText, type DocumentProperties, type Inline, type Paragraph, runPropertiesAt, StyleResolver, WordDocument, type ParagraphProperties, type RunProperties } from '@golemdocs/docx';
 import { Editor, type Command } from '@golemdocs/editor';
 import { wordRange } from '@golemdocs/editor/textUnits';
 import {
   changeSections,
   changesFrom,
+  changeAt,
   changesSince,
-  compareOps,
   diffDocuments,
   emptyChanges,
   joinChanges,
   mapChanges,
   oldParagraphs,
+  rejectOps,
+  REMOVED_FORMAT,
   Replica,
   ROOM_POLICY,
+  withoutChanges,
+  type Change,
   type ChangeSection,
   type ChangeSet,
   type ClientMessage,
@@ -48,6 +52,7 @@ import {
   type EncodedPage,
   PageLayout,
   type FaceDescriptor,
+  type ShownText,
 } from '@golemdocs/layout';
 import { exportDocument, importDocument, type Format } from '../formats/convert.ts';
 import type { PdfView } from '../formats/pdfPages.ts';
@@ -233,6 +238,9 @@ const liveSource: SourceLookup = async (title) => {
   const drawing = /\.svgz?$/i.test(file.name) ? await (await import('../formats/vectorDoc.ts')).storedDrawing(bytes) : null;
   return { name: file.name, bytes, ...(drawing && { drawing }) };
 };
+
+/** Every change of a set, one by one. */
+const everyChange = (set: ChangeSet): Change[] => [...set.added.map((added) => ({ added })), ...set.removed.map((removed) => ({ removed }))];
 
 /**
  * Changes shown in a document that came together (since the person last looked, one change from outside, the AI chat's edits). The
@@ -526,6 +534,10 @@ class OpenDocument {
   private reviewPacked: { flushes: number; set: ChangeSet; rects: Float64Array; removed: Float64Array } | null = null;
   /** How many sections the page was last told of. */
   private reviewTold = -1;
+  /** Removed text is drawn where it was, struck through (docs/track-changes.md), rather than marked by a triangle. */
+  private showRemoved = false;
+  /** Where the last right click was in the text (paragraph id and offset), for Accept and Reject Change. */
+  private menuAt: Pos | null = null;
   /** Bumped each time laid-out pages are sent. */
   private flushes = 0;
   /** Where the top of the view was in the text before that change (a position, and how far below its line), kept there until it is laid out. */
@@ -635,6 +647,7 @@ class OpenDocument {
     if (this.pumping) return;
     this.pumping = true;
     try {
+      this.syncShown();
       while (session.needsLayout && !this.closed) {
         const result = await session.run({
           onPage: (page) => this.pending.push(page),
@@ -798,7 +811,8 @@ class OpenDocument {
         const at = editor.caretAt(r.at);
         return at ? [at.page.id, at.x, at.y, at.height] : [];
       });
-      this.reviewPacked = { flushes: this.flushes, set, rects: pack(set.added), removed: Float64Array.from(carets) };
+      // Removed text drawn where it was needs no mark of where it was.
+      this.reviewPacked = { flushes: this.flushes, set, rects: pack(set.added), removed: Float64Array.from(this.showRemoved ? [] : carets) };
     }
     // Copies: the ones sent go to the page.
     return { rects: this.reviewPacked.rects.slice(), age: 0, still: true, removed: this.reviewPacked.removed.slice() };
@@ -832,6 +846,7 @@ class OpenDocument {
       if (parts.length !== review.parts.length) {
         review.parts = parts;
         this.reviewJoined = null;
+        this.relayShown();
       }
       this.tellReview();
     });
@@ -879,6 +894,12 @@ class OpenDocument {
     this.review = this.review ? { parts: [...this.review.parts, part], outside: this.review.outside || outside } : { parts: [part], outside };
     this.reviewJoined = null;
     this.reviewPacked = null;
+    this.relayShown();
+  }
+
+  /** The removed text shown changed: laid out again once what is under way is done (`pump` gives the layout the new set). */
+  private relayShown(): void {
+    if (this.showRemoved) queueMicrotask(() => !this.closed && void this.pump());
   }
 
   /** `changesSince`'s answer as a change set of the open document, by paragraph id. */
@@ -886,7 +907,7 @@ class OpenDocument {
     const replica = this.replica!;
     return {
       added: found.added.map((a) => ({ paragraph: replica.id(a.paragraph), from: a.from, to: a.to })),
-      removed: found.removed.map((r) => ({ at: { paragraph: replica.id(r.paragraph), offset: r.offset }, text: r.text, ...(r.block && { block: r.block }) })),
+      removed: found.removed.map((r) => ({ at: { paragraph: replica.id(r.paragraph), offset: r.offset }, text: r.text, ...(r.raw !== undefined && { raw: r.raw }), ...(r.block && { block: r.block }) })),
     };
   }
 
@@ -941,6 +962,7 @@ class OpenDocument {
     this.reviewJoined = null;
     this.reviewPacked = null;
     this.reviewTold = -1;
+    this.relayShown();
     this.sendSelection();
   }
 
@@ -980,28 +1002,103 @@ class OpenDocument {
     };
   }
 
-  /** A copy of the document showing the changes being shown in place (changeSet.ts, `compareOps`), as a .docx, or null. */
-  async compareCopy(): Promise<Uint8Array | null> {
-    const { document, replica } = this;
+  /** Removed text drawn where it was, struck through, or marked by a triangle (docs/track-changes.md). */
+  setShowRemoved(on: boolean): void {
+    if (this.showRemoved === on) return;
+    this.showRemoved = on;
+    this.reviewPacked = null;
+    void this.pump();
+    this.sendSelection();
+  }
+
+  /** Gives the layout the removed text to draw where it was (none, while it is not shown or there are no changes). */
+  private syncShown(): void {
+    const { session, replica } = this;
+    if (!session || !replica) return;
+    const shown = new Map<Paragraph, ShownText[]>();
+    const set = this.showRemoved ? this.reviewSet() : null;
+    for (const passage of set?.removed ?? []) {
+      const paragraph = replica.paragraph(passage.at.paragraph);
+      if (!paragraph) continue;
+      const length = paragraphLength(paragraph);
+      const lines = passage.text.split('\n');
+      const block = passage.block;
+      const offset = block ? (block.after ? length : 0) : Math.min(passage.at.offset, length);
+      const text = block ? (block.after ? `\n${lines.join('\n')}` : `${lines.join('\n')}\n`) : (passage.raw ?? lines.join(' '));
+      const properties = { ...(runPropertiesAt(paragraph, offset) ?? {}), ...REMOVED_FORMAT, underline: undefined, highlight: undefined, shading: undefined };
+      const list = shown.get(paragraph) ?? [];
+      list.push({ offset, text, properties });
+      shown.set(paragraph, list);
+    }
+    session.setShownText(shown);
+  }
+
+  /** The change under the point the menu was asked for, if the document can be edited. */
+  private menuChange(): Change | null {
     const set = this.reviewSet();
-    if (!document || !replica || !set || this.closed) return null;
-    const copy = await WordDocument.read(await document.write());
-    const mine = paragraphsIn(document.body);
-    const theirs = paragraphsIn(copy.body);
-    // The copy's paragraphs are the document's, in the same order.
-    const copyReplica = new Replica(copy);
-    const index = new Map(mine.map((p, i) => [replica.id(p), i] as const));
-    const id = (paragraph: string) => {
-      const i = index.get(paragraph);
-      const p = i === undefined ? undefined : theirs[i];
-      return p ? copyReplica.id(p) : null;
-    };
-    const read = {
-      length: (paragraph: string) => paragraphLength(copyReplica.paragraph(paragraph)!),
-      properties: (paragraph: string) => copyReplica.paragraph(paragraph)!.properties,
-    };
-    copyReplica.edit(compareOps(set, id, read, () => copyReplica.newId()));
-    return copy.write();
+    if (!set || !this.menuAt || this.readOnly || this.annotator || !FORMATS[this.format as DocumentKind]?.editable) return null;
+    return changeAt(set, this.menuAt);
+  }
+
+  /** Drops changes from those being shown (each part), and tells the page if their sections changed. */
+  private dropChanges(changes: readonly Change[]): void {
+    const review = this.review;
+    if (!review) return;
+    for (const part of review.parts) part.set = withoutChanges(part.set, changes);
+    this.reviewJoined = null;
+    this.reviewPacked = null;
+    this.tellReview();
+  }
+
+  /** Accepts the change at the menu's point (or every change, `all`): it is no longer shown. */
+  acceptChange(all: boolean): void {
+    const set = this.reviewSet();
+    if (!set) return;
+    const changes = all ? everyChange(set) : [this.menuChange()].filter((c): c is Change => !!c);
+    if (!changes.length) return;
+    this.dropChanges(changes);
+    void this.pump();
+    this.sendSelection();
+  }
+
+  /**
+   * Rejects the change at the menu's point (or every change, `all`): one edit undoes it, new text deleted and removed text put back
+   * (`rejectOps`). It is dropped from the changes shown first, so the text put back is not then shown as new.
+   */
+  rejectChange(all: boolean): void {
+    const { editor, replica } = this;
+    const set = this.reviewSet();
+    if (!editor || !replica || !set || this.readOnly || this.annotator || this.closed || !FORMATS[this.format as DocumentKind]?.editable) return;
+    const changes = all ? everyChange(set) : [this.menuChange()].filter((c): c is Change => !!c);
+    if (!changes.length) return;
+    // Only what is still in the document: a change on a paragraph gone since can't be undone here.
+    const present = changes.filter((c) => replica.paragraph('added' in c ? c.added.paragraph : c.removed.at.paragraph));
+    const order = new Map(editor.paragraphs().map((p, i) => [p, i] as const));
+    const paragraph = (id: string) => replica.paragraph(id)!;
+    const ops = rejectOps(
+      present,
+      {
+        length: (id) => paragraphLength(paragraph(id)),
+        text: (id) => paragraphText(paragraph(id)),
+        properties: (id) => paragraph(id).properties,
+        runProperties: (id, offset) => runPropertiesAt(paragraph(id), offset) ?? {},
+        before: (id) => {
+          const p = paragraph(id);
+          const container = findContainer(editor.doc.body, p);
+          const previous = container?.[container.indexOf(p) - 1];
+          return previous?.kind === 'paragraph' ? replica.id(previous) : null;
+        },
+        order: (id) => order.get(paragraph(id)) ?? -1,
+      },
+      () => replica.newId(),
+    );
+    this.dropChanges(changes);
+    if (ops.length) {
+      editor.applyOps(ops);
+      this.edited = true;
+    }
+    void this.pump();
+    this.sendSelection();
   }
 
   sendSelection(): void {
@@ -2804,6 +2901,12 @@ class OpenDocument {
         break;
       }
     }
+    // On a change being shown (docs/track-changes.md): the menu offers to accept or reject it, and every change.
+    if (!hover && hit && this.replica && this.review) {
+      this.menuAt = { paragraph: this.replica.id(hit.paragraph), offset: hit.offset };
+      const change = this.menuChange();
+      if (change) this.spell = { ...this.spell, change: 'added' in change ? 'added' : 'removed' };
+    }
     this.reveal = false;
     this.sendSelection();
   }
@@ -4161,16 +4264,14 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
     case 'goToSince':
       post({ type: 'goneToSince', request: message.request, result: target ? target.goToSince(message.backward) : null });
       break;
-    case 'compareCopy':
-      void (target ? target.compareCopy() : Promise.resolve(null))
-        .catch((e: unknown) => {
-          console.error(e);
-          return null;
-        })
-        .then((bytes) => {
-          const buffer = bytes ? bytes.slice().buffer : null;
-          post({ type: 'compareCopy', request: message.request, bytes: buffer }, buffer ? [buffer] : []);
-        });
+    case 'showRemoved':
+      target?.setShowRemoved(message.on);
+      break;
+    case 'acceptChange':
+      target?.acceptChange(message.all);
+      break;
+    case 'rejectChange':
+      target?.rejectChange(message.all);
       break;
     case 'refresh':
       void (target ? target.refresh(message.source, message.view, message.changes, message.undoable, message.quiet) : Promise.resolve(false))

@@ -105,7 +105,6 @@ import { UpdateNotice } from './ui/updateNotice.ts';
 import { SharedDeviceNotice } from './ui/sharedDeviceNotice.ts';
 import { SignInExpiredNotice } from './ui/signInExpiredNotice.ts';
 import { ChangedSinceNotice } from './ui/changedSinceNotice.ts';
-import { showChangesCopy } from './ui/changesCopy.ts';
 import { WatchBanner } from './ui/watchBanner.ts';
 import { IndexWorker } from './search/indexClient.ts';
 import { SearchLibrary, type SearchHit } from './search/searchLibrary.ts';
@@ -2430,7 +2429,9 @@ function showChangedSince(s: DocumentSession): void {
       if (s.doc === doc) s.channel.clearSince();
     },
     go: (backward) => (s.doc === doc ? s.channel.goToSince(backward) : Promise.resolve(null)),
-    review: () => showChangesCopy(doc.name, s.doc === doc ? s.channel.compareCopy().catch(() => null) : Promise.resolve(null)),
+    showRemoved: (on) => {
+      if (s.doc === doc) s.channel.showRemoved(on);
+    },
   });
 }
 
@@ -5811,12 +5812,23 @@ function clipboardMenu(at: { x: number; y: number }): void {
 }
 
 /** The right-click menu on text with no mistake under the pointer: the clipboard commands, the word's synonyms (with the Thesaurus), and in a table the table's commands. */
-function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdate['spell']>['word'], table: boolean, live?: string): void {
+function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdate['spell']>['word'], table: boolean, live?: string, change?: 'added' | 'removed'): void {
   const item = (id: string) => ({ label: chrome.registry.get(id).plainLabel, run: () => void chrome.registry.execute(id) });
   const label = (key: Parameters<typeof t>[0]) => stripMnemonic(t(key));
   const editable = FORMATS[session.doc.kind].editable;
+  // On a change being shown (docs/track-changes.md): accepting or rejecting it comes first, as in Word.
+  const channel = session.channel;
+  const changeItems: PopupItem[] = change
+    ? [
+        { label: t('dialogs.changedSince.accept'), run: () => channel.acceptChange(false) },
+        { label: t('dialogs.changedSince.reject'), run: () => channel.rejectChange(false) },
+        { label: t('dialogs.changedSince.acceptAll'), run: () => channel.acceptChange(true) },
+        { label: t('dialogs.changedSince.rejectAll'), run: () => channel.rejectChange(true) },
+        'separator',
+      ]
+    : [];
   // As in Word: the clipboard, then formatting the text, then the word's synonyms, then what can be put on it (a link, a comment).
-  const items: PopupItem[] = [...clipboardItems(), 'separator', ...(editable ? [...commandItems(TEXT_MENU_FORMAT), 'separator' as const] : [])];
+  const items: PopupItem[] = [...changeItems, ...clipboardItems(), 'separator', ...(editable ? [...commandItems(TEXT_MENU_FORMAT), 'separator' as const] : [])];
   // A file that can't be edited offers no synonyms to put in: only the clipboard. Nor does a selection of more than the word, when the word is part of it.
   const selected = session.selection.text.trim();
   if (!editable || (word && selected.length > word.text.length && selected.includes(word.text))) word = undefined;
@@ -5861,7 +5873,7 @@ function textMenu(at: { x: number; y: number }, word: NonNullable<SelectionUpdat
   // On an equation (the right click picked it): it is edited in the Equation dialog, as Insert › Equation does with it selected.
   if (session.math && FORMATS[session.doc.kind].editable) {
     // With the clipboard commands: a group of its own would hold only it.
-    items.splice(items.indexOf('separator'), 0, { label: t('math.editMenu'), run: () => void chromeHost.perform({ kind: 'insertMath' }) });
+    items.splice(items.indexOf('separator', changeItems.length), 0, { label: t('math.editMenu'), run: () => void chromeHost.perform({ kind: 'insertMath' }) });
   }
   // In a live block: it can be turned into ordinary content (docs/live-blocks.md §9).
   if (live) {
@@ -5900,7 +5912,7 @@ function showSelection(update: SelectionUpdate): void {
   if (update.search) findDialog.report(update.search);
   if (update.spell?.menu) {
     if (spellMenuAt?.caret) spellMenuAt = { ...spellMenuAt, ...caretPoint() };
-    if (!update.spell.issue && spellMenuAt && !spellMenuAt.hover) textMenu(spellMenuAt, update.spell.word, !!update.spell.table, update.spell.live);
+    if (!update.spell.issue && spellMenuAt && !spellMenuAt.hover) textMenu(spellMenuAt, update.spell.word, !!update.spell.table, update.spell.live, update.spell.change);
     else showSpellMenu(update.spell.issue, spellMenuAt);
     spellMenuAt = null;
   } else if (update.spell) spellDialog.report(update.spell);

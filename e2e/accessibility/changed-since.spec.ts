@@ -30,21 +30,19 @@ test('the note about what changed is reachable with F6 and its buttons are named
   const notice = page.getByRole('complementary', { name: 'What changed' });
   await expect(notice).toBeVisible({ timeout: 15_000 });
   await expect(notice).toContainText('Since you last looked, 1 section changed.');
-  for (const name of ['Previous Change', 'Next Change', 'Review Changes…', 'Hide Changes']) await expect(notice.getByRole('button', { name })).toBeVisible();
+  for (const name of ['Previous Change', 'Next Change', 'Show Removed Text', 'Hide Changes']) await expect(notice.getByRole('button', { name })).toBeVisible();
   await expect(async () => {
     await page.keyboard.press('F6');
     expect(await notice.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   }).toPass({ timeout: 10_000 });
-  // From the keyboard: Next reads the section out, and Review Changes… opens the copy, which Escape closes, giving the focus back.
+  // From the keyboard: Next reads the section out, and Show Removed Text is a toggle that says whether it is on.
   await notice.getByRole('button', { name: 'Next Change' }).press('Enter');
   await expect(page.locator('.wm-sr-only[role="status"]')).toHaveText('1 of 1. New: A second line.');
-  const review = notice.getByRole('button', { name: 'Review Changes…' });
-  await review.press('Enter');
-  const dialog = page.getByRole('dialog', { name: /^Changes in Note/ });
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
-  await expect(review).toBeFocused();
-  await page.keyboard.press('Escape');
+  const showRemoved = notice.getByRole('button', { name: 'Show Removed Text' });
+  await showRemoved.press('Enter');
+  await expect(showRemoved).toHaveAttribute('aria-pressed', 'true');
+  await expect(showRemoved).toBeFocused();
+  await showRemoved.press('Space');
+  await expect(showRemoved).toHaveAttribute('aria-pressed', 'false');
   await person.context.close();
 });

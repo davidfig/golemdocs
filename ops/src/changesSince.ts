@@ -24,6 +24,8 @@ export interface SinceRemoved {
   offset: number;
   /** The text; a run of whole paragraphs is one passage, its paragraphs on lines. */
   text: string;
+  /** Words gone from within a paragraph as they were, with the spaces around them (only when they differ from `text`): what putting them back puts in. */
+  raw?: string;
   /**
    * Whole paragraphs gone: each line's paragraph properties (its style, a heading's level). They were before `paragraph` (`offset` is
    * 0), or after it with `after` (they were the document's last; `offset` is its end).
@@ -254,6 +256,13 @@ function stretch(
   flush(k);
 }
 
+/** Words gone from within a paragraph, before `offset`: `lost` as it was, spaces and all. */
+function removedWords(paragraph: Paragraph, offset: number, lost: string): SinceRemoved {
+  const text = shown(lost);
+  const raw = lost.replace(/￼/g, '');
+  return { paragraph, offset, text, ...(raw !== text && { raw }) };
+}
+
 /** One paragraph edited: its new words, and what of it is gone. */
 function edited(old: string, paragraph: Paragraph, now: string, out: SinceChanges, budget: { cells: number }): void {
   const a = words(old);
@@ -262,7 +271,7 @@ function edited(old: string, paragraph: Paragraph, now: string, out: SinceChange
   budget.cells -= cells;
   if (cells > MAX_WORD_CELLS || budget.cells < 0) {
     out.added.push({ paragraph, from: 0, to: now.length });
-    if (!blank(old)) out.removed.push({ paragraph, offset: 0, text: shown(old) });
+    if (!blank(old)) out.removed.push(removedWords(paragraph, 0, old));
     return;
   }
   const pairs = matches(a, b);
@@ -279,7 +288,7 @@ function edited(old: string, paragraph: Paragraph, now: string, out: SinceChange
     // Gone: a[i..x); new: b[j..y). A gap of only spaces on either side is no change worth showing.
     const lost = a.slice(i, x).join('');
     const from = offsets[j]!;
-    if (!blank(lost)) out.removed.push({ paragraph, offset: from, text: shown(lost) });
+    if (!blank(lost)) out.removed.push(removedWords(paragraph, from, lost));
     const to = offsets[y]!;
     if (!blank(now.slice(from, to))) {
       // Trimmed to the words: the spaces around new words aren't new text.

@@ -1,6 +1,6 @@
 // A document shown read-only inside a dialog: the embeddable viewer in a frame (the site's /view?frame, viewer/host.ts), sent the bytes
 // by message as any host sends them, with this app's look (dark pages, high contrast, Screen Reader Mode, language). The trash preview
-// and the copy that shows a document's changes (changesCopy.ts) are both this.
+// is this.
 
 import { getLocale } from '../i18n/index.ts';
 import { readFromViewer, type ToViewer } from '../viewer/protocol.ts';

@@ -1482,6 +1482,12 @@ html.wm-no-titlerow .wm-chrome:not(:has(> .wm-toolbars:not([hidden]) > .wm-toolb
   outline-offset: 2px;
 }
 
+/* A button that stays on until pressed again (the "What changed" note's Show Removed Text). */
+.wm-button[aria-pressed='true'] {
+  background: var(--wm-checked);
+  border-color: var(--wm-hot-border);
+}
+
 .wm-dialog-close:focus-visible,
 .wm-dialog .wm-dropdown:focus-visible,
 .wm-dialog .wm-list:focus-visible {
@@ -4403,6 +4409,7 @@ body.wm-fullscreen .wm-keys {
 /* Windows' contrast themes: what the theme shows with a background alone (a pressed button, the highlighted menu item) also gets an edge. */
 @media (forced-colors: active) {
   .wm-tbutton[aria-pressed='true'],
+  .wm-button[aria-pressed='true'],
   .wm-segment[aria-checked='true'],
   .wm-item.active,
   .wm-title.active,

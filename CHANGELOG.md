@@ -1,5 +1,15 @@
 # What’s New in Golem Docs
 
+## 0.62.0 - Unreleased
+
+### Added
+
+- Right-click a change in the "What changed" note's document to accept or reject it, or every change at once. Rejecting puts the removed text back, or takes the new text out, and Undo brings it back.
+
+### Changed
+
+- The "What changed" note's Review Changes… button is now Show Removed Text: it shows removed text struck through in red where it was, in the document itself, which you can keep editing. It used to open a read-only copy in a separate window.
+
 ## 0.61.0 - 2026-12-06
 
 ### Added

@@ -16,12 +16,21 @@ const MARK_WIDTH = 4;
 const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
 
-function charRange(spans: readonly SourceSpan[], visible: number): [number, number] {
-  let s = spans[0];
-  for (const span of spans) {
-    if (span.visible > visible) break;
-    s = span;
+/**
+ * Model range of the visible character at `visible`. Text shown that is not in the model (a span standing for no positions: removed
+ * text shown where it was) is no character to step over: the one beyond it in direction `dir` counts instead (null past the end).
+ */
+function charRange(spans: readonly SourceSpan[], visible: number, dir: -1 | 1 = 1): [number, number] | null {
+  let i = 0;
+  for (let k = 0; k < spans.length; k++) {
+    if (spans[k].visible > visible) break;
+    i = k;
   }
+  while (spans[i] && spans[i].modelLength === 0) i += dir;
+  const s = spans[i];
+  if (!s) return null;
+  if (dir < 0 && visible >= s.visible + s.length) visible = s.visible + s.length - 1;
+  if (dir > 0 && visible < s.visible) visible = s.visible;
   if (s.text) {
     const from = s.model + (visible - s.visible);
     return [from, from + 1];
@@ -131,7 +140,8 @@ export abstract class EditorNavigation extends EditorBase {
     }
     const v = toVisible(spans, pos.offset);
     if (v <= 0) return null;
-    const range = charRange(spans, v - 1);
+    const range = charRange(spans, v - 1, -1);
+    if (!range) return null;
     if (range[1] - range[0] === 1 && range[0] > 0 && isLow(text.charCodeAt(range[0])) && isHigh(text.charCodeAt(range[0] - 1))) range[0]--;
     range[0] = Math.min(range[0], graphemeAt(text, range[1] - 1)?.[0] ?? range[0]);
     return range;
@@ -147,7 +157,8 @@ export abstract class EditorNavigation extends EditorBase {
     }
     const v = toVisible(spans, pos.offset);
     if (v >= visibleLength(spans)) return null;
-    const range = charRange(spans, v);
+    const range = charRange(spans, v, 1);
+    if (!range) return null;
     if (range[1] - range[0] === 1 && isHigh(text.charCodeAt(range[0])) && isLow(text.charCodeAt(range[1]))) range[1]++;
     range[1] = Math.max(range[1], graphemeAt(text, range[0])?.[1] ?? range[1]);
     return range;

@@ -1364,3 +1364,33 @@ test('a change made outside the app keeps the caret on its text, and Undo leaves
   editor.undo();
   assert.deepEqual(texts(), ['Added above.', 'First line, edited.', 'Second line here.']);
 });
+
+test('Left and Right step over text shown that is not in the document, and typing beside it edits the model', skip, async () => {
+  const { doc, session, editor, apply, texts } = await setup(['abcd', 'next']);
+  const [first, second] = paragraphsIn(doc.body);
+  const struck = { strike: true };
+  // Removed text shown inside the first paragraph, at its end, and at the start of the second.
+  session.setShownText(
+    new Map([
+      [first, [{ offset: 2, text: 'XYZ', properties: struck }, { offset: 4, text: 'END', properties: struck }]],
+      [second, [{ offset: 0, text: 'GONE\n', properties: struck }]],
+    ]),
+  );
+  await session.run();
+  const offsets: number[] = [];
+  await apply({ kind: 'move', to: 'documentStart' });
+  for (let i = 0; i < 5; i++) {
+    await apply({ kind: 'move', to: 'right' });
+    offsets.push(editor.selection.focus.offset);
+  }
+  // a|b|XYZc|d|, then into the next paragraph past its shown text.
+  assert.deepEqual(offsets, [1, 2, 3, 4, 0]);
+  assert.equal(editor.selection.focus.paragraph, second);
+  await apply({ kind: 'move', to: 'left' });
+  assert.equal(editor.selection.focus.paragraph, first, 'Left at the start of a paragraph whose start is shown text goes to the one before');
+  assert.equal(editor.selection.focus.offset, 4);
+  await apply({ kind: 'move', to: 'left' }, { kind: 'move', to: 'left' }, { kind: 'move', to: 'left' });
+  assert.equal(editor.selection.focus.offset, 1, 'Left steps over the shown text in one press');
+  await apply({ kind: 'move', to: 'right' }, { kind: 'insertText', text: '+' });
+  assert.deepEqual(texts(), ['ab+cd', 'next'], 'shown text is never part of the model');
+});

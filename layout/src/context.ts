@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import type { FormattingLayer, ListCounter, RunProperties, StyleResolver, WordDocument } from '@golemdocs/docx';
+import type { FormattingLayer, ListCounter, Paragraph, RunProperties, StyleResolver, WordDocument } from '@golemdocs/docx';
+import type { ShownText } from './runs.ts';
 import { packColor, parseHexColor } from './display.ts';
 import { langOfFontName, langOfTag, type CjkLang } from './fonts/cjk.ts';
 import type { FaceMetrics } from './fonts/faceMetrics.ts';
@@ -31,6 +32,8 @@ export interface LayoutContext {
   background?: number;
   /** Last layout per paragraph (see layoutParagraph); owned by a LayoutSession. */
   paragraphCache?: import('./paragraph.ts').ParagraphCache;
+  /** Text shown in paragraphs that is not in them (see `ShownText`); owned by a LayoutSession, changed in place. */
+  shown?: Map<Paragraph, readonly ShownText[]>;
 }
 
 const layerIds = new WeakMap<object, number>();

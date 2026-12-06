@@ -70,7 +70,7 @@
   cursor: pointer;
 }
 
-/* What changed (changedSinceNotice.ts): Previous and Next around "2 of 5", and Review Changes… to the right. */
+/* What changed (changedSinceNotice.ts): Previous and Next around "2 of 5", and Show Removed Text to the right. */
 .wm-version-notice.wm-changed-since {
   width: 320px;
 }

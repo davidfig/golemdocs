@@ -1,6 +1,7 @@
 // What changed (docs/unread.md, "What changed"): a note saved from outside the app over a version the person had seen keeps that version
-// in the account, and opening the note shows its changes by section, new text highlighted and a mark where text is gone, with every change
-// a click away in a copy that shows them in place. Changes saved from outside while the note is open are shown the same way, and add up.
+// in the account, and opening the note shows its changes by section, new text highlighted and a mark where text is gone; removed text can be
+// drawn where it was, in the document itself, and each change accepted or rejected from the right-click menu (docs/track-changes.md).
+// Changes saved from outside while the note is open are shown the same way, and add up.
 
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
@@ -33,7 +34,7 @@ const seenMark = async (page: Page, id: string) => ((await (await page.request.g
 const removedMarks = (page: Page) => page.evaluate(() => (window as unknown as { selectionState: { removedMarks: number } }).selectionState.removedMarks);
 const spoken = (page: Page) => page.locator('.wm-sr-only[role="status"]');
 
-test('an outside edit to a note already read: its changes are shown by section, and every change can be reviewed in place', async ({ browser }) => {
+test('an outside edit to a note already read: its changes are shown by section, removed text in place, and each can be accepted or rejected', async ({ browser }) => {
   const person = await newPerson(browser, 'changed-since');
   const { page } = person;
   expect((await page.request.post('/api/seen', { data: {}, headers: { origin: CLIENT_ORIGIN } })).ok()).toBe(true);
@@ -78,17 +79,44 @@ test('an outside edit to a note already read: its changes are shown by section, 
   await notice.getByRole('button', { name: 'Previous Change' }).click();
   await expect(spoken(page)).toHaveText('1 of 2. New: tonight.');
 
-  // Every change in place, in a copy shown read-only.
-  await notice.getByRole('button', { name: 'Review Changes…' }).click();
-  const review = page.getByRole('dialog', { name: /^Changes in Plan/ });
-  await expect(review).toContainText('New text is underlined. Removed text is struck through.');
-  await expect(review.locator('.wm-viewer-dialog-status')).toBeHidden({ timeout: 30_000 });
-  await review.getByRole('button', { name: 'Close' }).last().click();
-  await expect(review).toBeHidden();
-
-  await notice.getByRole('button', { name: 'Hide Changes' }).click();
-  await expect(notice).toBeHidden();
+  // Removed text drawn where it was, struck through, in the document itself: it is not part of its text, and needs no mark.
+  const showRemoved = notice.getByRole('button', { name: 'Show Removed Text' });
+  await expect(showRemoved).toHaveAttribute('aria-pressed', 'false');
+  await showRemoved.click();
+  await expect(showRemoved).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => removedMarks(page)).toBe(0);
+  expect(await app.text()).not.toContain('Call the hotel.');
+
+  // Rejecting a change from the menu at the caret (the menu key's way): the new word goes.
+  const menu = page.getByRole('menu', { name: 'Edit' });
+  await notice.getByRole('button', { name: 'Next Change' }).click();
+  await expect(spoken(page)).toHaveText('1 of 2. New: tonight.');
+  await app.focus();
+  await app.press('Shift+F10');
+  for (const name of ['Accept Change', 'Reject Change', 'Accept All Changes', 'Reject All Changes']) await expect(menu.getByRole('menuitem', { name, exact: true })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Reject Change', exact: true }).click();
+  await expect.poll(() => app.text()).toContain('Pack the bags.');
+  expect(await app.text()).not.toContain('tonight');
+  await expect(notice).toContainText('Since you last looked, 1 section changed.');
+  await expect(notice).not.toContainText('of 2');
+  // One edit: Undo brings the word back, Redo takes it out again.
+  await app.run('edit.undo');
+  await expect.poll(() => app.text()).toContain('Pack the bags tonight.');
+  await app.run('edit.redo');
+  await expect.poll(() => app.text()).toContain('Pack the bags.');
+  // The removed paragraph comes back where it was, as a paragraph of the document.
+  await notice.getByRole('button', { name: 'Next Change' }).click();
+  await app.focus();
+  await app.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'Reject Change', exact: true }).click();
+  await expect.poll(() => app.text()).toMatch(/Call the hotel\.\s+Rent a car at the port\./);
+  // Accepting what is left: the note has nothing more to say.
+  await notice.getByRole('button', { name: 'Next Change' }).click();
+  await app.focus();
+  await app.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'Accept All Changes', exact: true }).click();
+  await expect(notice).toBeHidden();
+  await expect.poll(() => app.text()).toContain('Rent a car at the port.');
 
   // Seen now: opening it again shows nothing new.
   await expect.poll(() => seenMark(page, first.id), { timeout: 15_000 }).toBe(second.updatedAt);

@@ -208,7 +208,7 @@ test.describe('comments panel', () => {
     await expect(card(page, 'note on alpha')).not.toContainText('re: alpha');
   });
 
-  test('resolving marks a thread; it is hidden once another is open, until "Show resolved"; Reopen undoes it', async ({ app, page }) => {
+  test('resolving marks a thread; it is hidden once another is open, until "Show resolved"; Reopen undoes it', { tag: '@heavy' }, async ({ app, page }) => {
     await documentWithComments(app, true);
     await card(page, 'note on alpha').click();
     await card(page, 'note on alpha').getByRole('button', { name: 'Resolve' }).click();
@@ -235,7 +235,7 @@ test.describe('comments panel', () => {
     await expect(card(page, 'note on alpha')).toHaveCount(1);
   });
 
-  test('clicking a card selects the text the comment is on', async ({ app, page }) => {
+  test('clicking a card selects the text the comment is on', { tag: '@heavy' }, async ({ app, page }) => {
     await documentWithComments(app, true);
     await card(page, 'note on alpha').click();
     await expect.poll(() => app.selectedText()).toBe('alpha');

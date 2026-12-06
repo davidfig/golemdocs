@@ -12,7 +12,7 @@ async function withRecord(app: App): Promise<void> {
 }
 
 test.describe('unread comments', () => {
-  test('new comments say so; a thread open in the pane for a second counts as seen', async ({ app, page }) => {
+  test('new comments say so; a thread open in the pane for a second counts as seen', { tag: '@heavy' }, async ({ app, page }) => {
     await documentWithComments(app, true);
     // Away from both comments' text, and no thread open, before the record comes in.
     await app.press('Home');
@@ -45,7 +45,7 @@ test.describe('unread comments', () => {
     await expect(marker).not.toHaveClass(/wm-comment-marker-unread/);
   });
 
-  test('a quick pass over a marker does not count as seen', async ({ app, page }) => {
+  test('a quick pass over a marker does not count as seen', { tag: '@heavy' }, async ({ app, page }) => {
     await documentWithComments(app);
     await page.getByRole('button', { name: /^Close Comments/ }).first().click();
     await app.press('End');

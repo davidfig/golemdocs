@@ -40,7 +40,7 @@ async function crash(page: Page): Promise<void> {
   await gone;
 }
 
-test('undo and redo before a reload come back as they were', async ({ app, page }) => {
+test('undo and redo before a reload come back as they were', { tag: '@heavy' }, async ({ app, page }) => {
   await blankWith(app, 'kept');
   await waitForSaved(page);
   await app.type(' one', 20);

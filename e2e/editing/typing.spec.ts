@@ -148,7 +148,11 @@ test.describe('typing and deleting', () => {
   test('Insert ▸ Date and Time puts a date at the caret', async ({ app }) => {
     await app.blank();
     // The ISO (YYYY-MM-DD) entry is the fourth in the submenu.
-    const today = await app.page.evaluate(() => new Date().toISOString().slice(0, 10));
+    // The local date (toISOString is UTC, a day off in the evening west of Greenwich).
+    const today = await app.page.evaluate(() => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    });
     await app.menubar.getByRole('menuitem', { name: /^Insert$/ }).click();
     await app.page.getByRole('menu').getByRole('menuitem', { name: /^Date and Time/ }).click();
     await app.page.getByRole('menuitem', { name: today, exact: true }).click();

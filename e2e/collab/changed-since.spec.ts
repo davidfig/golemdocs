@@ -100,7 +100,7 @@ test('an outside edit to a note already read: its changes are shown by section, 
   await person.context.close();
 });
 
-test('changes made outside the app while the note is open are kept, add up, and stay through the person’s own typing', async ({ browser }) => {
+test('changes made outside the app while the note is open are kept, add up, and stay through the person’s own typing', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'changed-outside');
   const { page } = person;
   const text = (lines: string[]) => `# Notes\n\n${lines.join('\n\n')}\n`;

@@ -111,7 +111,7 @@ test('a formula typed calculates, spills, and recalculates when what it reads ch
   await expect.poll(async () => (await state(page)).content).toMatchObject({ input: '=F2*10', display: '70', isFormula: true });
 });
 
-test('cells are formatted with the app’s formatting commands and the Sheet menu', async ({ app, page }) => {
+test('cells are formatted with the app’s formatting commands and the Sheet menu', { tag: '@heavy' }, async ({ app, page }) => {
   await open(app, page);
   await clickCell(page, 1, 5);
   await page.keyboard.type('0.25');

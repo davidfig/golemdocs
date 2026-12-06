@@ -167,13 +167,13 @@ test.describe('Edit PDF: shapes', () => {
 test.describe('Edit PDF: objects already in the file', () => {
   test.beforeEach(async ({ app }) => ready(app));
 
-  test('clicking a rectangle of the file selects it and offers to delete it', async ({ app }) => {
+  test('clicking a rectangle of the file selects it and offers to delete it', { tag: '@heavy' }, async ({ app }) => {
     await pickFileRect(app);
     await expect(app.page.locator('.wm-forms-kind')).toHaveText('Shape');
     await expect(app.page.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
   });
 
-  test('it can be moved, and is then drawn somewhere else', async ({ app }) => {
+  test('it can be moved, and is then drawn somewhere else', { tag: '@heavy' }, async ({ app }) => {
     await pickFileRect(app);
     const scale = (await app.page.evaluate(() => (window as unknown as { camera: { zoom: number } }).camera.zoom)) * (96 / 72);
     const box = (await frame(app).boundingBox())!;

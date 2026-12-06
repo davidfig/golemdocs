@@ -135,7 +135,7 @@ test.describe('Overview', () => {
     await expect(item(app, 0)).not.toHaveClass(/wm-pages-current/);
   });
 
-  test('pages are dragged into order and deleted in Fill In mode, and stay so in Edit PDF', async ({ app }) => {
+  test('pages are dragged into order and deleted in Fill In mode, and stay so in Edit PDF', { tag: '@heavy' }, async ({ app }) => {
     await openPdf(app, threePages());
     await expect(panel(app)).toBeVisible(); // open by default
     // A PDF opens in Fill In: the pages can be rearranged without switching modes.

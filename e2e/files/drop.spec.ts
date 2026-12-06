@@ -121,7 +121,7 @@ test('a picture dropped on a plain text document opens as a picture, since text 
   await expect(page.getByRole('dialog', { name: /What should be done/ })).toHaveCount(0);
 });
 
-test('a picture dropped on a picture opens as a picture', async ({ app, page }) => {
+test('a picture dropped on a picture opens as a picture', { tag: '@heavy' }, async ({ app, page }) => {
   await app.goto('?doc=welcome');
   await importFile(app, { name: 'first.png', buffer: buildPng(20, 20) });
   await dropFile(page, { name: 'second.png', buffer: buildPng(30, 20, [10, 120, 200]), mimeType: 'image/png' });

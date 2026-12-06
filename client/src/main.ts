@@ -111,7 +111,7 @@ import { IndexWorker } from './search/indexClient.ts';
 import { SearchLibrary, type SearchHit } from './search/searchLibrary.ts';
 import { searchableDocuments, type SourceDeps } from './search/sources.ts';
 import { SearchPanel } from './ui/searchPanel.ts';
-import { embedTitle, liveTitle, parseTagAddress } from '@golemdocs/docx';
+import { countText, embedTitle, liveTitle, parseTagAddress } from '@golemdocs/docx';
 import { LoadingScreen } from './ui/loadingScreen.ts';
 import { savedViewMode, saveViewMode } from './ui/viewMode.ts';
 import { NothingOpenScreen } from './ui/nothingOpen.ts';
@@ -7446,7 +7446,7 @@ attachTextInput(input, {
   copyHtml: selectedHtml,
   copyOther: (cut) => copyDrawing(cut) || copySelectedPicture(cut),
   cut: () => {
-    if (hasDocumentSelection()) send({ kind: 'delete', direction: 'backward' });
+    if (hasDocumentSelection()) cutSelection();
   },
   paste: (clip) => {
     if (!bookRefuses()) pasteClipboard(clip);
@@ -7496,9 +7496,21 @@ function copyDrawing(cut: boolean): boolean {
 /** Pastes the clipboard as formatted text, or plain text where formatting can't go. */
 function pasteFormatted(clip: Clipboard, form: 'auto' | 'html' | 'text'): void {
   const formatted = FORMATS[session.doc.kind].marks.length > 0;
-  if (clip.html && form !== 'text' && formatted && clip.html.length <= MAX_PASTED_HTML) send({ kind: 'pasteHtml', html: clip.html, text: clip.text ?? '' });
-  else if (clip.text) send({ kind: 'insertText', text: clip.text });
+  const html = !!clip.html && form !== 'text' && formatted && clip.html.length <= MAX_PASTED_HTML;
+  if (!html && !clip.text) return;
+  // Pasted words are not written today (wordHistory.ts).
+  session.docWords?.notWritten(textWords(clip.text ?? ''));
+  if (html) send({ kind: 'pasteHtml', html: clip.html!, text: clip.text ?? '' });
+  else send({ kind: 'insertText', text: clip.text! });
 }
+
+/** Deletes the selection Cut put on the clipboard: its words are not deleted today, so Cut and Paste moves text for nothing. */
+function cutSelection(): void {
+  session.docWords?.notWritten(-textWords(session.selection.text));
+  send({ kind: 'delete', direction: 'backward' });
+}
+
+const textWords = (text: string): number => countText([text]).words;
 
 // --- Navigation ------------------------------------------------------------------------
 
@@ -7563,6 +7575,7 @@ const chromeHost = createChromeHost({
   showThesaurus: () => void thesaurusDialog.open(),
   showWordCount: () => wordCountDialog.open(),
   showOptions: () => showOptions(focusInput, optionsCommands()),
+  cutSelection,
   paste: async () => {
     const clip = await readClipboard();
     if (clip) pasteClipboard(clip);

@@ -72,6 +72,8 @@ export interface AppHooks {
   showSplitDialog(): void;
   /** Paste what is on the clipboard (formatted, if the document can hold it). */
   paste(): Promise<void>;
+  /** Delete the selection that Cut has just put on the clipboard (its words don't count as deleted today). */
+  cutSelection(): void;
   /** Show what is on the clipboard and paste it in the form the user picks. */
   showPasteSpecial(): void;
   /** Give the document a new name (cleaned for use in a file name). Returns the name kept, or null if it can't be renamed. */
@@ -579,7 +581,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
           // An equation on its own has no text: its HTML is what is copied.
           if (!text && !html) return;
           await writeClipboardRich(text, html);
-          app.send({ kind: 'delete', direction: 'backward' });
+          app.cutSelection();
           return;
         }
         case 'paste':

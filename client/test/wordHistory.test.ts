@@ -137,6 +137,34 @@ test('opening and reading leaves nothing; writing keeps the day with where it st
   words.close();
 });
 
+test('pasted words are not counted as written, and Cut then Paste moves text for nothing', async () => {
+  const store = memoryWordStore();
+  const account = fakeAccount();
+  const time = clock('2026-11-26T10:00:00');
+  const words = new DocumentWords({ key: 'cloud:d1', cloudId: 'd1' }, store, () => true, account.api, time.now);
+  await words.ready();
+  words.count(1000);
+  // A paste before anything is typed: still nothing written.
+  words.notWritten(300);
+  words.count(1300);
+  assert.deepEqual(words.history(), []);
+  words.count(1320); // 20 typed
+  words.notWritten(500);
+  words.count(1820);
+  assert.equal(writtenBetween(words.history(), '2026-11-26', '2026-11-26'), 20);
+  // A paragraph moved: cut, then pasted elsewhere.
+  words.notWritten(-40);
+  words.count(1780);
+  words.notWritten(40);
+  words.count(1820);
+  assert.equal(writtenBetween(words.history(), '2026-11-26', '2026-11-26'), 20);
+  words.count(1810); // 10 deleted
+  assert.deepEqual(words.history(), [{ day: '2026-11-26', words: 1810, start: 1800, shifted: true }]);
+  await words.flush();
+  assert.deepEqual([...account.kept.get('d1')!.values()], [day('2026-11-26', 1810, 1800)], 'the account takes the moved start');
+  words.close();
+});
+
 test('a day that begins while the document is open starts where the last one ended', async () => {
   const time = clock('2026-11-26T23:58:00');
   const words = new DocumentWords({ key: 'local:a', cloudId: null }, memoryWordStore(), () => false, fakeAccount().api, time.now);

@@ -258,6 +258,28 @@ export class DocumentWords {
     this.wrote(today);
   }
 
+  /**
+   * Words that came into the document (`words` > 0, a paste) or left it (< 0, a cut) without being written or deleted here: the
+   * day's start moves by them, so they don't count as written today, and moving text with Cut and Paste comes to nothing. Call it
+   * before the count that includes them.
+   */
+  notWritten(words: number): void {
+    if (this.closed || words === 0) return;
+    const today = this.today();
+    if (!this.sessionStart.has(today)) {
+      // Not counted yet today: the day starts where the last one ended (open at midnight), or nothing is known to move.
+      if (!this.last) return;
+      this.sessionStart.set(today, this.last.words);
+    }
+    this.sessionStart.set(today, this.sessionStart.get(today)! + words);
+    const row = this.days.get(today);
+    if (!row) return;
+    const start = (row.start ?? this.sessionStart.get(today)! - words) + words;
+    // The account keeps the first start it heard of a day: this one is sent to replace it.
+    this.days.set(today, { day: today, words: row.words, start, shifted: true });
+    this.wrote(today);
+  }
+
   /** A day's row changed here: kept on this device in a moment, and sent to the account a little after. */
   private wrote(day: string): void {
     this.pending.add(day);

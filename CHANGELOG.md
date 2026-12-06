@@ -1,5 +1,15 @@
 # What’s New in Golem Docs
 
+## 0.63.0 - Unreleased
+
+### Added
+
+- Right-click the empty part of the Files sidebar to mark everything as read, whenever something is unread.
+
+### Fixed
+
+- An open document now always takes in a save made elsewhere (an agent writing to the vault folder, another device). When the app was busy, a second save could be missed, and the document kept showing the older text until it was opened again.
+
 ## 0.62.0 - 2026-12-06
 
 ### Added

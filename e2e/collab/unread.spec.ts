@@ -182,7 +182,7 @@ test('File › Mark as Unread and Mark as Read, and Shift+Mod+U, on the open doc
   await expect(fileRow(page, 'Letter')).toHaveAttribute('aria-description', 'Unread');
   expect(await app.text()).toContain('Dear reader.');
 
-  // A folder with nothing unread doesn't offer Mark Folder as Read; nor does the empty part of the list offer Mark All as Read.
+  // A folder with nothing unread doesn't offer Mark Folder as Read. The empty part of the list offers Mark All as Read while something is unread.
   const origin = { origin: CLIENT_ORIGIN };
   expect((await page.request.put(`/api/folders/${crypto.randomUUID()}`, { data: { name: 'Quiet', parentId: null }, headers: origin })).ok()).toBe(true);
   const quiet = panel(page).getByRole('treeitem', { name: 'Quiet' });
@@ -191,7 +191,12 @@ test('File › Mark as Unread and Mark as Read, and Shift+Mod+U, on the open doc
   await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Mark Folder as Read' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await panel(page).getByRole('tree').click({ button: 'right', position: { x: 20, y: 300 } });
+  const emptyPart = () => panel(page).getByRole('tree').click({ button: 'right', position: { x: 20, y: 300 } });
+  await emptyPart();
+  await expect(page.getByRole('menuitem', { name: 'Collapse All' })).toBeVisible();
+  await page.getByRole('menuitem', { name: 'Mark All as Read' }).click();
+  await expect(fileRow(page, 'Letter')).not.toHaveAttribute('aria-description', /Unread/);
+  await emptyPart();
   await expect(page.getByRole('menuitem', { name: 'Collapse All' })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Mark All as Read' })).toHaveCount(0);
   await page.keyboard.press('Escape');

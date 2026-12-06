@@ -750,7 +750,9 @@ export class FilesPanel {
       'separator',
       { label: menuText(t('chrome.file.import')), run: () => this.host.importFile(null) },
       { label: menuText(t('chrome.file.importFolder')), run: () => this.host.importFolder(null) },
-      // With Import rather than alone (no group of one).
+      // Whole-list actions: Mark All as Read only while something is unread (its dot says so); alone, Collapse All joins Import's group.
+      'separator',
+      ...(this.unreadEntries().length ? [this.markAllItem()] : []),
       this.collapseItem(),
     ];
   }

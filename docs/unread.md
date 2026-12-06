@@ -31,7 +31,7 @@ The server never decides what is the person's own: the app marks it.
 ## Marking by hand
 
 - **A document:** Mark as Read or Mark as Unread in its menu in the Files sidebar and on the Documents screen, and for the open document File › Mark as Read / Mark as Unread (`file.toggleRead`, Shift+Mod+U as in Mail; its menu label follows `ChromeState.unread` through `CommandSpec.labelFor`). Mark as Unread on the open document holds until it is opened again, so it works as a flag to come back to.
-- **A folder:** Mark Folder as Read, at any depth, offered only while it holds something unread (its dot). **Everything:** Mark All as Read, only in the menu of Unread in the Files sidebar. Few items on purpose: one per menu at most.
+- **A folder:** Mark Folder as Read, at any depth, offered only while it holds something unread (its dot). **Everything:** Mark All as Read, in the menu of Unread in the Files sidebar and in the menu of the sidebar's empty part (there only while something is unread, grouped with Collapse All). Few items on purpose: one per menu at most.
 - Mark as Read by hand (`UnreadStore.markReadByHand`) also sees the open document's comments.
 
 ## Comments

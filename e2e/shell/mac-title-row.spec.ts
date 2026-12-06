@@ -13,6 +13,10 @@ async function macShell(page: Page, hidden: boolean): Promise<void> {
     localStorage.setItem('word.vaultAsked', '1'); // no first-launch question about the vault folder
     if (hide) localStorage.setItem('golem.macHideTitleRow', 'on');
     Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+    // A screen bigger than the window, as a real one is (headless Chromium makes them the same): a window as big as its screen
+    // is in the Mac's own full screen (fillsScreen).
+    Object.defineProperty(screen, 'width', { configurable: true, get: () => 1920 });
+    Object.defineProperty(screen, 'height', { configurable: true, get: () => 1080 });
     const invoke = async () => null;
     const listen = async () => () => {};
     (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen } };
@@ -45,6 +49,26 @@ test('hidden, full screen leaves nothing but the document: no pane header', asyn
   await app.run('view.fullScreen');
   await app.idle();
   await expect(header(page)).toBeVisible();
+  await expect(header(page).locator('.wm-sync')).toBeVisible();
+});
+
+test("hidden, the Mac's own full screen (the green button) drops the bar's name, save indicator and account too", async ({ app, page }) => {
+  await macShell(page, true);
+  await app.goto('?doc=welcome');
+  await expect(header(page).locator('.wm-sync')).toBeVisible();
+  // The page is not told about the Mac's full screen: the window just grows to fill the screen.
+  const fill = (on: boolean) =>
+    page.evaluate((on) => {
+      const size = on ? { width: innerWidth, height: innerHeight } : { width: 1920, height: 1080 };
+      Object.defineProperty(screen, 'width', { configurable: true, get: () => size.width });
+      Object.defineProperty(screen, 'height', { configurable: true, get: () => size.height });
+      window.dispatchEvent(new Event('resize'));
+    }, on);
+  await fill(true);
+  await app.idle();
+  await expect(page.locator('.wm-pane-header:not([hidden])')).toHaveCount(0);
+  await fill(false);
+  await app.idle();
   await expect(header(page).locator('.wm-sync')).toBeVisible();
 });
 

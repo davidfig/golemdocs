@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.60.1 - Unreleased
+
+### Fixed
+
+- In the Mac app with the title bar hidden, the Mac's own full screen (the green button, or Window › Enter Full Screen) now also shows nothing but your document: the bar with the document's name, the save indicator and your account no longer stays at the top.
+
 ## 0.60.0 - 2026-12-05
 
 ### Changed

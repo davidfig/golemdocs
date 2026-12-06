@@ -77,6 +77,26 @@ export const isFullScreen = (): boolean => !!document.fullscreenElement || inApp
 /** Calls `listener` whenever full screen starts or ends. */
 export const onFullScreenChange = (listener: () => void): void => void changeListeners.add(listener);
 
+/**
+ * The window itself fills the screen: the Mac's own full screen (the green button, Window › Enter Full Screen), which the page is
+ * not told about. Only the window's size says so; a zoomed window still leaves the menu bar showing, so it never fills the screen.
+ */
+export const fillsScreen = (
+  win: Pick<Window, 'innerWidth' | 'innerHeight'> = window,
+  display: Pick<Screen, 'width' | 'height'> = screen,
+): boolean => win.innerWidth >= display.width && win.innerHeight >= display.height;
+
+/** Calls `listener` when the window starts or stops filling the screen (fillsScreen). */
+export function onFillsScreenChange(listener: () => void): void {
+  let was = fillsScreen();
+  window.addEventListener('resize', () => {
+    const now = fillsScreen();
+    if (now === was) return;
+    was = now;
+    listener();
+  });
+}
+
 /** Whether the menu bar stays in full screen (only the toolbars, ruler and status bar go). */
 export const keepMenuInFullScreen = (): boolean => keepMenu;
 

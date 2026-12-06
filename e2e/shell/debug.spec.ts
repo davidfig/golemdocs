@@ -83,7 +83,7 @@ test.describe('debug overlays', () => {
     await expect(renderInfo(page).locator('.debug-stats')).toContainText(/dropped\s*0/);
   });
 
-  test('corrupt saved flags are ignored and everything stays off', async ({ app, page }) => {
+  test('corrupt saved flags are ignored and everything stays off', { tag: '@heavy' }, async ({ app, page }) => {
     await seedStorage(page, { 'golem.debug': '{not json' });
     await app.goto('?doc=welcome');
     await expect(renderInfo(page)).toBeHidden();

@@ -93,7 +93,7 @@ test.describe('focus', () => {
 });
 
 test.describe('accessibility basics', () => {
-  test('the page has header and main landmarks, a menu bar and labelled toolbars', async ({ app, page }) => {
+  test('the page has header and main landmarks, a menu bar and labelled toolbars', { tag: '@heavy' }, async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await expect(page.getByRole('banner')).toHaveCount(1);
     await expect(page.getByRole('main')).toBeVisible();

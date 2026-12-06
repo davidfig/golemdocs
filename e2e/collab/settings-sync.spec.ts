@@ -220,7 +220,7 @@ test('the language showing can be chosen again after the account saved another f
   await person.context.close();
 });
 
-test('a phone has settings of its own', async ({ browser }) => {
+test('a phone has settings of its own', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'phone');
   await person.app.blank();
   await person.app.menu('View', 'Status Bar');

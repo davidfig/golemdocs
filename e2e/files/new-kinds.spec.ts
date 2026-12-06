@@ -30,7 +30,7 @@ test('New › PNG or SVG makes just the picture or drawing, with no blank Word d
   }
 });
 
-test('New never reuses a name already in the library, after a reload too', async ({ app, page }) => {
+test('New never reuses a name already in the library, after a reload too', { tag: '@heavy' }, async ({ app, page }) => {
   await app.blank();
   await app.type('first');
   await waitForSaved(page);

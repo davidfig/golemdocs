@@ -260,7 +260,7 @@ test.describe('while the page asks who is signed in', () => {
 });
 
 test.describe('signed in', () => {
-  test('the save indicator says saved to the cloud and the account menu names the account', async ({ browser }) => {
+  test('the save indicator says saved to the cloud and the account menu names the account', { tag: '@heavy' }, async ({ browser }) => {
     const person = await newPerson(browser, 'acct');
     await person.app.blank();
     await person.app.type('hi');

@@ -72,7 +72,8 @@ import { anyLocked, isUnlocked } from '../encryption/session.ts';
 import { decryptDocuments, documentItems, encryptDocuments, lockNow, showUnlock } from '../encryption/ui.ts';
 import { NativeMenuSync } from '../desktop/nativeMenu.ts';
 import { paneCommands, windowMenu } from '../panes/commands.ts';
-import { HEADER, type PaneSystem } from '../panes/paneSystem.ts';
+import { HEADER } from '../panes/header.ts';
+import type { PaneSystem } from '../panes/paneSystem.ts';
 import './ui.css';
 
 export interface ChromeOptions {

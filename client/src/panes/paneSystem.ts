@@ -46,10 +46,10 @@ import {
   type PlaceOptions,
   type Rect,
 } from './layout.ts';
+import { HEADER } from './header.ts';
 import './panes.css';
 
-/** The height of a group's tab bar. */
-export const HEADER = 28;
+export { HEADER };
 const DIVIDER = 4;
 /** How near the side of a group, in CSS pixels, a dragged pane is put beside it there whatever else is under the pointer. */
 const SNAP = 24;

@@ -58,7 +58,7 @@ const bytes = (...values: number[]) => new Uint8Array(values);
 (globalThis as { indexedDB: unknown }).indexedDB = fakeIndexedDB();
 const local = await import('../src/storage/local.ts');
 const { CloudError } = await import('../src/cloud.ts');
-const { keepSyncedCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud } = await import('../src/library.ts');
+const { cloudAtLeast, keepSyncedCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud } = await import('../src/library.ts');
 const { moveEntries } = await import('../src/folderOps.ts');
 const { downloadDocument } = await import('../src/cloud.ts');
 const sync = await import('../src/sync.ts');
@@ -806,4 +806,19 @@ test('moving a copy that is uploaded, but not yet in the account\'s list, moves 
   movedDuringCreate(info.id, seen);
   await moveEntries([{ key: info.id, name: 'Doc.docx', size: 3, updatedAt: 1, local: saved, cloud: null, state: 'synced', folderId: null } as never], 'f3');
   assert.deepEqual(seen, [{ folderId: 'f3' }]);
+});
+
+test('a save heard of from the room is fetched even when the library\'s entry is still the version here (a listing overtaken)', async () => {
+  const gets = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/documents/c1').length;
+  await openFromCloud({ id: 'c1', name: 'Doc.docx', updatedAt: 7 });
+  const before = gets();
+  // The entry read after a listing that was dropped: the version this browser already has, so nothing would be downloaded.
+  const stale = { id: 'c1', name: 'Doc.docx', updatedAt: 7 };
+  await openFromCloud(stale);
+  assert.equal(gets(), before, 'the same version: nothing downloaded');
+  await openFromCloud(cloudAtLeast(stale, { id: 'c1', name: 'Doc.docx', updatedAt: 8 }));
+  assert.equal(gets(), before + 1, 'the version heard of is downloaded');
+  // A newer entry is used as it is, and no entry at all falls back on what was heard.
+  assert.equal(cloudAtLeast({ id: 'c1', name: 'Doc.docx', updatedAt: 9 }, { id: 'c1', name: 'Doc.docx', updatedAt: 8 }).updatedAt, 9);
+  assert.equal(cloudAtLeast(undefined, { id: 'c1', name: 'Doc.docx', updatedAt: 8 }).updatedAt, 8);
 });

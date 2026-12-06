@@ -65,6 +65,31 @@ test('a change shown before it is saved is not undone by a listing asked for bef
   assert.equal(library.entries.find((e) => e.key === 'c1')!.folderId, 'f');
 });
 
+test('a listing overtaken by a newer one is done when that one is, so whoever waited for it reads the newer list', async () => {
+  const library = store();
+  await library.refresh();
+  let release!: () => void;
+  hold = new Promise((resolve) => (release = resolve));
+  const first = library.refresh(); // answers with c1 as it was
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  hold = null;
+  cloud = [{ ...doc('c1'), updatedAt: 2 }, doc('c2', 'f')]; // saved elsewhere meanwhile
+  let firstDone = false;
+  void first.then(() => (firstDone = true));
+  let secondHeld!: () => void;
+  hold = new Promise((resolve) => (secondHeld = resolve));
+  const second = library.refresh(); // overtakes it, and answers later
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  hold = null;
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(firstDone, false, 'the overtaken listing waits for the newer one');
+  secondHeld();
+  await first;
+  assert.equal(library.cloud.find((d) => d.id === 'c1')!.updatedAt, 2);
+  await second;
+});
+
 test('a copy saved here and a document uploaded show at once, without listing again', async () => {
   const library = store();
   await library.refresh();

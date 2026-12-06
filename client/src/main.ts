@@ -27,7 +27,7 @@ import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, 
 import { isSealed, isSealedName } from '@golemdocs/ops';
 import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
-import { conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
+import { cloudAtLeast, conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
 import { foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, wroteFromOutside } from './unread.ts';
 import {
   adoptGuestDocuments,
@@ -1411,7 +1411,8 @@ async function accountSaved(doc: OpenDocument, updatedAt: number): Promise<void>
   if (session.doc !== doc || doc.unsavedSince !== 0 || doc.room?.mode === 'shared' || !info?.cloudId) return;
   if ((info.cloudUpdatedAt ?? 0) >= updatedAt || info.updatedAt > (info.cloudSyncedAt ?? 0)) return;
   await refreshLibrary();
-  const cloud = library.entries.find((e) => e.local?.id === doc.localId)?.cloud ?? { id: info.cloudId, name: info.name, updatedAt };
+  // Never older than the save heard of: the listing may have been overtaken by another before it landed (see `cloudAtLeast`).
+  const cloud = cloudAtLeast(library.entries.find((e) => e.local?.id === doc.localId)?.cloud, { id: info.cloudId, name: info.name, updatedAt });
   await openFromCloud(cloud, account.id).catch(() => {});
   if (session.doc === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openLocal(doc.localId);
 }

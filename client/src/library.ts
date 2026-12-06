@@ -346,6 +346,19 @@ export async function keepSyncedCopy(cloud: { id: string; name: string; updatedA
   await saveFromCloudIfSent({ id: linked?.id, name: cloud.name, bytes, owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt });
 }
 
+/** A document in the account, as `openFromCloud` takes it. */
+type CloudRef = { id: string; name: string; updatedAt?: number; wrappedKey?: string };
+
+/**
+ * The account's copy to open once a save at version `fallback.updatedAt` is known of (its room said so): the library's entry for it, unless that is
+ * older. A listing can be overtaken by another before it lands (`LibraryStore.refresh` drops it), so the entry read after one may still be
+ * the version this browser has, and `openFromCloud` would then download nothing and the save would never reach the open document.
+ */
+export function cloudAtLeast(listed: CloudRef | null | undefined, fallback: CloudRef & { updatedAt: number }): CloudRef {
+  if (!listed) return fallback;
+  return (listed.updatedAt ?? 0) >= fallback.updatedAt ? listed : { ...listed, updatedAt: fallback.updatedAt };
+}
+
 /**
  * Makes the cloud document available as a browser copy, unless that would discard unsynced edits.
  * When the caller knows the cloud copy's `updatedAt` and it's the one the browser copy already

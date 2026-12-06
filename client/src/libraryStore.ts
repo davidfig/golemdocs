@@ -163,21 +163,34 @@ export class LibraryStore {
 
   /**
    * Lists everything again. The first time, what this browser has (and the account's list as last
-   * seen) shows at once, before the account answers.
+   * seen) shows at once, before the account answers. Overtaken by a later listing, it is done when
+   * that one is: whoever waits for it reads a list at least as new as the one they asked for.
    */
-  async refresh(): Promise<void> {
+  refresh(): Promise<void> {
+    const listing = this.list(++this.listings);
+    this.latest = listing;
+    return listing;
+  }
+
+  /** How many listings were asked for, and the newest one: an older one overtaken by it waits for it. */
+  private listings = 0;
+  private latest: Promise<void> | null = null;
+
+  private async list(number: number): Promise<void> {
     clearTimeout(this.timer);
     const generation = ++this.generation;
     const account = this.host.account();
+    // Dropped for a newer listing: its answer is the one to wait for. Dropped for a change shown here (`update`): done.
+    const overtaken = () => (number !== this.listings ? this.latest! : undefined);
     if (!this.listed) {
       const start = await loadLocalLibrary(account);
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return overtaken();
       this.cloudKnown = start.cloud !== null;
       this.set({ entries: start.entries, folders: start.folders, shared: start.shared });
     }
     const library = await loadLibrary(account, this.host.signedIn());
     this.host.listed?.({ signedOut: library.signedOut, offline: library.offline });
-    if (generation !== this.generation) return;
+    if (generation !== this.generation) return overtaken();
     this.listed = true;
     this.problemText = library.cloudProblem;
     // Unreachable, the account's list as last known stays (its copies here still show).

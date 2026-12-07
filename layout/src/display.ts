@@ -219,7 +219,8 @@ export class PageLayout {
     /** Position in the document; changes when pages before it are added or removed. */
     public index: number,
     readonly width: number,
-    readonly height: number,
+    /** In Flow, cut down to where the piece's text ends once the next piece starts (`DocumentLayout`). */
+    public height: number,
     /** Index into DocumentLayout.sections. */
     readonly section: number,
     /** Page number as displayed (sections may restart numbering). */

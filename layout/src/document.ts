@@ -1032,6 +1032,8 @@ export class LayoutSession {
         return;
       }
       closeColumns();
+      // Flow: a piece ends where its text does, so the room a line too tall for it left at the bottom shows no gap between pieces.
+      if (flowing && page) page.height = Math.max(1, Math.min(page.height, Math.max(y, lowest)));
       pageNumber++;
       const area = bodyArea(firstOfSection, pageNumber);
       const block = blocks.block(at.blockIndex);

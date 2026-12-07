@@ -238,6 +238,24 @@ test('reflow ignores page breaks and leaves no margin at the cuts', skip, async 
   }
 });
 
+test('Flow pieces end where their text does, so no gap shows between them', skip, async () => {
+  const doc = await WordDocument.create();
+  doc.body = Array.from({ length: 40 }, (_, i) => paragraph([run(`${i} ${LOREM}`)], { spacing: { after: 160 } }));
+  setReflowWidth(300);
+  try {
+    const { pages } = await layoutDocument(doc, fonts!);
+    assert.ok(pages.length > 2, 'cut into pieces');
+    for (const page of pages.slice(0, -1)) {
+      const end = Math.max(...page.lines.map((l) => l.y + l.height));
+      // Below its last line, at most the space after a paragraph (8 pt) and before the next.
+      assert.ok(page.height - end <= 8 + 0.5, `${page.height - end} pt below the text of piece ${page.index}`);
+    }
+  } finally {
+    setReflowWidth(null);
+  }
+  assert.ok((await layoutDocument(doc, fonts!)).pages.every((p) => p.height === 792), 'pages keep their size outside Flow');
+});
+
 test('Flow caps a line at the chosen characters of body text: the pieces are the column and its sides', skip, async () => {
   const doc = await WordDocument.create();
   doc.body = [paragraph([run(LOREM.repeat(4))])];

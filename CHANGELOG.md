@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.63.2 - Unreleased
+
+### Fixed
+
+- Flow view no longer shows a blank gap where a page would have ended: the text runs on evenly from top to bottom.
+
 ## 0.63.1 - 2026-12-06
 
 ### Fixed

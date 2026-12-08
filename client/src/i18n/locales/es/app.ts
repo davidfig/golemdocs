@@ -193,6 +193,8 @@ export const app: Partial<Messages> = {
   'app.imageTooBig': 'Esa imagen sería demasiado grande para editarla aquí.',
 
   'app.switchedPictureLossy': 'Ahora se edita como {label}. Se comprime al guardarla como archivo, por lo que se pierde algo de detalle.',
+  'app.switchedGif': 'Ahora se edita como {label}. Un GIF tiene como máximo 256 colores, así que una imagen con más se reduce a ellos al guardarla como archivo.',
+  'app.switchedStill': 'Ahora se edita como {label}. Al guardarla como archivo, contiene una sola imagen: de un GIF animado solo queda el primer fotograma.',
 
   'app.createLinkedDocument': 'No hay ningún documento llamado «{title}». ¿Crearlo?',
   'app.linksUpdated': 'Se actualizaron los enlaces a lo que renombraste o moviste.',

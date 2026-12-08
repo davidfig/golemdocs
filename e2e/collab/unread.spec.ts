@@ -156,7 +156,7 @@ test('a change from elsewhere that arrives in the open document stays unread', a
   await person.context.close();
 });
 
-test('File › Mark as Unread and Mark as Read, and Shift+Mod+U, on the open document; Mark Folder as Read only where something is unread', async ({ browser }) => {
+test('File › Mark as Unread and Mark as Read, and Shift+Mod+U, on the open document; Mark Folder as Read only where something is unread', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'unread-file-menu');
   const { page } = person;
   await expect.poll(async () => ((await (await page.request.get('/api/seen')).json()) as { kept: boolean }).kept, { timeout: 15_000 }).toBe(true);

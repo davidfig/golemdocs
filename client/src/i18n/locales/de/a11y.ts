@@ -23,6 +23,7 @@ export const a11y: Partial<Messages> = {
   'a11y.options.screenReader': 'Bildschirmleser-Modus',
   'a11y.options.caretBlink': 'Blinkende Einfügemarke',
   'a11y.options.caretWidth': 'Breite der Einfügemarke',
+  'a11y.options.playAnimations': 'Animierte Bilder abspielen',
   'a11y.options.thin': 'Schmal',
   'a11y.options.medium': 'Mittel',
   'a11y.options.thick': 'Breit',

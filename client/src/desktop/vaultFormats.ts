@@ -1,7 +1,7 @@
 // Which files the vault keeps, and in what format. Names only, so the page can ask without loading any converter (those are
 // in the worker, see convertWorker.ts).
 //
-// Every file the app opens is kept. A few it reads but cannot write (legacy Word `.doc`, GIF, BMP, HEIC): the app edits
+// Every file the app opens is kept. A few it reads but cannot write (legacy Word `.doc`, BMP, HEIC): the app edits
 // them as another format (Word, PNG, JPEG), and that is what the vault writes once the app has saved one (see vaultCodec.ts).
 
 import { isFormat, type Format } from '../formats/convert.ts';
@@ -11,6 +11,7 @@ import { isMediaName } from '../media/mediaFiles.ts';
 /** The format a picture file is edited, and so written, as. */
 function pictureFormat(name: string): Format {
   if (/\.(jpe?g|hei[cf])$/i.test(name)) return 'jpeg';
+  if (/\.gif$/i.test(name)) return 'gif';
   return /\.webp$/i.test(name) ? 'webp' : 'png';
 }
 

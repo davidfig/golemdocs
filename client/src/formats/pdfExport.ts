@@ -369,9 +369,16 @@ export async function documentToPdf(doc: WordDocument, fonts: FontSet, options: 
     if (images.has(part)) return images.get(part)!;
     let image: PdfImage | null = null;
     try {
-      image = pdf.embedImage(await doc.media(part));
+      const bytes = await doc.media(part);
+      try {
+        image = pdf.embedImage(bytes);
+      } catch {
+        // GIF, WebP or BMP: put in as a PNG (an animated GIF as its first frame).
+        const { transcode } = await import('./imageCodec.ts');
+        image = pdf.embedImage(await transcode(bytes, 'png'));
+      }
     } catch {
-      image = null; // missing part or an unsupported format: leave the picture out
+      image = null; // missing part or a format the browser can't read either: leave the picture out
     }
     images.set(part, image);
     return image;

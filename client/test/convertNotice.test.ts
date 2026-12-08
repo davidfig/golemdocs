@@ -36,3 +36,11 @@ test('Convert To asks before plain text, which keeps only the words', () => {
   assert.equal(convertLosesContent('md', 'txt'), true);
   assert.equal(convertLosesContent('docx', 'md'), false);
 });
+
+test('Convert To says a GIF holds 256 colours, and that a GIF made into another picture keeps its first frame', () => {
+  assert.equal(switchedNoticeKey('gif', 'png'), 'app.switchedGif');
+  assert.match(said('gif'), /256/);
+  for (const to of ['png', 'jpeg', 'webp']) assert.equal(switchedNoticeKey(to, 'gif'), 'app.switchedStill');
+  assert.match(en['app.switchedStill'], /first frame/);
+  assert.equal(switchedNoticeKey('pdf', 'gif'), 'app.switchedPdf');
+});

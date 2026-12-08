@@ -48,6 +48,7 @@ export const menus: Catalog = {
   'menus.format.png': 'Изображение PNG',
   'menus.format.jpeg': 'Изображение JPEG',
   'menus.format.webp': 'Изображение WebP',
+  'menus.format.gif': 'Изображение GIF',
   'menus.format.svg': 'Рисунок SVG',
   'menus.format.svgz': 'Сжатый рисунок SVG',
   'menus.format.group.popular': 'Популярные',

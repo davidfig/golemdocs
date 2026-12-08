@@ -6,6 +6,7 @@ export const panes: Partial<Messages> = {
   'panes.kind.comments': '註解',
   'panes.kind.search': '搜尋',
   'panes.kind.layers': '圖層',
+  'panes.kind.frames': '影格',
   'panes.kind.chat': '聊天',
   'panes.kind.chats': '聊天列表',
   'panes.tabs': '此群組中的窗格',

@@ -3,11 +3,12 @@
 // images.ts (which only reads headers) because it needs a browser.
 
 import { MIME, pictureFileName, sniffImage } from './images.ts';
+import { encodeGif } from './gif.ts';
 import { encodePng } from './pngEncode.ts';
 import type { ImageData, ImageType } from './images.ts';
 
-/** What a picture can be saved as: the types a canvas can encode. */
-export type OutputType = 'png' | 'jpeg' | 'webp';
+/** What a picture can be saved as: the types a canvas can encode, and GIF (written by gif.ts). */
+export type OutputType = 'png' | 'jpeg' | 'webp' | 'gif';
 
 export interface Canvas2D {
   canvas: OffscreenCanvas | HTMLCanvasElement;
@@ -57,8 +58,13 @@ async function decodeBytes(bytes: Uint8Array, type: string): Promise<ImageBitmap
   }
 }
 
-/** JPEG has no transparency: what shows through is white. */
+/** JPEG has no transparency: what shows through is white. A GIF is written from the pixels, as a still picture of at most 256 colours. */
 export async function encodeCanvas(canvas: Canvas2D['canvas'], type: OutputType, quality = 0.92): Promise<Uint8Array> {
+  if (type === 'gif') {
+    const context = canvas.getContext('2d') as Canvas2D['context'] | null;
+    if (!context) throw new Error('no 2D canvas');
+    return encodeGif({ width: canvas.width, height: canvas.height, frames: [{ rgba: context.getImageData(0, 0, canvas.width, canvas.height).data, delay: 0 }] });
+  }
   let source = canvas;
   if (type === 'jpeg') {
     const flat = makeCanvas(canvas.width, canvas.height);
@@ -99,7 +105,7 @@ export const HEIC_JPEG_QUALITY = 0.95;
 /** The longest side an SVG is drawn at: a canvas much bigger fails, or takes all the memory there is. */
 const SVG_LARGEST_SIDE = 8192;
 
-/** A picture as a file the document can hold: HEIC as a JPEG (a photo, so no PNG that would be many times the size), GIF and BMP (first frame) and SVG (drawn at its own size, small ones enlarged up to four times, huge ones reduced to fit a canvas). */
+/** A picture as a file the document can hold: HEIC as a JPEG (a photo, so no PNG that would be many times the size), BMP (as a PNG) and SVG (drawn at its own size, small ones enlarged up to four times, huge ones reduced to fit a canvas). */
 export async function toPng(name: string, bytes: Uint8Array): Promise<{ name: string; bytes: Uint8Array }> {
   const image = sniffImage(bytes);
   const stem = name.replace(/\.[^.]*$/, '');
@@ -109,7 +115,7 @@ export async function toPng(name: string, bytes: Uint8Array): Promise<{ name: st
     return jpeg ? { name: `${stem}.jpg`, bytes: jpeg } : { name: `${stem}.png`, bytes: await transcode(bytes, 'png') };
   }
   // Under the extension it is, whatever it was called: a PNG named "Photo.pdf" is "Photo.png".
-  if (image && (image.type === 'png' || image.type === 'jpeg' || image.type === 'webp')) return { name: pictureFileName(name, image.type), bytes };
+  if (image && (image.type === 'png' || image.type === 'jpeg' || image.type === 'webp' || image.type === 'gif')) return { name: pictureFileName(name, image.type), bytes };
   if (image) return { name: `${stem}.png`, bytes: await transcode(bytes, 'png') };
   // Not a raster type we know: SVG is drawn by an <img>, which is the one thing that renders it everywhere.
   const text = new TextDecoder().decode(bytes.subarray(0, 2048));

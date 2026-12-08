@@ -363,7 +363,7 @@
   "formats.eml": "メール",
   "formats.notebook": "Jupyter Notebook",
   "formats.logs": "50 MB 以上のログファイル",
-  "formats.gif": "GIF と BMP、PNG で保存",
+  "formats.bmp": "BMP、PNG で保存",
   "formats.heic": "HEIC 写真",
   "formats.svg": "レイヤー付きの SVG 図面",
   "formats.zip": "ZIP アーカイブ、フォルダーごと",

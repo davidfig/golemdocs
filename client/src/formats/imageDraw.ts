@@ -79,6 +79,8 @@ export interface Shape {
   hidden?: boolean;
   /** Painted, but not picked, erased, moved or changed. */
   locked?: boolean;
+  /** An animated GIF's frame it is drawn on, counted from 0 (none: every frame). */
+  frame?: number;
   /** How it mixes with what is under it (a canvas composite operation; none: normal). */
   blend?: Blend;
   color: string;

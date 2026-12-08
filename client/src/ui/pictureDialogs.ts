@@ -281,3 +281,81 @@ export function showPictureCanvasDialog(width: number, height: number, paint: Ba
     w.select();
   });
 }
+
+/** What the Frame Timing dialog sets: a frame's time (ms), whether every frame gets it, and how many times the animation plays (0: forever). */
+export interface FrameTiming {
+  ms: number;
+  all: boolean;
+  plays: number;
+}
+
+/** The shortest and longest time a GIF frame can be given, ms (it holds hundredths of a second). */
+export const FRAME_MS = { min: 20, max: 655350 } as const;
+
+/** Asks for a frame's time and how often the animation repeats: resolves with them, or `undefined` on Cancel. */
+export function showFrameTimingDialog(frame: number, ms: number, plays: number): Promise<FrameTiming | undefined> {
+  return new Promise((resolve) => {
+    const time = h('input', { class: 'wm-input', attrs: { type: 'number', min: String(FRAME_MS.min), max: String(FRAME_MS.max), step: '10', 'aria-label': t('picture.frames.time') } });
+    time.value = String(ms);
+    const all = h('input', { attrs: { type: 'checkbox' } });
+    const count = h('input', { class: 'wm-input', attrs: { type: 'number', min: '2', max: '65536', step: '1', 'aria-label': t('picture.frames.playsCount') } });
+    count.value = String(plays > 1 ? plays : 2);
+    let repeat = plays === 0 ? 'forever' : plays === 1 ? 'once' : 'count';
+    const showCount = () => {
+      count.disabled = repeat !== 'count';
+    };
+    const choice = choiceButton(
+      {
+        label: t('picture.frames.repeat'),
+        groups: () => [{ values: ['forever', 'once', 'count'] }],
+        name: (value) => t(value === 'forever' ? 'picture.frames.forever' : value === 'once' ? 'picture.frames.once' : 'picture.frames.times'),
+        fill: true,
+      },
+      (value) => {
+        repeat = value;
+        choice.set(value);
+        showCount();
+      },
+    );
+    choice.set(repeat);
+    showCount();
+    const message = h('div', { class: 'wm-find-message wm-picture-wide', attrs: { role: 'alert' } });
+    const body = h(
+      'div',
+      { class: 'wm-dialog-body wm-link-body' },
+      h('label', { text: t('picture.frames.time') }),
+      h('span', { class: 'wm-picture-field' }, time, t('picture.frames.msUnit')),
+      h('label', { class: 'wm-picture-wide' }, all, ' ', t('picture.frames.timeAll', { number: frame + 1 })),
+      h('label', { text: t('picture.frames.repeat') }),
+      choice.el,
+      h('label', { text: t('picture.frames.playsCount') }),
+      h('span', { class: 'wm-picture-field' }, count),
+      message,
+    );
+    const ok = h('button', { class: 'wm-button', text: t('picture.ok'), attrs: { type: 'submit' } });
+    const { dialog, form } = dialogShell(t('picture.frames.timing'), body, ok);
+    let result: FrameTiming | undefined;
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const value = Number(time.value);
+      const n = Number(count.value);
+      if (!Number.isFinite(value) || value < FRAME_MS.min || value > FRAME_MS.max) {
+        message.textContent = t('picture.frames.badTime', { min: FRAME_MS.min, max: FRAME_MS.max });
+        return;
+      }
+      if (repeat === 'count' && (!Number.isInteger(n) || n < 2 || n > 65536)) {
+        message.textContent = t('picture.frames.badCount', { max: 65536 });
+        return;
+      }
+      result = { ms: value, all: all.checked, plays: repeat === 'forever' ? 0 : repeat === 'once' ? 1 : n };
+      dialog.close();
+    });
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(result);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    time.select();
+  });
+}

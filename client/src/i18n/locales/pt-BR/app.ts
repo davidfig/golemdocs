@@ -191,6 +191,8 @@ export const app: Partial<Messages> = {
   'app.emailAttachments': 'Anexos',
   'app.imageTooBig': 'Essa imagem seria grande demais para editar aqui.',
   'app.switchedPictureLossy': 'Agora editando como {label}. Ela é compactada ao ser salva como arquivo, então um pouco de detalhe se perde nesse momento.',
+  'app.switchedGif': 'Agora editando como {label}. Um GIF tem no máximo 256 cores, então uma imagem com mais cores é reduzida a elas ao ser salva como arquivo.',
+  'app.switchedStill': 'Agora editando como {label}. Salva como arquivo, guarda uma única imagem: de um GIF animado, só o primeiro quadro é mantido.',
   'app.createLinkedDocument': 'Não existe um documento chamado “{title}”. Criá-lo?',
   'app.linksUpdated': 'Os links para o que você renomeou ou moveu foram atualizados.',
   'app.linksSkipped': 'Alguns links para o que você renomeou ou moveu não puderam ser atualizados: esses documentos estão sendo editados por outras pessoas ou em conflito.',

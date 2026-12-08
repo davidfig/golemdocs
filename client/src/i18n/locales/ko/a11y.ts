@@ -23,6 +23,7 @@ export const a11y: Partial<Messages> = {
   'a11y.options.screenReader': '화면 읽기 모드',
   'a11y.options.caretBlink': '커서 깜박임',
   'a11y.options.caretWidth': '커서 두께',
+  'a11y.options.playAnimations': '움직이는 그림 재생',
   'a11y.options.thin': '얇게',
   'a11y.options.medium': '보통',
   'a11y.options.thick': '두껍게',

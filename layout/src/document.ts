@@ -926,6 +926,8 @@ export class LayoutSession {
     let column = 0;
     let columnTop = 0;
     let lowest = 0;
+    /** The bottom of the lowest picture or text box floating on this page (Flow cuts a piece no shorter, so none is clipped). */
+    let floatBottom = 0;
     let columnsOpen = false;
     const columnLeft = () => section.left + column * (section.columnWidth + section.columnGap);
     /** Draws the lines between the columns of the section on the page just finished. */
@@ -997,6 +999,7 @@ export class LayoutSession {
       column = 0;
       columnTop = top;
       lowest = top;
+      floatBottom = 0;
       columnsOpen = true;
     };
 
@@ -1033,7 +1036,7 @@ export class LayoutSession {
       }
       closeColumns();
       // Flow: a piece ends where its text does, so the room a line too tall for it left at the bottom shows no gap between pieces.
-      if (flowing && page) page.height = Math.max(1, Math.min(page.height, Math.max(y, lowest)));
+      if (flowing && page) page.height = Math.max(1, Math.min(page.height, Math.max(y, lowest, floatBottom)));
       pageNumber++;
       const area = bodyArea(firstOfSection, pageNumber);
       const block = blocks.block(at.blockIndex);
@@ -1084,6 +1087,7 @@ export class LayoutSession {
           : frame[0];
         const x = place(frameX, w, f.h);
         const y = place(frameY, h, f.v);
+        floatBottom = Math.max(floatBottom, y + h);
         if (f.drawing.image) page.images.push({ part: f.drawing.image, ...(f.drawing.svg && { svg: f.drawing.svg }), ...(f.drawing.svg && f.drawing.name?.startsWith(EMBED_PREFIX) && { embed: f.drawing.name.slice(EMBED_PREFIX.length) }), drawing: f.drawing, x, y, width: w, height: h, behind: f.behind });
         else {
           // A text box: its paragraphs laid out like a cell's, at the box's place. Its lines aren't

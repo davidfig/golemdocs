@@ -1,0 +1,116 @@
+/* The Frames panel (see framesPanel.ts): an animated GIF's frames as a strip of thumbnails. It is drawn like the Layers panel. */
+
+.wm-frames-bar {
+  align-items: center;
+  border-top: 0;
+  border-bottom: 1px solid var(--wm-toolbar-border);
+}
+
+.wm-frames-all {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.wm-frames-status {
+  margin-left: auto;
+  color: var(--wm-muted);
+}
+
+.wm-frames-strip {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  align-items: stretch;
+  min-height: 0;
+  padding: 6px;
+  overflow: auto hidden;
+  outline: none;
+}
+
+.wm-frames-strip:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--wm-hot-border);
+}
+
+.wm-frames-frame {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 0;
+  max-height: 100%;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: default;
+  user-select: none;
+}
+
+.wm-frames-frame:hover {
+  background: var(--wm-hot);
+}
+
+.wm-frames-frame.selected {
+  border-color: var(--wm-hot-border);
+  background: var(--wm-hot);
+}
+
+/* See-through parts show as a checkerboard, as in the picture's own view. */
+.wm-frames-thumb {
+  display: block;
+  flex: none;
+  width: auto;
+  background: repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%) 0 0 / 8px 8px;
+  box-shadow: 0 0 0 1px var(--wm-toolbar-border);
+}
+
+.wm-frames-number {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: var(--wm-face);
+  font-size: 10px;
+}
+
+.wm-frames-time {
+  font-size: 11px;
+}
+
+/* Where a dragged frame goes. */
+.wm-frames-frame.drop-before::before,
+.wm-frames-frame.drop-after::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--wm-hot-border);
+  content: '';
+}
+
+.wm-frames-frame.drop-before::before {
+  left: -3px;
+}
+
+.wm-frames-frame.drop-after::after {
+  right: -3px;
+}
+
+@media (forced-colors: active) {
+  .wm-frames-frame.selected {
+    border-color: Highlight;
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .wm-frames-frame.drop-before::before,
+  .wm-frames-frame.drop-after::after {
+    background: Highlight;
+  }
+}

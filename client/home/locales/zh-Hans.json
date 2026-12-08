@@ -363,7 +363,7 @@
   "formats.eml": "电子邮件",
   "formats.notebook": "Jupyter Notebook",
   "formats.logs": "50 MB 及更大的日志文件",
-  "formats.gif": "GIF 和 BMP，保存为 PNG",
+  "formats.bmp": "BMP，保存为 PNG",
   "formats.heic": "HEIC 照片",
   "formats.svg": "SVG 绘图，含图层",
   "formats.zip": "ZIP 压缩包，连同文件夹",

@@ -10,7 +10,7 @@
 // `writeRoomDocument` takes), so Word files are byte for byte what was put there. The account may also hold a document
 // as the file it was uploaded as (a Markdown file never saved since): its bytes are told apart the way the app tells
 // them apart when it opens one (`sourceFromFile`), and a file already in the format asked for goes out unchanged. That
-// is also how a format the app reads but cannot write (`.doc`, GIF, BMP, HEIC) goes out until the app has saved it; after
+// is also how a format the app reads but cannot write (`.doc`, BMP, HEIC) goes out until the app has saved it; after
 // that it is written as what the app edits it as (Word, PNG, JPEG), under the same name.
 //
 // A Markdown file changed on disk is merged into the document it was written from rather than read afresh, so the
@@ -53,7 +53,7 @@ const APP_FONTS: VaultFonts = {
 };
 
 /** The formats whose writers may measure or draw text. */
-const DRAWN: ReadonlySet<Format> = new Set<Format>(['pdf', 'png', 'jpeg', 'webp', 'svg', 'svgz']);
+const DRAWN: ReadonlySet<Format> = new Set<Format>(['pdf', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz']);
 
 const hasExtensions = (extensions: Extensions): boolean => Object.values(extensions).some((value) => value && Object.keys(value).length);
 
@@ -114,9 +114,9 @@ export async function fromVaultFile(file: Uint8Array, name: string, previous?: U
   const format = vaultFormat(name);
   if (!format) throw new Error(`not a file the vault keeps: ${name}`);
   const kind = vaultKind(name);
-  // Word, and what the app reads but cannot write (`.doc`, GIF, BMP, HEIC), go in as they are, as an upload of them would: the app
+  // Word, and what the app reads but cannot write (`.doc`, BMP, HEIC), go in as they are, as an upload of them would: the app
   // opens them so and saves them as what it edits them as.
-  if (format === 'docx' || (kind === 'image' && !/\.(png|jpe?g|webp)$/i.test(name))) return file;
+  if (format === 'docx' || (kind === 'image' && !/\.(png|jpe?g|webp|gif)$/i.test(name))) return file;
   // A workbook, CSV or TSV too: the account keeps them as the files themselves, edited in the grid.
   if (format === 'csv' || format === 'tsv') {
     const layout = previous && isWdoc(previous) ? await readWdoc(previous).then((wdoc) => wdoc.extensions.csv?.layout, () => undefined) : undefined;

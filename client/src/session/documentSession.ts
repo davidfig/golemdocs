@@ -284,6 +284,8 @@ export class DocumentSession implements PaneSession {
   latestVectorScene: Scene | null = null;
   /** The picture whose own pixels the Draw layer has been given (a fill finds its region in them), or null. */
   baseFor: object | null = null;
+  /** The animated GIF's frame those pixels are of (none: not a GIF). */
+  baseFrame: number | undefined = undefined;
   /** The drawings the text had before a new one was put in: the one that isn't among them, once the pages arrive, is edited. */
   newDrawingSince: Set<string> | null = null;
   /** The picture the selection is, with the frame around it. */

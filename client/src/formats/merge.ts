@@ -9,7 +9,7 @@ import { mergeDocuments } from '@golemdocs/ops';
 import { isWdoc } from './wdoc.ts';
 
 /** Formats whose document isn't flowing text: one person edits them at a time, or they are drawn, so there is nothing to merge. */
-const UNMERGED_LENSES = new Set(['pdf', 'png', 'jpeg', 'webp', 'svg', 'svgz']);
+const UNMERGED_LENSES = new Set(['pdf', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz']);
 const DOCUMENT = 'document.docx';
 const DELIMITED = 'originals/delimited';
 

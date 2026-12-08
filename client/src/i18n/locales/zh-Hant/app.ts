@@ -187,6 +187,8 @@ export const app: Partial<Messages> = {
   'app.imageTooBig': '這張圖片太大,無法在此編輯。',
 
   'app.switchedPictureLossy': '目前以 {label} 編輯。另存為檔案時會壓縮,因此會損失少許細節。',
+  'app.switchedGif': '目前以 {label} 編輯。GIF 最多只有 256 種顏色，顏色更多的圖片在另存為檔案時會減少到 256 種。',
+  'app.switchedStill': '目前以 {label} 編輯。另存為檔案時只能儲存一張圖片，動態 GIF 只保留第一幀。',
 
   'app.createLinkedDocument': '沒有名為「{title}」的文件。要建立嗎?',
   'app.linksUpdated': '已更新指向你重新命名或移動內容的連結。',

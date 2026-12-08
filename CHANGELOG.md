@@ -1,6 +1,12 @@
 # What’s New in Golem Docs
 
-## 0.63.2 - Unreleased
+## 0.64.0 - Unreleased
+
+### Added
+
+- GIFs open as GIFs and play their animation, in a picture and in any document holding one. Crop, turn, resize, adjust and draw on a GIF and every frame changes with it; it saves as a GIF with its timing and looping kept. File › Convert To has GIF for pictures, drawings and documents too.
+- An animated GIF opens with its frames in a strip under it (Picture › Frames; once you close it, it stays closed until you open it again). Pick a frame to hold the animation there and draw on it or change its colours alone; copy, delete and drag frames into a new order; and set each frame's time and how often it repeats (Picture › Animation › Frame Timing…).
+- Tools › Options › Accessibility › Play animated pictures. It starts off when your system asks for reduced motion; off, an animated GIF shows its first frame.
 
 ### Fixed
 

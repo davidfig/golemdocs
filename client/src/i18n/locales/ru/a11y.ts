@@ -23,6 +23,7 @@ export const a11y: Catalog = {
   'a11y.options.screenReader': 'Режим чтения с экрана',
   'a11y.options.caretBlink': 'Мигающий курсор',
   'a11y.options.caretWidth': 'Толщина курсора',
+  'a11y.options.playAnimations': 'Воспроизводить анимированные изображения',
   'a11y.options.thin': 'Тонкий',
   'a11y.options.medium': 'Средний',
   'a11y.options.thick': 'Толстый',

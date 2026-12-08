@@ -30,6 +30,7 @@ import {
   resizeBox,
   rotateShape,
   scaleShape,
+  shapesForFrame,
   stepLayer,
   ungroupShape,
   withChange,
@@ -67,6 +68,12 @@ export interface DrawHost {
   shapesChanged(shapes: Shape[], base: Shape[]): void;
   /** Step back over the person's own last change to the shapes. */
   undo(): void;
+  /**
+   * The frame of an animated GIF the person is working on (from 0): only its shapes show and can be picked. New shapes go on it
+   * when `drawOnFrame` says so too. None or null: every shape shows, and new ones go on every frame.
+   */
+  frameShown?(): number | null;
+  drawOnFrame?(): boolean;
 }
 
 interface Session {
@@ -283,7 +290,7 @@ export class DrawLayer {
       parent = made.id;
       this._activeLayer = made.id;
     }
-    const fill: Shape = { ...fillShape(this.host.style(), at), id: newId(), parent };
+    const fill: Shape = { ...fillShape(this.host.style(), at), id: newId(), parent, ...this.frameTag() };
     this.change([...shapes, fill]);
     this.selected = [fill.id!];
     this.refresh();
@@ -296,11 +303,25 @@ export class DrawLayer {
   }
 
   /** A shape is added to the picture, into the active layer. One step to undo. */
+  /** The shapes as they show on the frame being worked on (the others hidden). */
+  private onFrame(shapes: readonly Shape[]): Shape[] {
+    const frame = this.host.frameShown?.() ?? null;
+    // While an animation plays, what is drawn on one frame of it is not shown on all of them: only what is on every frame shows.
+    if (frame === null) return shapes.some((s) => s.frame !== undefined) ? shapesForFrame(shapes, -1) : [...shapes];
+    return shapesForFrame(shapes, frame);
+  }
+
+  /** What a new shape gets to go on the frame being worked on alone. */
+  private frameTag(): { frame?: number } {
+    const frame = this.host.frameShown?.() ?? null;
+    return frame !== null && this.host.drawOnFrame?.() ? { frame } : {};
+  }
+
   private addShape(shape: Shape): void {
     const session = this.session;
     if (!session) return;
     const parent = activeParent(session.shapes, this._activeLayer);
-    this.change([...session.shapes, parent ? { ...shape, parent } : shape]);
+    this.change([...session.shapes, { ...shape, ...this.frameTag(), ...(parent && { parent }) }]);
     this.selected = [shape.id!];
   }
 
@@ -393,6 +414,17 @@ export class DrawLayer {
     this.redraw();
   }
 
+  /** The frame worked on changed: what was picked on the last one is let go, and the shapes shown again. */
+  frameChanged(): void {
+    const frame = this.host.frameShown?.() ?? null;
+    if (frame === this.frameSeen) return this.redraw();
+    this.frameSeen = frame;
+    if (this.selected.length) this.select([]);
+    else this.refresh();
+  }
+
+  private frameSeen: number | null = null;
+
   private refresh(): void {
     this.redraw();
     this.host.changed();
@@ -408,7 +440,7 @@ export class DrawLayer {
   }
 
   selectAll(): void {
-    this.select(pickable(this.shapes).map((s) => s.id!));
+    this.select(pickable(this.onFrame(this.shapes)).map((s) => s.id!));
   }
 
   /** The layer new shapes go into (a group's id; null: onto the picture). */
@@ -590,7 +622,7 @@ export class DrawLayer {
     const frame = this.frame();
     if (!frame) return null;
     const reach = 6 / frame.scale;
-    const list = pickable(this.shapes);
+    const list = pickable(this.onFrame(this.shapes));
     for (let i = list.length - 1; i >= 0; i--) if (hitShapeIn(list[i], at, reach)) return list[i];
     return null;
   }
@@ -627,7 +659,7 @@ export class DrawLayer {
     const style = this.host.style();
     this.centre = e.altKey && (BOX_TOOLS.includes(tool) || tool === 'line' || tool === 'arrow') ? at : null;
     const pressed = penPressureOn() && isPen(e) && (tool === 'pen' || tool === 'marker');
-    this.current = { id: newId(), tool, color: style.color, width: lineWidth(style.size, session.width, session.height), points: [at], ...(pressed && { pressures: [e.pressure] }), ...styleFields(style, tool), ...(parent && { parent }) };
+    this.current = { id: newId(), tool, color: style.color, width: lineWidth(style.size, session.width, session.height), points: [at], ...(pressed && { pressures: [e.pressure] }), ...styleFields(style, tool), ...(parent && { parent }), ...this.frameTag() };
     this.redraw();
   }
 
@@ -822,7 +854,7 @@ export class DrawLayer {
       const x = Math.min(g.from.x, g.to.x);
       const y = Math.min(g.from.y, g.to.y);
       const band = { x, y, width: Math.abs(g.to.x - g.from.x), height: Math.abs(g.to.y - g.from.y) };
-      const hit = pickable(session.shapes).filter((s) => {
+      const hit = pickable(this.onFrame(session.shapes)).filter((s) => {
         const b = boundsOf(session.shapes, s);
         return b && b.x < band.x + band.width && b.x + b.width > band.x && b.y < band.y + band.height && b.y + b.height > band.y;
       });
@@ -841,7 +873,7 @@ export class DrawLayer {
     if (!session || !frame) return;
     // A few screen pixels of reach, so thin lines can be hit.
     const reach = 6 / frame.scale;
-    const list = pickable(session.shapes);
+    const list = pickable(this.onFrame(session.shapes));
     for (let i = list.length - 1; i >= 0; i--) {
       if (!hitShapeIn(list[i], at, reach)) continue;
       this.change(removeShapes(session.shapes, [list[i].id!]));
@@ -896,7 +928,7 @@ export class DrawLayer {
     ctx.beginPath();
     ctx.rect(0, 0, session.width, session.height);
     ctx.clip();
-    paintLayers(ctx, session.shapes, true, undefined, this.base);
+    paintLayers(ctx, this.onFrame(session.shapes), true, undefined, this.base);
     ctx.restore();
     return true;
   }
@@ -922,7 +954,7 @@ export class DrawLayer {
     ctx.rect(0, 0, session.width, session.height);
     ctx.clip();
     const parent = activeParent(session.shapes, this._activeLayer);
-    paintLayers(ctx, this.current ? [...session.shapes, { ...this.current, ...(parent && { parent }) }] : session.shapes, true, undefined, this.base);
+    paintLayers(ctx, this.onFrame(this.current ? [...session.shapes, { ...this.current, ...(parent && { parent }) }] : session.shapes), true, undefined, this.base);
     ctx.restore();
     // What guides the person is drawn in screen pixels, so that it is the same size at any zoom.
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);

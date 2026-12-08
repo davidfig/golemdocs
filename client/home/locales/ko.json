@@ -363,7 +363,7 @@
   "formats.eml": "이메일",
   "formats.notebook": "Jupyter Notebook",
   "formats.logs": "50MB 이상의 로그 파일",
-  "formats.gif": "GIF와 BMP, PNG로 저장",
+  "formats.bmp": "BMP, PNG로 저장",
   "formats.heic": "HEIC 사진",
   "formats.svg": "레이어가 있는 SVG 그림",
   "formats.zip": "ZIP 압축 파일, 폴더째로",

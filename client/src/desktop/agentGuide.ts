@@ -54,7 +54,7 @@ share the document with, within seconds. There is no special API: read and write
   what is between a pair of them alone: they are live blocks the app fills in itself.
 - **PDFs** are written with their annotations, form fields and edits in them. A PDF you change replaces the document, and
   the old one's notes and edits go with it (the earlier version is kept in its history).
-- **Pictures** (PNG, JPEG, WebP) are written with their layers drawn in. Changing one replaces the document with the flat
+- **Pictures** (PNG, JPEG, WebP, GIF) are written with their layers drawn in. Changing one replaces the document with the flat
   picture, as for a PDF.
 - **Renaming a file to another extension** saves the document again in that format.
 - **Names starting with a dot are not documents**: \`.git\`, or a \`.scratch/\` folder for your own working files, stay

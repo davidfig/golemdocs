@@ -6,6 +6,7 @@ export const panes: Partial<Messages> = {
   'panes.kind.comments': 'Comentários',
   'panes.kind.search': 'Pesquisar',
   'panes.kind.layers': 'Camadas',
+  'panes.kind.frames': 'Quadros',
   'panes.kind.chat': 'Chat',
   'panes.kind.chats': 'Chats',
   'panes.tabs': 'Painéis deste grupo',

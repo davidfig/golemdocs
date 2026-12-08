@@ -187,6 +187,8 @@ export const app: Partial<Messages> = {
   'app.imageTooBig': '这张图片太大，无法在此编辑。',
 
   'app.switchedPictureLossy': '当前以 {label} 编辑。另存为文件时会压缩，因此会丢失少许细节。',
+  'app.switchedGif': '当前以 {label} 编辑。GIF 最多只有 256 种颜色，颜色更多的图片在另存为文件时会减少到 256 种。',
+  'app.switchedStill': '当前以 {label} 编辑。另存为文件时只能保存一张图片，动态 GIF 只保留第一帧。',
 
   'app.createLinkedDocument': '没有名为“{title}”的文档。要创建吗？',
   'app.linksUpdated': '已更新指向你重命名或移动内容的链接。',

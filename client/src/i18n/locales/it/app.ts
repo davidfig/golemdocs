@@ -191,6 +191,8 @@ export const app: Partial<Messages> = {
   'app.emailAttachments': 'Allegati',
   'app.imageTooBig': 'Quest’immagine sarebbe troppo grande per essere modificata qui.',
   'app.switchedPictureLossy': 'Ora in modifica come {label}. Viene compressa quando salvata come file, quindi allora si perde un po’ di dettaglio.',
+  'app.switchedGif': 'Ora in modifica come {label}. Una GIF ha al massimo 256 colori, quindi un’immagine con più colori viene ridotta a questi quando salvata come file.',
+  'app.switchedStill': 'Ora in modifica come {label}. Salvata come file, contiene una sola immagine: di una GIF animata resta solo il primo fotogramma.',
   'app.notDoc': 'Questo non è un file Word 97–2003 (.doc).',
   'app.docTooOld': 'Questo file è stato salvato da Word 6 o 95, che non è supportato. Aprilo in Word e salvalo in un formato più recente.',
   'app.docEncrypted': 'Questo documento Word è protetto da password. Rimuovi la password in Word e riprova.',

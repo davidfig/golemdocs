@@ -191,6 +191,8 @@ export const app = {
   'app.emailAttachments': 'Attachments',
   'app.imageTooBig': 'That picture would be too large to edit here.',
   'app.switchedPictureLossy': 'Now editing as {label}. It is compressed when saved as a file, so a little detail is lost then.',
+  'app.switchedGif': 'Now editing as {label}. A GIF holds up to 256 colors, so a picture with more is reduced to them when saved as a file.',
+  'app.switchedStill': 'Now editing as {label}. Saved as a file, it holds a single picture: an animated GIF keeps only its first frame.',
   'app.createLinkedDocument': 'There is no document called “{title}”. Create it?',
   'app.linksUpdated': 'Updated the links to what you renamed or moved.',
   'app.linksSkipped': 'Some links to what you renamed or moved could not be updated: those documents are being edited by others or are in conflict.',

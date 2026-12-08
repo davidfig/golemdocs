@@ -5,8 +5,8 @@
 /** Formats whose file holds the text and its structure but not pictures (each writer leaves them out). */
 const NO_PICTURES: ReadonlySet<string> = new Set(['tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'ipynb']);
 
-/** The message key (under `app.`) said after converting to `to`. */
-export function switchedNoticeKey(to: string): string {
+/** The message key (under `app.`) said after converting to `to` (from `from`, where that matters). */
+export function switchedNoticeKey(to: string, from?: string): string {
   if (to === 'pdf') return 'app.switchedPdf';
   if (to === 'md') return 'app.switchedMd';
   // Plain text keeps only the words, in the document as well as in a file: asked first (see `app.convertTxtBody`).
@@ -19,6 +19,9 @@ export function switchedNoticeKey(to: string): string {
   // A CSV or TSV is a sheet made from the document's first table, as an Excel workbook is.
   if (to === 'csv' || to === 'tsv') return 'app.switchedDelimited';
   if (NO_PICTURES.has(to)) return 'app.switchedMarkup';
+  // A GIF is the one picture type that moves: a file of another type holds its first frame.
+  if (from === 'gif' && (to === 'png' || to === 'jpeg' || to === 'webp')) return 'app.switchedStill';
+  if (to === 'gif') return 'app.switchedGif';
   if (to === 'jpeg' || to === 'webp') return 'app.switchedPictureLossy';
   return 'app.switchedLossless';
 }

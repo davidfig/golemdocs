@@ -61,8 +61,14 @@ export async function documentToRtf(doc: WordDocument): Promise<Uint8Array> {
     for (const inline of inlines) {
       if (inline.kind === 'run') {
         for (const item of inline.content) {
-          if (item.kind === 'drawing' && item.image && /\.(png|jpe?g)$/i.test(item.image) && !images.has(item.image)) {
-            images.set(item.image, await doc.media(item.image).catch(() => new Uint8Array()));
+          if (item.kind === 'drawing' && item.image && /\.(png|jpe?g|gif|webp|bmp)$/i.test(item.image) && !images.has(item.image)) {
+            let bytes = await doc.media(item.image).catch(() => new Uint8Array());
+            // RTF holds PNG and JPEG only: anything else goes in as a PNG (an animated GIF as its first frame).
+            if (bytes.length && !/\.(png|jpe?g)$/i.test(item.image)) {
+              const { transcode } = await import('./imageCodec.ts');
+              bytes = await transcode(bytes, 'png').catch(() => new Uint8Array());
+            }
+            images.set(item.image, bytes);
           }
         }
       } else if (inline.kind === 'hyperlink' || inline.kind === 'wrapper') await collect(inline.children);
@@ -328,7 +334,7 @@ class RtfWriter {
   private picture(item: Extract<RunContent, { kind: 'drawing' }>): string {
     const data = item.image ? this.images.get(item.image) : undefined;
     if (!data?.length || !item.image) return '';
-    const blip = /\.png$/i.test(item.image) ? 'pngblip' : 'jpegblip';
+    const blip = /\.jpe?g$/i.test(item.image) ? 'jpegblip' : 'pngblip';
     // EMU to twips (635 per twip) for the goal size, to pixels (9525 per pixel) for the source size.
     let body = '';
     for (let i = 0; i < data.length; i++) body += hex(data[i]);

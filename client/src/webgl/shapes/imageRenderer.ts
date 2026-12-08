@@ -4,6 +4,8 @@ import type { ImageCache } from '../../vector/paint.ts';
 import type { SceneFonts } from '../../vector/fonts.ts';
 import type { Scene } from '../../vector/model.ts';
 import { makeCanvas } from '../../formats/imageCodec.ts';
+import { decodeGif, gifFrameCount, gifFrameTime, isGif } from '../../formats/gif.ts';
+import { animationsPlay } from '../../ui/accessibilityOptions.ts';
 
 // Textured quads for document images. Textures are created on first sight and shared by
 // every page that shows the same image part.
@@ -14,6 +16,11 @@ import { makeCanvas } from '../../formats/imageCodec.ts';
 // once the zoom settles (or a moment into a long zoom) the SVG is drawn again at the new size and swapped
 // in, so it is sharp at rest. Sizes are in steps (a factor of root two apart), so a small change in zoom
 // does not draw it again, and capped by the texture limits.
+//
+// An animated GIF plays: its frames are read once (gif.ts) and the one due is put into its texture each time
+// it is drawn, with a redraw asked for when the next is due. Only what is on screen asks, so an animation
+// scrolled away stops; with animations turned off (Tools › Options › Accessibility, off by default when
+// the system asks for reduced motion) it shows its first frame.
 
 const VERTEX = /* glsl */ `#version 300 es
 precision highp float;
@@ -67,7 +74,38 @@ export function sniffType(bytes: Uint8Array): string {
   return '';
 }
 
-type TextureState = { status: 'loading' } | { status: 'ready'; texture: WebGLTexture; width?: number; height?: number; nearest?: boolean } | { status: 'failed' };
+type TextureState = { status: 'loading' } | { status: 'ready'; texture: WebGLTexture; width?: number; height?: number; nearest?: boolean; animation?: Animation } | { status: 'failed' };
+
+/** An animated GIF's frames, ready to be put into its texture in turn. */
+interface Animation {
+  frames: Uint8ClampedArray[];
+  /** How long each frame shows, ms. */
+  times: number[];
+  /** How many times it plays through (Infinity: for ever). */
+  plays: number;
+  /** When it started (-1: not drawn yet, so one played once is not over before it is seen), and the frame its texture holds. */
+  start: number;
+  shown: number;
+}
+
+/** The most bytes of frames an animation is played from (each frame is the whole picture): past it, its first frame shows. */
+const ANIMATION_BYTES = 128 * 1024 * 1024;
+
+export { gifFrameTime };
+
+/** The frame an animation shows `elapsed` ms after it started, and the ms until the next (Infinity once it has stopped on its last). */
+export function animationFrame(times: readonly number[], plays: number, elapsed: number): { index: number; next: number } {
+  const total = times.reduce((sum, t) => sum + t, 0);
+  if (times.length < 2 || total <= 0) return { index: 0, next: Infinity };
+  if (elapsed >= total * plays) return { index: times.length - 1, next: Infinity };
+  let at = Math.max(0, elapsed) % total;
+  for (let index = 0; index < times.length; index++) {
+    if (at < times[index]) return { index, next: times[index] - at };
+    at -= times[index];
+  }
+  return { index: times.length - 1, next: 1 };
+}
+
 
 /** Screen pixels a picture pixel covers, from which a picture (`ImageRenderer.pixelGrid`) is shown as sharp squares rather than smoothed. */
 export const PIXEL_GRID_FROM = 4;
@@ -196,6 +234,13 @@ export class ImageRenderer {
       const bytes = await this.source.bytes(part);
       if (!type) type = sniffType(bytes);
       if (!type) throw new Error(`unrecognised image ${part}`);
+      const animated = isGif(bytes) ? animatedGif(bytes) : null;
+      if (animated) {
+        if (generation !== this.generation) return;
+        this.textures.set(part, { status: 'ready', texture: this.makeTexture(animated.frames[0], animated.width, animated.height), width: animated.width, height: animated.height, animation: animated });
+        this.onLoad();
+        return;
+      }
       const bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }), { premultiplyAlpha: 'premultiply' });
       if (generation !== this.generation) {
         bitmap.close();
@@ -221,6 +266,66 @@ export class ImageRenderer {
     this.onLoad();
   }
 
+  /** A texture holding pixels (a GIF frame: solid or clear, so already premultiplied). */
+  private makeTexture(rgba: Uint8ClampedArray, width: number, height: number): WebGLTexture {
+    const gl = this.gl;
+    const texture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength));
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return texture;
+  }
+
+  /** Puts the frame due now into an animation's texture (bound), giving the ms until the next is due. */
+  private advance(width: number, height: number, animation: Animation, now: number): number {
+    if (animation.start < 0) animation.start = now;
+    const pinned = this.pinnedFrame;
+    const playing = pinned === null && animationsPlay();
+    // Stopped, it starts again from the beginning when turned back on.
+    if (!playing) animation.start = now;
+    const { index, next } = playing
+      ? animationFrame(animation.times, animation.plays, now - animation.start)
+      : { index: pinned === null ? 0 : Math.max(0, Math.min(animation.frames.length - 1, pinned)), next: Infinity };
+    if (index !== animation.shown) {
+      const gl = this.gl;
+      const rgba = animation.frames[index];
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength));
+      gl.generateMipmap(gl.TEXTURE_2D);
+      animation.shown = index;
+    }
+    return next;
+  }
+
+  /** Draws again when the next frame of an animation on screen is due. */
+  private scheduleFrame(ms: number): void {
+    const due = performance.now() + ms;
+    if (this.frameTimer && this.frameDue <= due) return;
+    clearTimeout(this.frameTimer);
+    this.frameDue = due;
+    this.frameTimer = window.setTimeout(() => {
+      this.frameTimer = 0;
+      this.onRedraw();
+    }, Math.max(0, ms));
+  }
+
+  private frameTimer = 0;
+  private frameDue = 0;
+
+  /**
+   * The frame every animation is held on (the Frames panel's chosen frame), counted from 0; null: they play (or show their first
+   * frame, with animations turned off). Ask for a redraw after changing it.
+   */
+  pinnedFrame: number | null = null;
+
   render(camera: Camera, images: Iterable<DrawImage>): void {
     const gl = this.gl;
     const scale = camera.scale;
@@ -236,6 +341,8 @@ export class ImageRenderer {
       this.scaleChangedAt = performance.now();
     }
     let wantsRedraw = false;
+    const now = performance.now();
+    let nextFrame = Infinity;
     for (const image of images) {
       let drawn: SvgTexture | undefined;
       if (image.svg) {
@@ -258,6 +365,7 @@ export class ImageRenderer {
       gl.uniform4f(this.u.u_crop, left, top, right, bottom);
       if (state.status === 'ready') {
         gl.bindTexture(gl.TEXTURE_2D, state.texture);
+        if (!drawn && state.animation) nextFrame = Math.min(nextFrame, this.advance(state.width!, state.height!, state.animation, now));
         if (!drawn && state.width) {
           const nearest = this.pixelGrid && showsPixelGrid(image.width * scale, state.width * (right - left));
           if (nearest !== !!state.nearest) {
@@ -274,6 +382,7 @@ export class ImageRenderer {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     if (wantsRedraw) this.scheduleRedraw();
+    if (nextFrame !== Infinity) this.scheduleFrame(nextFrame);
   }
 
 
@@ -394,8 +503,26 @@ export class ImageRenderer {
     this.svgs.clear();
     clearTimeout(this.timer);
     this.timer = 0;
+    clearTimeout(this.frameTimer);
+    this.frameTimer = 0;
     for (const state of this.textures.values()) if (state.status === 'ready') this.gl.deleteTexture(state.texture);
     this.textures.clear();
     this.generation++;
+  }
+}
+
+/** A GIF's frames and times, when it has more than one and they fit; null for a still one (drawn from its bitmap like any picture). */
+function animatedGif(bytes: Uint8Array): (Animation & { width: number; height: number }) | null {
+  try {
+    const count = gifFrameCount(bytes);
+    if (count < 2) return null;
+    const gif = decodeGif(bytes, { maxBytes: ANIMATION_BYTES });
+    // Too big to hold every frame: shown still rather than cut short.
+    if (gif.frames.length < count) return null;
+    // No loop block plays it once; n loops plays it n more times; 0 plays it for ever.
+    const plays = gif.loops === undefined ? 1 : gif.loops === 0 ? Infinity : gif.loops + 1;
+    return { width: gif.width, height: gif.height, frames: gif.frames.map((f) => f.rgba), times: gif.frames.map((f) => gifFrameTime(f.delay)), plays, start: -1, shown: 0 };
+  } catch {
+    return null;
   }
 }

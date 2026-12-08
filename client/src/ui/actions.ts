@@ -47,7 +47,7 @@ export type DrawToolName = DrawTool;
 export type VectorOp = 'select' | 'rect' | 'ellipse' | 'shape' | `shape:${ShapeId}` | 'line' | 'pen' | 'pencil' | 'nudge' | 'text' | 'canvas' | 'delete' | 'duplicate' | 'group' | 'ungroup' | 'front' | 'forward' | 'backward' | 'back' | 'selectAll' | 'unite' | 'intersect' | 'subtract' | 'exclude' | 'makeClip' | 'releaseClip' | 'makeMask' | 'releaseMask' | 'canvasSize' | 'newLayer' | 'newGroup' | 'guideV' | 'guideH' | 'clearGuides' | 'layers' | 'snap';
 
 /** What the picture tools do (the Picture menu): turns, flips, the three that ask for more, and the one-click effects. */
-export type ImageOp = 'rotateLeft' | 'rotateRight' | 'rotate180' | 'flipHorizontal' | 'flipVertical' | 'crop' | 'resize' | 'adjust' | 'grayscale' | 'sepia' | 'invert' | 'blur' | 'sharpen' | 'autoLevels' | 'background' | 'canvasSize' | 'selectAll' | 'deselect' | 'duplicate' | 'group' | 'ungroup' | 'newLayer' | 'front' | 'forward' | 'backward' | 'back' | 'delete' | 'layers' | 'sizeUp' | 'sizeDown' | `shape:${ShapeId}` | DrawToolName;
+export type ImageOp = 'rotateLeft' | 'rotateRight' | 'rotate180' | 'flipHorizontal' | 'flipVertical' | 'crop' | 'resize' | 'adjust' | 'grayscale' | 'sepia' | 'invert' | 'blur' | 'sharpen' | 'autoLevels' | 'background' | 'canvasSize' | 'selectAll' | 'deselect' | 'duplicate' | 'group' | 'ungroup' | 'newLayer' | 'front' | 'forward' | 'backward' | 'back' | 'delete' | 'layers' | 'sizeUp' | 'sizeDown' | 'frames' | 'playFrames' | 'duplicateFrame' | 'deleteFrame' | 'frameEarlier' | 'frameLater' | 'frameTiming' | `shape:${ShapeId}` | DrawToolName;
 
 /** The media viewer's commands (the Playback menu), in the menu's order. */
 export const MEDIA_OPS = ['playPause', 'back', 'forward', 'start', 'mute', 'slower', 'faster', 'normalSpeed', 'captions', 'fullScreen'] as const;
@@ -449,7 +449,7 @@ export type Action =
 export type ActionKind = Action['kind'];
 
 /** Kinds of document the chrome knows how to present. */
-export type DocumentKind = 'docx' | 'odt' | 'rtf' | 'pdf' | 'md' | 'html' | 'epub' | 'mhtml' | 'csv' | 'tsv' | 'tex' | 'adoc' | 'rst' | 'org' | 'mediawiki' | 'textile' | 'typst' | 'docbook' | 'jats' | 'fb2' | 'opml' | 'eml' | 'ipynb' | 'largetext' | 'png' | 'jpeg' | 'webp' | 'svg' | 'svgz' | 'txt' | 'xlsx' | 'pptx' | 'audio' | 'video' | 'page';
+export type DocumentKind = 'docx' | 'odt' | 'rtf' | 'pdf' | 'md' | 'html' | 'epub' | 'mhtml' | 'csv' | 'tsv' | 'tex' | 'adoc' | 'rst' | 'org' | 'mediawiki' | 'textile' | 'typst' | 'docbook' | 'jats' | 'fb2' | 'opml' | 'eml' | 'ipynb' | 'largetext' | 'png' | 'jpeg' | 'webp' | 'gif' | 'svg' | 'svgz' | 'txt' | 'xlsx' | 'pptx' | 'audio' | 'video' | 'page';
 
 /**
  * Formatting at the selection, for toolbar state. `undefined` means unknown or mixed (the
@@ -674,7 +674,16 @@ export interface ChromeState {
   /** The Format Painter has picked up formatting and is waiting for a selection to paint. */
   painting: boolean;
   /** The Draw toolbar: the tool picked (if any), its colour and its thickness step. */
-  draw: DrawStyle & { tool: DrawToolName | null; hasSelection: boolean; layers: boolean };
+  draw: DrawStyle & {
+    tool: DrawToolName | null;
+    hasSelection: boolean;
+    layers: boolean;
+    /** An animated GIF's Frames panel: whether it shows, whether the animation plays, how many frames and which is picked (from 0). */
+    frames: boolean;
+    playing: boolean;
+    frameCount: number;
+    frame: number;
+  };
   /** The vector editor: the tool picked, whether anything is selected, and the look of the selection (or of the next shape). */
   vector: { tool: 'select' | 'rect' | 'ellipse' | 'shape' | 'line' | 'pen' | 'pencil' | 'nudge' | 'text' | 'canvas'; shape: ShapeId; hasSelection: boolean; multiple: boolean; clipped: boolean; masked: boolean; layers: boolean; snap: boolean; fill: string | null; stroke: string | null; strokeWidth: number; fillType: 'solid' | 'linear' | 'radial'; strokeStyle: string; gradient: { stops: { offset: number; color: string }[]; stop: number; type: 'linear' | 'radial' } | null; documentColors: string[] };
   /** The audio or video playing, when one is open. */
@@ -738,7 +747,7 @@ export const DEFAULT_STATE: ChromeState = {
   format: {},
   formMode: null,
   painting: false,
-  draw: { ...DEFAULT_DRAW_STYLE, tool: null, hasSelection: false, layers: false },
+  draw: { ...DEFAULT_DRAW_STYLE, tool: null, hasSelection: false, layers: false, frames: false, playing: false, frameCount: 0, frame: 0 },
   vector: { tool: 'select', shape: 'star', hasSelection: false, multiple: false, clipped: false, masked: false, layers: false, snap: true, fill: null, stroke: null, strokeWidth: 1, fillType: 'solid', strokeStyle: 'dash:solid', gradient: null, documentColors: [] },
   inTable: false,
   sync: { user: null, document: 'guest', error: null, checking: true },

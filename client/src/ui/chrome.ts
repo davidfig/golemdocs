@@ -809,6 +809,18 @@ export class Chrome {
       r.add(a(`image.${op}`, label, { kind: 'image', op }, { ...(icon && { icon }), scope: 'picture', shortcut: PICTURE_KEYS[op], ...(enabled && { enabled }) }));
     }
     r.add(a('image.layers', t('vector.layers'), { kind: 'image', op: 'layers' }, { icon: 'layersStack', scope: 'picture', shortcut: PICTURE_KEYS.layers, checked: (s) => s.draw.layers }));
+    // An animated GIF's frames (the Frames panel's buttons and menu); only a GIF has them.
+    const gif = (s: ChromeState): boolean => s.kind === 'gif';
+    const frames = (s: ChromeState): number => s.draw.frameCount;
+    r.add(
+      a('image.frames', t('picture.frames.title'), { kind: 'image', op: 'frames' }, { scope: 'picture', visible: gif, checked: (s) => s.draw.frames }),
+      a('image.playFrames', t('picture.frames.play'), { kind: 'image', op: 'playFrames' }, { scope: 'picture', visible: gif, checked: (s) => s.draw.playing, enabled: (s) => frames(s) > 1 }),
+      a('image.duplicateFrame', t('picture.frames.duplicate'), { kind: 'image', op: 'duplicateFrame' }, { scope: 'picture', visible: gif }),
+      a('image.frameTiming', t('picture.frames.timingMenu'), { kind: 'image', op: 'frameTiming' }, { scope: 'picture', visible: gif }),
+      a('image.frameEarlier', t('picture.frames.earlier'), { kind: 'image', op: 'frameEarlier' }, { scope: 'picture', visible: gif, enabled: (s) => s.draw.frame > 0 }),
+      a('image.frameLater', t('picture.frames.later'), { kind: 'image', op: 'frameLater' }, { scope: 'picture', visible: gif, enabled: (s) => s.draw.frame < frames(s) - 1 }),
+      a('image.deleteFrame', t('picture.frames.delete'), { kind: 'image', op: 'deleteFrame' }, { scope: 'picture', visible: gif, enabled: (s) => frames(s) > 1 }),
+    );
 
     // Spreadsheets: the Sheet menu (the editor's own keys and context menus do the rest; see sheet/view.ts).
     const SHEET_ICONS: Partial<Record<(typeof SHEET_OPS)[number], string>> = {
@@ -1507,6 +1519,16 @@ export class Chrome {
           sep,
           cmd('image.layers'),
           cmd('image.newLayer'),
+          cmd('image.frames'),
+          sub(t('picture.frames.animation'), [
+            cmd('image.playFrames'),
+            cmd('image.duplicateFrame'),
+            cmd('image.frameTiming'),
+            sep,
+            cmd('image.frameEarlier'),
+            cmd('image.frameLater'),
+            cmd('image.deleteFrame'),
+          ]),
           sep,
           cmd('image.group'),
           cmd('image.ungroup'),

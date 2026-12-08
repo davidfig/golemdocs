@@ -328,7 +328,7 @@ const SUPPORTED = new Set<ActionKind>([
 const ANNOTATION_ACTIONS = new Set<ActionKind>(['setHighlight', 'toggleMark']);
 
 /** The formats a document can be converted to. */
-const CONVERTIBLE = new Set<DocumentKind>(['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'xlsx', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'pdf', 'md', 'txt', 'pptx']);
+const CONVERTIBLE = new Set<DocumentKind>(['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'xlsx', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz', 'pdf', 'md', 'txt', 'pptx']);
 
 export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: File): void } {
   let untitled = 0;
@@ -359,7 +359,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
         // A table too big to be a document opens in the text editor instead (plain text always does, through `open`).
         if (source.kind !== 'txt' && usesTextEngine(source.kind, bytes.byteLength)) return app.openLarge(file.name, new Uint8Array(bytes));
         if (source.kind !== 'image') return app.open(source);
-        // GIF, BMP and SVG open as PNG (a GIF as its first frame); PNG, JPEG and WebP as they are.
+        // BMP and SVG open as PNG; PNG, JPEG, WebP and GIF as they are.
         const picture = await toPng(source.name, new Uint8Array(bytes));
         app.open({ kind: 'image', name: picture.name, bytes: picture.bytes.slice().buffer });
       })

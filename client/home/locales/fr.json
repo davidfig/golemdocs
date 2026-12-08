@@ -363,7 +363,7 @@
   "formats.eml": "E-mail",
   "formats.notebook": "Jupyter Notebook",
   "formats.logs": "Fichiers journaux de 50 Mo et plus",
-  "formats.gif": "GIF et BMP, enregistrés en PNG",
+  "formats.bmp": "BMP, enregistré en PNG",
   "formats.heic": "Photos HEIC",
   "formats.svg": "Dessins SVG, avec calques",
   "formats.zip": "Archives ZIP, dossiers compris",

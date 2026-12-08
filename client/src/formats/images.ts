@@ -17,18 +17,18 @@ export interface ImageData {
 
 export const MIME: Record<ImageType, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', heic: 'image/heic' };
 
-/** The name a picture called `name` is kept under (see `toPng`): GIF and BMP open, and are saved, as PNG; HEIC as JPEG. An SVG is a drawing and keeps its name. */
+/** The name a picture called `name` is kept under (see `toPng`): BMP opens, and is saved, as PNG; HEIC as JPEG. An SVG is a drawing and keeps its name. */
 export function keptPictureName(name: string): string {
   if (/\.hei[cf]$/i.test(name)) return name.replace(/\.[^.]*$/, '.jpg');
-  return /\.(gif|bmp)$/i.test(name) ? name.replace(/\.[^.]*$/, '.png') : name;
+  return /\.bmp$/i.test(name) ? name.replace(/\.[^.]*$/, '.png') : name;
 }
 
-/** The extension a picture of each type that opens as it is (PNG, JPEG, WebP) is kept under. */
-const KEPT_EXTENSION: Partial<Record<ImageType, RegExp>> = { png: /\.png$/i, jpeg: /\.jpe?g$/i, webp: /\.webp$/i };
-const NEW_EXTENSION: Partial<Record<ImageType, string>> = { png: '.png', jpeg: '.jpg', webp: '.webp' };
+/** The extension a picture of each type that opens as it is (PNG, JPEG, WebP, GIF) is kept under. */
+const KEPT_EXTENSION: Partial<Record<ImageType, RegExp>> = { png: /\.png$/i, jpeg: /\.jpe?g$/i, webp: /\.webp$/i, gif: /\.gif$/i };
+const NEW_EXTENSION: Partial<Record<ImageType, string>> = { png: '.png', jpeg: '.jpg', webp: '.webp', gif: '.gif' };
 
 /**
- * The name a PNG, JPEG or WebP picture called `name` opens under: with the extension its bytes say it
+ * The name a PNG, JPEG, WebP or GIF picture called `name` opens under: with the extension its bytes say it
  * is ("Photo.pdf" holding a PNG is "Photo.png"), so the document's kind, stored copies and downloads
  * agree. A name that already says what it is (".jpeg" as much as ".jpg") is kept.
  */

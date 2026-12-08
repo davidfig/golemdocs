@@ -17,7 +17,7 @@ export interface RoomContent {
   extensions: Extensions;
 }
 
-const PICTURES: ReadonlySet<Format> = new Set(['png', 'jpeg', 'webp']);
+const PICTURES: ReadonlySet<Format> = new Set(['png', 'jpeg', 'webp', 'gif']);
 
 /** Whether a document edited as this format is a picture. */
 export const isPictureFormat = (format: Format): boolean => PICTURES.has(format);

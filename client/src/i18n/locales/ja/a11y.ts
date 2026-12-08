@@ -23,6 +23,7 @@ export const a11y: Partial<Messages> = {
   'a11y.options.screenReader': 'スクリーン リーダー モード',
   'a11y.options.caretBlink': 'カーソルを点滅させる',
   'a11y.options.caretWidth': 'カーソルの太さ',
+  'a11y.options.playAnimations': 'アニメーション画像を再生',
   'a11y.options.thin': '細い',
   'a11y.options.medium': '中',
   'a11y.options.thick': '太い',

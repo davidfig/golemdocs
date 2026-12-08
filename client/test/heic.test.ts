@@ -41,7 +41,9 @@ test('a HEIC photo is kept under a JPEG name', () => {
   assert.equal(keptPictureName('IMG_0001.HEIC'), 'IMG_0001.jpg');
   assert.equal(keptPictureName('a.b.heif'), 'a.b.jpg');
   assert.equal(keptPictureName('a.jpg'), 'a.jpg');
-  assert.equal(keptPictureName('a.gif'), 'a.png');
+  assert.equal(keptPictureName('a.bmp'), 'a.png');
+  // A GIF opens as a GIF, animation and all.
+  assert.equal(keptPictureName('a.gif'), 'a.gif');
   // An SVG opens as a drawing, kept as SVG.
   assert.equal(keptPictureName('Plan.svg'), 'Plan.svg');
 });

@@ -48,6 +48,7 @@ export const menus: Partial<Messages> = {
   'menus.format.png': 'PNG 画像',
   'menus.format.jpeg': 'JPEG 画像',
   'menus.format.webp': 'WebP 画像',
+  'menus.format.gif': 'GIF 画像',
   'menus.format.svg': 'SVG 図形',
   'menus.format.svgz': '圧縮 SVG 図形',
   'menus.format.group.popular': '人気',

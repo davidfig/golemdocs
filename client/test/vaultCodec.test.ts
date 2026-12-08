@@ -1,5 +1,6 @@
 // A document on disk and in the account (src/desktop/vaultCodec.ts), with the real converters.
 
+import { encodeGif } from '../src/formats/gif.ts';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -18,7 +19,7 @@ const read = (b: Uint8Array | null) => new TextDecoder().decode(b ?? new Uint8Ar
 
 test('the vault keeps every file the app opens, each in the format the app edits it as', () => {
   for (const name of ['a.md', 'a.markdown', 'a.txt', 'notes.log', 'a.docx', 'a.odt', 'a.html', 'a.csv', 'a.tex', 'a.xml', 'a.epub', 'a.mhtml', 'a.pdf']) assert.notEqual(vaultFormat(name), null, name);
-  const as = { 'a.png': 'png', 'a.jpg': 'jpeg', 'a.JPEG': 'jpeg', 'a.webp': 'webp', 'a.gif': 'png', 'a.bmp': 'png', 'a.heic': 'jpeg', 'a.heif': 'jpeg', 'a.svg': 'svg', 'a.svgz': 'svgz', 'a.doc': 'docx', 'a.pdf': 'pdf', 'a.epub': 'epub' };
+  const as = { 'a.png': 'png', 'a.jpg': 'jpeg', 'a.JPEG': 'jpeg', 'a.webp': 'webp', 'a.gif': 'gif', 'a.bmp': 'png', 'a.heic': 'jpeg', 'a.heif': 'jpeg', 'a.svg': 'svg', 'a.svgz': 'svgz', 'a.doc': 'docx', 'a.pdf': 'pdf', 'a.epub': 'epub' };
   for (const [name, format] of Object.entries(as)) assert.equal(vaultFormat(name), format, name);
   for (const name of ['a.zip', 'a.wdoc', 'noextension']) assert.equal(vaultFormat(name), null, name);
 });
@@ -257,6 +258,15 @@ test('a picture goes out as itself, and comes back as the picture with no layers
   assert.equal(FakeCanvas.made.length, made);
 });
 
+test('a GIF goes out as itself and is kept as a GIF picture, every frame', async () => {
+  const frame = (g: number) => ({ rgba: new Uint8ClampedArray([0, g, 0, 255]), delay: 10 });
+  const gif = encodeGif({ width: 1, height: 1, loops: 0, frames: [frame(50), frame(200)] });
+  assert.equal(await toVaultFile(gif, 'spin.gif', NO_FONTS), gif, 'as uploaded');
+  const kept = await fromVaultFile(gif, 'spin.gif');
+  assert.equal((await readWdoc(kept)).manifest.lens, 'gif');
+  assert.deepEqual(await toVaultFile(kept, 'spin.gif', UNUSED_FONTS), gif);
+});
+
 test("a picture's layers are drawn into the file that goes out", async () => {
   const wdoc = await readWdoc(await fromVaultFile(PNG, 'dot.png'));
   const shapes = [{ id: 's1', tool: 'rectangle' as const, color: '#f00', width: 2, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }];
@@ -302,17 +312,17 @@ test('a drawing edited together goes out as its objects are now, not as its olde
 
 // --- What the app reads but cannot write
 
-test('a legacy .doc, a GIF and a HEIC go out as uploaded, and as what the app edits them as once it has saved them', async () => {
+test('a legacy .doc, a BMP and a HEIC go out as uploaded, and as what the app edits them as once it has saved them', async () => {
   const ole = Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0);
   assert.equal(await toVaultFile(ole, 'Old.doc', NO_FONTS), ole);
   assert.equal(await fromVaultFile(ole, 'Old.doc'), ole, 'kept as uploaded: the app reads it when it is opened');
   const docx = await (await WordDocument.create()).write();
   const saved = await stored({ lens: 'docx' }, { document: docx });
   assert.deepEqual(await toVaultFile(saved, 'Old.doc', NO_FONTS), docx, 'Word, under the same name');
-  const gif = text('GIF89a\x01\x00\x01\x00');
-  assert.equal(await toVaultFile(gif, 'a.gif', NO_FONTS), gif);
-  assert.equal(await fromVaultFile(gif, 'a.gif'), gif);
+  const bmp = text('BM\x01\x00\x01\x00');
+  assert.equal(await toVaultFile(bmp, 'a.bmp', NO_FONTS), bmp);
+  assert.equal(await fromVaultFile(bmp, 'a.bmp'), bmp);
   const picture = await fromVaultFile(PNG, 'a.png');
-  assert.deepEqual(await toVaultFile(picture, 'a.gif', UNUSED_FONTS), PNG, 'saved: a PNG');
+  assert.deepEqual(await toVaultFile(picture, 'a.bmp', UNUSED_FONTS), PNG, 'saved: a PNG');
   assert.equal(read(await toVaultFile(picture, 'a.heic', UNUSED_FONTS)), 'encoded:image/jpeg', 'saved: a JPEG, as a .jpg is');
 });

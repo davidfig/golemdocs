@@ -185,6 +185,8 @@ export const app: Partial<Messages> = {
   'app.emailAttachments': '첨부 파일',
   'app.imageTooBig': '해당 그림은 너무 커서 여기서 편집할 수 없습니다.',
   'app.switchedPictureLossy': '이제 {label}(으)로 편집하고 있습니다. 파일로 저장할 때 압축되므로 그때 세부 정보가 약간 손실됩니다.',
+  'app.switchedGif': '이제 {label}(으)로 편집하고 있습니다. GIF는 최대 256색만 담을 수 있어 그보다 색이 많은 그림은 파일로 저장할 때 256색으로 줄어듭니다.',
+  'app.switchedStill': '이제 {label}(으)로 편집하고 있습니다. 파일로 저장하면 그림이 하나만 담기므로 움직이는 GIF는 첫 프레임만 남습니다.',
   'app.notDoc': 'Word 97–2003(.doc) 파일이 아닙니다.',
   'app.docTooOld': '이 파일은 지원되지 않는 Word 6 또는 95에서 저장되었습니다. Word에서 열어 더 새로운 형식으로 저장하십시오.',
   'app.docEncrypted': '이 Word 문서는 암호로 보호되어 있습니다. Word에서 암호를 제거한 후 다시 시도하십시오.',

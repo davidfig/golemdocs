@@ -313,9 +313,10 @@ export const FORMATS: Record<DocumentKind, FormatProfile> = {
   pptx: { ...SLIDES, kind: 'pptx', get label() { return t('menus.format.pptx'); }, extensions: ['.pptx', '.pptm', '.potx', '.potm', '.ppsx', '.ppsm'], mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
   page: { ...PAGE, kind: 'page', get label() { return t('menus.format.html'); }, extensions: [], mime: 'text/html' },
   largetext: { ...LARGE_TEXT, kind: 'largetext', get label() { return t('menus.format.txt'); }, extensions: [], mime: 'text/plain' },
-  png: { ...PICTURE, kind: 'png', get label() { return t('menus.format.png'); }, extensions: ['.png', '.gif', '.bmp'], mime: 'image/png' },
+  png: { ...PICTURE, kind: 'png', get label() { return t('menus.format.png'); }, extensions: ['.png', '.bmp'], mime: 'image/png' },
   jpeg: { ...PICTURE, kind: 'jpeg', get label() { return t('menus.format.jpeg'); }, extensions: ['.jpg', '.jpeg', '.heic', '.heif'], mime: 'image/jpeg' },
   webp: { ...PICTURE, kind: 'webp', get label() { return t('menus.format.webp'); }, extensions: ['.webp'], mime: 'image/webp' },
+  gif: { ...PICTURE, kind: 'gif', get label() { return t('menus.format.gif'); }, extensions: ['.gif'], mime: 'image/gif' },
   svg: { ...VECTOR, kind: 'svg', get label() { return t('menus.format.svg'); }, extensions: ['.svg'], mime: 'image/svg+xml' },
   svgz: { ...VECTOR, kind: 'svgz', get label() { return t('menus.format.svgz'); }, extensions: ['.svgz'], mime: 'image/svg+xml' },
   txt: {
@@ -346,19 +347,19 @@ export const FORMATS: Record<DocumentKind, FormatProfile> = {
 };
 
 /** The formats a document can be converted to (File ▸ Convert To and the selector in the chrome), in order. */
-export const CONVERT_ORDER: DocumentKind[] = ['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'pptx', 'xlsx', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'pdf', 'md', 'txt'];
+export const CONVERT_ORDER: DocumentKind[] = ['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'pptx', 'xlsx', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz', 'pdf', 'md', 'txt'];
 
 /** What a picture can be converted to: the picture types, and the document types that can hold it. */
-export const PICTURE_CONVERT_ORDER: DocumentKind[] = ['png', 'jpeg', 'webp', 'svg', 'svgz', 'docx', 'pdf'];
+export const PICTURE_CONVERT_ORDER: DocumentKind[] = ['png', 'jpeg', 'webp', 'gif', 'svg', 'svgz', 'docx', 'pdf'];
 
 /** What a vector drawing can be converted to: the vector and picture types, and the document types that can hold a picture of it. */
-export const VECTOR_CONVERT_ORDER: DocumentKind[] = ['svg', 'svgz', 'png', 'jpeg', 'webp', 'docx', 'odt', 'rtf', 'html', 'pdf'];
+export const VECTOR_CONVERT_ORDER: DocumentKind[] = ['svg', 'svgz', 'png', 'jpeg', 'webp', 'gif', 'docx', 'odt', 'rtf', 'html', 'pdf'];
 
 /** The vector drawings' kinds. */
 export const VECTOR_KINDS: readonly DocumentKind[] = ['svg', 'svgz'];
 
 /** The pictures' kinds. */
-export const PICTURE_KINDS: readonly DocumentKind[] = ['png', 'jpeg', 'webp'];
+export const PICTURE_KINDS: readonly DocumentKind[] = ['png', 'jpeg', 'webp', 'gif'];
 
 /** How the format list is grouped: the popular formats first, then the rest by type. */
 export const FORMAT_GROUPS: { id: 'popular' | 'documents' | 'web' | 'data' | 'markup' | 'images' | 'vector'; kinds: DocumentKind[] }[] = [
@@ -367,7 +368,7 @@ export const FORMAT_GROUPS: { id: 'popular' | 'documents' | 'web' | 'data' | 'ma
   { id: 'web', kinds: ['epub', 'fb2', 'mhtml'] },
   { id: 'data', kinds: ['xlsx', 'csv', 'tsv'] },
   { id: 'markup', kinds: ['tex', 'typst', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'docbook', 'jats', 'opml'] },
-  { id: 'images', kinds: ['png', 'jpeg', 'webp'] },
+  { id: 'images', kinds: ['png', 'jpeg', 'webp', 'gif'] },
   { id: 'vector', kinds: ['svg', 'svgz'] },
 ];
 

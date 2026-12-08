@@ -56,6 +56,11 @@ export function layerName(shapes: readonly Shape[], shape: Shape, label: (tool: 
 /** The shapes that can be painted over the picture and picked: not groups, not hidden, not locked. */
 export const pickable = (shapes: readonly Shape[]): Shape[] => shapes.filter((s) => s.tool !== 'group' && !isHiddenIn(shapes, s) && !isLockedIn(shapes, s));
 
+/** The shapes as they are painted on an animated GIF's frame `index` (from 0): those drawn on another frame are hidden. */
+export function shapesForFrame(shapes: readonly Shape[], index: number): Shape[] {
+  return shapes.map((s) => (s.frame !== undefined && s.frame !== index && !s.hidden ? { ...s, hidden: true } : s));
+}
+
 /** The shapes with this one changed. */
 export const changeShape = (shapes: readonly Shape[], id: string, change: Partial<Shape>): Shape[] => shapes.map((s) => (s.id === id ? { ...s, ...change } : s));
 

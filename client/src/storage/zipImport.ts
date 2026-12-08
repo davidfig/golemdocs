@@ -38,7 +38,7 @@ const isJunk = (segments: readonly string[]): boolean => segments[0] === '__MACO
 export function placeFile(path: string): { folders: string[]; name: string } | 'junk' | 'skip' {
   const segments = path.split(/[\\/]/).filter((s) => s !== '' && s !== '.' && s !== '..');
   if (!segments.length || isJunk(segments)) return 'junk';
-  // Under the name it is kept as (a GIF as a PNG), so " (2)" is added where that one is taken.
+  // Under the name it is kept as (a BMP as a PNG), so " (2)" is added where that one is taken.
   const name = keptPictureName(cleanDocumentName(segments.pop()!));
   if (!name || sourceFromFile(name, new ArrayBuffer(0)) === null) return 'skip';
   return { folders: segments.map(cleanDocumentName).filter(Boolean), name };

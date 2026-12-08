@@ -48,6 +48,7 @@ export const menus: Partial<Messages> = {
   'menus.format.png': 'PNG 이미지',
   'menus.format.jpeg': 'JPEG 이미지',
   'menus.format.webp': 'WebP 이미지',
+  'menus.format.gif': 'GIF 이미지',
   'menus.format.svg': 'SVG 그림',
   'menus.format.svgz': '압축된 SVG 그림',
   'menus.format.group.popular': '인기',

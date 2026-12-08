@@ -197,6 +197,8 @@ export const app: Partial<Messages> = {
   'app.imageTooBig': 'Dieses Bild wäre zu groß, um es hier zu bearbeiten.',
 
   'app.switchedPictureLossy': 'Wird jetzt als {label} bearbeitet. Beim Speichern als Datei wird komprimiert, dabei geht ein wenig Detail verloren.',
+  'app.switchedGif': 'Wird jetzt als {label} bearbeitet. Ein GIF hat höchstens 256 Farben, ein Bild mit mehr wird beim Speichern als Datei darauf reduziert.',
+  'app.switchedStill': 'Wird jetzt als {label} bearbeitet. Als Datei gespeichert enthält es nur ein einzelnes Bild: Von einem animierten GIF bleibt nur das erste Bild.',
 
   'app.createLinkedDocument': 'Es gibt kein Dokument mit dem Namen „{title}“. Soll es erstellt werden?',
   'app.linksUpdated': 'Die Links auf umbenannte oder verschobene Elemente wurden aktualisiert.',

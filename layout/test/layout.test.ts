@@ -256,6 +256,35 @@ test('Flow pieces end where their text does, so no gap shows between them', skip
   assert.ok((await layoutDocument(doc, fonts!)).pages.every((p) => p.height === 792), 'pages keep their size outside Flow');
 });
 
+test('a Flow piece cut short still holds a picture or text box floating below its last line', skip, async () => {
+  const { el } = await import('@golemdocs/docx');
+  const doc = await WordDocument.create();
+  const box = (top: number) => {
+    const anchor = el('wp:anchor', { simplePos: 0, relativeHeight: 1, behindDoc: 0, allowOverlap: 1 }, [
+      el('wp:simplePos', { x: 0, y: 0 }),
+      el('wp:positionH', { relativeFrom: 'page' }, [el('wp:posOffset', {}, [String(100 * 12700)])]),
+      el('wp:positionV', { relativeFrom: 'page' }, [el('wp:posOffset', {}, [String(top * 12700)])]),
+      el('wp:extent', { cx: String(200 * 12700), cy: String(100 * 12700) }),
+      el('wp:wrapNone'),
+      el('wp:docPr', { id: 1, name: 'Box' }),
+      el('a:graphic', {}, [el('a:graphicData', {}, [el('wps:wsp', {}, [el('wps:txbx', {}, [el('w:txbxContent')]), el('wps:bodyPr', {})])])]),
+    ]);
+    return { kind: 'drawing' as const, inline: false, width: 200 * 12700, height: 100 * 12700, xml: el('w:drawing', {}, [anchor]), textBox: [paragraph([run('Boxed')])] };
+  };
+  // A short paragraph with its box 500 pt down the page, then a picture too tall for what is left: the piece is cut after the
+  // paragraph, above the box.
+  const tall = { kind: 'drawing' as const, inline: true, width: 250 * 12700, height: 760 * 12700, image: 'tall.png', xml: el('w:drawing') };
+  doc.body = [paragraph([run('Short'), { kind: 'run', properties: {}, content: [box(500)], attrs: {} }]), paragraph([{ kind: 'run', properties: {}, content: [tall], attrs: {} }])];
+  setReflowWidth(300);
+  try {
+    const { pages } = await layoutDocument(doc, fonts!);
+    assert.ok(pages.length >= 2, 'the picture goes on the next piece');
+    assert.ok(pages[0].height >= 600, `the first piece is ${pages[0].height} pt tall: the box, down to 600 pt, is not cut off`);
+  } finally {
+    setReflowWidth(null);
+  }
+});
+
 test('Flow caps a line at the chosen characters of body text: the pieces are the column and its sides', skip, async () => {
   const doc = await WordDocument.create();
   doc.body = [paragraph([run(LOREM.repeat(4))])];

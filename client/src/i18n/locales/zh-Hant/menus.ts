@@ -48,6 +48,7 @@ export const menus: Partial<Messages> = {
   'menus.format.png': 'PNG 影像',
   'menus.format.jpeg': 'JPEG 影像',
   'menus.format.webp': 'WebP 影像',
+  'menus.format.gif': 'GIF 影像',
   'menus.format.svg': 'SVG 向量圖',
   'menus.format.svgz': '壓縮的 SVG 向量圖',
   'menus.format.group.popular': '常用',

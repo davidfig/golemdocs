@@ -23,6 +23,7 @@ export const a11y: Partial<Messages> = {
   'a11y.options.screenReader': '螢幕閱讀程式模式',
   'a11y.options.caretBlink': '游標閃爍',
   'a11y.options.caretWidth': '游標粗細',
+  'a11y.options.playAnimations': '播放動態圖片',
   'a11y.options.thin': '細',
   'a11y.options.medium': '中',
   'a11y.options.thick': '粗',

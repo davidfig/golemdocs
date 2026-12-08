@@ -87,6 +87,7 @@ export const a11y = {
   'a11y.options.screenReader': 'Screen Reader Mode',
   'a11y.options.caretBlink': 'Blinking caret',
   'a11y.options.caretWidth': 'Caret width',
+  'a11y.options.playAnimations': 'Play animated pictures',
   'a11y.options.thin': 'Thin',
   'a11y.options.medium': 'Medium',
   'a11y.options.thick': 'Thick',

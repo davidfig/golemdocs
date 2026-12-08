@@ -48,6 +48,7 @@ export const menus: Partial<Messages> = {
   'menus.format.png': 'Imagen PNG',
   'menus.format.jpeg': 'Imagen JPEG',
   'menus.format.webp': 'Imagen WebP',
+  'menus.format.gif': 'Imagen GIF',
   'menus.format.svg': 'Dibujo SVG',
   'menus.format.svgz': 'Dibujo SVG comprimido',
   'menus.format.group.popular': 'Populares',

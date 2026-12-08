@@ -1,12 +1,13 @@
 // How the document is drawn for people who need it drawn differently (Tools › Options › Accessibility; see
-// docs/architecture/accessibility.md): the caret's width and whether it blinks (by default it does unless the system asks
-// for reduced motion), and the system's high contrast colors (Windows' contrast themes), which the canvas would
+// docs/architecture/accessibility.md): the caret's width, whether it blinks and whether animated pictures play (by default
+// they do unless the system asks for reduced motion), and the system's high contrast colors (Windows' contrast themes), which the canvas would
 // otherwise ignore since the browser only applies them to HTML.
 
 import type { ForcedColors } from '../webgl/program.ts';
 
 export const CARET_WIDTH_KEY = 'golem.caretWidth';
 export const CARET_BLINK_KEY = 'golem.caretBlink';
+export const PLAY_ANIMATIONS_KEY = 'golem.playAnimations';
 /** Caret widths offered, in CSS pixels at 100% zoom. */
 export const CARET_WIDTHS = [1, 2, 3] as const;
 export type CaretWidth = (typeof CARET_WIDTHS)[number];
@@ -71,6 +72,18 @@ export function caretBlinks(): boolean {
 
 export function setCaretBlinks(on: boolean): void {
   write(CARET_BLINK_KEY, on ? 'on' : 'off');
+  changed();
+}
+
+/** Whether animated pictures (GIFs) play, or show their first frame: as chosen, else not when the system asks for reduced motion. */
+export function animationsPlay(): boolean {
+  const saved = read(PLAY_ANIMATIONS_KEY);
+  if (saved === 'on' || saved === 'off') return saved === 'on';
+  return !motionQuery?.matches;
+}
+
+export function setAnimationsPlay(on: boolean): void {
+  write(PLAY_ANIMATIONS_KEY, on ? 'on' : 'off');
   changed();
 }
 

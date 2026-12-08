@@ -191,6 +191,8 @@ export const app: Partial<Messages> = {
   'app.imageTooBig': 'この画像は大きすぎて、ここでは編集できません。',
 
   'app.switchedPictureLossy': '{label} として編集中です。ファイルとして保存するときに圧縮されるため、細部がわずかに失われます。',
+  'app.switchedGif': '{label} として編集中です。GIF は最大 256 色のため、それより多くの色を持つ画像はファイルとして保存するときに 256 色に減らされます。',
+  'app.switchedStill': '{label} として編集中です。ファイルとして保存すると 1 枚の画像になるため、アニメーション GIF は最初のフレームだけが残ります。',
 
   'app.createLinkedDocument': '「{title}」という文書はありません。作成しますか?',
   'app.linksUpdated': '名前を変更または移動したものへのリンクを更新しました。',

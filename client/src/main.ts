@@ -200,12 +200,14 @@ import { isMediaName, mediaMime, playsInPlace } from './media/mediaFiles.ts';
 import { formatClock, momentFragment, parseMoment } from './media/timecode.ts';
 import { captionFilesFor, isSrtName, srtToVtt } from './media/captions.ts';
 import { SlidesEditor } from './slides/handle.ts';
-import { showAdjustDialog, showBackgroundDialog, showPictureCanvasDialog, showResizeDialog } from './ui/pictureDialogs.ts';
+import { showAdjustDialog, showBackgroundDialog, showFrameTimingDialog, showPictureCanvasDialog, showResizeDialog } from './ui/pictureDialogs.ts';
+import { FramesPanel, type FrameOp } from './ui/framesPanel.ts';
 import { PictureLayersPanel } from './ui/pictureLayersPanel.ts';
-import { samplePicture } from './formats/imageSample.ts';
+import { picturePixels, samplePicture } from './formats/imageSample.ts';
 import { DEFAULT_DRAW_STYLE, paintOf } from './formats/imageDraw.ts';
 import type { DrawStyle, Shape } from './formats/imageDraw.ts';
-import { applyImageEdit, editShapes, movesShapes, type ImageEdit } from './formats/imageEdit.ts';
+import { applyImageEdit, editShapes, frameShapes, isFrameEdit, movesShapes, type ImageEdit } from './formats/imageEdit.ts';
+import { gifFrameCount, gifFrameTime } from './formats/gif.ts';
 import type { ChromeState, DocumentInfo, ImageOp, ListedDocument, SubscriptionState } from './ui/actions.ts';
 import { opensLink } from './ui/linkDialog.ts';
 import { LinkPopover, type LinkDraft } from './ui/linkPopover.ts';
@@ -231,7 +233,7 @@ import { liveLimitBytes } from './live/backgroundLimit.ts';
 import { learnAccountOwner, liveOwner, newBlockBy, setLiveAccount } from './live/ownerStore.ts';
 import { LiveCheckLog } from './live/checkLog.ts';
 import { afterChange, anyFolderMoved, anyMoved, folderRetargets, mergeRetargets, placedDocs, retargets, shortestTitle, type LibraryChange, type LibrarySnapshot } from './linkRename.ts';
-import { decodeImage, encodeCanvas, makeCanvas, toPng, transcode } from './formats/imageCodec.ts';
+import { encodeCanvas, toPng, transcode } from './formats/imageCodec.ts';
 import { MAX_PIXELS, MAX_SIDE } from './formats/imagePixels.ts';
 import { formatAllows } from './ui/formats.ts';
 import { DEFAULT_STATE, FORMATS, PICTURE_KINDS, VECTOR_KINDS, initTooltips, kindFromName, mountChrome, type DocumentKind, type DocumentSync, type FormMode, type SyncStatus, type ViewMode } from './ui/index.ts';
@@ -830,10 +832,10 @@ function lookForLaterReading(): void {
 }
 window.addEventListener('focus', lookForLaterReading);
 
-/** The kind a picture opens as, from its bytes: PNG, JPEG or WebP (null when they say none of those). */
-function sniffedPictureKind(bytes: ArrayBuffer): 'png' | 'jpeg' | 'webp' | null {
+/** The kind a picture opens as, from its bytes: PNG, JPEG, WebP or GIF (null when they say none of those). */
+function sniffedPictureKind(bytes: ArrayBuffer): 'png' | 'jpeg' | 'webp' | 'gif' | null {
   const type = sniffImage(new Uint8Array(bytes))?.type;
-  return type === 'png' || type === 'jpeg' || type === 'webp' ? type : null;
+  return type === 'png' || type === 'jpeg' || type === 'webp' || type === 'gif' ? type : null;
 }
 
 /**
@@ -2366,7 +2368,7 @@ const sinceWanted = new Map<string, { seen: number; version: number }>();
 const sinceShown = new WeakMap<OpenDocument, ReviewSummary>();
 const changedSinceNotice = new ChangedSinceNotice(document.body);
 /** Kinds that are not laid out as flowing text: nothing to compare word by word (docs/unread.md). */
-const NOT_COMPARED = new Set<DocumentKind>(['pdf', 'epub', 'largetext', 'txt', 'csv', 'tsv', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'xlsx', 'pptx', 'audio', 'video', 'page']);
+const NOT_COMPARED = new Set<DocumentKind>(['pdf', 'epub', 'largetext', 'txt', 'csv', 'tsv', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz', 'xlsx', 'pptx', 'audio', 'video', 'page']);
 let comparing = false;
 
 /**
@@ -2619,6 +2621,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'golem.screenReader': rereadScreenReader,
   'golem.caretWidth': rereadCaretOptions,
   'golem.caretBlink': rereadCaretOptions,
+  'golem.playAnimations': rereadCaretOptions,
 };
 
 function rereadSpelling(): void {
@@ -3135,7 +3138,7 @@ async function importDocuments(name: string, read: (signal: AbortSignal, onProgr
       await library.reloadLocal();
       showSync();
     };
-    // A picture is kept as the PNG it opens as (GIF, BMP and SVG); null if it can't be read.
+    // A picture is kept as the PNG it opens as (BMP and SVG); null if it can't be read.
     // A Word 97-2003 file becomes the Word document it opens as, as File › Import makes it.
     const kept = async (name: string, bytes: Uint8Array): Promise<{ name: string; bytes: Uint8Array } | null> => {
       if (/\.doc$/i.test(name) && isCfb(bytes)) return (await legacyAsDocx(name, bytes)) ?? { name, bytes };
@@ -4660,9 +4663,9 @@ const outdatedPages = (): string => t('app.outdatedPages');
 const KEEPS_LIVE: ReadonlySet<string> = new Set(['docx', 'odt', 'md', 'html', 'wdoc']);
 
 /** Said once the document has opened in its new format (what exporting to it leaves out, where that's something). */
-function switchedNotice(to: Format): string {
+function switchedNotice(to: Format, from?: string): string {
   const { label, extensions } = FORMATS[to];
-  return t(switchedNoticeKey(to) as MessageKey, { label, extension: extensions[0] ?? '' });
+  return t(switchedNoticeKey(to, from) as MessageKey, { label, extension: extensions[0] ?? '' });
 }
 
 /**
@@ -4699,7 +4702,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const from = session.doc.kind;
   if (to === from) return;
   // A drawing's pictures are made from the drawing itself (at full resolution), as a document's pages are drawn into one.
-  if (PICTURE_KINDS.includes(to) && !PICTURE_KINDS.includes(from) && !VECTOR_KINDS.includes(from)) return convertToPicture(to as 'png' | 'jpeg' | 'webp');
+  if (PICTURE_KINDS.includes(to) && !PICTURE_KINDS.includes(from) && !VECTOR_KINDS.includes(from)) return convertToPicture(to as 'png' | 'jpeg' | 'webp' | 'gif');
   if (VECTOR_KINDS.includes(to) && !VECTOR_KINDS.includes(from)) return convertToDrawing(to as 'svg' | 'svgz');
   if (!isFormat(to) || !isFormat(from)) throw new Error(t('app.unsupportedFormat', { label: FORMATS[isFormat(to) ? from : to].label }));
   // What a room's people edit the document as is the room's, so it stays while others are in it.
@@ -4745,7 +4748,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   void refreshLibrary();
   if (account) scheduleUpload(info.id, 0);
   // Said once it has opened: known before it opens, since some formats (a workbook, a deck, text) open only after a wait.
-  let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t(to === 'pptx' ? 'app.switchedPptx' : 'app.switchedXlsx') : switchedNotice(to);
+  let notice = keepBook ? t('app.bookCopied', { name }) : toWorkbook ? t(to === 'pptx' ? 'app.switchedPptx' : 'app.switchedXlsx') : switchedNotice(to, from);
   if (!keepBook && !toWorkbook && (await liveLost)) notice += ` ${t('live.resultsOnly', { extension: FORMATS[to].extensions[0] ?? '' })}`;
   // A PDF locked with a password: what it was converted to isn't locked, and no longer holds the locked PDF (the layout worker's `save`).
   if (doc.pdfPassword !== undefined && to !== 'pdf') notice += ` ${t('dialogs.pdfPassword.unlockedCopy')}`;
@@ -4764,7 +4767,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
  * Convert To a picture format from a document: the pages as they are laid out, one under another, become a picture,
  * saved and opened as a document of its own. The document stays as it is (a picture can't be switched back to text).
  */
-async function convertToPicture(to: 'png' | 'jpeg' | 'webp'): Promise<void> {
+async function convertToPicture(to: 'png' | 'jpeg' | 'webp' | 'gif'): Promise<void> {
   if (!gl || !session.loaded || !session.pages.length) return reportError(t('app.notReadyToConvert'));
   setStatus(t('app.switching', { label: FORMATS[to].label }));
   try {
@@ -4852,7 +4855,7 @@ async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Pr
     const source = `local:${id}`;
     pictureDetour = { source, name: doc.name, at: picture.at, edited: false };
     pictureDetourBar.update(t('picture.detour.message', { name: doc.name }));
-    open({ kind: 'image', name: `${t('picture.detour.fileName')}.${type === 'jpeg' ? 'jpg' : type === 'webp' ? 'webp' : 'png'}`, bytes: bytes.slice().buffer }, { detour: true });
+    open({ kind: 'image', name: `${t('picture.detour.fileName')}.${type === 'jpeg' ? 'jpg' : type === 'webp' || type === 'gif' ? type : 'png'}`, bytes: bytes.slice().buffer }, { detour: true });
   } catch (e) {
     pictureDetour = null;
     pictureDetourBar.update(null);
@@ -4888,18 +4891,19 @@ function putEditedPicture(back: EditedPicture): void {
 }
 
 
-/** Gives the Draw layer the open picture's own pixels, without the shapes over it, once per picture. */
+/**
+ * Gives the Draw layer the open picture's own pixels, without the shapes over it, once per picture: for an animated GIF held on a
+ * frame (the Frames panel), that frame's, so a fill or an effect brush shows what it will do to it.
+ */
 async function loadPictureBase(): Promise<void> {
   const doc = session.doc;
-  if (session.baseFor === doc) return;
+  const frame = isGif() ? (workingFrame() ?? 0) : undefined;
+  if (session.baseFor === doc && session.baseFrame === frame) return;
   session.baseFor = doc;
+  session.baseFrame = frame;
   try {
-    const bitmap = await decodeImage(await session.channel.pictureBase());
-    const { context } = makeCanvas(bitmap.width, bitmap.height);
-    context.drawImage(bitmap, 0, 0);
-    const data = context.getImageData(0, 0, bitmap.width, bitmap.height);
-    bitmap.close();
-    if (doc === session.doc) drawLayer.setBase({ width: data.width, height: data.height, data: data.data });
+    const pixels = await picturePixels(await session.channel.pictureBase(), frame);
+    if (doc === session.doc && session.baseFrame === frame) drawLayer.setBase(pixels);
   } catch {
     // Without them a fill is not shown, and the next change of the picture tries again.
     if (session.baseFor === doc) session.baseFor = null;
@@ -4922,28 +4926,41 @@ function showPicture(state: PictureState): void {
  * with its layers and the steps over them, is kept for Undo.
  */
 async function changePicture(edit: ImageEdit): Promise<void> {
-  if (refuseWhileWatching()) return;
+  await changedPicture(edit);
+}
+
+/** As `changePicture`, saying whether the picture was changed. */
+async function changedPicture(edit: ImageEdit): Promise<boolean> {
+  if (refuseWhileWatching()) return false;
   const doc = session.doc;
+  // An animated GIF paused on a frame in the Frames panel: a change of colours goes to that frame alone, unless All Frames is on.
+  const frame = gifFrames.all ? undefined : (workingFrame() ?? undefined);
   try {
     const before = await session.channel.pictureState();
     // A change of its own: what was undone over the shapes before it can't be redone after it.
     if (before.history) before.history.redo = [];
     let after: PictureState;
-    if (movesShapes(edit)) {
-      const size = sniffImage(before.bytes);
+    if (isFrameEdit(edit)) {
+      // Frames copied, deleted or moved: the shapes stay layers, each on the frame it was drawn on.
       const edited = await applyImageEdit(before.bytes, edit);
+      after = { bytes: edited.bytes, shapes: frameShapes(before.shapes, edit, gifFrameCount(before.bytes)), history: null };
+    } else if (movesShapes(edit)) {
+      const size = sniffImage(before.bytes);
+      const edited = await applyImageEdit(before.bytes, edit, frame);
       after = { bytes: edited.bytes, shapes: size ? editShapes(before.shapes, edit, size.width, size.height) : before.shapes, history: null };
     } else {
       const flat = before.shapes.length ? (await applyImageEdit(before.bytes, { op: 'draw', shapes: before.shapes })).bytes : before.bytes;
-      after = { bytes: (await applyImageEdit(flat, edit)).bytes, shapes: [], history: null };
+      after = { bytes: (await applyImageEdit(flat, edit, frame)).bytes, shapes: [], history: null };
     }
-    if (doc !== session.doc) return; // another document was opened meanwhile
+    if (doc !== session.doc) return false; // another document was opened meanwhile
     session.pictureHistory.undo.push(before);
     if (session.pictureHistory.undo.length > PICTURE_HISTORY) session.pictureHistory.undo.shift();
     session.pictureHistory.redo = [];
     showPicture(after);
+    return true;
   } catch (e) {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
+    return false;
   }
 }
 
@@ -4987,7 +5004,14 @@ async function pictureAction(op: ImageOp): Promise<void> {
   if (!isPicture()) return;
   if (op === 'sizeUp' || op === 'sizeDown') return setDrawStyle({ size: drawStyle.size + (op === 'sizeUp' ? 1 : -1) });
   if (op === 'layers') return toggleLayers();
+  if (op === 'frames') return toggleFrames();
+  // With the pane closed it plays: Play (checked) holds it again, on the frame picked, with the pane open to show which.
+  if (op === 'playFrames') return paneShowing('frames') ? setFramesPlaying(!gifFrames.playing) : showFrames();
   if (refuseWhileWatching()) return;
+  if (FRAME_OPS.has(op)) {
+    showFrames();
+    return frameAction(op as FrameOp);
+  }
   if (op.startsWith('shape:') || op === 'shape') {
     if (op !== 'shape') setDrawStyle({ shape: op.slice(6) as DrawStyle['shape'] });
     cropLayer.cancel();
@@ -6329,7 +6353,7 @@ function render(): void {
     ...editingState(),
     formMode: active.annotating ? active.formMode : null,
     painting: active.painting,
-    draw: { ...drawStyle, tool: drawLayer.tool, hasSelection: drawLayer.selection.length > 0, layers: paneOpen('layers') },
+    draw: { ...drawStyle, tool: drawLayer.tool, hasSelection: drawLayer.selection.length > 0, layers: paneOpen('layers'), frames: paneOpen('frames'), playing: workingFrame() === null, frameCount: framesPanel.count, frame: Math.min(gifFrames.picked, Math.max(0, framesPanel.count - 1)) },
     vector: vector ? vector.state(paneOpen('layers')) : { ...DEFAULT_STATE.vector, layers: paneOpen('layers') },
     media: mediaState(),
     slidesMaster: slidesView.active && slidesView.masterView,
@@ -6358,6 +6382,7 @@ function render(): void {
   updateRuler();
   const layersShown = paneShowing('layers');
   pictureLayers.setVisible(layersShown && isPicture() && session.loaded);
+  syncFrames();
   vector?.position(layersShown);
   // The layers panel takes room from the view: a drawing still fitted to the window is fitted again.
   if (layersShown !== layersWereShown) {
@@ -10315,6 +10340,185 @@ function toggleLayers(): void {
   requestRender();
 }
 
+// An animated GIF's frames as a strip of thumbnails under it: the Frames pane (see ui/framesPanel.ts). Picking a frame holds the
+// animation on it, and then the tools and colour changes work on that frame alone (unless All Frames is on).
+const gifFrames: { picked: number; playing: boolean; all: boolean; of: object | null; busy: boolean; closedKept?: boolean } = { picked: 0, playing: false, all: false, of: null, busy: false };
+const FRAME_OPS = new Set<ImageOp>(['duplicateFrame', 'deleteFrame', 'frameEarlier', 'frameLater', 'frameTiming']);
+const isGif = (s: DocumentSession = session): boolean => s.doc.kind === 'gif';
+
+/** The frame of an animated GIF being worked on: the Frames pane shows it, paused on it; null while it plays (or isn't a GIF). */
+function workingFrame(): number | null {
+  if (!isGif() || !session.loaded || !paneShowing('frames') || gifFrames.playing) return null;
+  return Math.max(0, Math.min(gifFrames.picked, framesPanel.count - 1));
+}
+
+const framesPanel = new FramesPanel({
+  bytes: () => session.channel.pictureBase(),
+  picked: () => gifFrames.picked,
+  pick: (index) => {
+    gifFrames.picked = index;
+    gifFrames.playing = false;
+    frameShownChanged();
+  },
+  playing: () => gifFrames.playing,
+  setPlaying: (on) => setFramesPlaying(on),
+  allFrames: () => gifFrames.all,
+  setAllFrames: (on) => {
+    gifFrames.all = on;
+    requestRender();
+  },
+  run: (op) => void frameAction(op),
+  move: (from, to) => void moveFrame(from, to),
+  focusEditor: focusInput,
+});
+
+function toggleFrames(): void {
+  // Opened, it holds the animation on the frame picked, ready to be worked on.
+  if (!paneOpen('frames')) gifFrames.playing = false;
+  paneSystem?.toggle('frames');
+  frameShownChanged();
+}
+
+function setFramesPlaying(on: boolean): void {
+  gifFrames.playing = on;
+  frameShownChanged();
+}
+
+/** The frame shown changed: the shapes on it show (and what was picked on the last one is let go), and the picture is drawn again. */
+function frameShownChanged(): void {
+  drawLayer.frameChanged();
+  syncFrames();
+  if (isPicture() && session.loaded) void loadPictureBase();
+  requestRender();
+}
+
+/** Shows the Frames pane, held on the frame picked (a frame command from a menu, with the pane closed, works on what it then shows). */
+function showFrames(): void {
+  if (paneShowing('frames')) return;
+  gifFrames.playing = false;
+  paneSystem?.show('frames', { focus: false });
+  frameShownChanged();
+}
+
+/** Shows the open GIF's frames in the pane and holds its animation on the frame being worked on. */
+function syncFrames(): void {
+  const gif = isGif() && session.loaded;
+  // Another picture opened (not this one changed, which opens it again with the same history): it starts on its first frame.
+  const of = gif ? session.pictureHistory : null;
+  if (of && of !== gifFrames.of) {
+    // It plays, until a frame is picked to work on.
+    Object.assign(gifFrames, { of, picked: 0, playing: true });
+    void openFramesByDefault();
+  }
+  const shown = gif && paneShowing('frames');
+  // Showing again (from a menu), it opens with the next animated GIF once more.
+  if (shown) rememberFramesClosed(false);
+  framesPanel.setVisible(shown);
+  // Read even while hidden: the frame commands of the menus count and time the frames by it.
+  framesPanel.sync(gif ? session.doc : null);
+  if (framesPanel.count && gifFrames.picked >= framesPanel.count) gifFrames.picked = framesPanel.count - 1;
+  const pin = workingFrame();
+  for (const s of sessions()) {
+    const want = s === session ? pin : null;
+    if (s.images && s.images.pinnedFrame !== want) {
+      s.images.pinnedFrame = want;
+      requestRender();
+    }
+  }
+}
+
+/** Set (on this device: it is about the screen's layout) once the person closes the Frames pane: then it no longer opens by itself. */
+const FRAMES_CLOSED_KEY = 'golem.framesPaneClosed';
+
+function rememberFramesClosed(closed: boolean): void {
+  if (gifFrames.closedKept === closed) return;
+  gifFrames.closedKept = closed;
+  try {
+    if (closed) localStorage.setItem(FRAMES_CLOSED_KEY, '1');
+    else localStorage.removeItem(FRAMES_CLOSED_KEY);
+  } catch {
+    // Storage blocked: it opens by itself in this page only.
+  }
+}
+
+/** An animated GIF opened: its Frames pane opens under it, unless the person closed it before. A still GIF shows none. */
+async function openFramesByDefault(): Promise<void> {
+  try {
+    if (!paneSystem || paneOpen('frames') || localStorage.getItem(FRAMES_CLOSED_KEY)) return;
+  } catch {
+    // Storage blocked: as if never closed.
+  }
+  const doc = session.doc;
+  const count = gifFrameCount(await session.channel.pictureBase());
+  if (doc !== session.doc || count < 2 || paneOpen('frames')) return;
+  paneSystem?.show('frames', { focus: false });
+  syncFrames();
+  requestRender();
+}
+
+/** The Frames panel's commands, on the frame picked. */
+async function frameAction(op: FrameOp): Promise<void> {
+  // One change of the frames at a time (a key held down repeats): each works on the frames the last one left.
+  if (!isGif() || gifFrames.busy) return;
+  gifFrames.busy = true;
+  try {
+    await frameActionNow(op);
+  } finally {
+    gifFrames.busy = false;
+  }
+}
+
+async function frameActionNow(op: FrameOp): Promise<void> {
+  drawLayer.apply();
+  const count = gifFrameCount(await session.channel.pictureBase());
+  const index = Math.max(0, Math.min(gifFrames.picked, count - 1));
+  switch (op) {
+    case 'duplicateFrame':
+      if (await changedPicture({ op: 'duplicateFrame', index })) pickFrame(index + 1, t('picture.frames.duplicated', { number: index + 2 }));
+      return;
+    case 'deleteFrame':
+      if (count < 2) return;
+      if (await changedPicture({ op: 'deleteFrame', index })) pickFrame(Math.min(index, count - 2), t('picture.frames.deleted', { number: index + 1 }));
+      return;
+    case 'frameEarlier':
+    case 'frameLater':
+      return moveFrameNow(index, index + (op === 'frameEarlier' ? -1 : 1), count);
+    case 'frameTiming': {
+      const doc = session.doc;
+      const delay = framesPanel.delayOf(index) ?? 10;
+      const loops = framesPanel.loops;
+      const plays = loops === undefined ? 1 : loops === 0 ? 0 : loops + 1;
+      const timing = await showFrameTimingDialog(index, gifFrameTime(delay), plays);
+      if (!timing || doc !== session.doc) return focusInput();
+      const loopsNow = timing.plays === 0 ? 0 : timing.plays === 1 ? undefined : timing.plays - 1;
+      await changePicture({ op: 'frameDelay', frames: timing.all ? 'all' : [index], delay: Math.round(timing.ms / 10), ...(loopsNow !== loops && { loops: loopsNow ?? null }) });
+      return focusInput();
+    }
+  }
+}
+
+/** Moves a frame to `to` (its place once moved), and keeps it picked. */
+async function moveFrame(from: number, to: number): Promise<void> {
+  if (!isGif() || gifFrames.busy) return;
+  gifFrames.busy = true;
+  try {
+    await moveFrameNow(from, to, gifFrameCount(await session.channel.pictureBase()));
+  } finally {
+    gifFrames.busy = false;
+  }
+}
+
+async function moveFrameNow(from: number, to: number, count: number): Promise<void> {
+  if (from < 0 || from >= count || to < 0 || to >= count || to === from) return;
+  if (await changedPicture({ op: 'moveFrame', from, to })) pickFrame(to, t('picture.frames.moved', { number: to + 1 }));
+}
+
+function pickFrame(index: number, message: string): void {
+  gifFrames.picked = index;
+  frameShownChanged();
+  announce(message);
+}
+
 // Drawing on a picture (see ui/drawLayer.ts).
 function makeDrawLayer(viewport: HTMLElement, camera: Camera, surface: HTMLElement, of: () => DocumentSession): DrawLayer {
   const made: DrawLayer = new DrawLayer(viewport, {
@@ -10323,10 +10527,12 @@ function makeDrawLayer(viewport: HTMLElement, camera: Camera, surface: HTMLEleme
     page: () => of().pages[0],
     style: () => drawStyle,
     setStyle: (change) => setDrawStyle(change),
-    sample: async (at): Promise<string | null> => samplePicture(await of().channel.pictureBase(), made.shapes, at),
+    sample: async (at): Promise<string | null> => samplePicture(await of().channel.pictureBase(), made.shapes, at, of() === session ? (workingFrame() ?? undefined) : undefined),
     changed: () => requestRender(),
     shapesChanged: changeShapes,
     undo: () => stepShapes('undo'),
+    frameShown: () => (of() === session ? workingFrame() : null),
+    drawOnFrame: () => !gifFrames.all,
   });
   return made;
 }
@@ -11409,6 +11615,17 @@ sidePane({
     },
     setVisible: () => requestRender(),
   }),
+});
+
+sidePane({
+  id: 'frames',
+  title: () => t('panes.kind.frames'),
+  min: { width: 200, height: 110 },
+  size: 140,
+  available: () => isGif() && session.loaded,
+  home: [{ beside: 'document', edge: 'bottom' }],
+  closed: () => rememberFramesClosed(true),
+  view: () => ({ el: framesPanel.el, focus: () => framesPanel.focus(), setVisible: () => frameShownChanged() }),
 });
 
 /** The layout of a browser that has none yet: the panels' old settings (open or not, how wide) where it had them. */

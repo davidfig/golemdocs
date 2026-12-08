@@ -6,6 +6,7 @@ export const panes: Partial<Messages> = {
   'panes.kind.comments': '메모',
   'panes.kind.search': '검색',
   'panes.kind.layers': '레이어',
+  'panes.kind.frames': '프레임',
   'panes.kind.chat': '채팅',
   'panes.kind.chats': '채팅 목록',
   'panes.tabs': '이 그룹의 창',

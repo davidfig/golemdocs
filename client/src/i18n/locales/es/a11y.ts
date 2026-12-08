@@ -23,6 +23,7 @@ export const a11y: Partial<Messages> = {
   'a11y.options.screenReader': 'Modo de lector de pantalla',
   'a11y.options.caretBlink': 'Cursor parpadeante',
   'a11y.options.caretWidth': 'Grosor del cursor',
+  'a11y.options.playAnimations': 'Reproducir imágenes animadas',
   'a11y.options.thin': 'Fino',
   'a11y.options.medium': 'Medio',
   'a11y.options.thick': 'Grueso',

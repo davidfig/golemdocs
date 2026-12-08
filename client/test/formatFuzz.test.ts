@@ -291,9 +291,9 @@ test('property: a .wdoc keeps its document, extensions and manifest', async () =
 
 // --- Garbage in ----------------------------------------------------------------------------------------
 
-const READABLE: Format[] = ['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'md', 'txt', 'pdf', 'png', 'jpeg', 'webp'];
+const READABLE: Format[] = ['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'md', 'txt', 'pdf', 'png', 'jpeg', 'webp', 'gif'];
 /** Formats that can be written without fonts (the others draw pages). */
-const WRITABLE = new Set<Format>(READABLE.filter((f) => !['pdf', 'png', 'jpeg', 'webp'].includes(f)));
+const WRITABLE = new Set<Format>(READABLE.filter((f) => !['pdf', 'png', 'jpeg', 'webp', 'gif'].includes(f)));
 
 function randomBytes(rand: Rand, max: number): Uint8Array {
   const style = rand.int(4);
@@ -370,7 +370,7 @@ test('property: random bytes never hang or throw anything but an Error, in any f
 test('property: strings of markup fragments never hang or throw anything but an Error', async () => {
   const problems: string[] = [];
   const seeds = seedsFor(200);
-  for (const format of READABLE.filter((f) => !['pdf', 'png', 'jpeg', 'webp', 'docx', 'odt', 'epub', 'ipynb'].includes(f))) {
+  for (const format of READABLE.filter((f) => !['pdf', 'png', 'jpeg', 'webp', 'gif', 'docx', 'odt', 'epub', 'ipynb'].includes(f))) {
     const inputs = seeds.map((seed) => soup(rng(seed * 104729 + format.length)));
     for (const problem of await misbehaviour(format, inputs, true)) problems.push(problem);
   }

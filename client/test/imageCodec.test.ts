@@ -9,12 +9,22 @@ import { jpegBytes, pngBytes } from './pictures.ts';
 
 let fake: ReturnType<typeof installFakeCanvas>;
 beforeEach(() => {
-  fake = installFakeCanvas((blob) => ({ width: 30, height: 20, ...(blob.type === 'image/gif' ? { width: 4, height: 2 } : {}) }));
+  fake = installFakeCanvas((blob) => ({ width: 30, height: 20, ...(blob.type === 'image/bmp' ? { width: 4, height: 2 } : {}) }));
 });
 afterEach(() => fake.restore());
 
 const text = async (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const GIF = Uint8Array.from([...Buffer.from('GIF89a'), 3, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+/** A BMP header: "BM", the file header, a 40-byte info header saying 4 x 2. */
+const BMP = (() => {
+  const bytes = new Uint8Array(54);
+  const view = new DataView(bytes.buffer);
+  bytes.set([0x42, 0x4d]);
+  view.setUint32(14, 40, true);
+  view.setInt32(18, 4, true);
+  view.setInt32(22, 2, true);
+  return bytes;
+})();
 
 test('makeCanvas rounds its size, never below 1 pixel, and asks for a readable context', () => {
   const { canvas } = makeCanvas(10.6, 0.2);
@@ -98,11 +108,13 @@ test('transcode decodes, draws at the picture’s own size and re-encodes, closi
   assert.equal(fake.bitmaps.length, 2);
 });
 
-test('toPng leaves PNG, JPEG and WebP alone', async () => {
+test('toPng leaves PNG, JPEG, WebP and GIF alone', async () => {
   const png = pngBytes(2, 2, 5);
   const jpeg = jpegBytes(8, 8);
   assert.deepEqual(await toPng('a.b.png', png), { name: 'a.b.png', bytes: png });
   assert.deepEqual(await toPng('photo.jpg', jpeg), { name: 'photo.jpg', bytes: jpeg });
+  assert.deepEqual(await toPng('Dance.gif', GIF), { name: 'Dance.gif', bytes: GIF });
+  assert.deepEqual(await toPng('Dance', GIF), { name: 'Dance.gif', bytes: GIF });
   assert.equal(fake.bitmaps.length, 0);
 });
 
@@ -117,11 +129,11 @@ test('toPng names a PNG, JPEG or WebP for what it is, whatever it was called', a
 });
 
 test('toPng converts other pictures to PNG and renames them, keeping dots in the stem', async () => {
-  const out = await toPng('my.scan.v2.gif', GIF);
+  const out = await toPng('my.scan.v2.bmp', BMP);
   assert.equal(out.name, 'my.scan.v2.png');
   assert.equal(await text(out.bytes), 'encoded:image/png');
-  assert.equal(fake.bitmaps[0]!.blob.type, 'image/gif');
-  assert.equal((await toPng('noextension', GIF)).name, 'noextension.png');
+  assert.equal(fake.bitmaps[0]!.blob.type, 'image/bmp');
+  assert.equal((await toPng('noextension', BMP)).name, 'noextension.png');
 });
 
 test('toPng refuses bytes that are no picture', async () => {

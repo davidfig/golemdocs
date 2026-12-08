@@ -46,6 +46,7 @@ export const menus = {
   'menus.format.png': 'PNG Image',
   'menus.format.jpeg': 'JPEG Image',
   'menus.format.webp': 'WebP Image',
+  'menus.format.gif': 'GIF Image',
   'menus.format.svg': 'SVG Drawing',
   'menus.format.svgz': 'Compressed SVG Drawing',
   'menus.format.group.popular': 'Popular',

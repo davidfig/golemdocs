@@ -38,7 +38,7 @@ export type DocumentSource =
   | { kind: 'html'; name: string; bytes: ArrayBuffer }
   /** An OpenDocument text file. */
   | { kind: 'odt'; name: string; bytes: ArrayBuffer }
-  /** A picture (PNG, JPEG or WebP), opened as a page showing it. */
+  /** A picture (PNG, JPEG, WebP or GIF), opened as a page showing it. */
   | { kind: 'image'; name: string; bytes: ArrayBuffer; /** The shapes drawn over it (the same picture opened again with its layers). */ shapes?: Shape[] }
   /** A vector drawing (SVG, or gzip-compressed .svgz), opened as a page showing it. */
   | { kind: 'svg'; name: string; bytes: ArrayBuffer }

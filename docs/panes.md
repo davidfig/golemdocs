@@ -90,6 +90,7 @@ interface Pane<S> {
 | Comments | `ui/commentsPanel.ts` | of the active document |
 | Search | `ui/searchPanel.ts` | Search All; results open in the last document pane |
 | Layers | `ui/layersPanel.ts`, `ui/pictureLayersPanel.ts` | of the active picture or drawing |
+| Frames | `ui/framesPanel.ts` | of the active GIF, below it; opens by itself with an animated GIF (`openFramesByDefault`) until the person closes it (`golem.framesPaneClosed`, this device only) |
 
 The dashboard and the "nothing open" screen stay what fills a document pane with no document.
 

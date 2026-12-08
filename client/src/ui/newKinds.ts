@@ -60,7 +60,7 @@ export const lastNewKind = (): DocumentKind => newKindOrder()[0];
  * Types that are opened far more than made: opening one doesn't make New make it (a blank PDF or picture is rarely wanted, and
  * New's list would start with them while one is open). Made with New, they are remembered as any type is.
  */
-const OPENED_NOT_MADE = new Set<DocumentKind>(['pdf', 'png', 'jpeg', 'webp', 'svg', 'svgz', 'epub']);
+const OPENED_NOT_MADE = new Set<DocumentKind>(['pdf', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz', 'epub']);
 
 /** Notes that a document of this type was opened: New makes it next, unless it is one that is opened far more than made. */
 export function rememberOpenedKind(kind: DocumentKind): void {

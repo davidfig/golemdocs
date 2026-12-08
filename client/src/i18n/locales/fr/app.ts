@@ -193,6 +193,8 @@ export const app: Partial<Messages> = {
   'app.imageTooBig': 'Cette image serait trop grande pour être modifiée ici.',
 
   'app.switchedPictureLossy': 'Modification au format {label}. L’image est compressée lors de l’enregistrement en fichier, ce qui fait perdre un peu de détail.',
+  'app.switchedGif': 'Modification au format {label}. Un GIF contient au plus 256 couleurs : une image qui en a davantage y est ramenée lors de l’enregistrement en fichier.',
+  'app.switchedStill': 'Modification au format {label}. Enregistré en fichier, il ne contient qu’une image : d’un GIF animé, seule la première image est gardée.',
 
   'app.createLinkedDocument': 'Il n’existe aucun document nommé « {title} ». Le créer ?',
   'app.linksUpdated': 'Les liens vers ce que vous avez renommé ou déplacé ont été mis à jour.',

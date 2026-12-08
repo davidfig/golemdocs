@@ -1,4 +1,4 @@
-// The picture formats (PNG, JPEG, WebP): reading a picture file makes a one-page document showing it;
+// The picture formats (PNG, JPEG, WebP, GIF): reading a picture file makes a one-page document showing it;
 // writing takes a picture document's picture back out (converted when it is another type) and draws any other document's pages. Loaded when a
 // picture is opened, saved or exported.
 
@@ -34,3 +34,5 @@ function handler(type: OutputType): FormatHandler {
 export const png = handler('png');
 export const jpeg = handler('jpeg');
 export const webp = handler('webp');
+// A GIF keeps its frames: the shapes drawn over it go into every one (see imageEdit.ts).
+export const gif = handler('gif');

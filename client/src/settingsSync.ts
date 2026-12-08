@@ -43,6 +43,7 @@ const KEYS = [
   'golem.mediaCaptions', // captions on audio and video (Playback › Captions)
   'golem.caretWidth', // Tools › Options › Accessibility
   'golem.caretBlink',
+  'golem.playAnimations', // Tools › Options › Accessibility: animated pictures play
   'word.toolbarsShown', // View › Toolbars › Show Toolbars
   'word.toolbarsOneRow', // View › Toolbars › Show on One Row
   'wm.largeWrap',

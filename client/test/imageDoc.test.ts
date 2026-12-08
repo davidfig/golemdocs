@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WordDocument } from '@golemdocs/docx';
 import type { Drawing, Paragraph } from '@golemdocs/docx';
-import { png as pngHandler } from '../src/formats/handlers/image.ts';
+import { gif as gifHandler, png as pngHandler } from '../src/formats/handlers/image.ts';
+import { decodeGif, encodeGif } from '../src/formats/gif.ts';
 import { exportDocument, importDocument, conversionIsLossy } from '../src/formats/convert.ts';
 import { firstPicture, imageToDocument, pageSizeFor } from '../src/formats/imageDoc.ts';
 import { sniffImage } from '../src/formats/images.ts';
@@ -65,6 +66,20 @@ test('converting a picture to Word or PDF loses nothing; to JPEG or WebP it comp
   assert.equal(conversionIsLossy('jpeg', 'png'), false);
   assert.equal(conversionIsLossy('png', 'jpeg'), true);
   assert.equal(conversionIsLossy('png', 'webp'), true);
+});
+
+test('a GIF opens as itself and is saved as the same bytes, every frame kept', async () => {
+  const frame = (r: number) => ({ rgba: new Uint8ClampedArray(Array.from({ length: 6 * 4 * 4 }, (_, i) => (i % 4 === 0 ? r : i % 4 === 3 ? 255 : 0))), delay: 12 });
+  const bytes = encodeGif({ width: 6, height: 4, loops: 0, frames: [frame(255), frame(90)] });
+  const { document } = await importDocument('gif', bytes);
+  const picture = await firstPicture(document);
+  assert.equal(picture!.image.type, 'gif');
+  assert.deepEqual([...(await gifHandler.write(document, {}, fonts))], [...bytes]);
+  assert.equal(decodeGif(await exportDocument(document, {}, 'gif', fonts)).frames.length, 2);
+  // Into a Word document as it is; anything else holds a still picture, or fewer colours.
+  assert.equal(conversionIsLossy('gif', 'docx'), false);
+  assert.equal(conversionIsLossy('gif', 'png'), true);
+  assert.equal(conversionIsLossy('png', 'gif'), true);
 });
 
 test('a JPEG turned by its rotation tag is sized as displayed', () => {

@@ -570,7 +570,7 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
     opened(_name, opened, annotating) {
       format = opened;
       fixedPages = annotating;
-      fitWhole = format === 'png' || format === 'jpeg' || format === 'webp' || format === 'svg' || format === 'svgz';
+      fitWhole = format === 'png' || format === 'jpeg' || format === 'webp' || format === 'gif' || format === 'svg' || format === 'svgz';
       // Now that it is known whether this document can flow, the worker is told the width (or that there is none).
       syncReflow(true);
       loading.update(t('app.layingOut', { name: options.name }));

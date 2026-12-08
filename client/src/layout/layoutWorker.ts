@@ -326,7 +326,7 @@ async function load(source: DocumentSource, fonts: FontSet): Promise<Loaded> {
     case 'image': {
       const type = sniffImage(new Uint8Array(source.bytes))?.type;
       // A HEIC photo is read as a JPEG (the picture format's reader converts it).
-      const lens: Format = type === 'jpeg' || type === 'webp' ? type : type === 'heic' ? 'jpeg' : 'png';
+      const lens: Format = type === 'jpeg' || type === 'webp' || type === 'gif' ? type : type === 'heic' ? 'jpeg' : 'png';
       const { document, extensions } = await importDocument(lens, new Uint8Array(source.bytes));
       // The shapes drawn over it, when it is the same picture opened again (turned, resized...) with its layers.
       return flowing(source.name, document, lens, source.shapes?.length ? { ...extensions, img: { shapes: source.shapes } } : extensions);

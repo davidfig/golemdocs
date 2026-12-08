@@ -8,7 +8,7 @@ import { AUTOCORRECT_KEYS } from '../layout/autocorrect.ts';
 import { autoCorrectOptions, setAutoCorrect } from './autoCorrect.ts';
 import { checkRow as check, h, segmented, tabStrip } from './dom.ts';
 import { choiceButton } from './dropdown.ts';
-import { CARET_WIDTHS, caretBlinks, caretWidth, setCaretBlinks, setCaretWidth, type CaretWidth } from './accessibilityOptions.ts';
+import { CARET_WIDTHS, animationsPlay, caretBlinks, caretWidth, setAnimationsPlay, setCaretBlinks, setCaretWidth, type CaretWidth } from './accessibilityOptions.ts';
 import { screenReaderOn, setScreenReader } from './screenReader.ts';
 import { desktopMenu, isDesktopApp } from '../desktop/bridge.ts';
 import { aiShell } from '../chat/enabled.ts';
@@ -142,6 +142,7 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
       check(t('a11y.options.screenReader'), screenReaderOn(), setScreenReader),
       check(t('a11y.options.caretBlink'), caretBlinks(), setCaretBlinks),
       row(t('a11y.options.caretWidth'), widths.el),
+      check(t('a11y.options.playAnimations'), animationsPlay(), setAnimationsPlay),
     ),
   );
   // Models are set up in the desktop app, so only it has the AI tab (docs/ai-chat.md), and only while AI is on: a browser's chat uses

@@ -116,6 +116,7 @@ export const chrome = {
   'chrome.format.italic': '&Italic',
   'chrome.format.underline': '&Underline',
   'chrome.format.strikethrough': 'Stri&kethrough',
+  'chrome.format.highlight': 'High&light',
   'chrome.format.superscript': 'Su&perscript',
   'chrome.format.subscript': 'Su&bscript',
   'chrome.format.code': '&Code',

@@ -48,6 +48,7 @@ test('marked text is converted when its closing marker is typed', () => {
   assert.deepEqual(inlineShortcut('*it*'), { start: 0, marker: 1, mark: 'italic' });
   assert.deepEqual(inlineShortcut('an _it alic_'), { start: 3, marker: 1, mark: 'italic' });
   assert.deepEqual(inlineShortcut('~~gone~~'), { start: 0, marker: 2, mark: 'strikethrough' });
+  assert.deepEqual(inlineShortcut('the ==point=='), { start: 4, marker: 2, mark: 'highlight' });
   assert.deepEqual(inlineShortcut('use `code`'), { start: 4, marker: 1, mark: 'code' });
 });
 
@@ -57,6 +58,9 @@ test('markers that are not around marked text are left alone', () => {
   assert.equal(inlineShortcut('** **'), null);
   assert.equal(inlineShortcut('**bold*'), null);
   assert.equal(inlineShortcut('a \\*not\\*'), null);
+  assert.equal(inlineShortcut('a==b=='), null);
+  assert.equal(inlineShortcut('a == b =='), null);
+  assert.equal(inlineShortcut('====='), null);
   assert.equal(inlineShortcut('plain text'), null);
 });
 

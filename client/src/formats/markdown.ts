@@ -1,4 +1,4 @@
-// Markdown <-> document model, hand-rolled (CommonMark-ish plus GFM tables and strikethrough).
+// Markdown <-> document model, hand-rolled (CommonMark-ish plus GFM tables and strikethrough, and ==highlight==).
 //
 // Conventions in the model (what the integrator and the editor should know):
 //  - Headings: paragraph styles Heading1..Heading6; blockquotes: paragraph style "Quote" (nesting
@@ -19,6 +19,8 @@
 //  - Tables: Table with style TableGrid; the first row is a header row (row.properties.header),
 //    column alignment is the paragraph justification of the cells.
 //  - Task-list items (`- [ ]` / `- [x]`) are bullet items whose label is ☐ / ☑ (drawn as a box) (a numbering per box state).
+//  - Highlighted text: `==text==`, as Obsidian writes it. It reads as yellow: Markdown holds no colour. A literal `==text==`
+//    in text is not escaped (documents stored before highlights were read hold them so, see highlightMarks.ts).
 //  - Footnotes ([^1] and definitions) and raw HTML are kept as literal text: the model has no
 //    footnote part to attach them to.
 //
@@ -60,6 +62,7 @@ import type {
 
 import { commentMarker, commentThreads, RangeTracker } from './commentRanges.ts';
 import { MONO_FONTS, styleFor, TASK_GLYPHS } from './markdownStyles.ts';
+import { MARKDOWN_HIGHLIGHT } from './highlightMarks.ts';
 import { EMBED_PREFIX, EMBED_STYLE, embedPlaceholder, embedTag, placeholderBody } from './embedMarks.ts';
 import { readWikiLink, wikiLinkText } from './wikiLinks.ts';
 import { isLiveSourceName, liveTag, liveWrapper } from '../live/liveMarks.ts';
@@ -126,6 +129,7 @@ interface INode {
   b: number;
   i: number;
   k: number;
+  h: number;
 }
 
 interface Delim {
@@ -236,7 +240,7 @@ const initialsOf = (author: string): string | undefined => {
   const letters = author.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase());
   return letters.length ? letters.join('') : undefined;
 };
-const mk = (t: INode['t'], s = ''): INode => ({ t, s, b: 0, i: 0, k: 0 });
+const mk = (t: INode['t'], s = ''): INode => ({ t, s, b: 0, i: 0, k: 0, h: 0 });
 const isPunct = (c: string | undefined): boolean => {
   if (!c) return false;
   const x = c.charCodeAt(0);
@@ -245,7 +249,7 @@ const isPunct = (c: string | undefined): boolean => {
 const UNI_WS = /\s/;
 const UNI_PUNCT = /[\p{P}\p{S}]/u;
 
-const SPECIAL = /[\\`*_~[\]!<&$\n{#]/g;
+const SPECIAL = /[\\`*_~=[\]!<&$\n{#]/g;
 /** A raw HTML tag or comment, which is literal text here: a `#` inside it (`<a href="#top">`) is not a tag. */
 const HTML_TAG = /<(?:[A-Za-z/][^>\n]*|!--[\s\S]*?--)>/y;
 
@@ -439,6 +443,8 @@ function parseInline(text: string, refs: Map<string, LinkReference>, used: Set<s
         if (opener.ch === closer.ch && opener.open) {
           if (closer.ch === '~') {
             if (opener.n >= 2 && closer.n >= 2) break;
+          } else if (closer.ch === '=') {
+            break;
           } else if (
             !((opener.close || closer.open) && (opener.orig + closer.orig) % 3 === 0 && !(opener.orig % 3 === 0 && closer.orig % 3 === 0))
           ) {
@@ -448,8 +454,8 @@ function parseInline(text: string, refs: Map<string, LinkReference>, used: Set<s
         opener = opener.prev;
       }
       if (opener && opener !== stop) {
-        const use = closer.ch === '~' ? 2 : closer.n >= 2 && opener.n >= 2 ? 2 : 1;
-        const field = closer.ch === '~' ? 'k' : use === 2 ? 'b' : 'i';
+        const use = closer.ch === '~' || closer.ch === '=' ? 2 : closer.n >= 2 && opener.n >= 2 ? 2 : 1;
+        const field = closer.ch === '~' ? 'k' : closer.ch === '=' ? 'h' : use === 2 ? 'b' : 'i';
         nodes[opener.node + 1][field]++;
         nodes[closer.node][field]--;
         opener.n -= use;
@@ -616,11 +622,14 @@ function parseInline(text: string, refs: Map<string, LinkReference>, used: Set<s
       }
       case '*':
       case '_':
-      case '~': {
+      case '~':
+      case '=': {
         let e = p;
-        while (text[e] === c) e++;
+        // The "==" that ends a comment's range is not part of the highlight ending there.
+        const limit = range ? range.at : n;
+        while (e < limit && text[e] === c) e++;
         const len = e - p;
-        if (c === '~' && len !== 2) {
+        if ((c === '~' || c === '=') && len !== 2) {
           parts.push(text.slice(p, e));
           p = e;
           break;
@@ -633,8 +642,9 @@ function parseInline(text: string, refs: Map<string, LinkReference>, used: Set<s
         const puAfter = UNI_PUNCT.test(after);
         const left = !wsAfter && (!puAfter || wsBefore || puBefore);
         const right = !wsBefore && (!puBefore || wsAfter || puAfter);
-        const open = c === '_' ? left && (!right || puBefore) : left;
-        const close = c === '_' ? right && (!left || puAfter) : right;
+        // Highlights only mind spaces, as in Obsidian.
+        const open = c === '=' ? !wsAfter : c === '_' ? left && (!right || puBefore) : left;
+        const close = c === '=' ? !wsBefore : c === '_' ? right && (!left || puAfter) : right;
         if (!open && !close) {
           parts.push(text.slice(p, e));
         } else {
@@ -880,6 +890,7 @@ function nodesToInlines(nodes: INode[], used: Set<string>): Inline[] {
   let bold = 0;
   let italic = 0;
   let strike = 0;
+  let highlight = 0;
   const st: {
     link: Hyperlink | null;
     url: string | undefined;
@@ -921,12 +932,13 @@ function nodesToInlines(nodes: INode[], used: Set<string>): Inline[] {
   };
 
   const runFor = (code: boolean): Run => {
-    const key = `${bold > 0 ? 'b' : ''}${italic > 0 ? 'i' : ''}${strike > 0 ? 's' : ''}${code ? 'c' : ''}`;
+    const key = `${bold > 0 ? 'b' : ''}${italic > 0 ? 'i' : ''}${strike > 0 ? 's' : ''}${highlight > 0 ? 'h' : ''}${code ? 'c' : ''}`;
     if (st.run && key === st.key) return st.run;
     const props: RunProperties = {};
     if (bold > 0) props.bold = true;
     if (italic > 0) props.italic = true;
     if (strike > 0) props.strike = true;
+    if (highlight > 0) props.highlight = MARKDOWN_HIGHLIGHT;
     if (code) {
       props.style = 'InlineCode';
       props.fonts = { ...MONO_FONTS };
@@ -946,6 +958,7 @@ function nodesToInlines(nodes: INode[], used: Set<string>): Inline[] {
     bold += node.b;
     italic += node.i;
     strike += node.k;
+    highlight += node.h;
     if (node.t === 'br') {
       runFor(false).content.push({ kind: 'break' });
       continue;
@@ -1606,7 +1619,7 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
 }
 
 /**
- * Parses Markdown into a new document: headings, paragraphs, emphasis/strong/strikethrough/code,
+ * Parses Markdown into a new document: headings, paragraphs, emphasis/strong/strikethrough/highlight/code,
  * links, images (as placeholders), bullet/ordered lists with nesting (real numbering), block
  * quotes, fenced/indented code blocks, horizontal rules, GFM tables and hard line breaks.
  * Never throws; unknown syntax stays literal text.
@@ -1671,6 +1684,7 @@ interface Seg {
   bold: boolean;
   italic: boolean;
   strike: boolean;
+  highlight: boolean;
   code: boolean;
   link?: string;
   /** The link's title, and its destination as the file wrote it (see Hyperlink.markdownDest). */
@@ -1852,12 +1866,12 @@ const linkTarget = (url: string, title: string | undefined, dest?: string): stri
 
 const escapeAlt = (alt: string): string => alt.replace(/[\\[\]]/g, (m) => `\\${m}`).replace(/[\r\n]+/g, ' ');
 
-// Mark keys: "S" strike, "B" bold, "I" italic, "L<target>" link (its written `url "title"`). "B_" and "I_" are bold/italic written with
+// Mark keys: "S" strike, "H" highlight, "B" bold, "I" italic, "L<target>" link (its written `url "title"`). "B_" and "I_" are bold/italic written with
 // underscores, used where a "*" delimiter would run into the "*" closing the previous mark.
 const markOpen = (key: string): string =>
-  key === 'S' ? '~~' : key === 'B' ? '**' : key === 'I' ? '*' : key === 'B_' ? '__' : key === 'I_' ? '_' : '[';
+  key === 'S' ? '~~' : key === 'H' ? '==' : key === 'B' ? '**' : key === 'I' ? '*' : key === 'B_' ? '__' : key === 'I_' ? '_' : '[';
 const markClose = (key: string): string =>
-  key === 'S' ? '~~' : key === 'B' ? '**' : key === 'I' ? '*' : key === 'B_' ? '__' : key === 'I_' ? '_' : `](${key.slice(1)})`;
+  key === 'S' ? '~~' : key === 'H' ? '==' : key === 'B' ? '**' : key === 'I' ? '*' : key === 'B_' ? '__' : key === 'I_' ? '_' : `](${key.slice(1)})`;
 const baseKey = (key: string): string => (key === 'B_' || key === 'I_' ? key[0] : key);
 
 /** Segments to a single Markdown string (breaks become "\<newline>", or <br> in table cells). */
@@ -1883,6 +1897,7 @@ function renderInline(input: Seg[], mode: Mode, notes?: ReadonlyMap<string, stri
       last.bold === seg.bold &&
       last.italic === seg.italic &&
       last.strike === seg.strike &&
+      last.highlight === seg.highlight &&
       last.code === seg.code &&
       last.link === seg.link &&
       last.title === seg.title &&
@@ -1960,6 +1975,17 @@ function renderInline(input: Seg[], mode: Mode, notes?: ReadonlyMap<string, stri
     s = e + 1;
   }
   const esc = computeEscapes(plain, drop, inLink, mode, critic);
+  // Where text is highlighted, a literal "=" that could be taken for one of the marks' is escaped.
+  if (segs.some((s) => s.highlight)) {
+    const edge = new Set<number>();
+    let end = 0;
+    segs.forEach((s, i) => {
+      if (s.highlight || segs[i - 1]?.highlight) edge.add(end).add(end - 1);
+      end += spans[i];
+      if (s.highlight) edge.add(end - 1);
+    });
+    for (let k = 0; k < total; k++) if (plain[k] === '=' && (edge.has(k) || plain[k - 1] === '=' || plain[k + 1] === '=')) esc[k] = 1;
+  }
 
   // In a table cell every "|" is escaped, raw Markdown and link addresses too (the cell is split before its content is read).
   const cellPipes = (t: string): string => (mode === 'cell' ? t.replace(/\|/g, '\\|') : t);
@@ -2007,6 +2033,7 @@ function renderInline(input: Seg[], mode: Mode, notes?: ReadonlyMap<string, stri
     const needed: string[] = s.cm ? s.cm.split(',').map((id) => `C${id}`) : [];
     if (s.link) needed.push(`L${linkTarget(s.link, s.title, s.dest)}`);
     if (s.strike) needed.push('S');
+    if (s.highlight) needed.push('H');
     if (s.bold) needed.push('B');
     if (s.italic) needed.push('I');
     let keep = 0;
@@ -2078,7 +2105,7 @@ class Exporter {
     for (const seg of segs) {
       if (seg.mark) {
         const point = tracker.marker(seg.mark, out.length);
-        if (point !== null) out.push({ text: '', note: point, bold: false, italic: false, strike: false, code: false, raw: true, ...(tracker.ids.length && { cm: tracker.ids.join(',') }) });
+        if (point !== null) out.push({ text: '', note: point, bold: false, italic: false, strike: false, highlight: false, code: false, raw: true, ...(tracker.ids.length && { cm: tracker.ids.join(',') }) });
       } else out.push(tracker.ids.length ? { ...seg, cm: tracker.ids.join(',') } : seg);
     }
     return out;
@@ -2106,8 +2133,8 @@ class Exporter {
     return this.run();
   }
 
-  /** What Markdown writes of a run's formatting (its style's and its own): bold, italic, strikethrough, code. */
-  runMarks(props: RunProperties): { bold: boolean; italic: boolean; strike: boolean; code: boolean } {
+  /** What Markdown writes of a run's formatting (its style's and its own): bold, italic, strikethrough, highlight, code. */
+  runMarks(props: RunProperties): { bold: boolean; italic: boolean; strike: boolean; highlight: boolean; code: boolean } {
     return this.marks(props);
   }
 
@@ -2233,10 +2260,11 @@ class Exporter {
 
   // --- Inline text ---
 
-  private marks(props: RunProperties): { bold: boolean; italic: boolean; strike: boolean; code: boolean } {
+  private marks(props: RunProperties): { bold: boolean; italic: boolean; strike: boolean; highlight: boolean; code: boolean } {
     let bold: boolean | undefined;
     let italic: boolean | undefined;
     let strike: boolean | undefined;
+    let highlight: string | undefined;
     let font: string | undefined;
     let code = false;
     const apply = (r: RunProperties | undefined): void => {
@@ -2244,6 +2272,7 @@ class Exporter {
       if (r.bold !== undefined) bold = r.bold;
       if (r.italic !== undefined) italic = r.italic;
       if (r.strike !== undefined) strike = r.strike;
+      if (r.highlight !== undefined) highlight = r.highlight;
       if (r.fonts?.ascii ?? r.fonts?.hAnsi) font = r.fonts?.ascii ?? r.fonts?.hAnsi;
     };
     if (props.style) {
@@ -2255,12 +2284,12 @@ class Exporter {
       if (CODE_STYLES.has(props.style.toLowerCase())) code = true;
     }
     apply(props);
-    return { bold: !!bold, italic: !!italic, strike: !!strike, code: code || (font !== undefined && MONO_RE.test(font)) };
+    return { bold: !!bold, italic: !!italic, strike: !!strike, highlight: highlight !== undefined && highlight !== 'none', code: code || (font !== undefined && MONO_RE.test(font)) };
   }
 
   private segments(inlines: readonly Inline[]): Seg[] {
     const segs: Seg[] = [];
-    const plainFmt = { bold: false, italic: false, strike: false, code: false };
+    const plainFmt = { bold: false, italic: false, strike: false, highlight: false, code: false };
     const walk = (list: readonly Inline[], link: string | undefined, title: string | undefined, dest: string | undefined): void => {
       for (const inline of list) {
         switch (inline.kind) {
@@ -2541,7 +2570,7 @@ class Exporter {
 }
 
 /**
- * Serialises the document as Markdown. Headings, bold/italic/strikethrough/code runs, links,
+ * Serialises the document as Markdown. Headings, bold/italic/strikethrough/highlighted/code runs, links,
  * images, lists, block quotes, code blocks, tables and horizontal rules are written as syntax;
  * everything else (colours, fonts, alignment, underline, headers/footers, page breaks...) is
  * dropped but its text is kept. Special characters in text are backslash-escaped.
@@ -2556,7 +2585,7 @@ const RAW_RUN_KEYS = new Set(['style', 'fonts', 'bold', 'boldCs', 'italic', 'ita
 function markdownInlines(inlines: readonly Inline[]): boolean {
   return inlines.every((inline) => {
     if (inline.kind === 'run') {
-      return Object.keys(inline.properties).every((k) => RAW_RUN_KEYS.has(k)) && inline.content.every((c) => c.kind === 'text');
+      return Object.keys(inline.properties).every((k) => RAW_RUN_KEYS.has(k) || (k === 'highlight' && inline.properties.highlight === MARKDOWN_HIGHLIGHT)) && inline.content.every((c) => c.kind === 'text');
     }
     if (inline.kind === 'hyperlink') return inline.url !== undefined && inline.anchor === undefined && markdownInlines(inline.children);
     return false;
@@ -2591,7 +2620,7 @@ export function paragraphParts(doc: WordDocument, p: Paragraph): { source: strin
  */
 export function markdownReader(doc: WordDocument): {
   source(block: Block): string;
-  marks(props: RunProperties): { bold: boolean; italic: boolean; strike: boolean; code: boolean };
+  marks(props: RunProperties): { bold: boolean; italic: boolean; strike: boolean; highlight: boolean; code: boolean };
 } {
   const exporter = new Exporter(doc);
   return { source: (block) => exporter.source([block]), marks: (props) => exporter.runMarks(props) };

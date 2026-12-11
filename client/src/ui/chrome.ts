@@ -135,6 +135,8 @@ const languageItems = (): MenuItem[] =>
 const documentKind = (s: ChromeState): DocumentKind => (s.markdownSource ? 'md' : s.kind);
 
 export class Chrome {
+  /** The color the Highlight command uses: the last one picked. */
+  private highlightColor = '#FFFF00';
   readonly el: HTMLDivElement;
   readonly registry: CommandRegistry;
   private state: ChromeState = DEFAULT_STATE;
@@ -688,6 +690,15 @@ export class Chrome {
       mark('italic', t('chrome.format.italic'), 'Mod+I'),
       mark('underline', t('chrome.format.underline'), 'Mod+U'),
       mark('strikethrough', t('chrome.format.strikethrough'), { other: 'Alt+Shift+5', mac: 'Mod+Shift+X' }),
+      {
+        id: 'format.highlight',
+        label: t('chrome.format.highlight'),
+        icon: 'highlight',
+        shortcut: 'Mod+Shift+H',
+        // On text already highlighted it takes the highlight away; otherwise the last color picked in the toolbar.
+        action: (s) => ({ kind: 'setHighlight', color: s.format.highlight ? null : this.highlightColor }),
+        checked: (s) => !!s.format.highlight,
+      },
       mark('superscript', t('chrome.format.superscript'), 'Mod+.'),
       // Mod+, is Tools › Options (a Mac's Settings key), so subscript takes it with Shift, beside superscript's Mod+.
       mark('subscript', t('chrome.format.subscript'), 'Mod+Shift+,'),
@@ -1302,6 +1313,7 @@ export class Chrome {
             cmd('format.italic'),
             cmd('format.underline'),
             cmd('format.strikethrough'),
+            cmd('format.highlight'),
             sep,
             cmd('format.superscript'),
             cmd('format.subscript'),
@@ -1736,7 +1748,7 @@ export class Chrome {
 
     define('control.highlight', t('chrome.control.highlight'), t('chrome.category.format'), 'highlight', () =>
       gated(
-        colorButton({ label: t('chrome.control.highlight'), icon: 'highlight', noneLabel: t('chrome.control.noHighlight'), initial: '#FFFF00', palette: 'highlight', action: (color) => ({ kind: 'setHighlight', color }) }, r),
+        colorButton({ label: t('chrome.control.highlight'), icon: 'highlight', noneLabel: t('chrome.control.noHighlight'), initial: '#FFFF00', palette: 'highlight', active: (s) => !!s.format.highlight, picked: (color) => color && (this.highlightColor = color), command: 'format.highlight', action: (color) => ({ kind: 'setHighlight', color }) }, r),
         () => profile().highlight,
       ),
     );

@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { StyleResolver, WordDocument, paragraphText } from '@golemdocs/docx';
 import type { Block, Hyperlink, Inline, Paragraph, Run, Table } from '@golemdocs/docx';
 import { documentToMarkdown, markdownToDocument } from '../src/formats/markdown.ts';
+import { readHighlightMarks } from '../src/formats/highlightMarks.ts';
 import { linkInSource } from '../src/formats/wikiLinks.ts';
 
 // --- Helpers --------------------------------------------------------------------------------------
@@ -804,4 +805,73 @@ test('the link a paragraph showing its Markdown has at a character', () => {
   assert.equal(linkInSource(src, src.indexOf('site')), 'https://example.com/a');
   assert.equal(linkInSource(src, src.indexOf('pic')), 'doc:pic.png');
   assert.equal(linkInSource(src, src.length - 1), null);
+});
+
+// --- highlights -------------------------------------------------------------------------------------
+
+const highlighted = (doc: WordDocument): string[] =>
+  runs(paragraphs(doc)[0].children)
+    .filter((r) => r.properties.highlight === 'yellow')
+    .map((r) => r.content.map((c) => (c.kind === 'text' ? c.text : '')).join(''));
+
+test('==text== is highlighted, and is written back the same', async () => {
+  for (const [md, text, marked] of [
+    ['a ==b c== d', 'a b c d', 'b c'],
+    ['in==side==word', 'insideword', 'side'],
+    ['==one== and ==two==', 'one and two', 'onetwo'],
+    ['==**bold** and *it*==', 'bold and it', 'bold and it'],
+    ['==see [[Note]] now==', 'see Note now', 'see Note now'],
+    ['==`code`==', 'code', 'code'],
+    ['==x== =', 'x =', 'x'],
+  ]) {
+    const doc = await markdownToDocument(md);
+    assert.equal(texts(doc)[0], text, md);
+    assert.equal(highlighted(doc).join(''), marked, md);
+    assert.equal(documentToMarkdown(doc), `${md}\n`);
+  }
+});
+
+test('"==" that marks nothing stays as typed', async () => {
+  for (const md of ['a == b == c', 'if a==b', '===a===', 'x == y', '`a==b==c`', 'abc== and def==']) {
+    const doc = await markdownToDocument(md);
+    assert.deepEqual(highlighted(doc), [], md);
+    assert.equal(documentToMarkdown(doc), `${md}\n`);
+  }
+  assert.deepEqual(highlighted(await markdownToDocument('\\==not==')), []);
+});
+
+test('a highlight and a comment on the same text are both kept', async () => {
+  for (const md of ['{====x====}{>>@Al: hm<<} end', '==a {==b==}{>>@Al: hm<<} c==', '{==a ==b====}{>>@Al: hm<<}']) {
+    const doc = await markdownToDocument(md);
+    assert.equal(doc.comments.length, 1, md);
+    assert.ok(highlighted(doc).length, md);
+    const again = await markdownToDocument(documentToMarkdown(doc));
+    assert.equal(highlighted(again).join('').replace(/ /g, ''), highlighted(doc).join('').replace(/ /g, ''), md);
+    assert.equal(again.comments.length, 1, md);
+    assert.equal(texts(again)[0], texts(doc)[0], md);
+  }
+});
+
+test('an equals sign beside or inside a highlight is kept as text', async () => {
+  for (const text of ['=x=', 'a==b', '==', 'a = b']) {
+    const doc = await build(para([run('=pre='), run(text, { highlight: 'green' }), run('=post==x==')]));
+    const back = await markdownToDocument(documentToMarkdown(doc));
+    assert.equal(texts(back)[0], `=pre=${text}=post==x==`);
+    assert.equal(highlighted(back).join(''), text);
+  }
+});
+
+test('==text== stored as characters becomes a highlight, and is never written escaped', async () => {
+  const link: Inline = { kind: 'hyperlink', url: 'https://x.example/', children: [run('link')], attrs: {} };
+  const doc = await build(para([run('a ==b '), run('c', { bold: true }), link, run(' d== e == f')]));
+  assert.equal(documentToMarkdown(doc), 'a ==b **c**[link](https://x.example/) d== e == f\n');
+  readHighlightMarks(doc);
+  assert.equal(texts(doc)[0], 'a b clink d e == f');
+  assert.equal(highlighted(doc).join(''), 'b clink d');
+  const once = documentToMarkdown(doc);
+  readHighlightMarks(doc);
+  assert.equal(documentToMarkdown(doc), once);
+  const code = await markdownToDocument('`==a==` x\n\n```\n==b==\n```\n');
+  readHighlightMarks(code);
+  assert.equal(documentToMarkdown(code), '`==a==` x\n\n```\n==b==\n```\n');
 });

@@ -263,6 +263,7 @@ export const FORMATS: Record<DocumentKind, FormatProfile> = {
     extensions: ['.md', '.markdown'],
     mime: 'text/markdown',
     marks: ['bold', 'italic', 'strikethrough', 'code'],
+    highlight: true,
     styles: ['Normal', 'Heading 1', 'Heading 2', 'Heading 3', 'Heading 4', 'Heading 5', 'Heading 6', 'Quote', 'Code'],
     lists: true,
     indent: true,

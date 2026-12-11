@@ -50,7 +50,7 @@ dev builds, where they say "isn't available yet"). Update this list as actions a
 **Format** (not on a PDF's own pages)
 - Format ▸ Paragraph: two tabs like Word 2003. Indents and Spacing (alignment, left/right indent, first line or hanging, space before/after in points, line spacing single/1.5/double/at least/exactly/multiple) and Line and Page Breaks (widow/orphan, keep with next, keep lines together, page break before). Shows what the selected paragraphs share (a blank field where they differ, left as it is); one undo step. Inches, centimetres outside English
 - Bold, Italic, Underline, Strikethrough, Superscript, Subscript, Code
-- Font, Font Size, Grow/Shrink Font, Font Color, Highlight (also markup on a PDF)
+- Font, Font Size, Grow/Shrink Font, Font Color, Highlight (Cmd/Ctrl+Shift+H; a toggle; also in Markdown, as `==text==`, and markup on a PDF)
 - Format ▸ Font (Cmd/Ctrl+D): font, style, size, color, underline and its color, strikethrough, super/subscript, small and all caps, hidden; Character Spacing tab (spacing, position); a preview. Blank where the selection mixes, and blank stays as it is
 - Format ▸ Bullets and Numbering: galleries of bullets and numbers, an outline list, none; character or number style, label, start, indents; restart numbering (takes the rest of the list along). Paragraphs in one list change that list's level, as in Word
 - Format ▸ Borders and Shading: None, Box or a side at a time; single or double, width, color, distance from the text; a fill. On paragraphs. Neighbouring paragraphs with the same borders and indents share one box, as in Word

@@ -33,7 +33,7 @@ export interface MarkdownReader {
   /** A block on its own, as Markdown. */
   source(block: Block): string;
   /** The marks Markdown keeps of a run's formatting. */
-  marks(props: RunProperties): { bold: boolean; italic: boolean; strike: boolean; code: boolean };
+  marks(props: RunProperties): { bold: boolean; italic: boolean; strike: boolean; highlight: boolean; code: boolean };
 }
 type Reader = MarkdownReader;
 
@@ -342,7 +342,7 @@ class Merge {
         switch (inline.kind) {
           case 'run': {
             const m = reader.marks(inline.properties);
-            const marks = `${m.bold ? 'b' : ''}${m.italic ? 'i' : ''}${m.strike ? 's' : ''}${m.code ? 'c' : ''}${link}`;
+            const marks = `${m.bold ? 'b' : ''}${m.italic ? 'i' : ''}${m.strike ? 's' : ''}${m.highlight ? 'h' : ''}${m.code ? 'c' : ''}${link}`;
             for (const item of inline.content) {
               if (item.kind === 'text') {
                 for (let k = 0; k < item.text.length; k++) out.push({ key: `${marks}|${item.text[k]}`, ch: item.text[k], from: pos + k, to: pos + k + 1 });

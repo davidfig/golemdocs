@@ -19,7 +19,7 @@ export interface InlineShortcut {
   /** Where the opening marker starts, and how long the markers are. */
   start: number;
   marker: number;
-  mark: Mark;
+  mark: Mark | 'highlight';
 }
 
 export interface LinkShortcut {
@@ -76,21 +76,23 @@ const BOLD = /(?:^|[^\w*\\])(\*\*(?=[^\s*])(?:[^*]*[^\s*])?\*\*)$/;
 const ITALIC_STAR = /(?:^|[^\w*\\])(\*(?=[^\s*])(?:[^*]*[^\s*])?\*)$/;
 const ITALIC_UNDERSCORE = /(?:^|[^\w_\\])(_(?=[^\s_])(?:[^_]*[^\s_])?_)$/;
 const STRIKE = /(?:^|[^\w~\\])(~~(?=[^\s~])(?:[^~]*[^\s~])?~~)$/;
+const HIGHLIGHT = /(?:^|[^\w={\\])(==(?=[^\s=])(?:[^=]*[^\s=])?==)$/;
 const CODE = /(?:^|[^`\\])(`[^`]+`)$/;
 const LINK = /(?:^|[^\\!])(\[([^\]\n]+)\]\(([^)\s]+)\))$/;
 
-const INLINE: [RegExp, Mark, number][] = [
+const INLINE: [RegExp, InlineShortcut['mark'], number][] = [
   [BOLD, 'bold', 2],
   [ITALIC_STAR, 'italic', 1],
   [ITALIC_UNDERSCORE, 'italic', 1],
   [STRIKE, 'strikethrough', 2],
+  [HIGHLIGHT, 'highlight', 2],
   [CODE, 'code', 1],
 ];
 
 /** The text before the caret, ending with the character just typed: does it finish a marked span? */
 export function inlineShortcut(before: string): InlineShortcut | null {
   const last = before.charAt(before.length - 1);
-  if (last !== '*' && last !== '_' && last !== '~' && last !== '`') return null;
+  if (last !== '*' && last !== '_' && last !== '~' && last !== '=' && last !== '`') return null;
   for (const [pattern, mark, marker] of INLINE) {
     const m = pattern.exec(before);
     if (m) return { start: before.length - m[1].length, marker, mark };

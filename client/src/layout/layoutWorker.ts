@@ -120,12 +120,13 @@ import { FormatReader } from './selectionFormat.ts';
 import { bookmarksOf, stylesOf } from './dialogFormats.ts';
 import { builtInStyles, formatCommand, type FormatAction } from './formatting.ts';
 import { AUTOCORRECT_DEFAULTS, AUTOCORRECT_KEYS, autoCorrect, enterCorrection, ordinalAt, urlAt } from './autocorrect.ts';
-import { blockShortcut, inlineShortcut, lineShortcut, linkShortcut, tagShortcut, wikiLinkShortcut, type LineContext } from './autoformat.ts';
+import { blockShortcut, inlineShortcut, lineShortcut, linkShortcut, tagShortcut, wikiLinkShortcut, type InlineShortcut, type LineContext } from './autoformat.ts';
 import { FORMATS, formatAllows } from '../ui/formats.ts';
-import type { Action, DocumentInfo, DocumentKind, Mark } from '../ui/actions.ts';
+import type { Action, DocumentInfo, DocumentKind } from '../ui/actions.ts';
 import { findIssues, type TextIssue } from '../spelling/check.ts';
 import { countText, tableShape } from './wordCount.ts';
 import { htmlToPaste } from '../formats/paste.ts';
+import { readHighlightMarks } from '../formats/highlightMarks.ts';
 import { resolveEmbeds, type Embedded } from '../formats/embeds.ts';
 import { deletedAround, livePartIn } from '../live/guard.ts';
 import { livePartAddress } from '../live/partAddress.ts';
@@ -352,6 +353,7 @@ async function load(source: DocumentSource, fonts: FontSet): Promise<Loaded> {
       // annotations added on its own pages since.
       const reflowAgain = wdoc.original && wdoc.manifest.pagesCurrent && wdoc.manifest.lens !== 'pdf';
       const document = wdoc.document && !reflowAgain ? await WordDocument.read(wdoc.document) : null;
+      if (document && wdoc.manifest.lens === 'md') readHighlightMarks(document);
       const extensions = await withDrawingText(document, wdoc.manifest.lens, wdoc.extensions);
       return {
         name: source.name,
@@ -3308,7 +3310,9 @@ class OpenDocument {
     const next = paragraphText(editor.ordered()[0].paragraph).charAt(end);
     if (/[\p{L}\p{N}]/u.test(next)) return;
     const span = inlineShortcut(before);
-    if (!span || !allows([{ kind: 'toggleMark', mark: span.mark }])) return;
+    if (!span) return;
+    const mark: Action = span.mark === 'highlight' ? { kind: 'setHighlight', color: '#FFFF00' } : { kind: 'toggleMark', mark: span.mark };
+    if (!allows([mark])) return;
     const inner = end - 2 * span.marker - span.start;
     if (before.slice(span.start, end).includes('\uFFFC')) return;
     select(end - span.marker, end);
@@ -3317,7 +3321,7 @@ class OpenDocument {
     editor.apply({ kind: 'delete', direction: 'backward' });
     select(span.start, span.start + inner);
     this.converted = { steps: 3, paragraph: index, offset: end };
-    return this.formatSteps(editor, [{ kind: 'toggleMark', mark: span.mark }]).then(() => {
+    return this.formatSteps(editor, [mark]).then(() => {
       // What is typed next is not marked.
       select(span.start + inner, span.start + inner);
       editor.apply({ kind: 'formatText', format: unmark(span.mark) });
@@ -3403,7 +3407,7 @@ const CORE_TEXT = /^[\u0020-\u007e\u00a0-\u024f\u2000-\u218f\u2190-\u21ff]*$/;
 const TAG_ENDINGS = ',;:!?)]}';
 
 /** The change that takes a mark off what is typed next. */
-function unmark(mark: Mark): RunFormat {
+function unmark(mark: InlineShortcut['mark']): RunFormat {
   switch (mark) {
     case 'bold':
       return { bold: null, boldCs: null };
@@ -3411,6 +3415,8 @@ function unmark(mark: Mark): RunFormat {
       return { italic: null, italicCs: null };
     case 'strikethrough':
       return { strike: null, doubleStrike: null };
+    case 'highlight':
+      return { highlight: null };
     default:
       return { style: null, fonts: null };
   }

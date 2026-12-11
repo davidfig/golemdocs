@@ -38,6 +38,28 @@ test.describe('Markdown shortcuts as you type', () => {
     expect(file.text.trim()).toBe('See [a link](https://example.com). Done\n\n- [ ] one\n- [x] two');
   });
 
+  test('highlights are made as they are typed, and with the Highlight button, and are saved as ==text==', async ({ app }) => {
+    await app.blank();
+    await convertTo(app, 'Markdown (.md)', 'Markdown');
+    await app.focus();
+    await app.type('the ==point== is here');
+    await expect.poll(() => app.text()).toBe('the point is here');
+    await app.press('Shift+Home');
+    await app.page.getByRole('toolbar').getByRole('button', { name: 'Highlight', exact: true }).first().click();
+    const file = await app.download(() => app.menu('File', 'Download'));
+    expect(file.text.trim()).toBe('==the point is here==');
+    // The shortcut takes it away, and the button shows which it is.
+    const button = app.page.getByRole('toolbar').getByRole('button', { name: 'Highlight', exact: true });
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await app.press('ControlOrMeta+Shift+h');
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+    expect((await app.download(() => app.menu('File', 'Download'))).text.trim()).toBe('the point is here');
+    await app.press('ControlOrMeta+Shift+h');
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'false');
+  });
+
   test('an Obsidian link typed before a space becomes a link to the document, and is saved the same way', async ({ app }) => {
     await app.blank();
     await convertTo(app, 'Markdown (.md)', 'Markdown');

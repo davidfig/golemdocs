@@ -14,7 +14,9 @@ import { onScreenReaderChange, SCREEN_READER_SHORTCUT, screenReaderOn } from './
 import { formatShortcut, parseShortcut } from './ui/shortcuts.ts';
 import type { Mark } from './ui/actions.ts';
 
-const MARK_LABELS: Record<Mark, Parameters<typeof t>[0]> = {
+type SpokenMark = Mark | 'highlight';
+
+const MARK_LABELS: Record<SpokenMark, Parameters<typeof t>[0]> = {
   bold: 'chrome.format.bold',
   italic: 'chrome.format.italic',
   underline: 'chrome.format.underline',
@@ -22,12 +24,13 @@ const MARK_LABELS: Record<Mark, Parameters<typeof t>[0]> = {
   superscript: 'chrome.format.superscript',
   subscript: 'chrome.format.subscript',
   code: 'chrome.format.code',
+  highlight: 'chrome.format.highlight',
 };
 
 /** What changed between two selections that a screen reader would not otherwise hear: the messages to say. */
 export interface SpokenSelection {
   at: string;
-  marks: Partial<Record<Mark, boolean>>;
+  marks: Partial<Record<SpokenMark, boolean>>;
   style: string;
   paragraph: number;
   page: number;
@@ -43,7 +46,7 @@ export function selectionMessages(before: SpokenSelection, after: SpokenSelectio
   if (!before.at) return out;
   if (before.at === after.at) {
     // The caret did not move but the formatting changed: a mark was turned on or off.
-    for (const mark of Object.keys(MARK_LABELS) as Mark[]) {
+    for (const mark of Object.keys(MARK_LABELS) as SpokenMark[]) {
       const was = !!before.marks[mark];
       const is = !!after.marks[mark];
       if (was !== is) out.push(t(is ? 'a11y.markOn' : 'a11y.markOff', { name: stripMnemonic(t(MARK_LABELS[mark])) }));
@@ -161,7 +164,7 @@ export class ScreenReaderSupport {
   selection(update: SelectionUpdate, page: { index: number; count: number } | null): void {
     // Kept while the mode is off too, so turning it on does not announce where the caret already is.
     const mistake = update.mistake && { key: `${update.mistake.paragraph}:${update.mistake.start}:${update.mistake.text}`, message: t(update.mistake.kind === 'spelling' ? 'a11y.spelling' : 'a11y.grammar', { text: update.mistake.text }) };
-    const next: SpokenSelection = { at: JSON.stringify(update.at ?? null), marks: update.format.marks ?? {}, style: update.format.style ?? '', paragraph: update.at?.focus[0] ?? -1, page: page?.index ?? -1, text: update.context?.text, mistake };
+    const next: SpokenSelection = { at: JSON.stringify(update.at ?? null), marks: { ...update.format.marks, highlight: !!update.format.highlight }, style: update.format.style ?? '', paragraph: update.at?.focus[0] ?? -1, page: page?.index ?? -1, text: update.context?.text, mistake };
     const before = this.last;
     this.last = next;
     if (!screenReaderOn()) {

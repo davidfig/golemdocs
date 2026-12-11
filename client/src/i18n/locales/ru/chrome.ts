@@ -118,6 +118,7 @@ export const chrome: Catalog = {
   'chrome.format.italic': '&Курсив',
   'chrome.format.underline': '&Подчеркнутый',
   'chrome.format.strikethrough': '&Зачеркнутый',
+  'chrome.format.highlight': 'В&ыделение цветом',
   'chrome.format.superscript': '&Надстрочный',
   'chrome.format.subscript': 'Под&строчный',
   'chrome.format.code': 'Ко&д',

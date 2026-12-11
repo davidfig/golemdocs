@@ -118,6 +118,7 @@ export const chrome: Partial<Messages> = {
   'chrome.format.italic': '기울임꼴(&I)',
   'chrome.format.underline': '밑줄(&U)',
   'chrome.format.strikethrough': '취소선(&K)',
+  'chrome.format.highlight': '형광펜(&L)',
   'chrome.format.superscript': '위 첨자(&P)',
   'chrome.format.subscript': '아래 첨자(&B)',
   'chrome.format.code': '코드(&C)',

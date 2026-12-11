@@ -118,6 +118,7 @@ export const chrome: Partial<Messages> = {
   'chrome.format.italic': '斜體(&I)',
   'chrome.format.underline': '底線(&U)',
   'chrome.format.strikethrough': '刪除線(&K)',
+  'chrome.format.highlight': '醒目提示(&L)',
   'chrome.format.superscript': '上標(&P)',
   'chrome.format.subscript': '下標(&B)',
   'chrome.format.code': '程式碼(&C)',

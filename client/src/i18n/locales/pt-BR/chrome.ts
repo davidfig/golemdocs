@@ -118,6 +118,7 @@ export const chrome: Partial<Messages> = {
   'chrome.format.italic': '&Itálico',
   'chrome.format.underline': '&Sublinhado',
   'chrome.format.strikethrough': '&Tachado',
+  'chrome.format.highlight': '&Realçar',
   'chrome.format.superscript': 'So&brescrito',
   'chrome.format.subscript': 'Subs&crito',
   'chrome.format.code': 'Có&digo',

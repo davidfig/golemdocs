@@ -1,5 +1,16 @@
 # What’s New in Golem Docs
 
+## 0.66.0 - Unreleased
+
+### Added
+
+- Markdown documents have highlights: text between `==` and `==` is highlighted, as in Obsidian, and the Highlight button works in them. A Markdown file holds no color, so a highlight of any color reads back as yellow.
+- A shortcut for highlighting: ⌘⇧H on a Mac, Ctrl+Shift+H elsewhere (also Format › Character › Highlight). Press it again, or the Highlight button, to take the highlight away.
+
+### Changed
+
+- The Highlight button is beside Strikethrough in the Formatting toolbar, so it shows in narrower windows.
+
 ## 0.65.0 - 2026-12-11
 
 ### Added

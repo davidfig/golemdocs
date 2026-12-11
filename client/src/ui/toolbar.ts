@@ -583,6 +583,12 @@ export interface ColorSpec {
   emptyNone?: boolean;
   /** What the button's icon shows for the current state: the selection's own paint (a gradient is its first and last colour) rather than the last colour picked. */
   shown?(state: ChromeState): { color: string | null; gradient?: [string, string] };
+  /** Whether what is selected has the color already: the button is shown pressed, and a press of it takes the color away. */
+  active?(state: ChromeState): boolean;
+  /** Told of each color picked. */
+  picked?(color: string | null): void;
+  /** The command that does what the button does: its shortcut is in the button's tooltip. */
+  command?: string;
   action(color: string | null): Action;
 }
 
@@ -616,12 +622,17 @@ export function colorButton(spec: ColorSpec, registry: CommandRegistry): Control
   const apply = (c: string | null) => {
     color = c;
     paint();
+    spec.picked?.(c);
     closePopup();
     registry.perform(spec.action(c), spec.label);
     registry.focusEditor();
   };
 
-  main.addEventListener('click', () => apply(color));
+  main.addEventListener('click', () => {
+    if (!spec.active?.(registry.state())) return apply(color);
+    registry.perform(spec.action(null), spec.label);
+    registry.focusEditor();
+  });
   arrow.addEventListener('click', () => {
     if (popupOpenFor(el)) return closePopup();
     const panel = h('div', { class: `wm-palette${spec.emptyNone ? ' wm-fill-palette' : ''}${spec.header ? ' wm-palette-flow' : ''}`, attrs: { role: 'dialog', 'aria-label': spec.label } });
@@ -671,6 +682,8 @@ export function colorButton(spec: ColorSpec, registry: CommandRegistry): Control
         main.style.setProperty('--grad-b', now.gradient?.[1] ?? 'transparent');
         main.style.setProperty('--none', now.color === null && !now.gradient ? '1' : '0');
       }
+      if (spec.active) setAttr(main, 'aria-pressed', String(spec.active(state)));
+      if (spec.command) main.title = tooltip(spec.label, registry.get(spec.command).shortcutText);
       const enabled = registry.allows(spec.action(color));
       main.disabled = !enabled;
       arrow.disabled = !enabled;

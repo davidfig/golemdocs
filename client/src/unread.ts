@@ -7,7 +7,7 @@
 // changing a note that isn't open) leaves the document unread until it is opened.
 
 import { send } from './cloud.ts';
-import { folderOf, type Folder } from './folders.ts';
+import { folderOf, folderPath, type Folder } from './folders.ts';
 import type { LibraryEntry } from './sync.ts';
 
 /** What the account keeps (server/src/seen.ts). */
@@ -20,6 +20,8 @@ export interface SeenState {
    * its opposite (0: not known).
    */
   marks: Record<string, number>;
+  /** The documents and folders whose updates aren't tracked (absent: none). */
+  muted?: readonly string[];
   stamp: number;
 }
 
@@ -46,9 +48,23 @@ const unreadMark = (state: SeenState, id: string): number => {
   return mark === undefined ? -state.before : -Math.abs(mark);
 };
 
-/** Whether a library entry is unread: its account copy changed since it was seen. One only here (never sent) or in the vault only is never. */
-export function isUnreadEntry(state: SeenState, entry: Pick<LibraryEntry, 'cloud' | 'vault'>): boolean {
-  return !!entry.cloud && !entry.vault && isUnreadVersion(state, entry.cloud.id, entry.cloud.updatedAt);
+/**
+ * Whether the updates of a document or folder `id`, in the folder `parentId`, are tracked: 'on'; 'off', turned off for it; or the folder
+ * they are turned off for, which holds it at some depth (the outermost, the one that has to be turned on first).
+ */
+export function updatesOf(state: SeenState, id: string, parentId: string | null, folders: readonly Folder[]): 'on' | 'off' | Folder {
+  if (!state.muted?.length) return 'on';
+  return folderPath(folders, parentId).find((f) => state.muted!.includes(f.id)) ?? (state.muted.includes(id) ? 'off' : 'on');
+}
+
+/** `updatesOf` for a library entry. */
+export function entryUpdates(state: SeenState, entry: Pick<LibraryEntry, 'cloud' | 'vault'>, folders: readonly Folder[]): 'on' | 'off' | Folder {
+  return entry.cloud && !entry.vault ? updatesOf(state, entry.cloud.id, folderOf(entry, folders), folders) : 'on';
+}
+
+/** Whether a library entry is unread: its account copy changed since it was seen. One only here (never sent) or in the vault only is never, nor one whose updates aren't tracked. */
+export function isUnreadEntry(state: SeenState, entry: Pick<LibraryEntry, 'cloud' | 'vault'>, folders: readonly Folder[] = []): boolean {
+  return !!entry.cloud && !entry.vault && isUnreadVersion(state, entry.cloud.id, entry.cloud.updatedAt) && entryUpdates(state, entry, folders) === 'on';
 }
 
 /** The folders that hold an unread document, at any depth. */
@@ -57,7 +73,7 @@ export function foldersWithUnread(state: SeenState, folders: readonly Folder[], 
   if (!state.kept) return found;
   const parent = new Map(folders.map((f) => [f.id, f.parentId] as const));
   for (const entry of entries) {
-    if (!isUnreadEntry(state, entry)) continue;
+    if (!isUnreadEntry(state, entry, folders)) continue;
     for (let id = folderOf(entry, folders); id !== null && !found.has(id); id = parent.get(id) ?? null) found.add(id);
   }
   return found;
@@ -169,6 +185,8 @@ export interface UnreadHost {
   active(): boolean;
   /** The account's documents or folders changed elsewhere: list them again. */
   changed(): void;
+  /** The person's folders, which may have their updates turned off. */
+  folders?(): readonly Folder[];
   /** The name the person's comments carry (`commentAuthor` in main.ts): theirs are never new. */
   me?(): string | undefined;
   /** The newest version known of an open document. */
@@ -189,6 +207,8 @@ export class UnreadStore {
   private pendingRead = new Map<string, number>();
   private pendingUnread = new Set<string>();
   private pendingAll = false;
+  /** Updates turned off (true) or on again here. */
+  private pendingMuted = new Map<string, boolean>();
   private sendTimer: ReturnType<typeof setTimeout> | undefined;
   private lookTimer: ReturnType<typeof setInterval> | undefined;
   private last: { changes: number; seen: number } | null = null;
@@ -220,13 +240,17 @@ export class UnreadStore {
   }
 
   isUnread(entry: Pick<LibraryEntry, 'cloud' | 'vault'>): boolean {
-    return isUnreadEntry(this.shown, entry);
+    return isUnreadEntry(this.shown, entry, this.host.folders?.());
   }
 
   private update(): void {
     const base = this.pendingAll ? { ...this.kept, before: Math.max(this.kept.before, Date.now()), marks: {} } : this.kept;
     const next = applyMarks(base, this.pendingRead, this.pendingUnread);
-    this.shown = next;
+    if (this.pendingMuted.size) {
+      const muted = new Set(next.muted);
+      for (const [id, off] of this.pendingMuted) off ? muted.add(id) : muted.delete(id);
+      this.shown = { ...next, muted: [...muted] };
+    } else this.shown = next;
     for (const listener of [...this.listeners]) listener();
   }
 
@@ -311,8 +335,16 @@ export class UnreadStore {
     this.markRead([{ id: doc.id, version: doc.updatedAt }]);
   }
 
-  /** Documents made again under a new id (a move the vault couldn't follow): each new one is read if the old one was. */
+  /** Tracks the updates of a document or folder, or stops. */
+  setTracked(id: string, tracked: boolean): void {
+    if (!this.host.active()) return;
+    this.pendingMuted.set(id, !tracked);
+    this.queue();
+  }
+
+  /** Documents made again under a new id (a move the vault couldn't follow): each new one is read if the old one was, and tracked or not as it was. */
   carryOver(pairs: readonly { from: string; fromVersion: number; to: string; toVersion: number }[]): void {
+    for (const p of pairs) if (this.shown.muted?.includes(p.from)) this.setTracked(p.to, false);
     this.markRead(pairs.filter((p) => !isUnreadVersion(this.shown, p.from, p.fromVersion)).map((p) => ({ id: p.to, version: p.toVersion })));
   }
 
@@ -355,17 +387,20 @@ export class UnreadStore {
   async flush(): Promise<void> {
     clearTimeout(this.sendTimer);
     this.sendTimer = undefined;
-    if (!this.pendingAll && !this.pendingRead.size && !this.pendingUnread.size) return this.flushComments();
+    if (!this.pendingAll && !this.pendingRead.size && !this.pendingUnread.size && !this.pendingMuted.size) return this.flushComments();
     const all = this.pendingAll;
     const read = [...this.pendingRead].slice(0, MAX_PER_REQUEST).map(([id, version]) => ({ id, version }));
     const unread = [...this.pendingUnread].slice(0, MAX_PER_REQUEST);
+    const switched = [...this.pendingMuted].slice(0, MAX_PER_REQUEST);
+    const mute = switched.flatMap(([id, off]) => (off ? [id] : []));
+    const unmute = switched.flatMap(([id, off]) => (off ? [] : [id]));
     try {
       // Kept alive, so marks sent as the page goes (a reload, pagehide) still arrive.
       const response = await send('/api/seen', {
         method: 'POST',
         keepalive: true,
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...(all && { all: true }), ...(read.length && { read }), ...(unread.length && { unread }) }),
+        body: JSON.stringify({ ...(all && { all: true }), ...(read.length && { read }), ...(unread.length && { unread }), ...(mute.length && { mute }), ...(unmute.length && { unmute }) }),
       });
       if (!response.ok) return;
       this.kept = (await response.json()) as SeenState;
@@ -374,10 +409,11 @@ export class UnreadStore {
       await this.flushComments();
       for (const { id, version } of read) if (this.pendingRead.get(id) === version) this.pendingRead.delete(id);
       for (const id of unread) this.pendingUnread.delete(id);
+      for (const [id, off] of switched) if (this.pendingMuted.get(id) === off) this.pendingMuted.delete(id);
       // What the account answered is the last word on marks: another device's look needn't read them again.
       if (this.last) this.last = { ...this.last, seen: this.kept.stamp };
       this.update();
-      if (this.pendingRead.size || this.pendingUnread.size) this.queue();
+      if (this.pendingRead.size || this.pendingUnread.size || this.pendingMuted.size) this.queue();
     } catch {
       // Offline: kept for the next.
     }
@@ -528,6 +564,7 @@ export class UnreadStore {
     this.kept = NOTHING_KEPT;
     this.pendingRead.clear();
     this.pendingUnread.clear();
+    this.pendingMuted.clear();
     this.pendingAll = false;
     this.last = null;
     this.update();

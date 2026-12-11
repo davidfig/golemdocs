@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.65.0 - Unreleased
+
+### Added
+
+- Turn off the unread marker for a document or a whole folder: right-click it in the Files sidebar or on the Documents screen and choose Don’t Track Updates. Track Updates turns it back on.
+
 ## 0.64.0 - 2026-12-08
 
 ### Added

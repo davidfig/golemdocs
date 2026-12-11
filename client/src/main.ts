@@ -28,7 +28,7 @@ import { isSealed, isSealedName } from '@golemdocs/ops';
 import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
 import { cloudAtLeast, conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
-import { foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, wroteFromOutside } from './unread.ts';
+import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
 import {
   adoptGuestDocuments,
   releaseToGuest,
@@ -2319,6 +2319,7 @@ const library = new LibraryStore({
 const unread = new UnreadStore({
   active: () => account !== null,
   changed: () => void library.refresh(),
+  folders: () => library.folders,
   // Comments (docs/unread.md, "Comments"): the person's own are never new.
   me: () => (account ? commentAuthor() : undefined),
   version: (id) => openVersions().showing.get(id),
@@ -2326,6 +2327,19 @@ const unread = new UnreadStore({
 });
 onOwnUpload((doc, base) => unread.ownSave(doc, base));
 unread.start();
+
+/** Whether the updates of a document (by its id in the account) are tracked: turned off for it or a folder it is in, it is never unread. */
+function updatesTracked(id: string): boolean {
+  const entry = library.entries.find((e) => e.cloud?.id === id);
+  return (entry ? entryUpdates(unread.state, entry, library.folders) : updatesOf(unread.state, id, null, [])) === 'on';
+}
+
+/** Tracks the updates of a document or folder, or stops. What changed while they weren't tracked counts as read, so turning it on starts from now. */
+function setUpdatesTracked(id: string, tracked: boolean): void {
+  const off = tracked ? library.entries.filter((e) => e.cloud && !updatesTracked(e.cloud.id)) : [];
+  unread.setTracked(id, tracked);
+  unread.markReadByHand(off.flatMap((e) => (unread.isUnread(e) ? [{ id: e.cloud!.id, version: e.cloud!.updatedAt }] : [])));
+}
 
 /** The version of each open document marked seen, by its id in the account: each is marked once, so Mark as Unread on it holds. */
 let openSeen = new Map<string, number>();
@@ -2346,7 +2360,7 @@ function markOpenSeen(): void {
   // Opened unread: what changed since the version last seen is shown, once it is open (docs/unread.md, "What changed"). It is marked read
   // once that version is in hand (`compareWanted`): the account keeps it only until then.
   for (const [id, version] of showing) {
-    if (before.has(id) || live.has(id) || !isUnreadVersion(unread.state, id, version)) continue;
+    if (before.has(id) || live.has(id) || !isUnreadVersion(unread.state, id, version) || !updatesTracked(id)) continue;
     const seen = lastSeenVersion(unread.state, id);
     if (seen !== undefined && seen < version) sinceWanted.set(id, { seen, version });
   }
@@ -2466,12 +2480,12 @@ function unreadDocId(doc: OpenDocument): string | undefined {
   return info?.cloudId ?? (doc.shared ? library.shared.find((d) => d.id === doc.shared!.id)?.id : undefined);
 }
 
-/** The active document, as unread marks know it: its id in the account and newest version, if it is there and marks are kept. */
+/** The active document, as unread marks know it: its id in the account and newest version, if it is there, marks are kept and its updates are tracked. */
 function activeUnreadDoc(): { id: string; version: number } | undefined {
   if (!account || !unread.state.kept) return undefined;
   const id = unreadDocId(activeSession().doc);
   const version = id ? openVersions().showing.get(id) : undefined;
-  return id && version ? { id, version } : undefined;
+  return id && version && updatesTracked(id) ? { id, version } : undefined;
 }
 
 /** Whether the active document is unread, for File › Mark as Read / Unread (undefined: it can't be either). */
@@ -8507,6 +8521,9 @@ const libraryHost = {
     mark: (entries: Pick<LibraryEntry, 'cloud'>[], read: boolean) =>
       read ? unread.markReadByHand(entries.flatMap((e) => (e.cloud ? [{ id: e.cloud.id, version: e.cloud.updatedAt }] : []))) : unread.markUnread(entries.flatMap((e) => (e.cloud ? [e.cloud.id] : []))),
     markAll: () => unread.markAllRead(),
+    entryUpdates: (entry: Pick<LibraryEntry, 'cloud' | 'vault'>) => entryUpdates(unread.state, entry, library.folders),
+    folderUpdates: (folder: Folder) => updatesOf(unread.state, folder.id, folder.parentId, library.folders),
+    setTracked: setUpdatesTracked,
   },
   isChat: (entry: LibraryEntry) => aiOn() && isChatEntry(entry),
   openAsDocument: (entry: LibraryEntry) => {

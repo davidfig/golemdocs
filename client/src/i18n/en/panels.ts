@@ -42,6 +42,9 @@ export const panels = {
   'panels.files.markRead': 'Mark as Read',
   'panels.files.markUnread': 'Mark as Unread',
   'panels.files.markFolderRead': 'Mark Folder as Read',
+  'panels.files.dontTrackUpdates': 'Don’t Track Updates',
+  'panels.files.trackUpdates': 'Track Updates',
+  'panels.files.updatesOffIn': 'Updates Not Tracked in “{name}”',
   'panels.files.markAllRead': 'Mark All as Read',
   'panels.files.selectionCleared': 'Selection cleared',
 

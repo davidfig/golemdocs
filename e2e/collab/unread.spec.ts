@@ -227,3 +227,61 @@ test('several picked documents are marked read, and unread again, together', { t
   for (const name of ['One', 'Two']) await expect(fileRow(page, name)).toHaveAttribute('aria-description', 'Unread');
   await person.context.close();
 });
+
+test('Don’t Track Updates on a document or a folder: nothing in it shows as unread until it is turned on again', async ({ browser }) => {
+  const person = await newPerson(browser, 'unread-off');
+  const { page, app } = person;
+  await app.blank();
+  await expect.poll(async () => ((await (await page.request.get('/api/seen')).json()) as { kept: boolean }).kept, { timeout: 15_000 }).toBe(true);
+  const origin = { origin: CLIENT_ORIGIN };
+  const folder = crypto.randomUUID();
+  expect((await page.request.put(`/api/folders/${folder}`, { data: { name: 'Logs', parentId: null }, headers: origin })).ok()).toBe(true);
+  const inside = await uploadDoc(page, 'Daily.docx', await makeDocx(browser, ['Log.']));
+  expect((await page.request.patch(`/api/documents/${inside.id}`, { data: { folderId: folder }, headers: origin })).ok()).toBe(true);
+  const doc = await uploadDoc(page, 'Digest.docx', await makeDocx(browser, ['News.']));
+  await filesSidebar(app);
+  const logs = panel(page).getByRole('treeitem', { name: 'Logs' });
+  await untilLooked(page, async () => {
+    await expect(logs).toHaveAttribute('aria-description', 'Has unread documents');
+    await expect(fileRow(page, 'Digest')).toHaveAttribute('aria-description', 'Unread');
+  });
+  const pick = async (row: Locator, name: string) => {
+    await row.click({ button: 'right' });
+    await page.getByRole('menuitem', { name, exact: true }).click();
+  };
+
+  // A document, from the keyboard.
+  await fileRow(page, 'Digest').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Don’t Track Updates' }).press('Enter');
+  await expect(fileRow(page, 'Digest')).not.toHaveAttribute('aria-description', /Unread/);
+  // A folder, and what is in it.
+  await pick(logs, 'Don’t Track Updates');
+  await expect(logs).not.toHaveAttribute('aria-description', /unread/);
+  await expect(panel(page).getByRole('button', { name: /^Unread/ })).toBeHidden();
+  await logs.click();
+  await fileRow(page, 'Daily').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Updates Not Tracked in “Logs”' })).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByRole('menuitem', { name: 'Mark as Read' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // Kept in the account.
+  await expect.poll(async () => ((await (await page.request.get('/api/seen')).json()) as { muted: string[] }).muted.sort(), { timeout: 15_000 }).toEqual([doc.id, folder].sort());
+
+  // On again: what changed meanwhile isn't unread, what changes next is.
+  await pick(fileRow(page, 'Digest'), 'Track Updates');
+  await pick(logs, 'Track Updates');
+  await expect.poll(async () => ((await (await page.request.get('/api/seen')).json()) as { muted: string[] }).muted, { timeout: 15_000 }).toEqual([]);
+  await expect(fileRow(page, 'Digest')).not.toHaveAttribute('aria-description', /Unread/);
+  await expect(logs).not.toHaveAttribute('aria-description', /unread/);
+  expect((await page.request.put(`/api/documents/${doc.id}?base=${doc.updatedAt}`, { data: await makeDocx(browser, ['More news.']), headers: origin })).ok()).toBe(true);
+  await untilLooked(page, async () => expect(fileRow(page, 'Digest')).toHaveAttribute('aria-description', 'Unread'));
+
+  // The Documents screen has it too.
+  await app.menu('File', 'Open…');
+  const card = page.locator('.wm-dashboard article.wm-card:not(.wm-folder)').filter({ hasText: 'Digest' });
+  await expect(card.locator('.wm-badge-unread')).toBeVisible();
+  await pick(card, 'Don’t Track Updates');
+  await expect(card.locator('.wm-badge-unread')).toHaveCount(0);
+  await pick(page.locator('.wm-dashboard article.wm-folder').filter({ hasText: 'Logs' }), 'Don’t Track Updates');
+  await expect.poll(async () => ((await (await page.request.get('/api/seen')).json()) as { muted: string[] }).muted.sort(), { timeout: 15_000 }).toEqual([doc.id, folder].sort());
+  await person.context.close();
+});

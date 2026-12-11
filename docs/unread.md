@@ -34,6 +34,16 @@ The server never decides what is the person's own: the app marks it.
 - **A folder:** Mark Folder as Read, at any depth, offered only while it holds something unread (its dot). **Everything:** Mark All as Read, in the menu of Unread in the Files sidebar and in the menu of the sidebar's empty part (there only while something is unread, grouped with Collapse All). Few items on purpose: one per menu at most.
 - Mark as Read by hand (`UnreadStore.markReadByHand`) also sees the open document's comments.
 
+## Updates not tracked
+
+Don’t Track Updates, in a document's or folder's menu (Files sidebar and Documents screen; `ui/updatesItem.ts`), keeps it from ever showing as unread; Track Updates turns it back on. A folder's covers everything in it at any depth, and what is inside then has a disabled item naming the folder.
+
+- **The account keeps the ids** (`seen_muted`, migration 17; `SeenAnswer.muted`; `mute` and `unmute` in `POST /api/seen`), so every device agrees. Mark All as Read leaves them. Turning one on or off moves the baseline's `changed_at`, so other devices hear of it.
+- **Marks are still kept** while updates aren't tracked; only what shows changes (`updatesOf`, `isUnreadEntry`). Mark as Read and Mark as Unread aren't offered, and opening the document doesn't show what changed since it was last seen.
+- **Turning it back on starts from now:** what changed meanwhile is marked read (`setUpdatesTracked` in `main.ts`).
+- New comments inside an open document, and changes that arrive while it is open, show as usual.
+- A document the vault sync makes again under a new id keeps its choice (`carryOver`).
+
 ## Comments
 
 Which comments in an open document are new (the comments UI draws them: a "New" badge, a dot on the margin marker, unseen threads first in Next and Previous).
@@ -70,6 +80,7 @@ The vault follows a moved file as a rename when its bytes match exactly one file
 
 - An edit made with another editor (Obsidian, vim) on the vault folder looks exactly like an agent's, so it is unread too.
 - A shared folder's documents (the folders shared with the person) and documents shared with them are marked by their `updatedAt` like any other, but `/api/changes` counts only the person's own documents: a change to someone else's shows at the next listing.
+- A folder the vault sync makes again under a new id (renamed outside the app in a way it can't follow) is tracked again.
 - What changed is shown for text only, and only for the person's own documents (see "What changed"). An outside change to an open document that edits can't make (a new picture, changed styles) opens the document again, without showing what changed.
 - Gone text marks where it was, but a change shown later on top of it can't tell an earlier change from the document's own text: text an agent added and then removed again shows as removed.
 - A document marked unread before marks kept the version seen (a mark of 0) has no version to compare with: it opens with no highlights.
@@ -78,9 +89,10 @@ The vault follows a moved file as a rename when its bytes match exactly one file
 
 | Path | Role |
 | --- | --- |
-| `server/src/seen.ts` | `/api/seen`, `/api/seen/comments` and `/api/changes`; tables `seen_marks`, `seen_baseline` and `seen_comments` (migration 15 in `schema.ts`) |
+| `server/src/seen.ts` | `/api/seen`, `/api/seen/comments` and `/api/changes`; tables `seen_marks`, `seen_baseline` and `seen_comments` (migration 15 in `schema.ts`), `seen_muted` (17) |
 | `client/src/unread.ts` | `isUnreadVersion`, `foldersWithUnread`, `commentKey`, `commentSeen`, `UnreadStore` (load, look, mark, send, comments), `uploaded` and `wroteFromOutside` |
 | `client/src/ui/filesPanel.ts` | the dots, Unread, Mark as Read / Unread, Mark Folder as Read, Mark All as Read |
+| `client/src/ui/updatesItem.ts` | Track Updates / Don’t Track Updates, for both of them |
 | `client/src/ui/dashboard.ts` | the "New" badges and the same menu items |
 | `client/src/desktop/vaultSync.ts` | `pairReplaced`, `SyncReport.replaced` |
 | `server/src/versions.ts`, `server/src/documents.ts` | `pin`: the version last seen kept by an outside save; `mine=1` on the app's own saves |

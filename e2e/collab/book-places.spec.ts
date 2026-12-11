@@ -38,6 +38,8 @@ test('a book opens on another device where it was left, and going back on that o
   await first.app.ready();
   await importFile(first.app, buildEpub());
   await first.app.run('view.print'); // a book starts in Flow, which has no pages to turn
+  // Laid out as pages: a key pressed sooner turns one of Flow's pieces instead.
+  await expect.poll(() => pageInView(first.page)).toBe(1);
   await first.app.press('PageDown', 7);
   await expect.poll(() => pageInView(first.page)).toBe(8);
   // Sent a few seconds after the reading settles.

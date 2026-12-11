@@ -30,6 +30,7 @@ import { pickFolder } from './folderPicker.ts';
 import { ICONS, iconElement } from './icons.ts';
 import { showPopupMenu, type PopupItem } from './popupMenu.ts';
 import { onContextMenu } from './contextMenu.ts';
+import { canMark, entryUpdatesItem, folderUpdatesItem, type UpdatesHost } from './updatesItem.ts';
 import { narrow } from './popup.ts';
 import { chooseVaultFolders, type VaultChoice } from './vaultFoldersDialog.ts';
 import { isTouchDevice, showInFileManagerLabel } from '../desktop/bridge.ts';
@@ -83,8 +84,7 @@ const MORE_DOTS = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="
 /** What the dashboard asks of the application. */
 export interface DashboardHost {
   /** What the person hasn't seen yet (docs/unread.md), as the Files pane has it (filesPanel.ts). */
-  unread?: {
-    active(): boolean;
+  unread?: UpdatesHost & {
     isUnread(entry: Pick<LibraryEntry, 'cloud' | 'vault'>): boolean;
     folders(): ReadonlySet<string>;
     mark(entries: Pick<LibraryEntry, 'cloud'>[], read: boolean): void;
@@ -1058,19 +1058,19 @@ export class Dashboard {
     return [this.newBadge()];
   }
 
-  /** Mark as Read or Mark as Unread, as in the Files pane (filesPanel.ts, markItems). */
+  /** Mark as Read or Mark as Unread, and whether its updates are tracked, as in the Files pane (filesPanel.ts, markItems). */
   private markItems(entry: LibraryEntry): PopupItem[] {
     const unread = this.host.unread;
-    if (!unread?.active() || !entry.cloud || entry.vault) return [];
+    if (!unread || !canMark(unread, entry)) return entryUpdatesItem(unread, entry);
     const isUnread = unread.isUnread(entry);
-    return [{ label: isUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread.mark([entry], isUnread) }];
+    return [{ label: isUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread.mark([entry], isUnread) }, ...entryUpdatesItem(unread, entry)];
   }
 
   /** The menu of several ticked cards: the same commands, in the same order, as for several picked rows in the Files pane. */
   private selectionItems(): PopupItem[] {
     const { docs } = this.selectedItems();
     const unread = this.host.unread;
-    const markable = unread?.active() ? docs.filter((e) => e.cloud && !e.vault) : [];
+    const markable = docs.filter((e) => canMark(unread, e));
     const anyUnread = markable.some((e) => unread!.isUnread(e));
     return [
       ...(markable.length ? [{ label: anyUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread!.mark(markable, anyUnread) }] : []),
@@ -1236,6 +1236,7 @@ export class Dashboard {
       ...(this.host.canShowInVault?.() && !folder.encrypted ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ folder }) }] : []),
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
       ...this.markFolderItems(folder),
+      ...folderUpdatesItem(this.host.unread, folder),
       'separator',
       { label: menuText(t('chrome.file.rename')), run: () => rename.click() },
       { label: t('panels.dashboard.move'), run: () => move.click() },

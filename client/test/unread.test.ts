@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { pairReplaced } from '../src/desktop/vaultSync.ts';
 import type { Folder } from '../src/folders.ts';
 import type { LibraryEntry } from '../src/sync.ts';
-import { applyMarks, commentKey, commentSeen, foldersWithUnread, isUnreadEntry, isUnreadVersion, lastSeenVersion, NOTHING_KEPT, onOwnUpload, takeOwnChange, uploaded, UnreadStore, wroteFromOutside, type SeenState } from '../src/unread.ts';
+import { applyMarks, commentKey, commentSeen, foldersWithUnread, isUnreadEntry, isUnreadVersion, lastSeenVersion, NOTHING_KEPT, onOwnUpload, takeOwnChange, uploaded, UnreadStore, updatesOf, wroteFromOutside, type SeenState } from '../src/unread.ts';
 
 const state = (marks: Record<string, number> = {}, before = 1000): SeenState => ({ kept: true, before, marks, stamp: 0 });
 
@@ -61,6 +61,47 @@ test('a folder holding an unread document, at any depth, is marked; others are n
   assert.equal(foldersWithUnread(NOTHING_KEPT, folders, [entry('new', 2000, 'mid')]).size, 0);
 });
 
+test('a document, or anything in a folder, whose updates are not tracked is never unread', () => {
+  const folders = [
+    { id: 'top', name: 'Top', parentId: null },
+    { id: 'mid', name: 'Mid', parentId: 'top' },
+  ] as Folder[];
+  const docs = [entry('a', 2000, 'mid'), entry('b', 2000)];
+  const unreadWith = (muted: string[]) => docs.filter((d) => isUnreadEntry({ ...state(), muted }, d, folders)).map((d) => d.cloud!.id);
+  assert.deepEqual(unreadWith([]), ['a', 'b']);
+  assert.deepEqual(unreadWith(['b']), ['a']);
+  assert.deepEqual(unreadWith(['top']), ['b']);
+  assert.equal(foldersWithUnread({ ...state(), muted: ['top'] }, folders, docs).size, 0);
+  // Marked unread by hand: still not.
+  assert.equal(isUnreadEntry({ ...state({ b: -5 }), muted: ['b'] }, docs[1]!, folders), false);
+  const of = (muted: string[], id: string, parent: string | null) => updatesOf({ ...state(), muted }, id, parent, folders);
+  assert.equal(of([], 'a', 'mid'), 'on');
+  assert.equal(of(['a'], 'a', 'mid'), 'off');
+  assert.equal(of(['top'], 'top', null), 'off');
+  assert.equal(of(['a', 'top'], 'a', 'mid'), folders[0]);
+});
+
+test('turning updates off and on shows at once and goes to the account; a document made again keeps the choice', async () => {
+  const { store, posts, restore } = storeWithServer(state());
+  try {
+    await store.load();
+    store.setTracked('a', false);
+    assert.equal(store.isUnread(entry('a', 2000)), false);
+    await store.flush();
+    assert.equal(store.isUnread(entry('a', 2000)), false);
+    store.carryOver([{ from: 'a', fromVersion: 2000, to: 'a2', toVersion: 2100 }]);
+    assert.equal(store.isUnread(entry('a2', 2100)), false);
+    await store.flush();
+    store.setTracked('a', true);
+    assert.equal(store.isUnread(entry('a', 2000)), true);
+    await store.flush();
+    assert.deepEqual(posts, [{ mute: ['a'] }, { mute: ['a2'] }, { unmute: ['a'] }]);
+    assert.equal(store.isUnread(entry('a', 2000)), true);
+  } finally {
+    restore();
+  }
+});
+
 test('marks made here apply as the server would: forward only, unread until seen again', () => {
   const s = state({ a: 1500, d: -900 });
   const after = applyMarks(s, new Map([['a', 1200], ['b', 1700]]), new Set(['c', 'a', 'd']));
@@ -96,10 +137,11 @@ function storeWithServer(start: SeenState, host: Partial<ConstructorParameters<t
       return new Response(JSON.stringify({ kept: true, doc, recorded: comments.has(doc), keys: [...(comments.get(doc) ?? [])] }), { status: 200 });
     }
     if (input === '/api/seen' && init?.method === 'POST') {
-      const body = JSON.parse(String(init.body)) as { read?: { id: string; version: number }[]; unread?: string[]; all?: boolean };
+      const body = JSON.parse(String(init.body)) as { read?: { id: string; version: number }[]; unread?: string[]; all?: boolean; mute?: string[]; unmute?: string[] };
       posts.push(body);
       if (body.all) kept = { ...kept, before: 99_999, marks: {} };
       kept = applyMarks(kept, new Map((body.read ?? []).map((r) => [r.id, r.version])), new Set(body.unread ?? []));
+      if (body.mute || body.unmute) kept = { ...kept, muted: [...(kept.muted ?? []), ...(body.mute ?? [])].filter((id) => !body.unmute?.includes(id)) };
     }
     return new Response(JSON.stringify(kept), { status: 200, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;

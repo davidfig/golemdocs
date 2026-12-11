@@ -26,6 +26,7 @@ import { showPopupMenu, type PopupItem } from './popupMenu.ts';
 import { onContextMenu } from './contextMenu.ts';
 import { showInFileManagerLabel } from '../desktop/bridge.ts';
 import { newMenuItems } from './newKinds.ts';
+import { canMark, entryUpdatesItem, folderUpdatesItem, type UpdatesHost } from './updatesItem.ts';
 import type { DocumentKind } from './actions.ts';
 import { parseFilesView, ScrollRestore, type FilesView } from './scrollRestore.ts';
 import { iconElement } from './icons.ts';
@@ -76,8 +77,7 @@ export interface FilesPanelHost {
    * What the person hasn't seen yet (docs/unread.md): marked in the tree, and listed newest first under Unread. Absent, or `active` false,
    * where nothing is kept (signed out, or without sync).
    */
-  unread?: {
-    active(): boolean;
+  unread?: UpdatesHost & {
     isUnread(entry: LibraryEntry): boolean;
     folders(): ReadonlySet<string>;
     mark(entries: LibraryEntry[], read: boolean): void;
@@ -724,6 +724,7 @@ export class FilesPanel {
       ...(this.host.shareFolder && this.host.account() && !folder.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.shareFolder!(folder) }] : []),
       // Only when the folder holds something unread (its dot says so): fewer items the rest of the time.
       ...(this.unreadFolders?.has(folder.id) ? [{ label: t('panels.files.markFolderRead'), run: () => this.markFolderRead(folder) }] : []),
+      ...folderUpdatesItem(this.host.unread, folder),
       'separator',
       { label: menuText(t('chrome.file.rename')), run: () => this.startRename(folder.id) },
       { label: t('panels.dashboard.move'), run: () => pickFolder(this.folders, t('panels.dashboard.moveTitle', { name: folder.name }), (id) => isInside(this.folders, id, folder.id) || outOfReach(this.folders, { kind: 'folder', folder }, id), folder.parentId, (to) => void this.relocate({ kind: 'folder', folder }, to)) },
@@ -757,12 +758,12 @@ export class FilesPanel {
     ];
   }
 
-  /** Mark as Read or Mark as Unread, for a document in the account (one only here, or in the vault only, is never unread). */
+  /** Mark as Read or Mark as Unread, and whether its updates are tracked, for a document in the account (one only here, or in the vault only, is never unread). */
   private markItems(entry: LibraryEntry): PopupItem[] {
     const unread = this.host.unread;
-    if (!unread?.active() || !entry.cloud || entry.vault) return [];
+    if (!unread || !canMark(unread, entry)) return entryUpdatesItem(unread, entry);
     const isUnread = unread.isUnread(entry);
-    return [{ label: isUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread.mark([entry], isUnread) }];
+    return [{ label: isUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread.mark([entry], isUnread) }, ...entryUpdatesItem(unread, entry)];
   }
 
   /** Marks every document in a folder (at any depth) as read. */
@@ -852,7 +853,7 @@ export class FilesPanel {
     const items = this.pickedItems();
     const docs = items.flatMap((i) => (i.kind === 'doc' ? [i.entry] : []));
     const unread = this.host.unread;
-    const markable = unread?.active() ? docs.filter((e) => e.cloud && !e.vault) : [];
+    const markable = docs.filter((e) => canMark(unread, e));
     // Mark as Read while any of them is unread; once all are read, Mark as Unread.
     const anyUnread = markable.some((e) => unread!.isUnread(e));
     return [

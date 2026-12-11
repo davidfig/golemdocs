@@ -43,6 +43,8 @@ export interface SeenAnswer {
   before: number;
   /** Per document, the version last seen; negative: marked unread since, the version last seen being its opposite (0: not known). */
   marks: Record<string, number>;
+  /** The documents and folders whose updates aren't tracked: they (and all that is in those folders) never show as unread. */
+  muted: string[];
   /** Changes whenever any device marks something: compare with /api/changes' `seen` to know when to read this again. */
   stamp: number;
 }
@@ -97,25 +99,29 @@ async function answer(db: UserDb): Promise<SeenAnswer> {
   const rows = await db.all<MarkRow>('SELECT doc_id, version FROM seen_marks', []);
   const marks: Record<string, number> = {};
   for (const row of rows) marks[row.doc_id] = row.version;
-  return { kept: true, before, marks, stamp: await stampOf(db, changedAt) };
+  const muted = await db.all<{ id: string }>('SELECT id FROM seen_muted ORDER BY id', []);
+  return { kept: true, before, marks, muted: muted.map((m) => m.id), stamp: await stampOf(db, changedAt) };
 }
 
 /**
- * GET /api/seen: SeenAnswer. POST /api/seen { read?: [{ id, version }], unread?: [id], all?: true }: `read` marks each document seen up to
+ * GET /api/seen: SeenAnswer. POST /api/seen { read?: [{ id, version }], unread?: [id], all?: true, mute?: [id], unmute?: [id] }: `read` marks each document seen up to
  * that version (never back), `unread` marks documents unread until they are next seen, and `all` counts everything there is now as seen
- * (it comes first, so a request can mark all and then some unread). Answers as GET does.
+ * (it comes first, so a request can mark all and then some unread). `mute` stops tracking the updates of documents and folders, and
+ * `unmute` tracks them again. Answers as GET does.
  */
 export async function handleSeen(request: Request, db: UserDb | null): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'POST') throw new HttpError(405, 'method not allowed');
   if (!db) {
     if (request.method === 'POST') await request.body?.cancel();
-    return json({ kept: false, before: 0, marks: {}, stamp: 0 } satisfies SeenAnswer);
+    return json({ kept: false, before: 0, marks: {}, muted: [], stamp: 0 } satisfies SeenAnswer);
   }
   if (request.method === 'POST') {
-    const body = (await request.json().catch(() => null)) as { read?: unknown; unread?: unknown; all?: unknown } | null;
-    if (!body || typeof body !== 'object') throw new HttpError(400, 'expected { read?, unread?, all? }');
+    const body = (await request.json().catch(() => null)) as { read?: unknown; unread?: unknown; all?: unknown; mute?: unknown; unmute?: unknown } | null;
+    if (!body || typeof body !== 'object') throw new HttpError(400, 'expected { read?, unread?, all?, mute?, unmute? }');
     const read = readList(body.read);
     const unread = idList(body.unread);
+    const mute = idList(body.mute);
+    const unmute = idList(body.unmute);
     const now = Date.now();
     await baseline(db);
     if (body.all === true) {
@@ -154,6 +160,13 @@ export async function handleSeen(request: Request, db: UserDb | null): Promise<R
     if (read.length || unread.length) {
       // Bounded: past the limit, the marks made longest ago are forgotten.
       await db.all('DELETE FROM seen_marks WHERE doc_id IN (SELECT doc_id FROM seen_marks ORDER BY seen_at DESC LIMIT -1 OFFSET ?)', [MAX_MARKS]);
+    }
+    if (mute.length || unmute.length) {
+      for (const { sql, params } of perRows(mute, (values) => `INSERT OR IGNORE INTO seen_muted (id, muted_at) VALUES ${values}`, '(?, ?)', (id) => [id, now])) await db.all(sql, params);
+      for (const { sql, params } of perChunk(unmute, (marks) => `DELETE FROM seen_muted WHERE id IN (${marks})`)) await db.all(sql, params);
+      await db.all('DELETE FROM seen_muted WHERE id IN (SELECT id FROM seen_muted ORDER BY muted_at DESC LIMIT -1 OFFSET ?)', [MAX_MARKS]);
+      // Other devices watch this (a deleted row leaves nothing behind to watch).
+      await db.all('UPDATE seen_baseline SET changed_at = MAX(?, changed_at + 1) WHERE id = 1', [now]);
     }
   }
   return json(await answer(db));

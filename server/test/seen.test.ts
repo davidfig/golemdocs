@@ -116,6 +116,22 @@ test('a move or rename leaves a document seen; a save makes it unread', async ()
   assert.ok(saved.updatedAt > (await get(ALICE)).marks[doc.id]!);
 });
 
+test('updates turned off for a document or folder are kept, other devices hear of it, and marking all read leaves them', async () => {
+  await create(ALICE);
+  assert.deepEqual((await get(ALICE)).muted, []);
+  const start = (await changes(ALICE)).seen;
+  assert.deepEqual(((await (await post(ALICE, { mute: ['doc', 'folder'] })).json()) as SeenAnswer).muted, ['doc', 'folder']);
+  const off = (await changes(ALICE)).seen;
+  assert.ok(off > start);
+  await post(ALICE, { all: true });
+  assert.deepEqual((await get(ALICE)).muted, ['doc', 'folder']);
+  const before = (await changes(ALICE)).seen;
+  await post(ALICE, { unmute: ['doc'] });
+  assert.deepEqual((await get(ALICE)).muted, ['folder']);
+  assert.ok((await changes(ALICE)).seen > before);
+  assert.equal((await post(ALICE, { mute: [5] })).status, 400);
+});
+
 test('bad requests are refused', async () => {
   await create(ALICE);
   assert.equal((await post(ALICE, { read: [{ id: 'x', version: 0 }] })).status, 400);

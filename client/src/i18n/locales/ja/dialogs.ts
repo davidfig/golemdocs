@@ -180,6 +180,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.focusMode': '集中モード: 書いている段落以外を薄く表示する',
   'dialogs.options.typewriter': 'タイプライター スクロール: 書いている行をウィンドウの決まった位置に保つ',
   'dialogs.options.typewriterAt': 'タイプライター行の位置',
+  'dialogs.options.typewriterCaret': 'カーソルを動かさない: タイプライターのように、ページがカーソルの下で横に動く',
   'dialogs.options.typewriterAt.top': '上部',
   'dialogs.options.typewriterAt.third': '上から 3 分の 1',
   'dialogs.options.typewriterAt.middle': '中央',

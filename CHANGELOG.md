@@ -6,6 +6,8 @@
 
 - Change Document Type… in the command palette (⌘⇧P, Ctrl+Shift+P elsewhere) lists the formats to switch the document to, so you can change its type even in full screen, with the menus and toolbars hidden.
 - Right-click a document's tab for Convert To.
+- Modes: press ⌥⌘W (Ctrl+Alt+W elsewhere) to start writing. Writing mode switches to Flow with medium-length lines, Focus Mode and Typewriter Scrolling, and the same key puts your view back exactly as it was. Anything you change in the view while writing (say, narrower lines) is kept in Writing for next time. View › Modes › New Mode from Current View makes your own modes, and Edit Modes renames them, picks what each one changes (including the toolbars, the status bar and full screen) and deletes them. While a mode is on, the status bar shows its name; click the name to leave the mode. Modes follow your account, but each computer turns them on separately.
+- View › Flow Options › Keep the Caret Still: with typewriter scrolling, the caret also stays in the middle of the window from side to side, and the page moves under it as you type, like paper in a typewriter.
 - Recent, at the bottom of the Files sidebar above Trash, lists the documents you opened lately, newest first. With sync it follows your account, so a document you open on one computer is at the top on your other computers and your phone. Right-click a document in it for Remove from Recent, or Recent itself for Clear Recent.
 
 ### Changed

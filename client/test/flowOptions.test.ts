@@ -81,3 +81,9 @@ test('whether the outline is open stays on this device; the other choices follow
   assert.equal(synced.focus, true);
   assert.ok(!('outline' in synced));
 });
+
+test('keeping the caret still across is off until chosen', () => {
+  assert.equal(FLOW_DEFAULTS.typewriterCaret, false);
+  assert.equal(parseFlowOptions('{"typewriterCaret":true}').typewriterCaret, true);
+  assert.equal(parseFlowOptions('{"typewriterCaret":"yes"}').typewriterCaret, false);
+});

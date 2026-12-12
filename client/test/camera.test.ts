@@ -295,6 +295,23 @@ test('Flow: with the typewriter line near the top, the first and last lines can 
   assert.equal(camera.y, 3000 - view / 2, 'a line below the middle still lets the end come up to the middle when scrolling past the end');
 });
 
+test('Flow: keeping the caret still across lets the column move sideways, as far as bringing either edge to the middle', () => {
+  const camera = new Camera();
+  camera.zoom = 1;
+  const half = 1200 / CSS_PX_PER_POINT / 2;
+  camera.x = 100 - half; // the caret, 100 pt into the column, at the middle of the view
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800, true, 0.5, 24, true);
+  assert.equal(camera.x, 100 - half, 'the column is left where the caret put it');
+  camera.x = 1e6;
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800, true, 0.5, 24, true);
+  assert.equal(camera.x, 500 - half, 'no further than the right edge at the middle');
+  camera.x = -1e6;
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800, true, 0.5, 24, true);
+  assert.equal(camera.x, -half, 'no further than the left edge at the middle');
+  camera.clampFlow({ x: 0, y: 0, width: 500, height: 3000 }, 1200, 800, true, false, 24, true);
+  assert.equal(camera.x, 250 - half, 'without typewriter scrolling the column is centred again');
+});
+
 test('All Pages fits a short document whole, centered', () => {
   const camera = new Camera();
   const page = { x: 0, y: 0, width: 612, height: 792 };

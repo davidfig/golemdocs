@@ -183,6 +183,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.focusMode': 'Fokusmodus: alles außer dem aktuellen Absatz ausblenden',
   'dialogs.options.typewriter': 'Schreibmaschinen-Scrollen: die aktuelle Zeile an einer Stelle im Fenster halten',
   'dialogs.options.typewriterAt': 'Schreibmaschinenzeile',
+  'dialogs.options.typewriterCaret': 'Einfügemarke stillhalten: Die Seite bewegt sich unter ihr seitwärts, wie bei einer Schreibmaschine',
   'dialogs.options.typewriterAt.top': 'Oben',
   'dialogs.options.typewriterAt.third': 'Ein Drittel von oben',
   'dialogs.options.typewriterAt.middle': 'In der Mitte',

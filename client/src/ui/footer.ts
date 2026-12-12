@@ -52,6 +52,8 @@ export interface FooterActions {
   canvasSize?(): void;
   /** Wrap long lines or not (a plain text file). */
   wrap?(): void;
+  /** Turns off the mode that is on (its name in the bar was pressed). */
+  leaveMode?(): void;
   /** The tooltip of a clickable segment. */
   label(action: FooterAction): string;
 }
@@ -116,6 +118,8 @@ export class Footer {
   private readonly views = new Map<ViewMode, HTMLButtonElement>();
   private readonly group: HTMLElement;
   private readonly wrap: HTMLButtonElement;
+  /** The mode that is on (View › Modes): its name, and a press turns it off. */
+  private readonly mode: HTMLButtonElement;
   private readonly actions: FooterActions;
   private shown = '';
 
@@ -139,7 +143,19 @@ export class Footer {
     this.wrap.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 3.5h13M1.5 7.5h10a2.5 2.5 0 0 1 0 5H8M9.7 10.5 7.7 12.5l2 2M1.5 11.5h3"/></svg>';
     this.wrap.addEventListener('mousedown', (e) => e.preventDefault());
     this.wrap.addEventListener('click', () => actions.wrap?.());
-    el.replaceChildren(this.items, group, this.wrap);
+    this.mode = h('button', { class: 'wm-footer-item wm-footer-link wm-footer-mode', attrs: { type: 'button' } });
+    this.mode.hidden = true;
+    this.mode.addEventListener('mousedown', (e) => e.preventDefault());
+    this.mode.addEventListener('click', () => actions.leaveMode?.());
+    el.replaceChildren(this.items, this.mode, group, this.wrap);
+  }
+
+  /** Shows the mode that is on (null: none); `title` says how to leave it. */
+  setMode(name: string | null, title = ''): void {
+    this.mode.hidden = name === null;
+    this.mode.textContent = name ?? '';
+    setAttr(this.mode, 'title', name === null ? null : title);
+    setAttr(this.mode, 'aria-label', name === null ? null : title);
   }
 
   setVisible(visible: boolean): void {

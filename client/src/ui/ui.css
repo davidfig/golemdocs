@@ -2187,21 +2187,54 @@ html.wm-no-titlerow .wm-chrome:not(:has(> .wm-toolbars:not([hidden]) > .wm-toolb
   visibility: hidden;
 }
 
-.wm-options fieldset {
+.wm-options fieldset,
+.wm-modes fieldset {
   margin: 0;
   padding: 2px 10px 8px;
   border: 1px solid var(--wm-etch-dark);
   border-radius: 3px;
 }
 
-.wm-options label {
+.wm-options label,
+.wm-modes fieldset label {
   display: flex;
   gap: 6px;
   align-items: center;
   padding: 3px 0;
 }
 
-.wm-options input {
+.wm-options input,
+.wm-modes fieldset input {
+  margin: 0;
+}
+
+/* View › Modes › Edit Modes: the modes on the left, the picked one's name and choices beside them. */
+.wm-modes {
+  display: flex;
+  gap: 12px;
+  min-width: 480px;
+}
+
+.wm-modes-side {
+  display: flex;
+  flex: 0 0 170px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wm-modes-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.wm-modes-details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wm-modes-details .wm-hint {
   margin: 0;
 }
 

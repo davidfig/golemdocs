@@ -183,6 +183,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.focusMode': 'Modalità concentrazione: attenua tutto tranne il paragrafo in scrittura',
   'dialogs.options.typewriter': 'Scorrimento macchina da scrivere: mantieni la riga in scrittura in un punto della finestra',
   'dialogs.options.typewriterAt': 'Riga di scrittura',
+  'dialogs.options.typewriterCaret': 'Mantieni fermo il cursore: la pagina si sposta di lato sotto di esso, come in una macchina da scrivere',
   'dialogs.options.typewriterAt.top': 'Vicino all’alto',
   'dialogs.options.typewriterAt.third': 'A un terzo dall’alto',
   'dialogs.options.typewriterAt.middle': 'Al centro',

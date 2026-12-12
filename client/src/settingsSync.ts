@@ -37,6 +37,7 @@ const KEYS = [
   'word.fullScreenMenus', // Tools › Options: keep the menu bar in full screen
   'word.scrollPastEnd', // Tools › Options: scroll half a screen past the end of the document
   'word.flow', // Flow view's options: line length, page break rules, focus mode, typewriter scrolling, outline panel
+  'golem.modes', // View › Modes: each mode's name and the view choices it holds (which one is on stays on the device)
   'golem.macInAppMenu', // Tools › Options: menus in the window on a Mac
   'golem.macHideTitleRow', // Tools › Options: no title row on a Mac
   'golem.screenReader', // Tools › Screen Reader Mode

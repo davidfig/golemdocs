@@ -47,6 +47,7 @@ The editor itself is a WebGL canvas; everything around it (menus, toolbars, dial
 | `client/src/ui/*Layer.ts`, `vectorEditor.ts`, `vectorSession.ts` | DOM layers over the canvas (forms, PDF text, pointers, vector editing) |
 | `client/src/view/camera.ts` | `Camera`: document points to canvas; zoom and scroll only change uniforms |
 | `client/src/ui/scrollOptions.ts` | Tools › Options: scroll half a screen past the end (`Camera.scrollPastEnd`; synced, on by default) |
+| `client/src/ui/modes.ts`, `modesDialog.ts` | View › Modes: named layers over the view's choices (Writing is built in), turned on and off by one key; New Mode and Edit Modes |
 | `client/src/viewMemory.ts` | Per-document scroll, zoom, caret and selection (device-local) |
 | `client/src/settingsSync.ts` | Account-synced preferences |
 | `client/src/reading.ts` | Where each book (EPUB) is being read: kept here and in the account, so it opens there on every device (`BookReading`) |
@@ -85,6 +86,8 @@ Reuse before you build, and centralize what you would copy. One implementation p
 ## View
 
 `view/camera.ts` is small: a `Camera` maps document points (y down) to canvas pixels (`CSS_PX_PER_POINT`), so zoom and scroll never rebuild glyph buffers. View mode (`print | flow | grid`), zoom targets, toolbars (all at once; each toolbar's own visibility stays in the layout), ruler, status bar and formatting marks are `ChromeState` plus persisted keys. Rendering itself is in `client/src/webgl/` ([Rendering](rendering.md)).
+
+**Modes** (`ui/modes.ts`) are a layer over those choices, never a change to them. While a mode is on, every choice it holds wins over the saved one: Flow's options read it through `setFlowLayer` (`flowOptions()` is the saved choices with the layer over them, `savedFlowOptions()` without), Print Layout or Flow through `setViewLayer` (`savedViewMode`), and the toolbars, status bar and full screen through `modeValue` in `main.ts` (`footerShown()`, `toolbarsShown()`). A change to a choice the mode holds goes to the mode (`setModeValue`, which `setFlowOption`, `saveViewMode` and the toggles try first), and anything else goes to the saved choices as usual, so turning the mode off restores the view exactly. Full screen belongs to the window, so it is not kept: it is applied when the mode comes on and put back when it goes. The modes are synced (`golem.modes`); which one is on is per device (`golem.activeMode`), so a mode turned on here doesn't change another computer. Each mode is a command, `view.mode.<id>` (made again whenever the modes change, `CommandRegistry.remove`), so its key can be changed in Help › Keyboard Shortcuts like any other.
 
 ## Settings that follow the account
 

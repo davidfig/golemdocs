@@ -180,6 +180,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.focusMode': '집중 모드: 쓰고 있는 단락 외에는 흐리게 표시',
   'dialogs.options.typewriter': '타자기 스크롤: 쓰고 있는 줄을 창의 한 위치에 유지',
   'dialogs.options.typewriterAt': '타자기 줄 위치',
+  'dialogs.options.typewriterCaret': '커서 고정: 타자기처럼 페이지가 커서 아래에서 옆으로 움직임',
   'dialogs.options.typewriterAt.top': '위쪽',
   'dialogs.options.typewriterAt.third': '위에서 3분의 1',
   'dialogs.options.typewriterAt.middle': '가운데',

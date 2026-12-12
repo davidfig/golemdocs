@@ -1,6 +1,7 @@
 // Print Layout or Flow, as the person last chose it for each kind of file (View › Print Layout / Flow, or the status bar's
 // buttons): Markdown can open in Flow while Word documents open in Print Layout. Remembered in this browser (and the account,
-// settingsSync.ts) and followed by the editor and the site's viewer pages. The third view, the page grid, is never remembered.
+// settingsSync.ts) and followed by the editor and the site's viewer pages. The third view, the page grid, is never remembered. A mode
+// that is on and holds a view (ui/modes.ts) is a layer over these: its view wins, and a choice made under it goes to it.
 
 import type { DocumentKind, ViewMode } from './actions.ts';
 
@@ -13,6 +14,19 @@ export const LEGACY_VIEW_KEY = 'word.viewMode';
 
 /** Kinds that have no pages of their own, so they open in Flow until another view is chosen for them. */
 const FLOW_FIRST = new Set<DocumentKind>(['md', 'txt', 'largetext', 'html', 'mhtml', 'eml', 'ipynb', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'epub', 'fb2']);
+
+/** A layer over the saved views (a mode that is on, ui/modes.ts): its view wins for every kind, and a choice made while it holds one goes to it. */
+export interface ViewLayer {
+  view(): SavedViewMode | null;
+  /** Takes the choice if the layer holds a view (true). */
+  set(view: SavedViewMode): boolean;
+}
+
+let layer: ViewLayer | null = null;
+
+export function setViewLayer(next: ViewLayer | null): void {
+  layer = next;
+}
 
 interface Store {
   getItem(key: string): string | null;
@@ -57,6 +71,8 @@ export function readViewModes(store: Store | null = storage()): Partial<Record<D
  * in Flow (a page shrunk to fit is unreadable there) and a larger one in Print Layout.
  */
 export function savedViewMode(kind: DocumentKind, store: Store | null = storage(), narrow = narrowScreen()): SavedViewMode {
+  const forced = layer?.view();
+  if (forced) return forced;
   const own = readViewModes(store)[kind];
   if (own) return own;
   if (FLOW_FIRST.has(kind)) return 'flow';
@@ -71,6 +87,7 @@ export function savedViewMode(kind: DocumentKind, store: Store | null = storage(
 
 /** Remembers the view chosen for this kind of file, leaving the other kinds as they are. */
 export function saveViewMode(kind: DocumentKind, view: SavedViewMode, store: Store | null = storage()): void {
+  if (layer?.set(view)) return;
   try {
     store?.setItem(VIEWS_KEY, JSON.stringify({ ...readViewModes(store), [kind]: view }));
   } catch {

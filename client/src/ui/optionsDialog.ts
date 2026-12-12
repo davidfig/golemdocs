@@ -117,6 +117,7 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
       flowCheck(t('dialogs.options.focusMode'), 'focus'),
       flowCheck(t('dialogs.options.typewriter'), 'typewriter'),
       row(t('dialogs.options.typewriterAt'), typewriterAt.el),
+      flowCheck(t('dialogs.options.typewriterCaret'), 'typewriterCaret'),
       h('p', { class: 'wm-hint', text: t('dialogs.options.flowHint') }),
     ),
   );

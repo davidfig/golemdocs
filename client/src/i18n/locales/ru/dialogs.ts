@@ -189,6 +189,7 @@ export const dialogs: Catalog = {
   'dialogs.options.focusMode': 'Режим фокуса: приглушать всё, кроме абзаца, который пишется',
   'dialogs.options.typewriter': 'Прокрутка как в пишущей машинке: держать текущую строку в одном месте окна',
   'dialogs.options.typewriterAt': 'Строка набора',
+  'dialogs.options.typewriterCaret': 'Не двигать курсор: страница сдвигается под ним вбок, как в пишущей машинке',
   'dialogs.options.typewriterAt.top': 'Ближе к верху',
   'dialogs.options.typewriterAt.third': 'На трети высоты',
   'dialogs.options.typewriterAt.middle': 'Посередине',

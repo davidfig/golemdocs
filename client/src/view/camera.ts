@@ -101,12 +101,16 @@ export class Camera {
    * Flow view: the text is a column centred across the view, never scrolled sideways, and is never centred up and down however
    * short it is (each new line would move it). Its start stays at the top of the view, below `padding` CSS px, and (with `pastEnd`,
    * Scroll Past End by default) its end may come up to halfway. Typewriter scrolling keeps the line being written `typewriter` of the
-   * way down the view (0.5 is the middle), so there the start may come down that far, and the end may come up that far.
+   * way down the view (0.5 is the middle), so there the start may come down that far, and the end may come up that far. With
+   * `across` (typewriter scrolling that keeps the caret still sideways too) the column moves across instead of staying centred: any
+   * point of it may come to the middle of the view, and no further.
    */
-  clampFlow(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number, pastEnd = this.scrollPastEnd, typewriter: number | false = false, padding = 24): void {
+  clampFlow(bounds: { x: number; y: number; width: number; height: number }, cssWidth: number, cssHeight: number, pastEnd = this.scrollPastEnd, typewriter: number | false = false, padding = 24, across = false): void {
     const pointsPerCss = 1 / (this.zoom * CSS_PX_PER_POINT);
     const view = cssHeight * pointsPerCss;
-    this.x = bounds.x + bounds.width / 2 - (cssWidth * pointsPerCss) / 2;
+    const half = (cssWidth * pointsPerCss) / 2;
+    if (across && typewriter !== false) this.x = Math.min(Math.max(this.x, bounds.x - half), bounds.x + bounds.width - half);
+    else this.x = bounds.x + bounds.width / 2 - half;
     if (bounds.height <= 0) return;
     const end = bounds.y + bounds.height;
     const endAt = Math.min(pastEnd ? 0.5 : 1, typewriter === false ? 1 : typewriter);

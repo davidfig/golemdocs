@@ -51,6 +51,8 @@ import { showZoomList, zoomPresets } from './zoomList.ts';
 import { IS_MAC, isUsableShortcut, matches, shortcutFromEvent, type Shortcut, type ShortcutSpec } from './shortcuts.ts';
 import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, setTitleRowHiddenOnMac, titleRowHiddenOnMac, toggleFullScreen } from './fullScreen.ts';
 import { flowOptions, LINE_LENGTHS, setFlowOption, TYPEWRITER_POSITIONS } from './flowOptions.ts';
+import { activeMode, modeName, modes, onModesChange, setActiveMode, toggleMode, WRITING_ID, type ModeValues } from './modes.ts';
+import { askNewMode, showModesDialog } from './modesDialog.ts';
 import { Toolbar, btn, colorButton, comboBox, control, tableGridButton, tsep, type Control, type PaletteControl, type ToolbarItem } from './toolbar.ts';
 import { debugSettings } from './debugSettings.ts';
 import { autoFormatOn, setAutoFormat } from './autoFormat.ts';
@@ -394,6 +396,32 @@ export class Chrome {
     macWindowButtons()?.center(row);
   }
 
+  private modeCommands: string[] = [];
+
+  /** A command for each mode: made again as the modes change, so a renamed one shows its new name. Writing has a key of its own. */
+  private syncModeCommands(): void {
+    for (const id of this.modeCommands) this.registry.remove(id);
+    this.modeCommands = modes().map((mode) => `view.mode.${mode.id}`);
+    this.registry.add(
+      ...modes().map((mode): CommandSpec => ({
+        id: `view.mode.${mode.id}`,
+        label: modeName(mode),
+        tooltip: t('modes.itemTip'),
+        run: () => toggleMode(mode.id),
+        checked: () => activeMode()?.id === mode.id,
+        radio: true,
+        ...(mode.id === WRITING_ID && { shortcut: 'Mod+Alt+W' }),
+      })),
+    );
+  }
+
+  /** The view's choices as they are now: what a new mode starts with, and a choice ticked in Edit Modes. */
+  private currentModeValues(): Required<ModeValues> {
+    const view = this.state.viewMode === 'flow' ? 'flow' : 'print';
+    const { lineLength, focus, typewriter, typewriterAt, typewriterCaret, pageBreaks, outline } = flowOptions();
+    return { view, lineLength, focus, typewriter, typewriterAt, typewriterCaret, pageBreaks, outline, toolbars: this.state.toolbars, footer: this.state.footer, fullScreen: isFullScreen() };
+  }
+
   /** Brings the toolbars and menus up to date with the state (their check marks, say). */
   refresh(): void {
     for (const toolbar of this.toolbars) toolbar.refresh(this.state);
@@ -638,7 +666,30 @@ export class Chrome {
       { id: 'view.focusMode', label: t('chrome.view.focusMode'), tooltip: t('chrome.view.focusMode.tip'), run: () => setFlowOption('focus', !flowOptions().focus), checked: () => flowOptions().focus },
       { id: 'view.typewriter', label: t('chrome.view.typewriter'), tooltip: t('chrome.view.typewriter.tip'), run: () => setFlowOption('typewriter', !flowOptions().typewriter), checked: () => flowOptions().typewriter },
       { id: 'view.outline', label: t('chrome.view.outline'), run: () => setFlowOption('outline', !flowOptions().outline), checked: () => flowOptions().outline },
+      {
+        // The caret stays still across as well as down: turning it on turns typewriter scrolling on too, since that is what it is part of.
+        id: 'view.typewriterCaret',
+        label: t('chrome.view.typewriterCaret'),
+        tooltip: t('chrome.view.typewriterCaret.tip'),
+        run: () => {
+          const on = !flowOptions().typewriterCaret;
+          setFlowOption('typewriterCaret', on);
+          if (on) setFlowOption('typewriter', true);
+        },
+        checked: () => flowOptions().typewriterCaret,
+      },
     );
+    // View › Modes (ui/modes.ts): a command for each mode (made again whenever the modes change), None, and the two that make and edit them.
+    r.add(
+      { id: 'view.modes.none', label: t('modes.noneItem'), run: () => setActiveMode(null), checked: () => !activeMode(), radio: true, visible: () => modes().length > 0 },
+      { id: 'view.modes.new', label: t('modes.newItem'), tooltip: t('modes.newTip'), run: () => void askNewMode(this.currentModeValues()) },
+      { id: 'view.modes.edit', label: t('modes.editItem'), run: () => showModesDialog(() => this.currentModeValues(), (mode) => this.registry.get(`view.mode.${mode.id}`).shortcutText) },
+    );
+    this.syncModeCommands();
+    onModesChange(() => {
+      this.syncModeCommands();
+      this.refresh();
+    });
     for (const name of ['Standard', 'Formatting']) {
       r.add({
         id: `view.toolbar.${name.toLowerCase()}`,
@@ -1226,10 +1277,11 @@ export class Chrome {
           cmd('view.markdownSource'),
           sub(
             t('chrome.view.flowOptions'),
-            [...LINE_LENGTHS.map((length) => cmd(`view.lineLength.${length}`)), sep, cmd('view.flowPageBreaks'), cmd('view.focusMode'), cmd('view.typewriter'), sep, ...TYPEWRITER_POSITIONS.map((at) => cmd(`view.typewriterAt.${at}`))],
+            [...LINE_LENGTHS.map((length) => cmd(`view.lineLength.${length}`)), sep, cmd('view.flowPageBreaks'), cmd('view.focusMode'), cmd('view.typewriter'), sep, ...TYPEWRITER_POSITIONS.map((at) => cmd(`view.typewriterAt.${at}`)), cmd('view.typewriterCaret')],
             undefined,
             () => r.isAvailable(r.get('view.flow')),
           ),
+          sub(t('modes.menu'), () => [...modes().map((mode) => cmd(`view.mode.${mode.id}`)), cmd('view.modes.none'), sep, cmd('view.modes.new'), cmd('view.modes.edit')]),
           sep,
           cmd('view.html.page'),
           cmd('view.html.document'),

@@ -183,6 +183,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.focusMode': 'Mode concentration : estomper tout sauf le paragraphe en cours d’écriture',
   'dialogs.options.typewriter': 'Défilement machine à écrire : garder la ligne en cours d’écriture à un endroit de la fenêtre',
   'dialogs.options.typewriterAt': 'Ligne d’écriture',
+  'dialogs.options.typewriterCaret': 'Garder le curseur immobile : la page se déplace latéralement sous lui, comme dans une machine à écrire',
   'dialogs.options.typewriterAt.top': 'Près du haut',
   'dialogs.options.typewriterAt.third': 'Au tiers de la hauteur',
   'dialogs.options.typewriterAt.middle': 'Au milieu',

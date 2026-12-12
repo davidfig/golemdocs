@@ -103,6 +103,11 @@ export class CommandRegistry {
     }
   }
 
+  /** Takes a command away (a mode that was deleted, or renamed and added again): menus stop listing it and its keys do nothing. Its saved shortcut stays, for when it comes back. */
+  remove(id: string): void {
+    this.commands.delete(id);
+  }
+
   /**
    * Gives a command a shortcut (null for none) and remembers it. Another command using the same
    * keys loses them; its label is returned.

@@ -63,7 +63,8 @@ import { UploadQueue } from './uploadQueue.ts';
 import { LibraryStore } from './libraryStore.ts';
 import { settingsProfile, stopSettingsSync, syncSettings, type SyncedKey } from './settingsSync.ts';
 import { rereadDrawingOptions } from './ui/drawingOptions.ts';
-import { fillsScreen, isFullScreen, onFillsScreenChange, onFullScreenChange, rereadFullScreenOptions } from './ui/fullScreen.ts';
+import { fillsScreen, isFullScreen, onFillsScreenChange, onFullScreenChange, rereadFullScreenOptions, toggleFullScreen } from './ui/fullScreen.ts';
+import { activeMode, modeName, modeValue, onModesChange, rereadModes, setActiveMode, setModeValue } from './ui/modes.ts';
 import { forgetCatalogue, forgetInCatalogue, hasUnsentChanges, loadLocalLibrary, localCopies, putDocInCatalogue, type LibraryEntry } from './sync.ts';
 import { traced } from './quietRunner.ts';
 import { capturePageThumbnail, drawPages, pictureLayout, readPage, textThumbnail } from './thumbnail.ts';
@@ -291,13 +292,42 @@ if (!gl) {
 
 // Flow's options: the next frame sends the worker what changed (syncReflow, syncFocus), and the outline panel follows its choice.
 /** Where typewriter scrolling last put the line, so a new choice of where (or turning it on) brings the caret there at once. */
-let typewriterWas = flowOptions().typewriter ? flowOptions().typewriterAt : '';
+const typewriterPlace = (): string => (flowOptions().typewriter ? `${flowOptions().typewriterAt}${flowOptions().typewriterCaret ? ' caret' : ''}` : '');
+let typewriterWas = typewriterPlace();
 onFlowOptionsChange(() => {
   syncOutlinePanel();
-  const { typewriter, typewriterAt } = flowOptions();
-  const now = typewriter ? typewriterAt : '';
+  const now = typewriterPlace();
   if (now !== typewriterWas && now && typewriting() && session.selection.caret) reveal(session.selection.caret);
   typewriterWas = now;
+  requestRender();
+});
+// Modes (View › Modes): a layer over the view's choices. Flow's choices follow it through their own listeners (above); the view, the
+// toolbars, the status bar and full screen are put right here. Full screen is the window's, so a mode that holds it changes it as it
+// comes on and puts it back as it goes, rather than keeping it.
+let modeWas = activeMode();
+/** Whether the window filled the screen before a mode changed that; null while no mode has. */
+let fullScreenBefore: boolean | null = null;
+onModesChange(() => {
+  rereadViewMode();
+  const mode = activeMode();
+  const want = mode?.values.fullScreen;
+  if (want !== undefined) {
+    fullScreenBefore ??= isFullScreen();
+    if (isFullScreen() !== want) void toggleFullScreen();
+  } else if (fullScreenBefore !== null) {
+    if (isFullScreen() !== fullScreenBefore) void toggleFullScreen();
+    fullScreenBefore = null;
+  }
+  if (footerShown()) refreshFooter();
+  if (mode?.id !== modeWas?.id) {
+    // What changed on screen is not something typed: say so.
+    if (mode) announce(t('modes.turnedOn', { name: modeName(mode) }));
+    else if (modeWas) announce(t('modes.turnedOff', { name: modeName(modeWas) }));
+  }
+  modeWas = mode;
+  // After the menus have made the mode's command again (their listener comes after this one), so its key is known.
+  queueMicrotask(showModeInFooter);
+  chrome.refresh();
   requestRender();
 });
 const renderer = new PageRenderer(gl, deskColor);
@@ -518,6 +548,9 @@ try {
 } catch {
   // Storage unavailable: the toolbars start on.
 }
+// A mode that is on (View › Modes, ui/modes.ts) may show or hide either over what is saved.
+const footerShown = (): boolean => modeValue('footer') ?? footerOn;
+const toolbarsShown = (): boolean => modeValue('toolbars') ?? toolbarsOn;
 
 // View > Hide Space Between Pages: Print layout without the gap between pages. Remembered in this browser.
 const COLLAPSE_KEY = 'word.collapsePages';
@@ -2684,6 +2717,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'golem.macHideTitleRow': rereadFullScreenOptions,
   'word.scrollPastEnd': rereadScrollPastEnd,
   'word.flow': rereadFlowOptions,
+  'golem.modes': rereadModes,
   'wm.largeWrap': () => textView.rereadWrap(),
   'vector.selectAfterPencil': rereadDrawingOptions,
   'vector.returnToSelect': rereadDrawingOptions,
@@ -2729,7 +2763,7 @@ function rereadViewOptions(): void {
   }
   const marks = stored(MARKS_KEY) === 'on';
   if (marks !== formattingMarks) worker.setMarks((formattingMarks = marks));
-  if (footerOn) refreshFooter();
+  if (footerShown()) refreshFooter();
   requestRender();
 }
 
@@ -6053,7 +6087,7 @@ function showSelection(update: SelectionUpdate): void {
       if (session.footerWords && !session.footerWords.table && session.loaded) noteWords(session.footerWords.words);
     }
     requestRender();
-  } else if (footerOn || session.docWords) refreshFooterSoon();
+  } else if (footerShown() || session.docWords) refreshFooterSoon();
   formLayer.update(update.fields ?? null);
   pdfTextLayer.update(update.pdfText ?? null);
   pdfTools.update(update.pdfText ?? null, update.pdfObject ?? null);
@@ -6141,7 +6175,7 @@ onAccessibilityChange(() => {
 function reveal(caret: NonNullable<SelectionUpdate['focus']>): void {
   const page = session.pagesById.get(caret.page);
   // Typewriter scrolling: the line being written stays where the person chose (the middle, a third down or near the top).
-  if (page) session.view.reveal(page, caret, typewriting() && typewriterFraction(flowOptions().typewriterAt));
+  if (page) session.view.reveal(page, caret, typewriting() && typewriterFraction(flowOptions().typewriterAt), flowOptions().typewriterCaret);
 }
 
 /** Commands that change a PDF's annotations (on its own pages, nothing else changes). */
@@ -6224,7 +6258,8 @@ function clampView(s: DocumentSession = session): void {
     // and the text starts at the top of the view however short it is (with typewriter scrolling it may come down to the typewriter line; Camera.clampFlow).
     if (renderer.flat) {
       if (s.view.pendingView) s.view.camera.x = s.view.bounds.x + s.view.bounds.width / 2 - width / (s.view.camera.zoom * CSS_PX_PER_POINT) / 2;
-      else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd, typewriting(s) && typewriterFraction(flowOptions().typewriterAt)); // typewriter scrolling brings the first and last lines to its line too
+      // typewriter scrolling brings the first and last lines to its line too, and with the caret kept still across, any point of the column to the middle
+      else s.view.camera.clampFlow(s.view.bounds, width, height, s.view.camera.scrollPastEnd, typewriting(s) && typewriterFraction(flowOptions().typewriterAt), undefined, flowOptions().typewriterCaret);
     } else if (!s.view.pendingView) {
       // A restored position may lie past the pages that have arrived so far. A document's pages start at the top of the view however
       // few they are; a picture or a drawing is centred.
@@ -6420,8 +6455,8 @@ function render(): void {
     filesPanel: paneOpen('files'),
     chatPanel: paneOpen(CHAT_PANE),
     chatsPanel: paneOpen(CHATS_PANE),
-    footer: footerOn,
-    toolbars: toolbarsOn,
+    footer: footerShown(),
+    toolbars: toolbarsShown(),
     rulerVisible: rulerOn,
     collapsePages,
     format: sheetView.active ? sheetView.formatState() : slidesView.active ? slidesView.formatState() : active.selectionFormat,
@@ -7403,23 +7438,30 @@ function togglePagesPanel(): void {
 }
 
 function toggleFooter(): void {
-  footerOn = !footerOn;
-  try {
-    localStorage.setItem(FOOTER_KEY, footerOn ? 'on' : 'off');
-  } catch {
-    // Storage unavailable: the choice lasts for this session only.
+  const on = !footerShown();
+  // A mode that holds the status bar keeps the change; the saved choice stays as it was.
+  if (!setModeValue('footer', on)) {
+    footerOn = on;
+    try {
+      localStorage.setItem(FOOTER_KEY, footerOn ? 'on' : 'off');
+    } catch {
+      // Storage unavailable: the choice lasts for this session only.
+    }
   }
-  if (footerOn) refreshFooter();
+  if (on) refreshFooter();
   // The bar takes room from the document: the canvas is resized by its observer, and the view is placed again.
   requestRender();
 }
 
 function toggleToolbars(): void {
-  toolbarsOn = !toolbarsOn;
-  try {
-    localStorage.setItem(TOOLBARS_KEY, toolbarsOn ? 'on' : 'off');
-  } catch {
-    // Storage unavailable: the choice lasts for this session only.
+  const on = !toolbarsShown();
+  if (!setModeValue('toolbars', on)) {
+    toolbarsOn = on;
+    try {
+      localStorage.setItem(TOOLBARS_KEY, toolbarsOn ? 'on' : 'off');
+    } catch {
+      // Storage unavailable: the choice lasts for this session only.
+    }
   }
   // The toolbars take room from the document: the canvas is resized by its observer, and the view is placed again.
   requestRender();
@@ -10917,8 +10959,16 @@ const footer = new Footer(document.getElementById('footer')!, {
   zoom: (anchor) => chrome.showZoomList(anchor),
   canvasSize: () => chrome.registry.execute('vector.canvasSize'),
   wrap: () => textView.toggleWrap(),
+  leaveMode: () => setActiveMode(null),
   label: (action) => (action === 'zoom' ? t('chrome.control.zoom') : action === 'canvasSize' ? chrome.registry.get('vector.canvasSize').plainLabel : chrome.registry.get(action === 'goTo' ? 'edit.goTo' : 'tools.wordCount').plainLabel),
 });
+/** The status bar names the mode that is on; pressing the name (or the mode's key again) turns it off. */
+function showModeInFooter(): void {
+  const mode = activeMode();
+  const key = mode && chrome.registry.has(`view.mode.${mode.id}`) ? chrome.registry.get(`view.mode.${mode.id}`).shortcutText : '';
+  footer.setMode(mode && modeName(mode), mode ? t(key ? 'modes.leaveWithKey' : 'modes.leave', { name: modeName(mode), key }) : '');
+}
+showModeInFooter();
 
 // --- Word history (wordHistory.ts) ---------------------------------------------------------
 
@@ -10984,7 +11034,7 @@ function refreshFooterSoon(): void {
 }
 
 function refreshFooter(): void {
-  if ((!footerOn && !session.docWords) || !session.loaded || isPicture() || isDrawing() || textView.active) return;
+  if ((!footerShown() && !session.docWords) || !session.loaded || isPicture() || isDrawing() || textView.active) return;
   send({ kind: 'countWords', whole: true, footer: true });
   if (session.selection.text.length > 0) send({ kind: 'countWords', footer: true });
   else session.footerSelection = null;
@@ -11057,7 +11107,7 @@ function updateRuler(): void {
 
 /** Shows or hides the bar and says what it says, for the kind of document open. */
 function updateFooter(): void {
-  const visible = footerOn;
+  const visible = footerShown();
   footer.setVisible(visible);
   if (!visible) return;
   if (session.doc.none) {

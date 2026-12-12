@@ -80,11 +80,11 @@ export class DocumentView {
   }
 
   /**
-   * Scrolls the caret on `page` into view, with a margin. `typewriter`: Typewriter scrolling, where the line being written stays at
-   * the middle of the view and the text moves past it.
+   * Scrolls the caret on `page` into view, with a margin. `typewriter`: with typewriter scrolling, how far down the view the line
+   * being written stays (0 to 1), the text moving past it; false without it. `across`: with typewriter scrolling, the caret stays at
+   * the middle across too, the page moving sideways under it.
    */
-  /** `typewriter`: with typewriter scrolling, how far down the view the line being written stays (0 to 1); false without it. */
-  reveal(page: GpuPage, caret: NonNullable<SelectionUpdate['focus']>, typewriter: number | false): void {
+  reveal(page: GpuPage, caret: NonNullable<SelectionUpdate['focus']>, typewriter: number | false, across = false): void {
     const camera = this.camera;
     const pointsPerCss = 1 / (camera.zoom * CSS_PX_PER_POINT);
     const viewWidth = this.width * pointsPerCss;
@@ -96,7 +96,8 @@ export class DocumentView {
     if (typewriter !== false) camera.y = (top + bottom) / 2 - viewHeight * typewriter;
     else if (top < camera.y + margin) camera.y = top - margin;
     else if (bottom > camera.y + viewHeight - margin) camera.y = bottom + margin - viewHeight;
-    if (x < camera.x + margin) camera.x = x - margin;
+    if (typewriter !== false && across) camera.x = x - viewWidth / 2;
+    else if (x < camera.x + margin) camera.x = x - margin;
     else if (x > camera.x + viewWidth - margin) camera.x = x + margin - viewWidth;
   }
 }

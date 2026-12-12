@@ -180,6 +180,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.focusMode': '专注模式：淡化正在写的段落以外的内容',
   'dialogs.options.typewriter': '打字机滚动：让正在写的行保持在窗口的固定位置',
   'dialogs.options.typewriterAt': '打字机行位置',
+  'dialogs.options.typewriterCaret': '固定光标位置：页面在光标下方左右移动，就像打字机一样',
   'dialogs.options.typewriterAt.top': '靠近顶部',
   'dialogs.options.typewriterAt.third': '上方三分之一处',
   'dialogs.options.typewriterAt.middle': '中间',

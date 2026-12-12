@@ -26,11 +26,13 @@ export interface FlowOptions {
   typewriter: boolean;
   /** Where typewriter scrolling keeps that line. */
   typewriterAt: TypewriterAt;
+  /** Typewriter scrolling keeps the caret itself still, across as well as down: the page moves sideways under it, as paper does in a typewriter. */
+  typewriterCaret: boolean;
   /** The outline panel, beside the document, lists its headings. */
   outline: boolean;
 }
 
-export const FLOW_DEFAULTS: FlowOptions = { lineLength: 'full', pageBreaks: true, focus: false, typewriter: false, typewriterAt: 'middle', outline: false };
+export const FLOW_DEFAULTS: FlowOptions = { lineLength: 'full', pageBreaks: true, focus: false, typewriter: false, typewriterAt: 'middle', typewriterCaret: false, outline: false };
 
 /** The options as kept, any missing or unreadable one taking its default. */
 export function parseFlowOptions(raw: string | null): FlowOptions {
@@ -41,13 +43,14 @@ export function parseFlowOptions(raw: string | null): FlowOptions {
   } catch {
     // Unreadable: the defaults.
   }
-  const flag = (key: 'pageBreaks' | 'focus' | 'typewriter' | 'outline') => (typeof saved[key] === 'boolean' ? saved[key] : FLOW_DEFAULTS[key]);
+  const flag = (key: 'pageBreaks' | 'focus' | 'typewriter' | 'typewriterCaret' | 'outline') => (typeof saved[key] === 'boolean' ? saved[key] : FLOW_DEFAULTS[key]);
   return {
     lineLength: LINE_LENGTHS.includes(saved.lineLength as LineLength) ? (saved.lineLength as LineLength) : FLOW_DEFAULTS.lineLength,
     pageBreaks: flag('pageBreaks'),
     focus: flag('focus'),
     typewriter: flag('typewriter'),
     typewriterAt: TYPEWRITER_POSITIONS.includes(saved.typewriterAt as TypewriterAt) ? (saved.typewriterAt as TypewriterAt) : FLOW_DEFAULTS.typewriterAt,
+    typewriterCaret: flag('typewriterCaret'),
     outline: flag('outline'),
   };
 }
@@ -66,10 +69,37 @@ const read = (): FlowOptions => {
   }
 };
 
+/**
+ * A layer over the saved choices (a mode, ui/modes.ts): the choices it holds win over the saved ones while it is on, and a change to one
+ * of them goes to the layer, leaving the saved choice as it was.
+ */
+export interface FlowLayer {
+  /** The choices the layer holds now. */
+  values(): Partial<FlowOptions>;
+  /** Takes a change to `key` if the layer holds it (true), or leaves it to the saved choices (false). */
+  set<K extends keyof FlowOptions>(key: K, value: FlowOptions[K]): boolean;
+}
+
 let options = read();
+let layer: FlowLayer | null = null;
+let shown: FlowOptions = options;
 const listeners = new Set<() => void>();
 
-export const flowOptions = (): Readonly<FlowOptions> => options;
+const merge = (): void => {
+  shown = layer ? { ...options, ...layer.values() } : options;
+};
+
+/** The choices in effect: the saved ones, with the layer's (a mode that is on) over them. */
+export const flowOptions = (): Readonly<FlowOptions> => shown;
+
+/** The choices as saved, under any layer. */
+export const savedFlowOptions = (): Readonly<FlowOptions> => options;
+
+/** Puts a layer over the saved choices (null takes it away). Call `rereadFlowOptions` when what it holds changes. */
+export function setFlowLayer(next: FlowLayer | null): void {
+  layer = next;
+  rereadFlowOptions();
+}
 
 /** Calls `listener` whenever a choice changes, here or from the account. */
 export const onFlowOptionsChange = (listener: () => void): void => void listeners.add(listener);
@@ -77,11 +107,17 @@ export const onFlowOptionsChange = (listener: () => void): void => void listener
 /** The saved choices changed (they came from the account): follows them. */
 export function rereadFlowOptions(): void {
   options = read();
+  merge();
   for (const listener of listeners) listener();
 }
 
 export function setFlowOption<K extends keyof FlowOptions>(key: K, value: FlowOptions[K]): void {
-  if (options[key] === value) return;
+  if (shown[key] === value) return;
+  if (layer?.set(key, value)) {
+    merge();
+    for (const listener of listeners) listener();
+    return;
+  }
   options = { ...options, [key]: value };
   try {
     if (key === 'outline') localStorage.setItem(OUTLINE_KEY, value ? '1' : '0');
@@ -92,5 +128,6 @@ export function setFlowOption<K extends keyof FlowOptions>(key: K, value: FlowOp
   } catch {
     // The choice is not kept.
   }
+  merge();
   for (const listener of listeners) listener();
 }

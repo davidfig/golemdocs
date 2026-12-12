@@ -181,6 +181,7 @@ export const dialogs = {
   'dialogs.options.focusMode': 'Focus mode: fade everything but the paragraph being written',
   'dialogs.options.typewriter': 'Typewriter scrolling: keep the line being written in one place in the window',
   'dialogs.options.typewriterAt': 'Typewriter line',
+  'dialogs.options.typewriterCaret': 'Keep the caret still: the page moves sideways under it, as in a typewriter',
   'dialogs.options.typewriterAt.top': 'Near the top',
   'dialogs.options.typewriterAt.third': 'A third of the way down',
   'dialogs.options.typewriterAt.middle': 'In the middle',

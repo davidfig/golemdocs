@@ -183,6 +183,7 @@ export const dialogs: Partial<Messages> = {
   'dialogs.options.focusMode': 'Modo enfoque: atenuar todo menos el párrafo que se escribe',
   'dialogs.options.typewriter': 'Desplazamiento de máquina de escribir: mantener la línea que se escribe en un lugar de la ventana',
   'dialogs.options.typewriterAt': 'Línea de escritura',
+  'dialogs.options.typewriterCaret': 'Mantener el cursor quieto: la página se desplaza de lado bajo él, como en una máquina de escribir',
   'dialogs.options.typewriterAt.top': 'Cerca de arriba',
   'dialogs.options.typewriterAt.third': 'A un tercio desde arriba',
   'dialogs.options.typewriterAt.middle': 'En el centro',

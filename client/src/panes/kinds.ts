@@ -3,6 +3,7 @@
 // itself here, from its own module, and every split, move, tab, F6 stop and automation call works for it at once.
 
 import type { Region } from '../ui/focusRegions.ts';
+import type { PopupItem } from '../ui/popupMenu.ts';
 
 /** What the pane system offers a pane's view. */
 export interface PaneHost {
@@ -28,6 +29,10 @@ export interface PaneView {
   readonly lead?: readonly HTMLElement[];
   /** The title shown on its tab; the kind's own when left out. */
   title?(): string;
+  /** Its title without what the window bar's chip beside it shows (a document's name without its extension, see WindowBar.chip). */
+  shortTitle?(): string;
+  /** Entries of its own at the top of its tab's menu (a document's Convert To). */
+  menu?(): PopupItem[];
   /** Whether its title can be renamed in place, from its tab (double-click, or F2): a document's name. */
   renamable?(): boolean;
   /** Takes the name typed on its tab (asked only while `renamable`). */

@@ -116,6 +116,11 @@ export interface NextToChoice {
 export interface WindowBar {
   /** The save indicator and the account, put at the right of the active document pane's header. */
   extras: HTMLElement[];
+  /**
+   * The document's format chip (".docx ▾"), right after the active document pane's tab, whose name then leaves out the
+   * extension (PaneView.shortTitle): the tab reads as the title row did.
+   */
+  chip?: HTMLElement | null;
   /** How far from the window's left edge the close, minimize and zoom buttons reach: a header in that corner starts after them. */
   inset: number;
 }
@@ -252,6 +257,9 @@ export class PaneSystem {
    * header in the window's top left corner keeps clear of the window's buttons, and headers at the top drag the window.
    */
   setWindowBar(bar: WindowBar | null): void {
+    // A chip no longer wanted leaves its header (full screen shows none; the title row takes it back itself).
+    const chip = this.windowBar?.chip;
+    if (chip && chip !== bar?.chip && chip.closest('.wm-pane-header')) chip.remove();
     this.windowBar = bar;
     if (!bar) for (const chrome of this.chromes.values()) chrome.window.replaceChildren();
     this.draw();
@@ -684,7 +692,7 @@ export class PaneSystem {
   /** Puts the window bar's extras in the header of the active document pane (else the last one that was active, else the first shown, else the first pane shown). */
   private placeWindowBar(placed: Placed): void {
     const bar = this.windowBar;
-    if (!bar) return;
+    if (!bar) return this.shortenTab(null);
     const titled = (p: PaneRef | null): p is PaneRef => !!p && !!paneKind(p.kind)?.titledByWindow;
     const all = [...placed.groups.keys()].map((id) => ({ id, pane: this.shownPane(findGroup(this.layout, id)!) })).filter((g) => !this.chromes.get(g.id)!.header.hidden);
     const shown = all.filter((g) => titled(g.pane));
@@ -696,6 +704,29 @@ export class PaneSystem {
     for (const [id, chrome] of this.chromes) if (id !== owner?.id && chrome.window.childElementCount) chrome.window.replaceChildren();
     const box = owner && this.chromes.get(owner.id)!.window;
     if (box && (box.childElementCount !== bar.extras.length || bar.extras.some((el, i) => box.children[i] !== el))) box.replaceChildren(...bar.extras);
+    // The chip follows the document's name: after the tabs of the header the extras went to, when that header is a document's.
+    const chip = bar.chip;
+    const docGroup = owner && titled(owner.pane) ? owner : null;
+    if (chip) {
+      const chrome = docGroup && this.chromes.get(docGroup.id)!;
+      if (chrome && chip.previousElementSibling !== chrome.tabs) chrome.tabs.after(chip);
+      else if (!chrome) chip.remove();
+    }
+    this.shortenTab(chip && docGroup ? docGroup.pane!.id : null);
+  }
+
+  /** The tab of pane `id` shows its short title (the chip after it shows the rest); every other tab its whole title. */
+  private shortenTab(id: string | null): void {
+    for (const chrome of this.chromes.values()) {
+      for (const label of chrome.tabs.querySelectorAll<HTMLElement>('.wm-pane-tab-label')) {
+        const paneId = label.closest<HTMLElement>('.wm-pane-tab')?.dataset.pane;
+        const found = paneId && findPane(this.layout, paneId);
+        if (!found) continue;
+        const pane = found.group.panes[found.index];
+        const text = (paneId === id && this.frames.get(paneId)?.view?.shortTitle?.()) || this.title(pane);
+        if (label.textContent !== text) label.textContent = text;
+      }
+    }
   }
 
   /** `data-tauri-drag-region` moves the window from the element it is on, not from what is inside it (the desktop app's title bar). */
@@ -1014,10 +1045,13 @@ export class PaneSystem {
     const own: PopupItem[] = folded
       ? [...(this.frames.get(paneId)?.view?.lead ?? []), ...(this.frames.get(paneId)?.view?.actions ?? [])].filter((b) => !b.hidden).map((b) => item(b.getAttribute('aria-label') ?? b.title, () => b.click(), (b as HTMLButtonElement).disabled))
       : [];
+    // The pane's own entries (a document's Convert To) start the menu, joined to the buttons above.
+    const extra = this.frames.get(paneId)?.view?.menu?.() ?? [];
+    const top = [...own, ...extra];
     const items: PopupItem[] = [
-      ...own,
+      ...top,
       // A group of their own, unless there is only one (no group of one: it joins Split's).
-      ...(own.length > 1 ? (['separator'] as PopupItem[]) : []),
+      ...(top.length > 1 ? (['separator'] as PopupItem[]) : []),
       item(t('panes.splitRight'), () => this.split(paneId, 'right'), !this.canSplit(paneId)),
       item(t('panes.splitDown'), () => this.split(paneId, 'bottom'), !this.canSplit(paneId)),
       'separator',

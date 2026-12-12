@@ -2,6 +2,15 @@
 
 ## 0.66.1 - Unreleased
 
+### Added
+
+- Change Document Type… in the command palette (⌘⇧P, Ctrl+Shift+P elsewhere) lists the formats to switch the document to, so you can change its type even in full screen, with the menus and toolbars hidden.
+- Right-click a document's tab for Convert To.
+
+### Changed
+
+- With the Mac app's title bar hidden, the document's format (".docx ▾") now sits right after its name on the document's tab, so you can still change its type there.
+
 ### Fixed
 
 - In the desktop app, links open again: Open link on a hyperlink's card, Ctrl+click (⌘+click), links in HTML pages, and Help › Website now open in your browser or mail app. Needs the new desktop app (Help › Check for Updates).

@@ -2,6 +2,7 @@
 // state in here step by step; for now it holds the `OpenDocument` and the types an open is asked with.
 
 import { t } from '../i18n/index.ts';
+import { displayDocumentName } from '../documentName.ts';
 import type { LayoutChannel, PictureState } from '../layout/layoutClient.ts';
 import type { LayoutUpdate, RoomState, SelectionUpdate, WordStats } from '../layout/protocol.ts';
 import { QuietRunner } from '../quietRunner.ts';
@@ -397,6 +398,11 @@ export class DocumentSession implements PaneSession {
   /** The document's name, or what the pane is called with none open. */
   title(): string {
     return this.doc.none || !this.doc.name ? t('panes.kind.document') : this.doc.name;
+  }
+
+  /** Its name without the extension, as the title row shows it beside the format chip. */
+  shortTitle(): string {
+    return this.doc.none || !this.doc.name ? this.title() : displayDocumentName(this.doc.name, this.doc.kind);
   }
 
   focus(): boolean {

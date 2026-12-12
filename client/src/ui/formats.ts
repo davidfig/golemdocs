@@ -394,6 +394,17 @@ export function convertTargets(kind: DocumentKind): DocumentKind[] {
   return [...all].sort((a, b) => rank(a) - rank(b));
 }
 
+/** `convertTargets` split into its groups, in the same order: what every list of formats to switch to shows under its headings. */
+export function convertGroups(kind: DocumentKind): { group: (typeof FORMAT_GROUPS)[number]['id']; kinds: DocumentKind[] }[] {
+  const groups: { group: (typeof FORMAT_GROUPS)[number]['id']; kinds: DocumentKind[] }[] = [];
+  for (const k of convertTargets(kind)) {
+    const group = formatGroup(k);
+    if (groups.at(-1)?.group !== group) groups.push({ group, kinds: [] });
+    groups.at(-1)!.kinds.push(k);
+  }
+  return groups;
+}
+
 /** The kind of a file, from its name; `fallback` when the extension isn't one we know. */
 export function kindFromName(name: string, fallback: DocumentKind = 'docx'): DocumentKind {
   const dot = name.lastIndexOf('.');

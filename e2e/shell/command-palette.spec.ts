@@ -178,4 +178,38 @@ test.describe('command palette', () => {
     await choose(app, 'Tools', 'Command palette');
     await expect(search(page)).toBeFocused();
   });
+
+  test('Change Document Type lists only the formats, under their headings, and switches to the one picked', async ({ app, page }) => {
+    await app.blank();
+    await openPalette(app);
+    await search(page).fill('change document type');
+    await search(page).press('Enter');
+    const types = page.getByRole('dialog', { name: 'Change Document Type…' });
+    await expect(types).toBeVisible();
+    const box = types.getByRole('combobox', { name: 'Search formats' });
+    await expect(box).toBeFocused();
+    await expect(types.getByRole('group').first()).toBeVisible();
+    // The formats alone: no other commands, no recents.
+    await expect(types.getByRole('option', { name: /Zoom In/ })).toHaveCount(0);
+    await box.fill('markdown');
+    await expect(types.getByRole('option').first()).toContainText('Markdown (.md)');
+    await box.press('Enter');
+    await expect(types).toBeHidden();
+    await expect.poll(() => page.evaluate(() => window.golem.state().kind)).toBe('md');
+  });
+
+  test('in full screen, with no menus or toolbars, the shortcut still reaches Change Document Type, in the middle of the window', async ({ app, page }) => {
+    await app.blank();
+    await app.run('view.fullScreen');
+    await app.idle();
+    await expect(button(page)).toBeHidden();
+    await app.run('file.changeType');
+    const types = page.getByRole('dialog', { name: 'Change Document Type…' });
+    await expect(types).toBeVisible();
+    const rect = (await types.boundingBox())!;
+    const width = await page.evaluate(() => document.documentElement.clientWidth);
+    expect(Math.abs(rect.x + rect.width / 2 - width / 2)).toBeLessThan(4);
+    await types.getByRole('combobox', { name: 'Search formats' }).fill('plain');
+    await expect(types.getByRole('option').first()).toContainText('Plain Text');
+  });
 });

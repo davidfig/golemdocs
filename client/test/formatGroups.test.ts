@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CONVERT_ORDER, FORMAT_GROUPS, FORMATS, PICTURE_CONVERT_ORDER, VECTOR_CONVERT_ORDER, convertTargets, formatAllows, formatGroup } from '../src/ui/formats.ts';
+import { CONVERT_ORDER, FORMAT_GROUPS, FORMATS, PICTURE_CONVERT_ORDER, VECTOR_CONVERT_ORDER, convertGroups, convertTargets, formatAllows, formatGroup } from '../src/ui/formats.ts';
 
 test('every format that can be converted to is in a group, so none falls under Popular by default', () => {
   const grouped = new Set(FORMAT_GROUPS.flatMap((g) => g.kinds));
@@ -63,4 +63,17 @@ test('a workbook and a deck offer none of a document’s views, rulers or format
   }
   assert.ok(formatAllows(FORMATS.docx, { kind: 'toggleRuler' }));
   assert.ok(formatAllows(FORMATS.docx, { kind: 'viewMode', mode: 'flow' }));
+});
+
+test('convertGroups splits the formats to switch to into their groups, in the same order as convertTargets', () => {
+  for (const from of ['docx', 'md', 'png', 'svg', 'largetext'] as const) {
+    const groups = convertGroups(from);
+    assert.deepEqual(
+      groups.flatMap((g) => g.kinds),
+      convertTargets(from),
+      from,
+    );
+    for (const g of groups) for (const kind of g.kinds) assert.equal(formatGroup(kind), g.group, `${from}: ${kind}`);
+    assert.equal(new Set(groups.map((g) => g.group)).size, groups.length, `${from}: a heading twice`);
+  }
 });

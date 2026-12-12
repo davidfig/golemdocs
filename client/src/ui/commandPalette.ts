@@ -69,6 +69,17 @@ export function searchEntries<T extends PaletteEntry>(commands: readonly T[], do
   return filterEntries([...commands, ...filterEntries(documents, query).slice(0, MAX_DOCUMENTS)], query);
 }
 
+/**
+ * A palette opened on a short list of commands instead of all of them (Change Document Type: the formats to switch to), under
+ * headings, with no recents or documents. A search matches a row's label or its heading.
+ */
+export interface PaletteScope {
+  /** The panel's name, for a screen reader. */
+  label: string;
+  placeholder: string;
+  groups: { heading: string; ids: string[] }[];
+}
+
 /** A row of the list: a command or a document. */
 interface PaletteRow extends PaletteEntry {
   meta: string;
@@ -106,24 +117,46 @@ export class CommandPalette {
     else this.open();
   }
 
-  private open(): void {
+  /** Opens the palette on `scope`'s commands alone (Change Document Type). */
+  chooseType(scope: PaletteScope): void {
+    if (popupOpenFor(this.el)) closePopup();
+    this.open(scope);
+  }
+
+  private open(scope?: PaletteScope): void {
     const { registry } = this;
-    const entries = [...registry.all()]
-      .filter((command) => command.id !== 'tools.commandPalette' && registry.isAvailable(command))
-      .map((command): PaletteRow => {
-        const { label, category } = this.describe(command);
-        return { id: command.id, label, category, meta: command.shortcutText || category, icon: () => iconElement(command.icon), enabled: () => registry.isEnabled(command), run: () => registry.execute(command) };
-      });
+    const row = (command: Command, label: string, category: string, meta: string): PaletteRow => ({
+      id: command.id,
+      label,
+      category,
+      meta,
+      icon: () => iconElement(command.icon),
+      enabled: () => registry.isEnabled(command),
+      run: () => registry.execute(command),
+    });
+    const scoped = scope?.groups.map(({ heading, ids }) => ({
+      heading,
+      rows: ids.filter((id) => registry.has(id) && registry.isAvailable(registry.get(id))).map((id) => row(registry.get(id), registry.get(id).plainLabel, heading, '')),
+    }));
+    const entries = scoped
+      ? scoped.flatMap((g) => g.rows)
+      : [...registry.all()]
+          .filter((command) => command.id !== 'tools.commandPalette' && registry.isAvailable(command))
+          .map((command) => {
+            const { label, category } = this.describe(command);
+            return row(command, label, category, command.shortcutText || category);
+          });
     // Found by title alone (no category): searching "document" shouldn't list them all.
-    const documents = this.documents().map((doc, index): PaletteRow => ({ id: `document:${index}`, label: doc.name, category: '', meta: doc.folder, title: doc.folder ? `${doc.folder} / ${doc.name}` : doc.name, icon: () => fileIcon(doc.name), enabled: () => true, run: doc.open }));
+    const documents = scope ? [] : this.documents().map((doc, index): PaletteRow => ({ id: `document:${index}`, label: doc.name, category: '', meta: doc.folder, title: doc.folder ? `${doc.folder} / ${doc.name}` : doc.name, icon: () => fileIcon(doc.name), enabled: () => true, run: doc.open }));
 
     // A combo box: the focus stays in the search box, and the row the arrows are on is its active descendant.
-    const list = h('div', { class: 'wm-list wm-palette-list', attrs: { role: 'listbox', id: uniqueId('wm-palette-list'), 'aria-label': t('chrome.palette.label') } });
+    const name = scope?.label ?? t('chrome.palette.label');
+    const list = h('div', { class: 'wm-list wm-palette-list', attrs: { role: 'listbox', id: uniqueId('wm-palette-list'), 'aria-label': name } });
     const input = h('input', {
       class: 'wm-palette-input',
-      attrs: { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-autocomplete': 'list', 'aria-controls': list.id, placeholder: t('chrome.palette.search'), 'aria-label': t('chrome.palette.search'), autocomplete: 'off', spellcheck: 'false' },
+      attrs: { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-autocomplete': 'list', 'aria-controls': list.id, placeholder: scope?.placeholder ?? t('chrome.palette.search'), 'aria-label': scope?.placeholder ?? t('chrome.palette.search'), autocomplete: 'off', spellcheck: 'false' },
     });
-    const panel = h('div', { class: 'wm-command-palette', attrs: { role: 'dialog', 'aria-label': t('chrome.palette.label') } }, input, list);
+    const panel = h('div', { class: 'wm-command-palette', attrs: { role: 'dialog', 'aria-label': name } }, input, list);
 
     let rows: { el: HTMLElement; entry: PaletteRow }[] = [];
     let active = -1;
@@ -165,6 +198,12 @@ export class CommandPalette {
       if (query) {
         for (const entry of searchEntries(entries, documents, query)) add(entry);
         if (!rows.length) list.append(h('div', { class: 'wm-palette-empty', text: t('chrome.palette.none') }));
+      } else if (scoped) {
+        for (const g of scoped) {
+          if (!g.rows.length) continue;
+          heading(g.heading);
+          g.rows.forEach(add);
+        }
       } else {
         const recent = this.recent.map((id) => entries.find((e) => e.id === id)).filter((e) => e !== undefined);
         if (recent.length) {
@@ -198,6 +237,11 @@ export class CommandPalette {
 
     render();
     openPopup(this.el, panel, () => registry.focusEditor());
+    // Opened by its shortcut with its button hidden (no title row, or full screen): in the middle of the window, near the top.
+    if (!this.el.getClientRects().length && !panel.classList.contains('wm-sheet')) {
+      panel.style.left = `${Math.max(2, (document.documentElement.clientWidth - panel.offsetWidth) / 2)}px`;
+      panel.style.top = `${Math.round(document.documentElement.clientHeight * 0.12)}px`;
+    }
     input.focus();
   }
 }

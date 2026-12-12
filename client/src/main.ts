@@ -11422,6 +11422,18 @@ registerDocumentPane({
     renameDocument(name, s);
   },
   splits: () => severalPanes(),
+  menu: (id) => {
+    const s = paneSessions.get(id);
+    if (!s || s.doc.none || !s.doc.name) return [];
+    const kind = s.markdownSource ? 'md' : s.doc.kind;
+    return [
+      chrome.convertMenu(kind, (to) => {
+        // Converted from its tab, it is the document being worked on (convertTo works on the active one).
+        activate(s, { focus: false });
+        chrome.registry.perform({ kind: 'convert', to }, FORMATS[to].label);
+      }),
+    ];
+  },
   release: (id) => {
     const s = paneSessions.get(id);
     if (!s || id === 'main') return;
@@ -11686,7 +11698,7 @@ paneSystem = new PaneSystem({
 // Not in full screen, the app's or the Mac's own (where the window's buttons are gone too): no headers beyond what the panes need without the bar.
 const followTitleRow = (): void => {
   const extras = isFullScreen() || fillsScreen() ? null : chrome.titleRowExtras();
-  paneSystem?.setWindowBar(extras && { extras, inset: MAC_WINDOW_BUTTONS });
+  paneSystem?.setWindowBar(extras && { extras, chip: chrome.titleRowChip(), inset: MAC_WINDOW_BUTTONS });
 };
 followTitleRow();
 chrome.onTitleRowChange(followTitleRow);

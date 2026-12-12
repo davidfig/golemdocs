@@ -4,6 +4,7 @@
 
 import { t } from '../i18n/index.ts';
 import type { Region } from '../ui/focusRegions.ts';
+import type { PopupItem } from '../ui/popupMenu.ts';
 import { registerPaneKind, type PaneView } from './kinds.ts';
 
 /** One open document and what shows it, as a pane needs it. */
@@ -15,6 +16,8 @@ export interface DocumentSession {
   readonly viewport: HTMLElement;
   /** The document's name, or what the pane is called with none open. */
   title(): string;
+  /** Its name without the extension, as the title row shows it beside the format chip. */
+  shortTitle(): string;
   /** Gives the document the keyboard. */
   focus(): boolean;
   /** Its F6 stops (a workbook's formula bar, cells and sheet tabs; a page's bar and frame; the text). */
@@ -35,6 +38,8 @@ export interface DocumentSessions {
   splits(): boolean;
   /** Whether the document session `id` shows can be renamed from its pane's header (not a built-in page, nor one shared with you). */
   renamable(id: string): boolean;
+  /** Entries of its own at the top of the menu of the tab showing session `id` (Convert To). */
+  menu?(id: string): PopupItem[];
   /** Renames the document session `id` shows (the app cleans the name). */
   rename(id: string, name: string): void;
 }
@@ -75,6 +80,8 @@ export function registerDocumentPane(sessions: DocumentSessions): void {
           if (host.id !== DOCUMENT_PANE && shown.viewport.getAttribute('aria-label') !== name) shown.viewport.setAttribute('aria-label', name);
           return name;
         },
+        shortTitle: () => session().shortTitle(),
+        menu: () => sessions.menu?.(session().id) ?? [],
         renamable: () => sessions.renamable(session().id),
         rename: (name) => sessions.rename(session().id, name),
         focus: () => session().focus(),

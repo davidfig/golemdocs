@@ -25,7 +25,8 @@ import {
 import { CommandRegistry, type Command, type CommandSpec } from './commands.ts';
 import { announce } from './announce.ts';
 import { showToast } from './toast.ts';
-import { h, isFormField, modalOpen, segmented } from './dom.ts';
+import { h, isFormField, modalOpen, segmented, stripMnemonic } from './dom.ts';
+import type { PopupItem } from './popupMenu.ts';
 import { zoomPercent } from '../view/camera.ts';
 import { sameValue } from './sameValue.ts';
 import { format, getLocale, setLocale, t, type MessageKey } from '../i18n/index.ts';
@@ -39,7 +40,7 @@ import { choiceButton, dropdown, lineSample } from './dropdown.ts';
 import { shapePreview } from './shapePreview.ts';
 import { shapeListBox, shapeName } from './shapePicker.ts';
 import { SHAPE_IDS } from '../vector/shapes.ts';
-import { CONVERT_ORDER, FORMATS, PICTURE_CONVERT_ORDER, PICTURE_KINDS, VECTOR_CONVERT_ORDER, VECTOR_KINDS, convertTargets, formatGroup } from './formats.ts';
+import { CONVERT_ORDER, FORMATS, PICTURE_CONVERT_ORDER, PICTURE_KINDS, VECTOR_CONVERT_ORDER, VECTOR_KINDS, convertGroups } from './formats.ts';
 import { billingPanel } from './billingPanel.ts';
 import { analyticsPanel } from './analyticsPanel.ts';
 import { feedbackPanel, showFeedbackDialog } from './feedback.ts';
@@ -60,7 +61,7 @@ import { lockGuidesOn, selectAfterPencilOn, setLockGuides, setSelectAfterPencil,
 import { SCHEMES, currentAppearance, currentScheme, isDark, pagesDark, setAppearance, setScheme, toggleDark, toggleDarkPages } from './theme.ts';
 import { showCustomize, type CatalogItem } from './customize.ts';
 import { ICONS, iconElement } from './icons.ts';
-import { CommandPalette, filterEntries } from './commandPalette.ts';
+import { CommandPalette, filterEntries, type PaletteScope } from './commandPalette.ts';
 import { AccountButton } from './accountButton.ts';
 import { SyncButton } from './syncButton.ts';
 import { DocumentTitle } from './documentTitle.ts';
@@ -247,6 +248,29 @@ export class Chrome {
     return this.titleRowHidden ? [this.syncButton.el, this.accountButton.el] : null;
   }
 
+  /**
+   * With that row hidden: the format chip (".docx ▾"), which follows the document's name to its pane's tab. Null while the row
+   * shows it itself. Full screen shows neither (main.ts, followTitleRow): there, Change Document Type in the palette does its job.
+   */
+  titleRowChip(): HTMLElement | null {
+    return this.titleRowHidden ? this.formatChip.el : null;
+  }
+
+  /**
+   * Convert To, as a pane tab's menu lists it for a document of `kind` (that pane's, which may not be the active one): its formats in
+   * the same order and groups as the chip's and File › Convert To's, `kind` itself left out, each switching through `run`.
+   */
+  convertMenu(kind: DocumentKind, run: (to: DocumentKind) => void): PopupItem {
+    const items: PopupItem[] = [];
+    for (const { kinds } of convertGroups(kind)) {
+      const shown = kinds.filter((k) => k !== kind);
+      if (!shown.length) continue;
+      if (items.length) items.push('separator');
+      for (const to of shown) items.push({ label: this.registry.get(`file.convertTo.${to}`).plainLabel, run: () => run(to), disabled: !this.options.host.supports({ kind: 'convert', to }) });
+    }
+    return { label: stripMnemonic(t('chrome.file.convertTo')), items, search: t('chrome.changeType.search') };
+  }
+
   /** Calls `listener` when the row above the toolbars is hidden or shown again (titleRowExtras changes). */
   onTitleRowChange(listener: () => void): void {
     this.titleRowListeners.add(listener);
@@ -268,7 +292,7 @@ export class Chrome {
     for (const listener of this.titleRowListeners) listener();
     this.placeWindowButtons();
     if (!hidden) {
-      this.docMeta.append(this.syncButton.el);
+      this.docMeta.append(this.formatChip.el, this.syncButton.el);
       this.corner.append(this.accountButton.el);
     }
   }
@@ -659,6 +683,8 @@ export class Chrome {
       },
     );
     r.add({ id: 'tools.commandPalette', label: t('chrome.palette.label'), icon: IS_MAC ? 'commandPalette' : 'commandPaletteCtrl', shortcut: 'Mod+Shift+P', run: () => this.palette.toggle(), takesKeyboard: true });
+    // The formats to switch to, in the palette: the way to change a document's type with no title row or menus (full screen).
+    r.add({ id: 'file.changeType', label: t('chrome.file.changeType'), tooltip: t('chrome.file.changeType.tip'), run: () => this.palette.chooseType(this.typeChoices()), takesKeyboard: true, enabled: (s) => !s.nothingOpen });
     r.add({ id: 'view.customizeToolbars', label: t('chrome.view.customizeToolbars'), run: () => this.customize() });
 
     // Insert
@@ -993,14 +1019,9 @@ export class Chrome {
     // The same kinds, order and group headings as the format box.
     return sub(t('chrome.file.convertTo'), () => {
       const items: MenuItem[] = [];
-      let group: string | undefined;
-      for (const kind of convertTargets(this.state.kind)) {
-        const id = formatGroup(kind);
-        if (id !== group) {
-          group = id;
-          items.push({ type: 'heading', label: t(`menus.format.group.${id}`) });
-        }
-        items.push(cmd(`file.convertTo.${kind}`));
+      for (const { group, kinds } of convertGroups(this.state.kind)) {
+        items.push({ type: 'heading', label: t(`menus.format.group.${group}`) });
+        for (const kind of kinds) items.push(cmd(`file.convertTo.${kind}`));
       }
       return items;
     });
@@ -2168,19 +2189,10 @@ export class Chrome {
    */
   private buildDocumentMeta(): HTMLElement {
     const { host } = this.options;
-    const kinds = () => this.formatKinds();
     const chip = choiceButton(
       {
         label: t('chrome.formatBox.label'),
-        groups: () => {
-          const groups: { heading: string; values: string[] }[] = [];
-          for (const kind of kinds()) {
-            const heading = t(`menus.format.group.${formatGroup(kind)}`);
-            if (groups.at(-1)?.heading !== heading) groups.push({ heading, values: [] });
-            groups.at(-1)!.values.push(kind);
-          }
-          return groups;
-        },
+        groups: () => convertGroups(documentKind(this.state)).map(({ group, kinds }) => ({ heading: t(`menus.format.group.${group}`), values: kinds })),
         name: (kind) => FORMATS[kind as DocumentKind].label,
         // The open document's own extension when it is one of its kind's (a .wav is audio, whose first extension is .mp3).
         short: (kind) => (kind === documentKind(this.state) ? shownExtension(this.state.documentName ?? '', FORMATS[kind as DocumentKind].extensions) : (FORMATS[kind as DocumentKind].extensions[0] ?? '').toLowerCase()) || `.${kind}`,
@@ -2248,9 +2260,13 @@ export class Chrome {
     input.select();
   }
 
-  /** The switchable formats, plus the current one if it isn't switchable. */
-  private formatKinds(): (keyof typeof FORMATS)[] {
-    return convertTargets(documentKind(this.state));
+  /** What Change Document Type lists: File › Convert To's commands, under its headings. */
+  private typeChoices(): PaletteScope {
+    return {
+      label: stripMnemonic(t('chrome.file.changeType')),
+      placeholder: t('chrome.changeType.search'),
+      groups: convertGroups(documentKind(this.state)).map(({ group, kinds }) => ({ heading: t(`menus.format.group.${group}`), ids: kinds.map((k) => `file.convertTo.${k}`) })),
+    };
   }
 
   /** Lists the formats (plus the current one if it isn't switchable) and shows the current one. */

@@ -3,7 +3,7 @@
 // left keeps clear of its close, minimize and zoom buttons. docs/architecture/desktop.md, "Title bar".
 
 import type { Page } from '@playwright/test';
-import { expect, test } from '../fixtures';
+import { expect, test, type App } from '../fixtures';
 
 /** The room the window's buttons take at the left (MAC_WINDOW_BUTTONS). */
 const BUTTONS = 78;
@@ -27,6 +27,14 @@ async function macShell(page: Page, hidden: boolean): Promise<void> {
     const listen = async () => () => {};
     (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen } };
   }, hidden);
+}
+
+/** A new document, from the command (the menus in the window are hidden with the row). */
+async function newDocument(app: App): Promise<void> {
+  await app.goto('?doc=welcome');
+  await app.run('file.new');
+  await expect.poll(() => app.page.evaluate(() => window.golem.state().document)).not.toMatch(/Welcome/);
+  await app.idle();
 }
 
 const header = (page: Page) => page.locator('.wm-pane-header:not([hidden])', { has: page.getByRole('tab', { name: /Welcome to Golem Docs/ }) });
@@ -151,4 +159,44 @@ test('hidden, the window buttons are centred in what is at the top: the first to
   await app.run('view.titleBar');
   await app.idle();
   await expect.poll(last).toBe(null);
+});
+
+test('hidden, the format chip follows the name to the document tab, whose name leaves out the extension', async ({ app, page }) => {
+  await macShell(page, true);
+  await newDocument(app);
+  const name = await page.evaluate(() => window.golem.state().document);
+  const stem = name.replace(/\.[^.]+$/, '');
+  const doc = page.locator('.wm-pane-header:not([hidden])', { has: page.locator('.wm-format-chip') });
+  await expect(doc).toHaveCount(1);
+  // Right after the tabs, as it is right after the name in the row.
+  expect(await doc.locator('.wm-format-chip').evaluate((el) => el.previousElementSibling?.classList.contains('wm-pane-tabs'))).toBe(true);
+  await expect(doc.getByRole('tab', { selected: true })).toHaveText(stem);
+  await expect(doc.locator('.wm-format-chip')).toContainText('.docx');
+  // It still switches the type.
+  await doc.locator('.wm-format-chip').click();
+  await page.getByRole('option', { name: /^Markdown/ }).click();
+  await expect.poll(() => page.evaluate(() => window.golem.state().kind)).toBe('md');
+  await expect(doc.locator('.wm-format-chip')).toContainText('.md');
+  // Full screen shows nothing but the document; out of it, the chip is back on the tab.
+  await app.run('view.fullScreen');
+  await app.idle();
+  await expect(page.locator('.wm-format-chip')).toBeHidden();
+  await app.run('view.fullScreen');
+  await app.idle();
+  await expect(doc.locator('.wm-format-chip')).toBeVisible();
+  // The row shown again takes it back, and the tab (were it shown) has its whole name again.
+  await app.run('view.titleBar');
+  await app.idle();
+  await expect(page.locator('.wm-doctitle-meta .wm-format-chip')).toHaveCount(1);
+  await expect(page.locator('.wm-pane-header .wm-format-chip')).toHaveCount(0);
+});
+
+test("hidden, a document tab's menu has Convert To", async ({ app, page }) => {
+  await macShell(page, true);
+  await newDocument(app);
+  const tab = page.locator('.wm-pane-header:not([hidden])', { has: page.locator('.wm-format-chip') }).getByRole('tab', { selected: true });
+  await tab.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Convert To' }).click();
+  await page.getByRole('menuitem', { name: /^Markdown/ }).click();
+  await expect.poll(() => page.evaluate(() => window.golem.state().kind)).toBe('md');
 });

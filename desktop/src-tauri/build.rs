@@ -37,6 +37,7 @@ fn main() {
             "incoming_done",
             "link_pending",
             "clipboard_write_text",
+            "link_open_external",
             "app_log",
             "llm_providers",
             "llm_provider_save",

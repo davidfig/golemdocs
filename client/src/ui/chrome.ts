@@ -24,6 +24,7 @@ import {
 } from './actions.ts';
 import { CommandRegistry, type Command, type CommandSpec } from './commands.ts';
 import { announce } from './announce.ts';
+import { showToast } from './toast.ts';
 import { h, isFormField, modalOpen, segmented } from './dom.ts';
 import { zoomPercent } from '../view/camera.ts';
 import { sameValue } from './sameValue.ts';
@@ -66,7 +67,7 @@ import { DocumentTitle } from './documentTitle.ts';
 import { displayDocumentName, shownExtension } from '../documentName.ts';
 import { DEFAULT_LAYOUT, MOBILE_KEYS, MOBILE_PRIMARY, SEPARATOR, loadLayout, saveLayout, type ToolbarLayout } from './toolbarLayout.ts';
 import { ROW_TOOLBARS, rowCut, setToolbarsOneRow, toolbarsOneRow, type RowPart } from './toolbarRow.ts';
-import { desktopBridge, desktopMenu, isDesktopApp, macWindowButtons, showInFileManagerLabel } from '../desktop/bridge.ts';
+import { desktopBridge, desktopMenu, isDesktopApp, macWindowButtons, openExternal, showInFileManagerLabel } from '../desktop/bridge.ts';
 import { aiOn } from '../chat/enabled.ts';
 import { anyLocked, isUnlocked } from '../encryption/session.ts';
 import { decryptDocuments, documentItems, encryptDocuments, lockNow, showUnlock } from '../encryption/ui.ts';
@@ -954,7 +955,7 @@ export class Chrome {
       { id: 'help.feedback', label: t('chrome.help.feedback'), run: () => this.sendFeedback() },
       a('help.about', t('chrome.help.about', { name: this.options.appName ?? 'Golem Docs' }), { kind: 'openSample', id: 'welcome' }),
       // The marketing site (public/home), a page of its own outside the app, unless this server names its own (site.ts).
-      { id: 'help.website', label: t('chrome.help.website', { name: this.options.appName ?? 'Golem Docs' }), run: () => void window.open(siteLink('website', '/home'), '_blank', 'noopener') },
+      { id: 'help.website', label: t('chrome.help.website', { name: this.options.appName ?? 'Golem Docs' }), run: () => void openExternal(siteLink('website', '/home')).catch((e: Error) => showToast(e.message)) },
       // The website's download page, for someone using the app in a browser. Not in the desktop or iOS app
       // (already installed), nor on a server that names its own website (its installers aren't golemdocs.com's).
       { id: 'help.download', label: t('chrome.help.download'), run: () => void window.open('/home/download', '_blank', 'noopener'), visible: () => !isDesktopApp() && !site().links.website },
@@ -969,7 +970,7 @@ export class Chrome {
   /** The privacy policy or terms: this server's page if it names one (site.ts), else the built-in document. */
   private openLegal(page: 'privacy' | 'terms', label: string): void {
     const link = site().links[page];
-    if (link) window.open(link, '_blank', 'noopener');
+    if (link) void openExternal(link).catch((e: Error) => showToast(e.message));
     else this.registry.perform({ kind: 'openSample', id: page }, label);
   }
 

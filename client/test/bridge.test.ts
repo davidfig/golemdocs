@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { copyText, desktopBridge, fileManagerName, fromBase64, isMissingCommand, linkBridge, LlmError, llmBridge, macPrinter, macWindowButtons, ShellTooOldError, toBase64 } from '../src/desktop/bridge.ts';
+import { copyText, desktopBridge, fileManagerName, fromBase64, isMissingCommand, linkBridge, LlmError, llmBridge, macPrinter, macWindowButtons, openExternal, ShellTooOldError, toBase64 } from '../src/desktop/bridge.ts';
 import { incomingBridge } from '../src/desktop/incoming.ts';
 
 /** A shell with only the commands in `have`; any other call rejects the way Tauri does. */
@@ -359,4 +359,32 @@ test('Ollama calls send their JSON to the shell, parse its answers and pass on i
 
 test('model calls are not offered in a browser', () => {
   assert.equal(llmBridge(), null);
+});
+
+test('a link opens in the system browser through the desktop shell, and a shell without the command says to update', async () => {
+  const opened: string[] = [];
+  const g = globalThis as Record<string, unknown>;
+  g.__TAURI__ = { core: { invoke: async (command: string, args: { url: string }) => void opened.push(`${command}:${args.url}`) } };
+  await openExternal('https://example.com/a?b=1&c=2');
+  assert.deepEqual(opened, ['link_open_external:https://example.com/a?b=1&c=2']);
+  shell({});
+  await assert.rejects(openExternal('https://example.com'), ShellTooOldError);
+  shell({ link_open_external: Promise.reject('Not a web address: file:///x') });
+  await assert.rejects(openExternal('https://example.com'), /Not a web address/);
+});
+
+test('in a browser a link opens in a new tab', async () => {
+  const g = globalThis as Record<string, unknown>;
+  const had = 'window' in g;
+  const tabs: unknown[][] = [];
+  if (!had) g.window = g;
+  const before = (g.window as Record<string, unknown>).open;
+  (g.window as Record<string, unknown>).open = (...args: unknown[]) => void tabs.push(args);
+  try {
+    await openExternal('https://example.com');
+    assert.deepEqual(tabs, [['https://example.com', '_blank', 'noopener,noreferrer']]);
+  } finally {
+    (g.window as Record<string, unknown>).open = before;
+    if (!had) delete g.window;
+  }
 });

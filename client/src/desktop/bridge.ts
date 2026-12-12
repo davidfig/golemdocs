@@ -470,6 +470,20 @@ export function linkBridge(): { pending(): Promise<string[]> } | null {
 }
 
 /**
+ * Opens a web, mail or phone address outside the app: in a new tab, or in the desktop app (whose web view does nothing with
+ * `window.open`) in the system's browser through the shell (`link_open_external`). Rejects with `ShellTooOldError` in a shell
+ * without the command.
+ */
+export async function openExternal(url: string): Promise<void> {
+  const core = tauriCore();
+  if (!core) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  await needsNewerShell(() => core.invoke<void>('link_open_external', { url: new URL(url, globalThis.location?.href).href }));
+}
+
+/**
  * Puts text on the clipboard. In the Mac app a command from the menu bar is no click in the page, so the web view refuses the
  * page's own clipboard: the shell copies it (`clipboard_write_text`). Anywhere else, or in an older shell, the page's own.
  */

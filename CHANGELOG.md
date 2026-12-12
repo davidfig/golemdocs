@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.66.1 - Unreleased
+
+### Fixed
+
+- In the desktop app, links open again: Open link on a hyperlink's card, Ctrl+click (⌘+click), links in HTML pages, and Help › Website now open in your browser or mail app. Needs the new desktop app (Help › Check for Updates).
+
 ## 0.66.0 - 2026-12-11
 
 ### Added

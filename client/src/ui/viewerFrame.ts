@@ -2,6 +2,7 @@
 // by message as any host sends them, with this app's look (dark pages, high contrast, Screen Reader Mode, language). The trash preview
 // is this.
 
+import { openExternal } from '../desktop/bridge.ts';
 import { getLocale } from '../i18n/index.ts';
 import { readFromViewer, type ToViewer } from '../viewer/protocol.ts';
 import { h } from './dom.ts';
@@ -9,6 +10,7 @@ import { kindFromName } from './formats.ts';
 import { screenReaderOn } from './screenReader.ts';
 import { currentScheme, pagesDark } from './theme.ts';
 import { savedViewMode } from './viewMode.ts';
+import { showToast } from './toast.ts';
 
 /** The viewer page, waiting for a file by message. */
 export const VIEWER_FRAME = '/view?frame';
@@ -62,7 +64,7 @@ export function viewerFrame(
         on.failed(message.message);
         break;
       case 'golemdocs:link':
-        window.open(message.url, '_blank', 'noopener,noreferrer');
+        void openExternal(message.url).catch((e: Error) => showToast(e.message));
         break;
       case 'golemdocs:key':
         if (message.key === 'Escape') on.escape();

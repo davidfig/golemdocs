@@ -150,7 +150,7 @@ import { cleanDocumentName } from './documentName.ts';
 import { PropertiesDialog } from './ui/propertiesDialog.ts';
 import { TrashActions } from './ui/trashActions.ts';
 import { VaultDialog } from './ui/vaultDialog.ts';
-import { copyText, desktopBridge, desktopUpdater, isDesktopApp, linkBridge } from './desktop/bridge.ts';
+import { copyText, desktopBridge, desktopUpdater, isDesktopApp, linkBridge, openExternal } from './desktop/bridge.ts';
 import { printPdf } from './ui/printPdf.ts';
 import { vaultMemory } from './desktop/vaultMemory.ts';
 import { findInManifest, folderName, headingsAbove, makeLink, parseLink, pathInVault, revealPath, sectionHeadings, shownText, vaultMatches } from './desktop/vaultLink.ts';
@@ -5434,7 +5434,8 @@ const EMPTY_TEXT = new Set<DocumentKind>(['md', 'txt', 'mediawiki', 'textile', '
 function followLink(url: string): void {
   const page = builtInPageAt(url);
   if (page) openSource(page);
-  else if (opensLink(url)) window.open(url, '_blank', 'noopener,noreferrer');
+  // In the desktop app the system's browser opens it: its web view ignores `window.open`.
+  else if (opensLink(url)) void openExternal(url).catch((error: unknown) => reportError((error as Error)?.message ?? String(error)));
   else if (parseDocAddress(url)) {
     const address = parseDocAddress(url)!;
     void openDocumentLink(address.title, address.section);

@@ -116,6 +116,7 @@ fn builder() -> tauri::Builder<tauri::Wry> {
             update::update_install,
             link::link_pending,
             link::clipboard_write_text,
+            link::link_open_external,
             incoming::incoming_pending,
             incoming::incoming_read,
             incoming::incoming_done,

@@ -114,9 +114,51 @@ pub fn clipboard_write_text(text: String) -> Result<(), String> {
     }
 }
 
+/// Whether an address may be handed to the system to open: a web page, mail, a phone number or FTP, the kinds the page lets
+/// a link follow (`SAFE` in client/src/ui/linkDialog.ts). Never a file, an app's own scheme or anything with a space or a
+/// control character in it.
+pub fn external_address(url: &str) -> bool {
+    let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+    matches!(scheme.as_deref(), Some("http" | "https" | "mailto" | "tel" | "ftp")) && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Opens a link of the document in the system's browser (mail app...): the web view does nothing with the page's own
+/// `window.open`. The address goes as one argument, never through a shell.
+#[tauri::command]
+pub fn link_open_external(url: String) -> Result<(), String> {
+    if !external_address(&url) {
+        return Err(format!("Not a web address: {url}"));
+    }
+    let mut command = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(target_os = "windows") {
+        // Not `cmd /C start`: cmd would read the `&` of a query string as the start of another command.
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    command.arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_web_mail_phone_and_ftp_addresses_are_opened() {
+        assert!(external_address("https://example.com/a?b=1&c=2"));
+        assert!(external_address("HTTP://example.com"));
+        assert!(external_address("mailto:a@example.com"));
+        assert!(external_address("tel:+15551234"));
+        assert!(!external_address("file:///etc/passwd"));
+        assert!(!external_address("/Applications/Calculator.app"));
+        assert!(!external_address("javascript:alert(1)"));
+        assert!(!external_address("golemdocs://open?file=a.md"));
+        assert!(!external_address("https://example.com/a b"));
+        assert!(!external_address("https://example.com/\n--args"));
+    }
 
     #[test]
     fn links_are_taken_once_and_a_repeat_is_dropped() {

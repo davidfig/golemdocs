@@ -1,7 +1,7 @@
 // The shared controls from the keyboard and to a screen reader (docs/architecture/accessibility.md): colour swatches by
 // name, segmented choices as radio groups, and the layers panel as a tree.
 
-import { expect, test, type App } from '../fixtures';
+import { expect, MOD, test, type App } from '../fixtures';
 import { importFile } from '../files/helpers';
 
 const DRAWING = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200">
@@ -106,5 +106,26 @@ test.describe('Tools › Options', () => {
     await expect(app.page.getByRole('dialog', { name: 'Options' }).getByRole('tab', { name: 'Editing' })).toHaveAttribute('aria-selected', 'true');
     await app.page.getByRole('dialog', { name: 'Options' }).getByRole('tab', { name: 'Live Blocks' }).click();
     await expect(app.page.getByRole('tabpanel', { name: 'Live Blocks' }).getByRole('button', { name: 'Update in the background up to' })).toBeVisible();
+  });
+});
+
+test.describe('Change Document Type', () => {
+  test('in full screen, the keyboard alone changes the document type: the palette, Change Document Type, a search, Enter', async ({ app }) => {
+    const { page } = app;
+    await app.blank();
+    await app.run('view.fullScreen');
+    await app.idle();
+    await page.keyboard.press(`${MOD}+Shift+P`);
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await expect(palette.getByRole('combobox', { name: 'Search commands' })).toBeFocused();
+    await page.keyboard.type('change document type');
+    await page.keyboard.press('Enter');
+    const types = page.getByRole('dialog', { name: 'Change Document Type…' });
+    const box = types.getByRole('combobox', { name: 'Search formats' });
+    await expect(box).toBeFocused();
+    await expect(box).toHaveAttribute('aria-controls', /.+/);
+    await page.keyboard.type('markdown');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.evaluate(() => window.golem.state().kind)).toBe('md');
   });
 });

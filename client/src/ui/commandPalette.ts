@@ -213,7 +213,9 @@ export class CommandPalette {
         heading(t('chrome.palette.all'));
         entries.forEach(add);
       }
-      setActive(rows.length ? 0 : -1);
+      // A scoped list starts on the first row that can be picked (not the document's own type, listed first and greyed).
+      const first = scoped ? rows.findIndex((r) => r.entry.enabled()) : 0;
+      setActive(rows.length ? Math.max(0, first) : -1);
     };
 
     // How many rows a search found is said once typing pauses, since the list shows it only to the eye.

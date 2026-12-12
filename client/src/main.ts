@@ -29,6 +29,7 @@ import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/u
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
 import { cloudAtLeast, conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
 import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
+import { MAX_SHOWN, RecentDocs, resolve as resolveRecent, type RecentIds } from './recentDocs.ts';
 import {
   adoptGuestDocuments,
   releaseToGuest,
@@ -2328,6 +2329,61 @@ const unread = new UnreadStore({
 onOwnUpload((doc, base) => unread.ownSave(doc, base));
 unread.start();
 
+/**
+ * The documents opened lately, newest first (recentDocs.ts): the Files sidebar's Recent and File › Open Recent. Kept in this browser,
+ * one list per person signed in (and one signed out), and in the account for people with sync, so every device shares one list.
+ */
+const recent = new RecentDocs({ owner: () => signedIn?.id ?? null, active: () => account !== null });
+recent.start();
+
+/** The ids an open document is known by, for Recent; null for what isn't one of the person's documents (help, nothing open, a picture taken out to edit). */
+function recentIdsOf(doc: OpenDocument): RecentIds | null {
+  if (doc.builtIn || doc.none || doc.detour || doc.inPlace) return null;
+  const cloud = doc.shared?.id ?? (doc.localId ? library.local.find((l) => l.id === doc.localId)?.cloudId : undefined) ?? undefined;
+  const ids: RecentIds = { ...(doc.localId && { local: doc.localId }), ...(cloud && { cloud }) };
+  return ids.local || ids.cloud ? ids : null;
+}
+
+/** What each open document was last noted as, and when it was opened: a document is noted again only when it is known by new ids (saved for the first time, uploaded). */
+const recentNoted = new WeakMap<OpenDocument, { key: string; at: number }>();
+
+/** Notes every document opened in any pane since last time (called whenever what is open, or what the library knows of it, changes). */
+function noteRecent(): void {
+  // Not before it is known who is signed in: whose list it goes in depends on it.
+  if (!userKnown) return;
+  for (const doc of openDocuments()) {
+    const ids = recentIdsOf(doc);
+    if (!ids) continue;
+    const key = `${ids.local ?? ''}|${ids.cloud ?? ''}`;
+    const was = recentNoted.get(doc);
+    if (was?.key === key) continue;
+    const at = was?.at ?? Date.now();
+    recentNoted.set(doc, { key, at });
+    recent.opened(ids, at);
+  }
+}
+
+/** A document in Recent that is only in this browser there, and has since been uploaded (after signing in, say): the account hears of its open too. */
+function linkRecent(): void {
+  for (const item of recent.items) {
+    if (!item.local || item.cloud) continue;
+    const cloud = library.local.find((l) => l.id === item.local)?.cloudId;
+    if (cloud) recent.linked(item.local, cloud);
+  }
+}
+library.subscribe(linkRecent);
+
+/** Recent's documents as the library has them now (what it no longer has left out), newest first. */
+function recentEntries(max = MAX_SHOWN): { entry: LibraryEntry; at: number }[] {
+  const byLocal = new Map<string, LibraryEntry>();
+  const byCloud = new Map<string, LibraryEntry>();
+  for (const e of library.entries) {
+    if (e.local) byLocal.set(e.local.id, e);
+    if (e.cloud) byCloud.set(e.cloud.id, e);
+  }
+  return resolveRecent(recent.items, (i) => (i.local ? byLocal.get(i.local) : undefined) ?? (i.cloud ? byCloud.get(i.cloud) : undefined), (e) => e.key, max);
+}
+
 /** Whether the updates of a document (by its id in the account) are tracked: turned off for it or a folder it is in, it is never unread. */
 function updatesTracked(id: string): boolean {
   const entry = library.entries.find((e) => e.cloud?.id === id);
@@ -2559,6 +2615,8 @@ async function connect(lookup: Promise<User | null> = currentUser()): Promise<vo
     await adoptGuestFolders().catch(() => {});
     const adopted = await adoptGuestDocuments(account.id).catch(() => []);
     if (adopted.length) notify(t('app.adopted', { count: adopted.length }));
+    // What they opened signed out, of the documents now theirs, joins their Recent.
+    recent.adoptGuest(adopted);
   }
   // Someone else's documents (or none, signed out): the library starts again from theirs.
   if ((account?.id ?? null) !== drawnFor) {
@@ -2566,6 +2624,7 @@ async function connect(lookup: Promise<User | null> = currentUser()): Promise<vo
     unread.reset();
   }
   void unread.load();
+  void recent.load();
   drawnFor = account?.id ?? null;
   await refreshLibrary();
   void connectVault();
@@ -2801,6 +2860,7 @@ function syncStatus(): SyncStatus {
 }
 
 function showSync(): void {
+  noteRecent();
   filesPanel.mark();
   markOpenSeen();
   chrome.update({ sync: syncStatus() });
@@ -7843,7 +7903,8 @@ const chromeHost = createChromeHost({
   subscribe,
   manageSubscription,
   clearLocalData,
-  saved: () => library.entries.map((e) => ({ id: sourceOf(e), label: e.name.replace(/&/g, '&&'), ...(unread.isUnread(e) && { unread: true }) })),
+  // File › Open Recent: the documents opened lately, as the Files sidebar's Recent lists them.
+  saved: () => recentEntries().map(({ entry: e }) => ({ id: sourceOf(e), label: e.name.replace(/&/g, '&&'), ...(unread.isUnread(e) && { unread: true }) })),
   history: (direction) => navTargets(direction).map(({ delta, doc }) => ({ delta, label: navLabel(doc) })),
   canGoHistory: (direction) => navTargets(direction).length > 0,
   goHistory: navGo,
@@ -10806,7 +10867,14 @@ const filesPanel = new FilesPanel({
   current: openDocumentIds,
   focusEditor: focusInput,
   projects: { available: aiOn, fill: fillProject },
+  recent: {
+    entries: () => recentEntries(),
+    refresh: () => void recent.load(),
+    remove: (entries) => recent.remove(entries.map((e) => ({ ...(e.local && { local: e.local.id }), ...(e.cloud && { cloud: e.cloud.id }) }))),
+    clear: () => recent.clear(),
+  },
 }, library);
+recent.subscribe(() => filesPanel.recentChanged());
 unread.subscribe(() => {
   filesPanel.unreadChanged();
   dashboard.unreadChanged();

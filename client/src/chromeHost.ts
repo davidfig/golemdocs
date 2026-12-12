@@ -194,7 +194,7 @@ export interface AppHooks {
   importZip(file: File): Promise<void>;
   /** Import the documents in a folder picked from the computer, keeping its folders. */
   importPicked(files: FileList): Promise<void>;
-  /** The user's documents (ids are sources: `local:…` or `cloud:…`). */
+  /** The documents opened lately, newest first, for File › Open Recent (ids are sources: `local:…` or `cloud:…`; recentDocs.ts). */
   saved(): Sample[];
   /** Go Back (`-1`) and Go Forward (`1`): the documents they can go to, nearest first, and how far through the history each is. */
   history(direction: -1 | 1): HistoryStep[];

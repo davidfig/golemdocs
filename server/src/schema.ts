@@ -172,4 +172,12 @@ export const USER_MIGRATIONS: string[][] = [
        muted_at INTEGER NOT NULL
      )`,
   ],
+  // 18: the documents the person opened lately, on any of their devices (recent.ts): `opened_at` is when they last opened it (the
+  // server's clock; a device says how long ago it opened it). Newest first, it is the Files sidebar's Recent and File › Open Recent.
+  [
+    `CREATE TABLE recent_opens (
+       doc_id    TEXT PRIMARY KEY,
+       opened_at INTEGER NOT NULL
+     )`,
+  ],
 ];

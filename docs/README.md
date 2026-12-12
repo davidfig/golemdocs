@@ -29,6 +29,7 @@ Start with the [architecture overview](architecture.md): the goals, the packages
 | Doc | Covers |
 | --- | --- |
 | [track-changes.md](track-changes.md) | Changes shown in the document itself: removed text drawn where it was, accepting and rejecting changes; the plan for Track Changes in Word files |
+| [recent.md](recent.md) | Recent: the documents opened lately, kept in this browser and, with sync, in the account so every device shares one list |
 | [unread.md](unread.md) | Unread documents: what changed since the person last looked, kept in the account so every device agrees; what counts as the person's own |
 | [history.md](history.md) | Version history (this browser's and the account's), the shared retention rules, and the trash |
 | [chunked-storage.md](chunked-storage.md) | Content-defined chunking and delta uploads for files of 2 MiB or more |

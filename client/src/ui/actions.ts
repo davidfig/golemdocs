@@ -799,7 +799,7 @@ export interface ChromeHost {
   openEntry?(): import('../sync.ts').LibraryEntry | null;
   /** Samples for Help ▸ Open Sample, read each time the menu opens. */
   samples?(): Sample[];
-  /** The user's documents, for File ▸ Open Recent. */
+  /** The documents opened lately, newest first, for File › Open Recent (recentDocs.ts). */
   saved?(): Sample[];
   /** File › Go Back (`-1`) and Go Forward (`1`): the documents they can go to, nearest first (none: the command is greyed out). */
   history?(direction: -1 | 1): HistoryStep[];

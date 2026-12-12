@@ -1,4 +1,4 @@
-// What the dashboard and File ▸ Open Recent list. Signed out, that is the documents saved in this
+// What the dashboard and the Files sidebar list. Signed out, that is the documents saved in this
 // browser. Signed in, it is the account's documents: the cloud's catalogue, matched up with the
 // copies this browser keeps of them (and any not uploaded yet).
 //

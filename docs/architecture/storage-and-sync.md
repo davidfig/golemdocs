@@ -20,7 +20,7 @@ Documents live in the browser's IndexedDB first. Signed out they never leave the
                             v
               LibraryStore (libraryStore.ts)  = mergeLibrary(local copies, cloud catalogue)  (sync.ts)
                             ^
-        Documents screen, Files Sidebar, File > Open Recent all read this one copy
+        Documents screen, Files Sidebar (and Recent, File > Open Recent: recentDocs.ts) all read this one copy
 ```
 
 An autosave waits for a pause in typing, and the document is in the layout worker, so a page going away can't wait for a last save. The [edit journal](../edit-journal.md) keeps the edits since the last save in `localStorage` and replays them on opening. Each save records how far through the journal it reaches (`SavedInfo.journal`), in the same IndexedDB transaction as its bytes, and any other write of the copy clears that. The open document's undo steps are written in that transaction too, and any other write drops them ([undo-history.md](../undo-history.md)).
@@ -128,4 +128,4 @@ An encrypted document ([encrypted-folders.md](../encrypted-folders.md)) is kept 
 
 ## Related docs
 
-[Version history and the trash](../history.md) · [Unread documents](../unread.md) (each upload from this app is the person's own and marked seen; `uploaded` in `library.ts`) · [Formats](formats.md) (what is inside a stored `.wdoc`) · [Server](server.md) · [Collaboration](collaboration.md) · [Chunked storage](../chunked-storage.md) · [Text files](../text-files.md) · [Rendering](rendering.md) · [UI](ui.md)
+[Version history and the trash](../history.md) · [Recent](../recent.md) (the documents opened lately, in the account with sync) · [Unread documents](../unread.md) (each upload from this app is the person's own and marked seen; `uploaded` in `library.ts`) · [Formats](formats.md) (what is inside a stored `.wdoc`) · [Server](server.md) · [Collaboration](collaboration.md) · [Chunked storage](../chunked-storage.md) · [Text files](../text-files.md) · [Rendering](rendering.md) · [UI](ui.md)

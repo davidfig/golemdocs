@@ -6,10 +6,12 @@
 
 - Change Document Type… in the command palette (⌘⇧P, Ctrl+Shift+P elsewhere) lists the formats to switch the document to, so you can change its type even in full screen, with the menus and toolbars hidden.
 - Right-click a document's tab for Convert To.
+- Recent, at the bottom of the Files sidebar above Trash, lists the documents you opened lately, newest first. With sync it follows your account, so a document you open on one computer is at the top on your other computers and your phone. Right-click a document in it for Remove from Recent, or Recent itself for Clear Recent.
 
 ### Changed
 
 - With the Mac app's title bar hidden, the document's format (".docx ▾") now sits right after its name on the document's tab, so you can still change its type there.
+- File › Open Recent lists the documents you opened lately, the same ones as Recent in the Files sidebar, instead of every document by when it last changed.
 
 ### Fixed
 

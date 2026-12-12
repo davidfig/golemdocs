@@ -191,6 +191,8 @@ export const ICONS: Record<string, string> = {
       `<path d="M3.5 7h17" stroke-width="2"/><path d="M9 7V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1V7" fill="${PAPER}"/>` +
       `<path d="M10 11v6M14 11v6" stroke="${RED}" stroke-width="1.8"/>`,
   ),
+  // A clock: the documents opened lately (Recent, in the Files sidebar).
+  recent: svg(`<circle cx="12" cy="12" r="8.5" fill="${SKY}"/><path d="M12 7v5l3.5 2.2" stroke-width="2"/>`),
   share: svg(
     `<circle cx="6.5" cy="12" r="2.8" fill="${BLUE}"/><circle cx="17.5" cy="6" r="2.8" fill="${GREEN}"/><circle cx="17.5" cy="18" r="2.8" fill="${PINK}"/>` +
       `<path d="M9 10.6l6-3.2M9 13.4l6 3.2" stroke-width="1.8"/>`,

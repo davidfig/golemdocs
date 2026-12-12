@@ -17,6 +17,7 @@ import { handlePreferences } from './preferences.ts';
 import { handleScriptClaims } from './scriptClaims.ts';
 import { handleLiveMarker } from './liveMarker.ts';
 import { handleReading } from './reading.ts';
+import { handleRecent } from './recent.ts';
 import { handleChanges, handleSeen, handleSeenComments } from './seen.ts';
 import { Room } from './room.ts';
 import { Relay, joinRelay } from './relay.ts';
@@ -262,6 +263,13 @@ const routes: ExportedHandler = {
         }
         const { syncing, ownDb } = await ownStorage(env, userId, request.method);
         return await handleReading(request, url, ownDb, syncing);
+      }
+
+      // GET/POST /api/recent: the documents the user opened lately, on any device (recent.ts).
+      if (path === '/api/recent') {
+        if (!cloudStorageConfigured(env)) return json({ kept: false, opened: [], now: Date.now() });
+        const { syncing, ownDb } = await ownStorage(env, userId, request.method);
+        return await handleRecent(request, ownDb, syncing);
       }
 
       // The rest are the user's folders (folders.ts) and documents (documents.ts).

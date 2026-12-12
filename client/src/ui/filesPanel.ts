@@ -3,6 +3,8 @@
 // and close; a document opens in the editor. It lists what the dashboard does (see sync.ts).
 // Trash is pinned below the tree, always in view: a document or folder dragged onto it is deleted,
 // and opening it shows what was deleted in place of the tree (trashActions.ts), with a way back.
+// Above it, Recent lists the documents opened lately, on any device (recentDocs.ts), and Unread what
+// changed since the person last looked (docs/unread.md): each shows in the tree's place the same way.
 
 import { takeDropped, type Dropped } from '../storage/droppedFiles.ts';
 import { warmOnHover } from './warmOnHover.ts';
@@ -30,6 +32,7 @@ import { canMark, entryUpdatesItem, folderUpdatesItem, type UpdatesHost } from '
 import type { DocumentKind } from './actions.ts';
 import { parseFilesView, ScrollRestore, type FilesView } from './scrollRestore.ts';
 import { iconElement } from './icons.ts';
+import { relativeTime } from './dashboardFormat.ts';
 import type { TrashActions } from './trashActions.ts';
 import { trashKey, type TrashItem } from '../trash.ts';
 import './fileRows.css';
@@ -83,6 +86,17 @@ export interface FilesPanelHost {
     mark(entries: LibraryEntry[], read: boolean): void;
     markAll(): void;
   };
+  /** The documents opened lately, on any device (recentDocs.ts): listed newest first under Recent, pinned above Trash. */
+  recent?: {
+    /** What Recent lists, with when each was opened. */
+    entries(): { entry: LibraryEntry; at: number }[];
+    /** Reads the list again (another device may have opened something). */
+    refresh(): void;
+    /** Remove from Recent. */
+    remove(entries: LibraryEntry[]): void;
+    /** Clear Recent. */
+    clear(): void;
+  };
   /** New Project (docs/ai-chat.md, Projects): whether it is offered (where chats are), and writing a new project's Project.md. */
   projects?: { available(): boolean; fill(folderId: string): Promise<void> };
 }
@@ -125,8 +139,10 @@ export class FilesPanel {
   private inTrash = false;
   /** Pinned above Trash: what changed since the person last looked, opened in place of the tree (docs/unread.md). */
   private readonly unreadEntry = h('button', { class: 'wm-files-trash-entry wm-files-unread-entry', attrs: { type: 'button' } }, h('span', { class: 'icon' }, h('span', { class: 'wm-files-dot' })), h('span', { class: 'wm-files-name' }));
-  /** Looking at the unread documents rather than the tree. */
-  private inUnread = false;
+  /** Pinned above Trash: the documents opened lately, opened in place of the tree. */
+  private readonly recentEntry = h('button', { class: 'wm-files-trash-entry wm-files-recent-entry', attrs: { type: 'button' } }, iconElement('recent'), h('span', { class: 'wm-files-name', text: t('panels.files.recentEntry') }));
+  /** A list shown in place of the tree: the unread documents, or the ones opened lately. */
+  private list: 'unread' | 'recent' | null = null;
   /** What the Unread list has shown since it was opened (`shownKey`): a document read meanwhile stays (no longer marked) until it is left. */
   private unreadShown = new Set<string>();
   /** Trash was just opened before it was listed: the keyboard goes to its first document once there is one. */
@@ -182,8 +198,10 @@ export class FilesPanel {
     this.inTrash = this.loadView().trash;
     this.collapse.addEventListener('click', () => this.collapseAll());
     this.addFolder.addEventListener('click', () => this.newFolderHere());
-    this.back.addEventListener('click', () => (this.inUnread ? this.leaveUnread() : this.leaveTrash()));
+    this.back.addEventListener('click', () => (this.list ? this.leaveList() : this.leaveTrash()));
     this.unreadEntry.addEventListener('click', () => this.enterUnread());
+    this.recentEntry.addEventListener('click', () => this.enterRecent());
+    onContextMenu(this.recentEntry, (e) => this.menuAt(e.clientX, e.clientY, [{ label: t('panels.files.openItem'), run: () => this.enterRecent() }, this.clearRecentItem()], this.recentEntry));
     onContextMenu(this.unreadEntry, (e) => this.menuAt(e.clientX, e.clientY, [{ label: t('panels.files.openItem'), run: () => this.enterUnread() }, this.markAllItem()], this.unreadEntry));
     // The pane's bar holds these buttons, outside the panel: Escape on one does what it does in the panel.
     for (const button of [this.back, this.addFolder, this.collapse])
@@ -196,7 +214,8 @@ export class FilesPanel {
     onContextMenu(this.trashEntry, (e) => this.menuAt(e.clientX, e.clientY, [{ label: t('panels.files.openItem'), run: () => this.enterTrash() }, this.host.trash.emptyItem()], this.trashEntry));
     this.makeTrashTarget(this.trashEntry);
     this.emptyTrash.addEventListener('click', () => void this.host.trash.emptyAll());
-    this.el.append(this.notice, this.empty, this.tree, this.trashView, this.unreadEntry, this.trashEntry);
+    this.el.append(this.notice, this.empty, this.tree, this.trashView, this.unreadEntry, this.recentEntry, this.trashEntry);
+    this.recentEntry.hidden = !host.recent;
     this.notice.hidden = true;
     // Right click, or a long press on a touch screen.
     onContextMenu(this.el, (e) => {
@@ -266,7 +285,7 @@ export class FilesPanel {
   /** Shows what was deleted in place of the tree, with the keyboard on the first of it (or on the way back, if there is none). */
   private enterTrash(): void {
     this.clearPicked();
-    this.inUnread = false;
+    this.list = null;
     this.inTrash = true;
     this.saveView();
     this.render();
@@ -292,22 +311,53 @@ export class FilesPanel {
 
   /** Shows the unread documents, newest first, in place of the tree. */
   private enterUnread(): void {
+    this.unreadShown = new Set(this.unreadEntries().map(shownKey));
+    this.enterList('unread');
+  }
+
+  /** Shows the documents opened lately, newest first, in place of the tree, and asks the account whether another device opened any. */
+  private enterRecent(): void {
+    this.enterList('recent');
+    this.host.recent?.refresh();
+  }
+
+  private enterList(list: 'unread' | 'recent'): void {
     if (this.inTrash) this.leaveTrash();
     this.clearPicked();
-    this.inUnread = true;
-    this.unreadShown = new Set(this.unreadEntries().map(shownKey));
+    this.list = list;
     this.render();
     (this.tree.querySelector<HTMLElement>('.wm-files-row') ?? this.back).focus();
   }
 
-  /** Back to the tree, with the keyboard on Unread (or Trash, when nothing is unread any more). */
-  private leaveUnread(): void {
+  /** Back to the tree, with the keyboard on the entry the list was opened from (Trash, when Unread has gone with nothing unread). */
+  private leaveList(): void {
+    const from = this.list === 'recent' ? this.recentEntry : this.unreadEntry;
     this.clearPicked();
-    this.inUnread = false;
+    this.list = null;
     this.unreadShown.clear();
     this.render();
-    (this.unreadEntry.hidden ? this.trashEntry : this.unreadEntry).focus();
+    (from.hidden ? this.trashEntry : from).focus();
   }
+
+  /** What Recent lists changed (opened here, or on another device): it shows again. */
+  recentChanged(): void {
+    if (this.visible && this.list === 'recent') this.render();
+  }
+
+  /** Clear Recent, for the menus of Recent and its rows. */
+  private clearRecentItem(): PopupItem {
+    return { label: t('panels.files.clearRecent'), run: () => this.host.recent?.clear(), disabled: !this.host.recent?.entries().length };
+  }
+
+  /** The Recent list: each document at the top level, newest first, with when it was opened. */
+  private recentRows(): TreeRow<LibraryEntry>[] {
+    const shown = this.host.recent?.entries() ?? [];
+    this.openedAt = new Map(shown.map(({ entry, at }) => [entry.key, at]));
+    return shown.map(({ entry }) => ({ kind: 'file', item: entry, depth: 0 }));
+  }
+
+  /** When each document Recent lists was opened, as last drawn. */
+  private openedAt = new Map<string, number>();
 
   /** The unread documents, newest first. */
   private unreadEntries(): LibraryEntry[] {
@@ -389,7 +439,7 @@ export class FilesPanel {
       field && this.renaming ? { id: this.renaming, value: field.value, start: field.selectionStart ?? field.value.length, end: field.selectionEnd ?? field.value.length } : null;
     const focused = this.el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.row : undefined;
     const here = this.host.current();
-    const rows = this.inUnread ? this.unreadRows() : treeRows(this.folders, this.entries, this.expanded);
+    const rows = this.list === 'unread' ? this.unreadRows() : this.list === 'recent' ? this.recentRows() : treeRows(this.folders, this.entries, this.expanded);
     const unreadFolders = this.host.unread?.active() ? this.host.unread.folders() : null;
     this.unreadFolders = unreadFolders;
     const ids = new Set(rows.map((row) => (row.kind === 'folder' ? `f:${row.folder.id}` : `d:${row.item.key}`)));
@@ -398,10 +448,11 @@ export class FilesPanel {
     // Only folders that show count: an id kept for a folder since deleted or moved away leaves nothing to collapse.
     this.anyOpen = rows.some((row) => row.kind === 'folder' && row.open);
     this.collapse.disabled = !this.anyOpen;
-    this.empty.textContent = this.inUnread ? t('panels.files.nothingUnread') : t('panels.files.empty');
+    this.empty.textContent = this.list === 'unread' ? t('panels.files.nothingUnread') : this.list === 'recent' ? t('panels.files.nothingRecent') : t('panels.files.empty');
     this.empty.hidden = rows.length > 0 || this.inTrash;
     const count = this.unreadEntries().length;
-    this.unreadEntry.hidden = this.inTrash || this.inUnread || count === 0;
+    this.unreadEntry.hidden = this.inTrash || this.list !== null || count === 0;
+    this.recentEntry.hidden = !this.host.recent || this.inTrash || this.list !== null;
     this.unreadEntry.querySelector('.wm-files-name')!.textContent = t('panels.files.unreadEntry', { count });
     this.showWhere();
     if (this.inTrash) this.renderTrash();
@@ -483,12 +534,13 @@ export class FilesPanel {
       el.classList.add('wm-files-unread');
       el.append(h('span', { class: 'wm-files-dot', attrs: { 'aria-hidden': 'true' } }));
     }
-    const notes = [isUnread ? (folder ? t('panels.files.folderHasUnread') : t('panels.files.unread')) : '', !folder && this.inUnread ? this.whereIs(row.item) : ''].filter(Boolean);
+    // In Unread and Recent every document is at the top level: where it is (and, in Recent, when it was opened) is said instead.
+    const listed = !folder && this.list !== null;
+    const opened = listed && this.list === 'recent' && this.openedAt.has(row.item.key) ? t('panels.files.openedWhen', { when: relativeTime(this.openedAt.get(row.item.key)!) }) : '';
+    const where = listed ? this.whereIs(row.item) : '';
+    const notes = [isUnread ? (folder ? t('panels.files.folderHasUnread') : t('panels.files.unread')) : '', where, opened].filter(Boolean);
     if (notes.length) el.setAttribute('aria-description', notes.join(', '));
-    if (!folder && this.inUnread) {
-      const where = this.whereIs(row.item);
-      if (where) el.title = `${name}\n${where}`;
-    }
+    if (where || opened) el.title = [name, where, opened].filter(Boolean).join('\n');
     el.style.paddingLeft = `${6 + row.depth * 18}px`;
     this.showPickedOn(el);
     if (folder) el.setAttribute('aria-expanded', String(row.open));
@@ -549,14 +601,14 @@ export class FilesPanel {
   /** Shows the documents or Trash, and the header for whichever it is. */
   private showWhere(): void {
     const trash = this.inTrash;
-    const away = trash || this.inUnread;
+    const away = trash || this.list !== null;
     this.tree.hidden = trash;
     this.trashView.hidden = !trash;
     this.trashEntry.hidden = away;
     this.back.hidden = !away;
     this.collapse.hidden = away;
     this.addFolder.hidden = away;
-    const heading = trash ? t('trash.title') : this.inUnread ? t('panels.files.unreadTitle') : t('panels.files.label');
+    const heading = trash ? t('trash.title') : this.list === 'unread' ? t('panels.files.unreadTitle') : this.list === 'recent' ? t('panels.files.recentTitle') : t('panels.files.label');
     if (heading !== this.heading) {
       this.heading = heading;
       this.titleChanged?.();
@@ -710,6 +762,8 @@ export class FilesPanel {
       // Encrypt… or Decrypt… (a locked document opens by being unlocked, so Open stands for Unlock…).
       ...(entry.locked ? [] : documentItems(entry)),
       { label: t('panels.dashboard.delete'), run: () => void this.ask([], [entry], () => this.host.delete([entry])) },
+      // In Recent: taking it off the list, and the whole list, last (as Delete is in the group above).
+      ...(this.list === 'recent' ? (['separator', { label: t('panels.files.removeFromRecent'), run: () => this.host.recent?.remove([entry]) }, this.clearRecentItem()] as PopupItem[]) : []),
     ];
     return items;
   }
@@ -860,6 +914,7 @@ export class FilesPanel {
       ...(markable.length ? [{ label: anyUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread!.mark(markable, anyUnread) }] : []),
       { label: t('panels.dashboard.move'), run: () => this.askMove(items), disabled: !items.length },
       { label: t('panels.dashboard.delete'), run: () => void this.deleteItems(items), disabled: !items.length },
+      ...(this.list === 'recent' ? (['separator', { label: t('panels.files.removeFromRecent'), run: () => this.host.recent?.remove(docs), disabled: !docs.length }, this.clearRecentItem()] as PopupItem[]) : []),
     ];
   }
 
@@ -988,7 +1043,7 @@ export class FilesPanel {
   /** Where New Folder and New Project put a folder (see newFolderHere). Trash is left first. */
   private folderHere(): string | null {
     if (this.inTrash) this.leaveTrash();
-    if (this.inUnread) this.leaveUnread();
+    if (this.list) this.leaveList();
     const row = this.tabStop;
     let parentId: string | null = null;
     // Rows are `f:<folder id>` and `d:<document key>` (see `row`).
@@ -1199,7 +1254,7 @@ export class FilesPanel {
         this.clearPicked();
         announce(t('panels.files.selectionCleared'));
       } else if (this.inTrash) this.leaveTrash();
-      else if (this.inUnread) this.leaveUnread();
+      else if (this.list) this.leaveList();
       else this.host.focusEditor();
       return;
     }

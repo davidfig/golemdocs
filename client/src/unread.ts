@@ -300,7 +300,12 @@ export class UnreadStore {
       const now = (await response.json()) as { changes: number; seen: number };
       const before = this.last;
       this.last = now;
-      if (!before) return;
+      // The first answer has nothing to compare with, but the library was listed before it and may have missed a save made
+      // since (an agent's, another device's): read it again once, or that save would show only after the next change.
+      if (!before) {
+        this.host.changed();
+        return;
+      }
       if (now.changes !== before.changes) this.host.changed();
       if (now.seen !== before.seen) await this.load();
     } catch {

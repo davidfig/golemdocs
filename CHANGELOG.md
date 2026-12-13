@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- A document saved elsewhere (by an ai agent or on another device) just after you open Golem Docs now shows in the Files sidebar right away, instead of only after the next change.
 - The Mac app's menu bar no longer shows two Window menus: Minimize and Zoom are now at the end of the Window menu. Update the app to see it.
 
 ## 0.68.0 - 2026-12-13

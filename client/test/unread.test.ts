@@ -288,3 +288,22 @@ test('comments in an encrypted document are not kept', async () => {
     restore();
   }
 });
+
+test('the first look reads the library again, since a save may have come between its listing and the look', async () => {
+  const realFetch = globalThis.fetch;
+  let changes = 5;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ changes, seen: 1 }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+  try {
+    let refreshed = 0;
+    const store = new UnreadStore({ active: () => true, changed: () => void refreshed++ });
+    await store.look();
+    assert.equal(refreshed, 1, 'the first look has no count to compare with, so it reads the library again');
+    await store.look();
+    assert.equal(refreshed, 1, 'nothing changed since');
+    changes = 6;
+    await store.look();
+    assert.equal(refreshed, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

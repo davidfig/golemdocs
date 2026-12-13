@@ -1,6 +1,6 @@
 // Autocorrect as you type, as Word and Google Docs do it: straight quotes become smart quotes, "--" an
 // em dash, "..." an ellipsis, "(c)" a ©, "1/2" a ½, "->" an arrow, "1st" gets a raised "st", the first
-// letter of a sentence is capitalized, "TWo" becomes "Two" and a web address becomes a link.
+// letter of a sentence is capitalized, a lone "i" becomes "I", "TWo" becomes "Two" and a web address becomes a link.
 //
 // Like autoformat.ts, this only says what the text typed so far should become; the layout worker makes
 // the edit. Each rule is a setting (see ui/autoCorrect.ts). The text is read up to the caret and ends
@@ -174,6 +174,8 @@ function wordCorrection(text: string, typed: string, options: AutoCorrectOptions
     if (space && options.capitalize && isLower(first) && sentenceStart(text, swap.from)) swap.text = first.toUpperCase() + swap.text.slice(1);
     return swap;
   }
+  const pronoun = pronounAt(text, typed, options, language, lists);
+  if (pronoun) return pronoun;
   const m = /([\p{L}]+)$/u.exec(text);
   if (!m) return null;
   const word = m[1];
@@ -224,7 +226,24 @@ function replacementAt(text: string, options: AutoCorrectOptions, language: Quot
   const fixed = TYPOS.get(token.toLowerCase());
   if (fixed === undefined || lists?.words?.has(token) || lists?.words?.has(token.toLowerCase())) return null;
   if ((typeof language === 'function' ? language() : language) !== 'en') return null;
-  return { from, to: text.length, text: matchCase(token, fixed) };
+  // "dont" gets the apostrophe the quotes rule would give it.
+  const fix = matchCase(token, fixed);
+  return { from, to: text.length, text: options.quotes ? fix.replaceAll("'", '\u2019') : fix };
+}
+
+/**
+ * A lone "i", or "i'm", "i've", "i'll" or "i'd" (with either apostrophe), is the pronoun: its "i" becomes "I" (English, with the
+ * typing-mistakes rule). Not before "." or ")", where it may be "i.e." or a list's "(i)".
+ */
+function pronounAt(text: string, typed: string, options: AutoCorrectOptions, language: QuoteLanguage | (() => QuoteLanguage), lists?: Replacements): Correction | null {
+  if (!options.typos || typed === '.' || typed === ')') return null;
+  const m = /(\S+)$/u.exec(text);
+  if (!m) return null;
+  const token = m[1].slice(LEADING.exec(m[1])?.[0].length ?? 0);
+  if (!/^i(?:['’](?:m|ve|ll|d))?$/u.test(token) || lists?.words?.has(token)) return null;
+  if ((typeof language === 'function' ? language() : language) !== 'en') return null;
+  const from = text.length - token.length;
+  return { from, to: from + 1, text: 'I' };
 }
 
 /** Whether the word starting at `start` of `text` is the first of a sentence (or of the paragraph). */

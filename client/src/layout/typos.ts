@@ -23,10 +23,11 @@ wierd weird, writting writing, alot a lot, alwasy always, anwser answer, argueme
 bussiness business, catagory category, chnage change, completly completely, diffrent different, eigth eighth, fourty forty,
 gratefull grateful, guidence guidance, hieght height, ignorence ignorance, inteligence intelligence, mischievious mischievous,
 nieghbor neighbor, dont don't, doesnt doesn't, didnt didn't, isnt isn't, wasnt wasn't, couldnt couldn't, wouldnt wouldn't,
-shouldnt shouldn't, hasnt hasn't, havent haven't, arent aren't, werent weren't
+shouldnt shouldn't, hasnt hasn't, havent haven't, arent aren't, werent weren't,
+im I'm, ive I've
 `;
 
-/** Misspelling (lowercase) to its correction (lowercase). */
+/** Misspelling (lowercase) to its correction (lowercase, but for "I"). */
 export const TYPOS: ReadonlyMap<string, string> = new Map(
   PAIRS.split(',')
     .map((pair) => pair.trim())

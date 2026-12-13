@@ -163,8 +163,9 @@ test('common typing mistakes are corrected when the word is finished, keeping it
   assert.equal(typeIt('it was definately.'), 'it was definitely.');
   assert.equal(typeIt('Teh,'), 'The,');
   assert.equal(typeIt('this is TEH '), 'this is THE ');
-  assert.equal(typeIt('dont '), "Don't ");
-  assert.equal(typeIt('so we dont '), "so we don't ");
+  assert.equal(typeIt('dont '), 'Don\u2019t ');
+  assert.equal(typeIt('so we dont '), 'so we don\u2019t ');
+  assert.equal(typeIt('so we dont ', off('quotes')), "so we don't ");
   // Only whole words, and only English.
   assert.equal(typeIt('a tehnical '), 'a tehnical ');
   assert.equal(typeIt('a.teh '), 'a.teh ');
@@ -172,6 +173,28 @@ test('common typing mistakes are corrected when the word is finished, keeping it
   assert.equal(typeIt('so teh ', off('typos')), 'so teh ');
   // A word the user added to the dictionary is left alone.
   assert.equal(typeIt('so teh ', on, 'en', { custom: new Map(), words: new Set(['teh']) }), 'so teh ');
+});
+
+test('a lone "i" and its contractions become "I", but not "i.e." or "(i)"', () => {
+  assert.equal(typeIt('yesterday i '), 'yesterday I ');
+  assert.equal(typeIt('and i,'), 'and I,');
+  assert.equal(typeIt('so (i '), 'so (I ');
+  assert.equal(typeIt("so i'm "), "so I'm ");
+  assert.equal(typeIt('so i\u2019ve '), 'so I\u2019ve ');
+  assert.equal(typeIt("so i'll "), "so I'll ");
+  assert.equal(typeIt('so i\u2019d?'), 'so I\u2019d?');
+  assert.equal(typeIt('so im '), 'so I\u2019m ');
+  assert.equal(typeIt('so ive '), 'so I\u2019ve ');
+  assert.equal(typeIt('so IVE '), 'so I\u2019VE ');
+  assert.equal(typeIt('so im ', off('quotes')), "so I'm ");
+  assert.deepEqual(enterCorrection('then i', on), { from: 5, to: 6, text: 'I' });
+  // Not a lone "i", the start of "i.e.", a list's "(i)", another language, or with the rule off.
+  assert.equal(typeIt('so i.'), 'so i.');
+  assert.equal(typeIt('see (i)'), 'see (i)');
+  assert.equal(typeIt('a pi '), 'a pi ');
+  assert.equal(typeIt("x i'x "), "x i'x ");
+  assert.equal(typeIt('so i ', on, 'de'), 'so i ');
+  assert.equal(typeIt('so i ', off('typos')), 'so i ');
 });
 
 test('the built-in typos are real corrections: lowercase, never a word of their own', () => {

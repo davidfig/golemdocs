@@ -1,5 +1,15 @@
 # What’s New in Golem Docs
 
+## 0.67.2 - Unreleased
+
+### Added
+
+- Autocorrect capitalizes a lone "i" as you type, and "i'm", "i've", "i'll" and "i'd" too, and turns "im" and "ive" into "I’m" and "I’ve" (English documents).
+
+### Fixed
+
+- Autocorrect's "dont" → "don’t" and the like now use a curly apostrophe when smart quotes are on, matching the rest of your text.
+
 ## 0.67.1 - 2026-12-13
 
 ### Fixed

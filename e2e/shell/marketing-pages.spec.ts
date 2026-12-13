@@ -92,6 +92,19 @@ test('the menus work from the keyboard, as the app\'s do', async ({ page }) => {
   await expect(page).toHaveURL(/\/home\/ai-philosophy$/);
 });
 
+test('Ways to work is in the Features menu, and its screenshots follow the theme', async ({ page }) => {
+  await page.goto('/home');
+  await page.keyboard.press('Alt+KeyF');
+  await page.keyboard.press('w');
+  await expect(page).toHaveURL(/\/home\/modes$/);
+  const notes = page.getByRole('img', { name: /Markdown note about growing tomatoes/ });
+  await expect(notes).toHaveAttribute('src', '/home/modes/notes.webp');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await expect(notes).toHaveAttribute('src', '/home/modes/notes-dark.webp');
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await expect(notes).toHaveAttribute('src', '/home/modes/notes.webp');
+});
+
 test('the demo shows the chat app, and the pane\'s Terminal tab shows it in a terminal', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/home');

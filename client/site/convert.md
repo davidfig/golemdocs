@@ -11,6 +11,7 @@ Some conversions can't keep everything. Going from a richer format to a poorer o
 ## What you can open and save
 
 - **Word processors:** Word (.docx, and .docm and .dotx), OpenDocument Text, and Rich Text. Older Word 97–2003 (.doc) files open too, and save as .docx.
+- **Spreadsheets and slides:** Excel (.xlsx) and PowerPoint (.pptx). A document converts to a workbook, or to a deck with a slide for each top-level heading.
 - **Web and books:** HTML, EPUB, FictionBook (.fb2), Web Archive (MHTML), and email messages (.eml).
 - **Markup:** Markdown, LaTeX, Typst, AsciiDoc, reStructuredText, Org, MediaWiki, and Textile.
 - **XML documents:** DocBook and JATS journal articles, including ones saved as plain .xml files.

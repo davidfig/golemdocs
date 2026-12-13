@@ -29,6 +29,7 @@
     "desktop:test": "cd desktop/src-tauri && cargo test",
     "record:home": "tsx scripts/marketing/record-war-and-peace.ts",
     "record:workbook": "tsx scripts/marketing/record-workbook.ts",
+    "shoot:modes": "tsx scripts/marketing/shoot-modes.ts",
     "og:image": "tsx scripts/marketing/og-image.ts"
   },
   "devDependencies": {

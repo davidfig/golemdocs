@@ -4,7 +4,7 @@ Share a document and everyone who has it open edits the same copy at the same ti
 
 ## Subscribe to share
 
-Golem Docs works fully without an account. To share or sync, subscribe: it is a monthly subscription, and your first month is free. You sign in with Google, Microsoft, GitHub, or Apple first (we ask each of them for only your basic profile, and we never see your password), then subscribe from File ▸ Subscribe or the button at the top right. You can cancel any time. The people you share with only need to sign in, not subscribe.
+Golem Docs works fully without an account. To share or sync, subscribe: it is a subscription of $3 a month. You sign in with Google, Microsoft, GitHub, or Apple first (we ask each of them for only your basic profile, and we never see your password), then subscribe from File ▸ Subscribe or the button at the top right. You can cancel any time. The people you share with only need to sign in, not subscribe.
 
 ## Share with people
 
@@ -14,9 +14,9 @@ Editors and viewers both see changes live. You can remove someone at any time.
 
 ## Live editing
 
-Changes appear as people type. Everyone in the document sees each person's name and cursor position, so it is clear who is working where. Edits to the text, formatting, and tables of a [Word document](/home/documents) are shared as you make them.
+Changes appear as people type. Everyone in the document sees each person's name and cursor position, so it is clear who is working where. Edits to a [Word document](/home/documents), a Markdown note, a text file, or a [drawing](/home/vector) are shared as you make them.
 
-A [PDF](/home/pdf) or a [picture](/home/images) is edited by one person at a time. Whoever opened it first edits it, with every tool, and everyone else sees it again each time it is saved. Choose **Take over** to edit it yourself. This works the same for someone you share with and for your own account on another device.
+A spreadsheet, a presentation, a [PDF](/home/pdf), a [picture](/home/images), or a sound is edited by one person at a time. Whoever opened it first edits it, with every tool, and everyone else sees it again each time it is saved. Choose **Take over** to edit it yourself. This works the same for someone you share with and for your own account on another device.
 
 ## Your documents follow you
 

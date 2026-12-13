@@ -4,7 +4,13 @@ Golem Docs is a real word processor. It opens Word documents, lays them out the 
 
 ## Pages that look like the page
 
-The editor draws each page itself, in Word's own fonts or their open-source stand-ins, so what you see is how the document prints. Switch between Print Layout and a Normal view that fills the window and reflows as you resize it. Turn on formatting marks to see paragraph ends, spaces, and tabs.
+The editor draws each page itself, in Word's own fonts or their open-source stand-ins, so what you see is how the document prints. Switch between Print Layout and Flow, which runs the text on without page breaks and reflows as you resize the window, in a centred column as narrow or wide as you like. Turn on formatting marks to see paragraph ends, spaces, and tabs.
+
+## Room to write
+
+- **Writing mode** (⌥⌘W on a Mac, Ctrl+Alt+W elsewhere) switches to Flow with Focus Mode, which fades everything but the paragraph you are in, and Typewriter Scrolling, which keeps your line still on the screen. The same key puts everything back. Make modes of your own from View ▸ Modes. See [ways to work](/home/modes).
+- **Outline** (Window ▸ Outline) lists the headings beside the page, and the Overview shows a map of the whole document.
+- **Side by side:** Window ▸ Split Right opens a second document next to the first, each with its own view.
 
 ## Everything a document needs
 
@@ -15,7 +21,7 @@ The editor draws each page itself, in Word's own fonts or their open-source stan
 - **Page Setup:** margins, orientation, and paper sizes including Letter, Legal, A3, A4, and A5.
 - **Tables:** a grid picker to insert one, add or delete rows and columns, merge and split cells, and move between cells with Tab.
 - **Links:** Ctrl+K (Cmd+K on a Mac) adds a link to the selection.
-- **Comments:** select text and choose Comment from the Insert menu. Reply to a comment, mark it resolved, or delete it from the panel beside the page. Comments are saved in Word, OpenDocument, RTF and PDF files, and in Markdown and HTML.
+- **Comments:** select text and choose Comment from the Insert menu. Reply to a comment, mark it resolved, or delete it from the panel beside the page. With the panel closed, a speech bubble in the margin marks each comment. Comments are saved in Word, OpenDocument, RTF and PDF files, and in Markdown and HTML.
 
 ## Equations
 
@@ -25,7 +31,7 @@ Choose Insert ▸ Equation and write math the way LaTeX does, such as `\frac{a}{
 
 - **Find, Replace, and Go To** in one dialog, with match case and replace all.
 - **Spelling and grammar** on F7, or as you type with red and green squiggles. Right-click a mark for suggestions. Grammar catches repeated words, a and an, capitals, and common mix-ups such as their and there.
-- **Word Count** for the selection or the whole document.
+- **Word Count** for the selection or the whole document, with the words you wrote today, this week, this month, and this year.
 - **Properties** for the title, author, and other document details.
 
 ## It saves itself

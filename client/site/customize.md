@@ -12,15 +12,15 @@ There is no ribbon to hunt through. Menus are where you expect them, with the ke
 
 ## Color schemes
 
-Choose a scheme from the View menu. **Golem** is the default, in the orange of the app's icon. Office 2003's **Silver**, **Blue**, **Olive Green**, and **Grayscale** are here too.
+Choose a scheme from the View menu. **Golem** is the default, in the orange of the app's icon. Office 2003's **Silver**, **Blue**, **Olive Green**, and **Grayscale** are here too, and **High Contrast**.
 
 ## Light, dark, or automatic
 
 Every scheme has a dark version. Set the appearance to light, dark, or Match System, which follows your device. The choice is kept in your browser, and even this website follows it.
 
-## Toolbars
+## Toolbars and panes
 
-Turn each toolbar on or off, or choose Customize to arrange them. There is a Full Screen mode when you want nothing but the page, and on a phone the menus and toolbars fold into a drawer and an overflow menu.
+Turn each toolbar on or off, or choose Customize to arrange them. The Files sidebar, Overview, Outline, and Comments are panes: drag one beside another, stack them as tabs, or put two documents side by side. There is a Full Screen mode when you want nothing but the page, and on a phone the menus and toolbars fold into a drawer and an overflow menu.
 
 ## Your language
 
@@ -28,10 +28,14 @@ The whole app is translated into Chinese (Simplified and Traditional), French, G
 
 ## Zoom and view
 
-Zoom to a percentage, to page width, or to the whole page, or show all pages in a grid. Formatting marks, Print Layout, and a Normal view that reflows to the window are one click away.
+Zoom to a percentage, to page width, or to the whole page, or show all pages in a grid. Formatting marks, Print Layout, and Flow, which reflows to the window, are one click away.
+
+## Modes
+
+A mode switches several things at once, and the same key switches them back. Writing (⌥⌘W on a Mac, Ctrl+Alt+W elsewhere) turns on Flow, Focus Mode, and Typewriter Scrolling. View ▸ Modes ▸ New Mode from Current View saves the way you have things set up as a mode of your own: which toolbars show, the status bar, full screen, and the view. See [ways to work](/home/modes).
 
 ## Keyboard first
 
-Press F1 for the list of shortcuts. Choices such as your scheme, language, and toolbars are remembered on your device, not in the document.
+Help ▸ Keyboard Shortcuts lists every command, and you can give a key to any of them. Choices such as your scheme, language, and toolbars are remembered on your device, not in the document.
 
 Ready to try it? [Open Golem Docs](/) and open the View menu.

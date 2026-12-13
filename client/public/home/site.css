@@ -513,6 +513,11 @@ pre.code { margin: 0; padding: 14px 16px; overflow-x: auto; background: var(--ch
   .tree [data-at].shown { animation: none; }
 }
 
+/* Ways to work (modes.html): what a way of working is for, then a screenshot of the app set up that way, as wide as the page. */
+.mode { margin: 36px 0 52px; }
+.mode img { display: block; width: 100%; height: auto; margin-top: 14px; border: 1px solid var(--rule); border-radius: 6px; background: var(--chrome); }
+.mode .keys { color: var(--muted); font-size: 0.92em; }
+
 /* Live blocks: the home page's callout, and the live-blocks page's demo (a Word document showing a spreadsheet's table;
    the spreadsheet changes and the document follows) and its smaller pictures. A live block is drawn as the app draws a
    read-only block: a thin frame with a label naming its source. */

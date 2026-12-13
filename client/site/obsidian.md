@@ -10,7 +10,7 @@ An Obsidian vault is an ordinary folder of Markdown files, and Golem Docs opens 
    - Or drag the vault folder onto the Golem Docs window or its Files sidebar.
    - Or compress the vault into a ZIP and choose File ▸ Import, or drop the ZIP on the window.
 3. **Wait for the progress card.** A big vault takes a moment. The card shows a steady bar and the time left, and you can cancel and keep what has come in.
-4. **The Files sidebar** shows your folders and notes. If it is closed, choose View ▸ Files Sidebar.
+4. **The Files sidebar** shows your folders and notes. If it is closed, choose Window ▸ Files Sidebar.
 
 Run it again whenever you like. Folders that already exist are reused, and a note whose name is taken is saved as "Note (2)" rather than replacing the one you have.
 
@@ -19,7 +19,7 @@ Run it again whenever you like. Folders that already exist are reused, and a not
 ## What carries over
 
 - **Your folder structure.** Every folder and subfolder, and every note in its place.
-- **The notes themselves.** Headings, lists, task lists, tables, bold and italic, links, code, and math are read and shown formatted.
+- **The notes themselves.** Headings, lists, task lists, tables, bold and italic, `==highlights==`, links, code, and math are read and shown formatted.
 - **Properties.** The YAML front matter at the top of a note is kept with it and written back when you save or download the note as Markdown.
 - **Pictures and PDFs.** Images in the vault (PNG, JPEG, WebP, GIF, BMP, SVG) come in as pictures you can crop and annotate, and PDFs come in as PDFs.
 - **Links between notes.** Your `[[Note]]`, `[[Note#Heading]]`, and `[[Note|label]]` links work: each one links to the imported note of that name, found by title the way Obsidian finds it (case and underscores ignored, folders not needed). Ctrl+click a link (Cmd+click on a Mac) to open the note.
@@ -31,7 +31,7 @@ Run it again whenever you like. Folders that already exist are reused, and a not
 
 Golem Docs reads Markdown, not all of Obsidian's own extensions, so a few things stay as plain text or are left behind:
 
-- **Some embeds stay links.** Pictures (PNG, JPEG, WebP, GIF, BMP) and notes are shown; an SVG, a PDF, a block (`![[Note#^block]]`), a note whose embed shares its line with other text, and anything not in Golem Docs yet show as a link to it instead. Import the missing file and open the note again.
+- **Some embeds stay links.** Pictures (PNG, JPEG, WebP, GIF, BMP), drawings (SVG), and notes are shown, and `![[Contract.pdf#page:3]]` shows a page of a PDF; a whole PDF, a block (`![[Note#^block]]`), a note whose embed shares its line with other text, and anything not in Golem Docs yet show as a link to it instead. Import the missing file and open the note again.
 - **Obsidian callouts, tags, and plugin blocks** (Dataview, for example) are kept as the text in the file, not as special elements.
 - **Obsidian's own files are skipped.** The hidden `.obsidian` folder with your settings and plugins, canvases (`.canvas`), and other types Golem Docs can't open are left out, and the import tells you how many files it skipped.
 

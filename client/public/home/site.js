@@ -411,6 +411,17 @@
     }
   });
 
+  // Pictures with a dark version (`data-src-dark`, taken in the app's dark theme) show it in the dark theme.
+  document.querySelectorAll('img[data-src-dark]').forEach(function (img) {
+    var light = img.getAttribute('src');
+    function pick() {
+      var want = document.documentElement.dataset.theme === 'dark' ? img.dataset.srcDark : light;
+      if (img.getAttribute('src') !== want) img.setAttribute('src', want);
+    }
+    pick();
+    new MutationObserver(pick).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  });
+
   // Copy buttons: data-copy names the element whose text they copy.
   document.querySelectorAll('[data-copy]').forEach(function (button) {
     var label = button.textContent;

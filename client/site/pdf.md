@@ -4,7 +4,7 @@ A PDF opens in Golem Docs as its own pages, and you can do more than read it. Fi
 
 ## Two modes for two jobs
 
-Choose a mode with the buttons at the top right of a PDF.
+Choose a mode with the buttons at the top right of a PDF. Edit ▸ Find searches the text in either, page after page.
 
 - **Fill In** turns the form's fields into inputs and changes nothing else on the page. Type into fields, or click the page to place text, a check mark, a cross, or today's date.
 - **Edit PDF** lets everything on the page change.
@@ -43,7 +43,7 @@ What you do is kept as a list of edits next to the PDF. Undo steps back through 
 
 - **Scanned pages are pictures.** There is no text to edit, so use White Out, Redact, or add new text.
 - **Rotated, vertical, and outline-only text** can't be edited. Redaction still removes it.
-- **Encrypted PDFs** are opened, and saved without encryption.
+- **PDFs locked with a password** ask for it, and stay locked: saved or downloaded, they keep the same passwords and permissions.
 - **Font, size, and color** apply to a whole block of text at once.
 
 Open a PDF with the button below, or drop one onto the window. To turn a PDF into another format, see [converting documents](/home/convert).

@@ -19,11 +19,11 @@ To go the other way, File ▸ Download All (ZIP) gives you every saved document 
 - **Folders are reused.** If a folder with the same name already exists, new documents go into it rather than making a second one.
 - **Names are kept apart.** A document whose name is already taken in its folder is saved as "Report (2)", "Report (3)", and so on. Existing documents are never replaced.
 - **Hidden and system files are left out.** Files and folders whose names start with a dot, and the `__MACOSX` folders a Mac adds to ZIPs, are not your documents and are skipped without comment.
-- **Unsupported files are counted.** Files Golem Docs can't open, such as program files and formats it doesn't read, are skipped, and the result tells you how many.
+- **Unsupported files are named.** Files Golem Docs can't open, such as program files and formats it doesn't read, are skipped, and the result lists them.
 
 ## What gets imported
 
-Any document type Golem Docs [can open](/home/convert): Word, OpenDocument, PDF, Markdown, HTML, EPUB, LaTeX, CSV, plain text and the many text-based files that look like it, and more. Pictures (PNG, JPEG, WebP, GIF, BMP, and SVG) come in as pictures you can [edit](/home/images); GIF, BMP, and SVG are kept as PNG.
+Any document type Golem Docs [can open](/home/convert): Word, OpenDocument, PDF, Markdown, HTML, EPUB, LaTeX, CSV, plain text and the many text-based files that look like it, and more. Pictures (PNG, JPEG, WebP, GIF, and BMP) come in as pictures you can [edit](/home/images), animated GIFs still animated; BMP is kept as PNG. SVG files come in as [drawings](/home/vector).
 
 ## Big imports
 

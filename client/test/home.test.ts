@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   LANGS, MENUS, PAGES, SOURCE, allPaths, journalHtml, latestHtml, pageFile, pagePath, parseChangelog, parseJournalNotes, readLayout, readPage,
@@ -63,9 +63,11 @@ test('every page in every language declares its language, links its alternates, 
 
 test('links between the pages go to pages that exist', () => {
   const known = new Set(allPaths());
-  const guides = /^\/home\/(convert|pdf|images|vector|documents|collaborate|customize|import|obsidian|large-files|privacy|terms|site\.css|site\.js|(war-and-peace|workbook)(-dark)?\.webm)$/;
+  const guides = /^\/home\/(convert|pdf|images|vector|documents|collaborate|customize|import|obsidian|large-files|privacy|terms)$/;
+  // A file the site serves as it is (its script, its styles, the clips and screenshots) must be in client/public.
+  const asset = (href: string) => /\.[a-z0-9]+$/.test(href) && existsSync(new URL(`../public${href}`, import.meta.url));
   for (const [file, html] of renderAll()) {
-    for (const [, href] of html.matchAll(/(?:href|src|data-src(?:-dark)?)="(\/home[^"#]*)/g)) assert.ok(known.has(href) || guides.test(href), `${file} links ${href}`);
+    for (const [, href] of html.matchAll(/(?:href|src|data-src(?:-dark)?)="(\/home[^"#]*)/g)) assert.ok(known.has(href) || guides.test(href) || asset(href), `${file} links ${href}`);
   }
 });
 

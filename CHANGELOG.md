@@ -1,5 +1,19 @@
 # What’s New in Golem Docs
 
+## 0.68.1 - Unreleased
+
+### Added
+
+- The website has a new Ways to work page, with screenshots of Golem Docs set up for notes with a map beside them, Writing mode, a novel full screen in the dark, pages as in Word, two documents side by side and Page Grid, and how to make modes of your own.
+
+### Changed
+
+- The website now shows everything Golem Docs does today: seeing and accepting or rejecting what your ai changed, web pages your ai writes, spreadsheets and slides side by side with your notes, the Files sidebar, Writing mode and live editing of drawings.
+
+### Fixed
+
+- The Mac app's menu bar no longer shows two Window menus: Minimize and Zoom are now at the end of the Window menu. Update the app to see it.
+
 ## 0.68.0 - 2026-12-13
 
 ### Added
@@ -137,7 +151,7 @@
 - In the Mac app, View › Title Bar hides or shows the row with the document's name, as Tools › Options › View does; that option is now called Hide the title bar.
 - What changed since you last looked now goes section by section: the note says how many sections changed, and Previous Change and Next Change move between them rather than word by word, reading out what is new and what is gone in each. A small red triangle marks each place where text was removed.
 - Review Changes… in that note shows every change in place, in a copy of the document: new text underlined on green, removed text back where it was, struck through in red. It replaces Show Removed Text…, which listed removed words without saying where they were.
-- Changes an AI agent, the AI chat or another app makes to a document you have open now stay marked until you close the note, instead of fading after two seconds. A run of saves adds up in one note, which says it is still being changed while they keep coming. Typing in the document no longer takes the marks away: they follow the text, and what you type is never marked. Undoing an edit the AI chat made takes its marks away too.
+- Changes an AI agent or another app makes to a document you have open now stay marked until you close the note, instead of fading after two seconds. A run of saves adds up in one note, which says it is still being changed while they keep coming. Typing in the document no longer takes the marks away: they follow the text, and what you type is never marked.
 - Help › What’s New opens in a dialog over your document instead of replacing it, so you no longer lose your place to read it.
 - The menus are tidier. Long runs of related commands moved into submenus: the Picture menu's tools, Rotate and Flip, Adjustments and Arrange; the Drawing menu's Tools, Guides, Arrange, Combine Shapes and Masks; Edit › Headings and Tables; Insert › List; a workbook's Insert › Rows and Columns; File › Encryption; and Window › Move Pane. File splits New from Open, and Edit keeps Copy as Live Link apart from Cut, Copy and Paste. View › Flow Options and Tools › Autoformat as You Type no longer show for pictures, recordings and other files that have no use for them.
 
@@ -154,7 +168,7 @@
 - Links in comments can be followed: a [[Note]] in a comment's text opens that document, and a web address opens in a new tab, in the Comments pane and in the card shown over the page.
 - Right-click menus show each command's keyboard shortcut, as the menu bar does, so Comment shows ⌥⌘M (Ctrl+Alt+M on Windows and Linux).
 - The Mac app can hide the row with the document's name (Tools › Options › View). The document's name moves to a tab above it, with the save indicator and your account beside it, and a side panel in the window's top left corner keeps clear of its close, minimize and zoom buttons.
-- Documents that changed since you last looked are marked as unread: a dot in the Files sidebar (and on the folders they are in), a "New" badge on the Documents screen and in File › Open Recent. A new note an AI agent wrote in your vault folder, a change the AI chat made, or someone else's edit to a shared document shows this way; what you write yourself never does, and moving or renaming a document doesn't either. Opening a document reads it on all your devices; a change that arrives while it is open stays unread until you open it again. Unread, above Trash in the Files sidebar, lists them all, and a right click offers Mark as Read, Mark as Unread, Mark Folder as Read and Mark All as Read. File › Mark as Unread (Shift+Cmd+U, as in Mail) flags the open document to come back to, and marks it read again.
+- Documents that changed since you last looked are marked as unread: a dot in the Files sidebar (and on the folders they are in), a "New" badge on the Documents screen and in File › Open Recent. A new note an AI agent wrote in your vault folder, or someone else's edit to a shared document shows this way; what you write yourself never does, and moving or renaming a document doesn't either. Opening a document reads it on all your devices; a change that arrives while it is open stays unread until you open it again. Unread, above Trash in the Files sidebar, lists them all, and a right click offers Mark as Read, Mark as Unread, Mark Folder as Read and Mark All as Read. File › Mark as Unread (Shift+Cmd+U, as in Mail) flags the open document to come back to, and marks it read again.
 - Comments you haven't seen yet are marked New, with a dot on their speech bubble in the margin, and the Comments pane's title counts them. An AI agent's reply to your comment, or its answer replacing "On it.", shows as New until you look at it, and keeps its document unread until then.
 - Select several files in the Files sidebar, as in a file manager: Cmd-click (Ctrl-click on Windows and Linux) adds a file, Shift-click or Shift+arrow keys pick a range, and Cmd+A picks them all. A right click then marks them all read or unread, moves or deletes them, and dragging one moves them all; Delete deletes them and Escape clears the selection. On the Documents screen, the right-click menu of a ticked card acts on every ticked card. Cmd-click in the Files sidebar no longer opens the right-click menu.
 - Opening a document that changed since you last looked shows what changed: the new text is highlighted, and a note says how much is gone, with Show Removed Text… to read it and Previous Change and Next Change to go through the highlights from the keyboard (a screen reader reads each one). It works for documents laid out as text (Word, Markdown and the other text formats) that are your own; your account keeps the version you last saw until you have seen a newer one. Typing in the document or closing the note takes the highlights away.

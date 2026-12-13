@@ -1,7 +1,7 @@
 // Records how every test attempt ended, one JSON line per attempt, as the run goes. `pnpm e2e:rest`
 // reads these lines to run only the tests that failed or never reported (a run that hung, was stopped
-// or timed out): the last line for a test (known by its title) says how it ended. The runner (scripts/e2e.ts) gives each
-// shard its own file through E2E_PROGRESS.
+// or timed out): the last line for a test (known by its title) says how it ended. The runner (scripts/e2e.ts) names the
+// file through E2E_PROGRESS for the full run and `pnpm e2e:rest`, and leaves it empty for a run with arguments, which records nothing.
 
 import fs from 'node:fs';
 import path from 'node:path';

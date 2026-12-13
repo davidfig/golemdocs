@@ -15,7 +15,10 @@
 //   E2E_IDLE_MS=300000          a run that prints nothing for this long is hung: it is stopped and its
 //                               tests that did not report are listed (and run again by `pnpm e2e:rest`)
 //
-// Every attempt of every test is written to e2e/.progress/run.jsonl as it ends (e2e/progress-reporter.ts).
+// Every attempt of every test is written to e2e/.progress/run.jsonl as it ends (e2e/progress-reporter.ts),
+// by the full run and `pnpm e2e:rest` only. A run with arguments (a side run, reproducing a failure while the
+// full run carries on) records nothing there: its passes would otherwise stand for the full run's own failures,
+// and the full run would end with "All tests passed." after its shards had failed tests.
 // A stopped run (Ctrl-C, a kill, a hang) does not go on to the heavy pass; it exits non-zero and lists
 // what is left.
 //
@@ -248,7 +251,8 @@ async function main(): Promise<number> {
     return report();
   }
 
-  if (args.length > 0) return (await playwright(args)).code;
+  // Not recorded: what passes in a side run is not what the full run (perhaps still going) found.
+  if (args.length > 0) return (await playwright(args, { env: { E2E_PROGRESS: '' } })).code;
 
   fs.rmSync(path.dirname(PROGRESS), { recursive: true, force: true });
   await firstPass([]);

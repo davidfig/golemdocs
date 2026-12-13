@@ -13,7 +13,7 @@ import type { SourceSpan } from './offsets.ts';
 import { layerKey } from './context.ts';
 import { cjkBreakBetween, isCjk } from './fonts/cjk.ts';
 import { emojiAt, emojiSequence, isInvisible } from './fonts/emoji.ts';
-import { MISSING_GLYPH, showsMissing } from './fonts/scripts.ts';
+import { isSymbolPage, MISSING_GLYPH, showsMissing } from './fonts/scripts.ts';
 import { emitMarks, formattingMarksOn } from './marks.ts';
 import type { MathLayout } from './math/layout.ts';
 import type { MathEquation } from '@golemdocs/docx';
@@ -656,10 +656,15 @@ function layoutParagraphUncached(
       const size = sizes[j];
       ascent = Math.max(ascent, style.metrics.ascent * size + Math.max(style.rise, 0));
       descent = Math.max(descent, style.metrics.descent * size - Math.min(style.rise, 0));
-      // A CJK page is taller than the Latin one (win ascent + descent about 1.45em against 1.22em).
+      // A CJK or script page is taller than the Latin one (win ascent + descent about 1.45em against 1.22em); a symbol
+      // page's line metrics are far taller still, so only its glyph's ink counts.
       if (glyphs[j] >= 0) {
         const face = fonts[faceOf[j]];
-        if (face.font.family.page) {
+        if (face.font.family.page && isSymbolPage(face.font.family.id)) {
+          const ink = face.metrics.ink(glyphs[j]);
+          ascent = Math.max(ascent, ink.up * size + Math.max(style.rise, 0));
+          descent = Math.max(descent, ink.down * size - Math.min(style.rise, 0));
+        } else if (face.font.family.page) {
           ascent = Math.max(ascent, face.metrics.ascent * size + Math.max(style.rise, 0));
           descent = Math.max(descent, face.metrics.descent * size - Math.min(style.rise, 0));
         }

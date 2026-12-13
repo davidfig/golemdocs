@@ -14,6 +14,15 @@ export const SCRIPTS_GROUP = 'scripts';
  */
 export const MISSING_GLYPH = 0x25a1;
 
+/**
+ * Whether a script page holds symbols (Noto Sans Math, Symbols, Symbols 2) rather than a writing system. Their line
+ * metrics are sized for tall operators (Noto Sans Math's win ascent and descent add up to 5.6em), so a line using one
+ * of their characters grows only as far as that glyph's ink, not to the font's line height.
+ */
+export function isSymbolPage(familyId: string): boolean {
+  return familyId.startsWith('noto-sans-math') || familyId.startsWith('noto-sans-symbols');
+}
+
 const SPACE = /\p{Z}/u;
 
 /** Whether a character no font has is drawn as MISSING_GLYPH: anything but controls, spaces and characters meant to be invisible. */

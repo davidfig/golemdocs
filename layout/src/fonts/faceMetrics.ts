@@ -115,6 +115,15 @@ export class FaceMetrics {
     return this.kerning.get(left * 0x110000 + right) ?? 0;
   }
 
+  /** How far a glyph's ink reaches above and below the baseline, in ems (planeBounds less the distance-field margin). */
+  ink(glyph: number): { up: number; down: number } {
+    const b = glyph >= 0 ? this.layout.glyphs[glyph]?.planeBounds : undefined;
+    if (!b) return { up: 0, down: 0 };
+    const { distanceRange, size } = this.layout.atlas;
+    const pad = (distanceRange / 2 + 0.5) / size;
+    return { up: Math.max(-b.top - pad, 0), down: Math.max(b.bottom - pad, 0) };
+  }
+
   /** Word's single line height (win ascent + descent), in ems. */
   get lineHeight(): number {
     return this.ascent + this.descent;

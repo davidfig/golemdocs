@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.67.1 - Unreleased
+
+### Fixed
+
+- A line with a math symbol such as ≤, ⌈ or ⌉ no longer opens a wide gap above and below it.
+
 ## 0.67.0 - 2026-12-13
 
 ### Added

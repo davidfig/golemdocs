@@ -75,6 +75,12 @@ function makeFonts() {
         coverage: `${page.id}/coverage.json`,
       });
     }),
+    // A symbol page with Noto Sans Math's huge line metrics (5.6em) and a glyph whose ink is an ordinary height.
+    (() => {
+      files['noto-sans-math-1/coverage.json'] = [0x2264, 0x2264];
+      const le = { unicode: 0x2264, advance: 0.57, planeBounds: { left: 0, top: -0.7, right: 0.6, bottom: 0.2 }, atlasBounds: bounds };
+      return family('noto-sans-math-1', 'Noto Sans Math (1)', [le], metrics(3105, 2550), { group: 'scripts', order: 0, coverage: 'noto-sans-math-1/coverage.json' });
+    })(),
   ];
   files['manifest.json'] = { atlas: { type: 'msdf', size: 32, pxrange: 4, yOrigin: 'bottom', generator: 'test' }, families };
   return FontSet.load(async (path) => {
@@ -226,6 +232,13 @@ test('line height follows the CJK face', async () => {
   const cjk = await layout(narrow([run('abc日')]), fonts);
   assert.ok(Math.abs(latin.lines[0].height - 10) < 0.01, `${latin.lines[0].height}`);
   assert.ok(Math.abs(cjk.lines[0].height - 14.48) < 0.01, `${cjk.lines[0].height}`);
+});
+
+test('a symbol page grows the line only as far as the glyph reaches, not to its line metrics', async () => {
+  const { fonts } = await makeFonts();
+  const { page, lines } = await layout(narrow([run('abc\u2264')]), fonts);
+  assert.ok(keys(page).some((k) => k.startsWith('noto-sans-math-1')), 'the symbol draws from its page');
+  assert.ok(Math.abs(lines[0].height - 10) < 0.01, `${lines[0].height}`);
 });
 
 test('regular and bold text in one face with no bold stay distinct fonts', async () => {

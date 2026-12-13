@@ -91,6 +91,21 @@ test.describe('Modes', () => {
     expect(JSON.parse((await stored(page, 'golem.modes'))!).map((m: { id: string }) => m.id)).toEqual(['writing']);
   });
 
+  test('a mode made in Page Grid leaves the view out, so it never forces a layout on other documents', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    await app.run('view.grid');
+    await app.idle();
+    expect(await viewMode(page)).toBe('grid');
+    await app.run('view.modes.new');
+    const form = page.getByRole('dialog', { name: 'New Mode' });
+    await form.getByLabel('Name').fill('Overview');
+    await form.getByRole('button', { name: 'Create' }).click();
+    await expect(form).toBeHidden();
+    const made = (JSON.parse((await stored(page, 'golem.modes'))!) as { name?: string; values: Record<string, unknown> }[]).find((m) => m.name === 'Overview')!;
+    expect(made.values.view).toBeUndefined();
+    expect(made.values.lineLength).toBeDefined();
+  });
+
   test('Keep the Caret Still: typewriter scrolling holds the caret at the middle across as well as down', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await app.run('view.flow');

@@ -65,7 +65,7 @@ import { settingsProfile, stopSettingsSync, syncSettings, type SyncedKey } from 
 import { rereadDrawingOptions } from './ui/drawingOptions.ts';
 import { fillsScreen, isFullScreen, onFillsScreenChange, onFullScreenChange, rereadFullScreenOptions, toggleFullScreen } from './ui/fullScreen.ts';
 import { activeMode, modeName, modeValue, onModesChange, rereadModes, setActiveMode, setModeValue } from './ui/modes.ts';
-import { forgetCatalogue, forgetInCatalogue, hasUnsentChanges, loadLocalLibrary, localCopies, putDocInCatalogue, type LibraryEntry } from './sync.ts';
+import { forgetCatalogue, forgetInCatalogue, hasUnsentChanges, isSharedWithMe, loadLocalLibrary, localCopies, putDocInCatalogue, sharedEntry, type LibraryEntry } from './sync.ts';
 import { traced } from './quietRunner.ts';
 import { capturePageThumbnail, drawPages, pictureLayout, readPage, textThumbnail } from './thumbnail.ts';
 import { CommentsPanel, type CommentInfo } from './ui/commentsPanel.ts';
@@ -307,11 +307,17 @@ onFlowOptionsChange(() => {
 let modeWas = activeMode();
 /** Whether the window filled the screen before a mode changed that; null while no mode has. */
 let fullScreenBefore: boolean | null = null;
+/** What the mode on last asked of full screen: the window is changed only when that changes (a mode coming on or going, or its own setting), never on another edit, so leaving full screen by hand while a mode is on holds. */
+let fullScreenWanted = modeWas?.values.fullScreen;
 onModesChange(() => {
   rereadViewMode();
   const mode = activeMode();
   const want = mode?.values.fullScreen;
-  if (want !== undefined) {
+  const asked = mode?.id !== modeWas?.id || want !== fullScreenWanted;
+  fullScreenWanted = want;
+  if (!asked) {
+    // Nothing about full screen changed: the window stays as the person left it.
+  } else if (want !== undefined) {
     fullScreenBefore ??= isFullScreen();
     if (isFullScreen() !== want) void toggleFullScreen();
   } else if (fullScreenBefore !== null) {
@@ -2414,6 +2420,8 @@ function recentEntries(max = MAX_SHOWN): { entry: LibraryEntry; at: number }[] {
     if (e.local) byLocal.set(e.local.id, e);
     if (e.cloud) byCloud.set(e.cloud.id, e);
   }
+  // Documents shared with the person are listed too, opened as they are from the Documents screen (their own copy wins).
+  for (const d of signedIn ? library.shared : []) if (!byCloud.has(d.id)) byCloud.set(d.id, sharedEntry(d));
   return resolveRecent(recent.items, (i) => (i.local ? byLocal.get(i.local) : undefined) ?? (i.cloud ? byCloud.get(i.cloud) : undefined), (e) => e.key, max);
 }
 
@@ -2830,6 +2838,7 @@ function nextDocumentReady(ms = 30_000, before: OpenDocument | null = session.do
 
 function sourceOf(entry: LibraryEntry): string {
   if (entry.vault) return `vault:${entry.vault.path}`;
+  if (isSharedWithMe(entry)) return `shared:${entry.cloud!.id}`;
   return entry.local && !opensFromCloud(entry) ? `local:${entry.local.id}` : `cloud:${entry.cloud!.id}`;
 }
 
@@ -8649,12 +8658,14 @@ const libraryHost = {
     }
     newDocumentFolder = null;
     showLoading(entry.name);
+    // Someone else's (Recent lists those shared with the person): opened as the Documents screen opens it, from what is known of it.
+    if (isSharedWithMe(entry)) sharedDocs.set(entry.cloud!.id, entry.cloud!);
     openSource(sourceOf(entry), 'push', ask);
     // Its versions finish converting, if that was cut short.
     if (entry.encrypted && entry.cloud?.wrappedKey && isUnlocked()) void finishVersions(entry.cloud.id, entry.cloud.wrappedKey).catch(() => undefined);
   },
   warm: (entry: LibraryEntry) => {
-    if (entry.cloud && opensFromCloud(entry)) prefetchFromCloud({ id: entry.cloud.id, updatedAt: entry.cloud.updatedAt });
+    if (entry.cloud && !isSharedWithMe(entry) && opensFromCloud(entry)) prefetchFromCloud({ id: entry.cloud.id, updatedAt: entry.cloud.updatedAt });
   },
   newDocument: (folderId: string | null, docKind?: DocumentKind) => {
     void Promise.resolve(chromeHost.perform({ kind: 'new', folderId, docKind })).then(focusInput);
@@ -11548,6 +11559,8 @@ registerDocumentPane({
       chrome.convertMenu(kind, (to) => {
         // Converted from its tab, it is the document being worked on (convertTo works on the active one).
         activate(s, { focus: false });
+        // activate does nothing while a pane is in the audio editor: never convert another document instead.
+        if (session !== s) return;
         chrome.registry.perform({ kind: 'convert', to }, FORMATS[to].label);
       }),
     ];

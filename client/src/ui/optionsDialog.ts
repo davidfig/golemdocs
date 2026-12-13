@@ -85,6 +85,7 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
   });
   typewriterAt.set(flowOptions().typewriterAt);
   const flowCheck = (label: string, key: keyof Omit<FlowOptions, 'lineLength' | 'typewriterAt'>) => check(label, flowOptions()[key], (on) => setFlowOption(key, on));
+  const typewriterRow = flowCheck(t('dialogs.options.typewriter'), 'typewriter');
   // The desktop app on a Mac: its menus can show in the window too, or the row they would show in can go. Hiding the row wins (the
   // menus have nowhere to show), so the first choice waits while the second is on.
   const macWindowRow = (): HTMLElement[] => {
@@ -115,9 +116,15 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
       row(t('dialogs.options.lineLength'), lineLength.el),
       flowCheck(t('dialogs.options.flowPageBreaks'), 'pageBreaks'),
       flowCheck(t('dialogs.options.focusMode'), 'focus'),
-      flowCheck(t('dialogs.options.typewriter'), 'typewriter'),
+      typewriterRow,
       row(t('dialogs.options.typewriterAt'), typewriterAt.el),
-      flowCheck(t('dialogs.options.typewriterCaret'), 'typewriterCaret'),
+      // As in View › Flow Options: keeping the caret still is part of typewriter scrolling, so it turns that on too.
+      check(t('dialogs.options.typewriterCaret'), flowOptions().typewriterCaret, (on) => {
+        setFlowOption('typewriterCaret', on);
+        if (!on) return;
+        setFlowOption('typewriter', true);
+        typewriterRow.querySelector('input')!.checked = true;
+      }),
       h('p', { class: 'wm-hint', text: t('dialogs.options.flowHint') }),
     ),
   );

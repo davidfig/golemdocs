@@ -114,12 +114,12 @@ pub fn clipboard_write_text(text: String) -> Result<(), String> {
     }
 }
 
-/// Whether an address may be handed to the system to open: a web page, mail, a phone number or FTP, the kinds the page lets
+/// Whether an address may be handed to the system to open: a web page, mail or a phone number, of the kinds the page lets
 /// a link follow (`SAFE` in client/src/ui/linkDialog.ts). Never a file, an app's own scheme or anything with a space or a
 /// control character in it.
 pub fn external_address(url: &str) -> bool {
     let scheme = url.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
-    matches!(scheme.as_deref(), Some("http" | "https" | "mailto" | "tel" | "ftp")) && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    matches!(scheme.as_deref(), Some("http" | "https" | "mailto" | "tel")) && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// Opens a link of the document in the system's browser (mail app...): the web view does nothing with the page's own
@@ -147,11 +147,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_web_mail_phone_and_ftp_addresses_are_opened() {
+    fn only_web_mail_and_phone_addresses_are_opened() {
         assert!(external_address("https://example.com/a?b=1&c=2"));
         assert!(external_address("HTTP://example.com"));
         assert!(external_address("mailto:a@example.com"));
         assert!(external_address("tel:+15551234"));
+        // ftp: would mount a remote volume in Finder, not open a page.
+        assert!(!external_address("ftp://example.com/share"));
         assert!(!external_address("file:///etc/passwd"));
         assert!(!external_address("/Applications/Calculator.app"));
         assert!(!external_address("javascript:alert(1)"));

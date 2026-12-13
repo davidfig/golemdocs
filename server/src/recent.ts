@@ -38,7 +38,8 @@ function openList(value: unknown, now: number): { id: string; at: number }[] {
     if (!v || typeof v.id !== 'string' || !ID.test(v.id)) throw new HttpError(400, 'expected { id, age } for each open');
     // A device says how long ago it opened the document rather than when, so its clock needn't agree with this one. Never in the future.
     const age = typeof v.age === 'number' && Number.isFinite(v.age) ? Math.max(0, Math.floor(v.age)) : 0;
-    return { id: v.id, at: age < now ? now - age : now };
+    // An age past the epoch (a spoiled clock) counts as the oldest open, never as the newest.
+    return { id: v.id, at: Math.max(1, now - age) };
   });
 }
 
@@ -59,6 +60,11 @@ async function answer(db: UserDb | null): Promise<RecentAnswer> {
  * (`age` ms ago) when it is later than the one kept, forgets the documents in `remove` (Remove from Recent), or all of them first
  * (`clear`, Clear Recent), for subscribers, and answers the same as GET.
  */
+/** Forgets the opens of documents deleted for good (emptied from the trash), so they no longer take the places of documents still there. */
+export async function deleteRecent(db: UserDb, docIds: readonly string[]): Promise<void> {
+  await db.runAll(perChunk(docIds, (marks) => `DELETE FROM recent_opens WHERE doc_id IN (${marks})`));
+}
+
 export async function handleRecent(request: Request, db: UserDb | null, syncing: boolean): Promise<Response> {
   if (request.method === 'GET') return json(await answer(db));
   if (request.method !== 'POST') throw new HttpError(405, 'method not allowed');

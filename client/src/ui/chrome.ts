@@ -422,6 +422,17 @@ export class Chrome {
     return { view, lineLength, focus, typewriter, typewriterAt, typewriterCaret, pageBreaks, outline, toolbars: this.state.toolbars, footer: this.state.footer, fullScreen: isFullScreen() };
   }
 
+  /**
+   * What New Mode from Current View starts with: every choice as it is now, but the view only where the open document has a choice of
+   * view and is shown in Flow or Print Layout (not a workbook, a picture or Page Grid, whose "view" would force Print Layout on
+   * everything else while the mode is on).
+   */
+  private newModeValues(): ModeValues {
+    const { view, ...rest } = this.currentModeValues();
+    const chosen = (this.state.viewMode === 'flow' || this.state.viewMode === 'print') && this.registry.allows({ kind: 'viewMode', mode: this.state.viewMode });
+    return chosen ? { view, ...rest } : rest;
+  }
+
   /** Brings the toolbars and menus up to date with the state (their check marks, say). */
   refresh(): void {
     for (const toolbar of this.toolbars) toolbar.refresh(this.state);
@@ -682,7 +693,7 @@ export class Chrome {
     // View › Modes (ui/modes.ts): a command for each mode (made again whenever the modes change), None, and the two that make and edit them.
     r.add(
       { id: 'view.modes.none', label: t('modes.noneItem'), run: () => setActiveMode(null), checked: () => !activeMode(), radio: true, visible: () => modes().length > 0 },
-      { id: 'view.modes.new', label: t('modes.newItem'), tooltip: t('modes.newTip'), run: () => void askNewMode(this.currentModeValues()) },
+      { id: 'view.modes.new', label: t('modes.newItem'), tooltip: t('modes.newTip'), run: () => void askNewMode(this.newModeValues()) },
       { id: 'view.modes.edit', label: t('modes.editItem'), run: () => showModesDialog(() => this.currentModeValues(), (mode) => this.registry.get(`view.mode.${mode.id}`).shortcutText) },
     );
     this.syncModeCommands();

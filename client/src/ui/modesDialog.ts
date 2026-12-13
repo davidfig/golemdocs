@@ -126,7 +126,14 @@ export function showModesDialog(current: () => ModeValues, shortcut: (mode: Mode
   function refresh(): void {
     if (!open) return;
     showList();
-    if (!details.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement) || document.activeElement.type !== 'text') showPicked();
+    const focused = document.activeElement;
+    if (details.contains(focused) && focused instanceof HTMLInputElement && focused.type === 'text') return;
+    // A setting just ticked by keyboard keeps the focus when the form is drawn again.
+    const boxes = (): HTMLInputElement[] => [...details.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    const at = focused instanceof HTMLInputElement ? boxes().indexOf(focused) : -1;
+    const shown = pickedId;
+    showPicked();
+    if (at >= 0 && pickedId === shown) boxes()[at]?.focus();
   }
   const stop = onModesChange(refresh);
   showList();

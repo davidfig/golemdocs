@@ -16,7 +16,7 @@ import { isEncryptedFolder } from '../encryption/session.ts';
 import { deletionList, folderContents, folderOf, isInside, outermost, treeRows, type Folder, type TreeRow } from '../folders.ts';
 import { t } from '../i18n/index.ts';
 import type { LibraryStore } from '../libraryStore.ts';
-import type { LibraryEntry } from '../sync.ts';
+import { isSharedWithMe, type LibraryEntry } from '../sync.ts';
 import type { User } from '../auth.ts';
 import { chevronIcon, h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, smallIcon, toggleClass } from './dom.ts';
 import { setDocumentDrag } from './documentDrag.ts';
@@ -400,7 +400,8 @@ export class FilesPanel {
     // Found once, not once per row: this runs whenever saving's progress changes, and a big import
     // makes for thousands of rows.
     const entry = this.entries.find((e) => (here.localId !== null && e.local?.id === here.localId) || (here.cloudId !== null && e.cloud?.id === here.cloudId));
-    const row = entry ? `d:${entry.key}` : null;
+    // A document shared with the person is a row of Recent only (`sharedEntry`'s key).
+    const row = entry ? `d:${entry.key}` : here.cloudId !== null && this.list === 'recent' ? `d:shared:${here.cloudId}` : null;
     for (const el of this.tree.querySelectorAll<HTMLElement>('.wm-files-current')) {
       if (el.dataset.row === row) continue;
       el.classList.remove('wm-files-current');
@@ -592,7 +593,7 @@ export class FilesPanel {
       this.menuAt(e.clientX, e.clientY, folder ? this.folderItems(row.folder, row.open) : this.fileItems(row.item), el);
     });
     // A vault-only file stays where it is in the vault (it can still be dragged onto a note, as a link).
-    if (folder || !row.item.vault) this.makeDraggable(el, folder ? { kind: 'folder', folder: row.folder } : { kind: 'doc', entry: row.item }, id);
+    if (folder || (!row.item.vault && !isSharedWithMe(row.item))) this.makeDraggable(el, folder ? { kind: 'folder', folder: row.folder } : { kind: 'doc', entry: row.item }, id);
     // Dropped on a document, a thing goes in the folder that document is in.
     this.makeDropTarget(el, folder ? row.folder.id : folderOf(row.item, this.folders));
     return el;
@@ -750,6 +751,14 @@ export class FilesPanel {
     // Audio or video in the vault only: renamed, moved and deleted in Finder, not here.
     const toSide: PopupItem[] = this.host.canOpenToSide?.() ? [{ label: t('panels.files.openToSide'), run: () => this.host.openToSide?.(entry) }] : [];
     if (entry.vault) return [{ label: t('panels.files.openItem'), run: () => this.host.open(entry) }, ...toSide, ...(this.host.canShowInVault?.() ? [{ label: showInFileManagerLabel(), run: () => this.host.showInVault?.({ doc: entry }) }] : [])];
+    // Someone else's, listed in Recent: opened and taken off the list here; the rest is the owner's.
+    if (isSharedWithMe(entry))
+      return [
+        { label: t('panels.files.openItem'), run: () => this.host.open(entry) },
+        ...toSide,
+        ...this.markItems(entry),
+        ...(this.list === 'recent' ? (['separator', { label: t('panels.files.removeFromRecent'), run: () => this.host.recent?.remove([entry]) }, this.clearRecentItem()] as PopupItem[]) : []),
+      ];
     const items: PopupItem[] = [
       { label: t('panels.files.openItem'), run: () => this.host.open(entry) },
       ...(this.host.isChat?.(entry) && this.host.openAsDocument ? [{ label: t('panels.files.openAsDocument'), run: () => this.host.openAsDocument!(entry) }] : toSide),
@@ -906,6 +915,8 @@ export class FilesPanel {
   private selectionItems(): PopupItem[] {
     const items = this.pickedItems();
     const docs = items.flatMap((i) => (i.kind === 'doc' ? [i.entry] : []));
+    // In Recent, documents shared with the person can be picked too, but only taken off the list (they can't be moved or deleted here).
+    const listed = this.list === 'recent' ? (this.host.recent?.entries() ?? []).map((r) => r.entry).filter((e) => this.picked.has(`d:${e.key}`)) : docs;
     const unread = this.host.unread;
     const markable = docs.filter((e) => canMark(unread, e));
     // Mark as Read while any of them is unread; once all are read, Mark as Unread.
@@ -914,7 +925,7 @@ export class FilesPanel {
       ...(markable.length ? [{ label: anyUnread ? t('panels.files.markRead') : t('panels.files.markUnread'), run: () => unread!.mark(markable, anyUnread) }] : []),
       { label: t('panels.dashboard.move'), run: () => this.askMove(items), disabled: !items.length },
       { label: t('panels.dashboard.delete'), run: () => void this.deleteItems(items), disabled: !items.length },
-      ...(this.list === 'recent' ? (['separator', { label: t('panels.files.removeFromRecent'), run: () => this.host.recent?.remove(docs), disabled: !docs.length }, this.clearRecentItem()] as PopupItem[]) : []),
+      ...(this.list === 'recent' ? (['separator', { label: t('panels.files.removeFromRecent'), run: () => this.host.recent?.remove(listed), disabled: !listed.length }, this.clearRecentItem()] as PopupItem[]) : []),
     ];
   }
 

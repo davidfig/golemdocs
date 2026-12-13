@@ -17,13 +17,16 @@ Recent lists the documents the person opened lately, newest first. It is pinned 
 - **One list per person in this browser.** `localStorage` keeps a list for each account and one for signed out, so someone signing in on a shared computer never sees another person's list. On signing in, what was opened signed out of the documents the account adopts (`adoptGuestDocuments`) joins the account's list (`RecentDocs.adoptGuest`).
 - **The account's list.** Only with sync (`account !== null`, the person's own database): one row per document, only the id and when, never the name. A row only moves forward in time (`ON CONFLICT … WHERE excluded.opened_at > opened_at`), so two devices opening documents at once never lose each other's opens, and an old open sent late by a device that was offline changes nothing. A device sends how long ago it opened a document (`age`), not when, so its clock needn't agree with the server's; the answer's `now` puts the account's times back on the device's clock. 200 rows are kept, 100 listed.
 - **Putting the two together** (`mergeAnswer`): the account's answer is the last word on the documents it keeps, so a document removed or cleared on another device goes here too. On top of it go what the account hasn't heard yet (opens, removals and a clear not sent) and what it can't keep (documents only in this browser). A document only in this browser that is uploaded later (`linkRecent`, on each library change) is sent then, at the time it was opened.
-- **Shown** (`recentEntries` in `main.ts`): each item matched to the library by either id, so a deleted document, or one that is no longer shared, simply isn't listed. At most 30.
+- **Sending** (`RecentDocs.flush`): one request at a time. What changes while one is on its way goes once it is answered, so a Clear Recent and an open made after it can never arrive out of order.
+- **Shown** (`recentEntries` in `main.ts`): each item matched to the library by either id, the person's own documents first and then those shared with them (`library.shared`, as a `sharedEntry` row keyed `shared:<id>`), so a deleted document, or one that is no longer shared, simply isn't listed. At most 30. Documents in a folder shared with the person aren't in the library, so they aren't listed.
+- **Forgotten** when a document is deleted for good (`deleteRecent`, from the trash's purge), so it no longer takes a place in the account's list. One only in the trash keeps its row, in case it is put back.
 - Without sync (signed out, or signed in without a subscription) the list is this browser's only, and nothing is sent.
 
 ## In the sidebar
 
 - Each row is a tree row (`FilesPanel.row`): the same icon, the open document marked, the same menu, Alt-click to open to the side. Where it is ("Folder/Sub") and when it was opened ("Opened: 5 minutes ago") are in its tooltip and `aria-description`, as Unread says where.
 - A row's menu ends with Remove from Recent and Clear Recent; Recent's own menu has Open and Clear Recent; several picked rows get Remove from Recent too.
+- A document shared with the person (`isSharedWithMe`) opens as it does from the Documents screen (`shared:<id>`), and its menu has only Open, Open to the Side, the unread marks and the Recent items: renaming, moving, deleting and sharing it are the owner's, and it can't be dragged into a folder.
 - Escape or the back arrow goes back to the tree, with the keyboard on Recent.
 
 ## Key files

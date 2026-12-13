@@ -53,6 +53,12 @@ test('an age can never put an open in the future', async () => {
   assert.ok(answer.opened[0].at >= before && answer.opened[0].at <= answer.now);
 });
 
+test('an age older than the clock (a spoiled time) puts the open last, never first', async () => {
+  await post(ALICE, { opened: [{ id: 'doc-a', age: 0 }] });
+  const answer = (await (await post(ALICE, { opened: [{ id: 'doc-b', age: Date.now() + 1000 }] })).json()) as Answer;
+  assert.deepEqual(ids(answer), ['doc-a', 'doc-b']);
+});
+
 test('Remove from Recent and Clear Recent', async () => {
   await post(ALICE, { opened: [{ id: 'doc-a', age: 2 }, { id: 'doc-b', age: 1 }, { id: 'doc-c', age: 0 }] });
   assert.deepEqual(ids((await (await post(ALICE, { remove: ['doc-b'] })).json()) as Answer), ['doc-c', 'doc-a']);
@@ -90,4 +96,15 @@ test('bad requests are refused', async () => {
   assert.equal((await post(ALICE, { opened: Array.from({ length: 101 }, (_, i) => ({ id: `d${i}`, age: 0 })) })).status, 400);
   assert.equal((await post(ALICE, { remove: [42] })).status, 400);
   assert.equal((await w.call(ALICE, 'PUT', '/api/recent', { body: '{}', type: 'application/json' })).status, 405);
+});
+
+test('a document emptied from the trash is forgotten; one only in the trash is kept, in case it comes back', async () => {
+  const made = async (name: string) => (await (await w.call(ALICE, 'POST', `/api/documents?name=${name}`, { body: new Uint8Array([1, 2, 3]), type: 'application/octet-stream' })).json()) as { id: string };
+  const gone = await made('Gone.txt');
+  const kept = await made('Kept.txt');
+  await post(ALICE, { opened: [{ id: gone.id, age: 1 }, { id: kept.id, age: 0 }] });
+  assert.equal((await w.call(ALICE, 'DELETE', `/api/documents/${gone.id}`)).status, 204);
+  assert.deepEqual(ids(await get(ALICE)), [kept.id, gone.id]);
+  assert.equal((await w.call(ALICE, 'DELETE', '/api/trash')).status, 204);
+  assert.deepEqual(ids(await get(ALICE)), [kept.id]);
 });

@@ -138,3 +138,42 @@ test('Remove from Recent and Clear Recent are told to the account only where it 
   recent.clear();
   assert.deepEqual(recent.items, []);
 });
+
+test('one send at a time: an open made while Clear Recent is on its way goes after it, and is kept', async () => {
+  const who = { owner: 'alice' as string | null, active: true };
+  const { recent } = store(who);
+  const bodies: Record<string, unknown>[] = [];
+  const answers: ((r: Response) => void)[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((_input: string, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+    return new Promise<Response>((done) => answers.push(done));
+  }) as typeof fetch;
+  const answer = (opened: { id: string; at: number }[]) => new Response(JSON.stringify({ kept: true, opened, now: Date.now() }), { status: 200 });
+  try {
+    recent.clear();
+    const first = recent.flush();
+    recent.opened({ local: 'x', cloud: 'X' });
+    // Asked again while the clear is on its way: nothing more is sent yet.
+    void recent.flush();
+    assert.equal(bodies.length, 1);
+    assert.deepEqual(bodies[0], { clear: true });
+    answers[0](answer([]));
+    await first;
+    assert.deepEqual(ids(recent.items), ['X']);
+    // Then the open goes, alone, without the clear.
+    const second = recent.flush();
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[1].clear, undefined);
+    assert.deepEqual((bodies[1].opened as { id: string }[]).map((o) => o.id), ['X']);
+    answers[1](answer([{ id: 'X', at: Date.now() }]));
+    await second;
+    assert.deepEqual(ids(recent.items), ['X']);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a stored open with no real time is dropped', () => {
+  assert.deepEqual(cleanList({ items: [{ cloud: 'A', at: 0 }, { cloud: 'B', at: -5 }, { cloud: 'C', at: 3 }] }).items.map((i) => i.cloud), ['C']);
+});

@@ -50,6 +50,19 @@ export interface LibraryEntry {
   locked?: boolean;
 }
 
+/**
+ * A document someone shared with this person, as a row of the library (Recent lists it with their own documents): only in the account,
+ * at no folder of theirs. They can open it and take it off Recent; renaming, moving, deleting and sharing it are the owner's.
+ */
+export function sharedEntry(doc: CloudDocument): LibraryEntry {
+  return { key: `shared:${doc.id}`, name: doc.name, size: doc.size, updatedAt: doc.updatedAt, local: null, cloud: doc, state: 'cloud-only', folderId: null };
+}
+
+/** Whether a row of the library is a document someone shared with this person (`sharedEntry`) rather than one of their own. */
+export function isSharedWithMe(entry: LibraryEntry): boolean {
+  return !entry.local && !!entry.cloud?.role && entry.cloud.role !== 'owner';
+}
+
 /** How a browser copy and its cloud copy relate. `cloud` is null when it's missing or unknown. */
 export function classify(local: SavedInfo | null, cloud: CloudDocument | null, cloudKnown: boolean): SyncState {
   if (!local) return 'cloud-only';

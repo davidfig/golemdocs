@@ -15,7 +15,17 @@ test('a mode says when it comes on and goes off, and Edit Modes is reached and l
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('button', { name: 'New…' })).toBeFocused();
   await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Writing');
-  await expect(dialog.getByRole('group', { name: 'What it changes' }).getByRole('checkbox')).toHaveCount(11);
+  const boxes = dialog.getByRole('group', { name: 'What it changes' }).getByRole('checkbox');
+  await expect(boxes).toHaveCount(11);
+  // Ticking a setting by keyboard keeps the focus on it (the form is drawn again around it).
+  const third = boxes.nth(2);
+  const was = await third.isChecked();
+  await third.focus();
+  await page.keyboard.press('Space');
+  await expect(boxes.nth(2)).toBeChecked({ checked: !was });
+  await expect(boxes.nth(2)).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(boxes.nth(2)).toBeChecked({ checked: was });
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 });

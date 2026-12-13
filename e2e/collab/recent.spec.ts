@@ -3,7 +3,7 @@
 
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, App } from '../fixtures';
-import { makeDocx, newPerson, openCloud, signInAs, uploadDoc } from './helpers';
+import { makeDocx, newPerson, openCloud, shareWith, signInAs, uploadDoc } from './helpers';
 
 const panel = (page: Page) => page.locator('.wm-files');
 const recentButton = (page: Page) => panel(page).getByRole('button', { name: 'Recent', exact: true });
@@ -56,4 +56,34 @@ test('opened on one device, it is at the top of Recent on another; removed on on
 
   await other.close();
   await person.context.close();
+});
+
+test('a document someone shared is listed in Recent too, opened from there, and only taken off the list', async ({ browser }) => {
+  const owner = await newPerson(browser, 'recent-owner');
+  const reader = await newPerson(browser, 'recent-reader');
+  await owner.app.blank();
+  const doc = await uploadDoc(owner.page, 'Theirs.docx', await makeDocx(browser, ['Shared text.']));
+  await shareWith(owner.page, doc.id, reader.email, 'editor');
+
+  await reader.page.goto(`/?doc=shared:${doc.id}`);
+  await reader.app.ready();
+  await expect.poll(() => reader.app.text()).toContain('Shared text.');
+  await expect.poll(() => accountList(reader.page, [doc.id]), { timeout: 15_000 }).toEqual([doc.id]);
+
+  // Another document opened, then the shared one opened again from Recent.
+  await reader.app.blank();
+  await recentOf(reader.app);
+  const row = fileRow(reader.page, 'Theirs');
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.click({ button: 'right' });
+  const menu = reader.page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: 'Remove from Recent' })).toBeVisible();
+  // Renaming, moving, deleting and sharing it are the owner's.
+  for (const name of [/^Rename/, /^Move/, /^Delete/, /^Share/]) await expect(menu.getByRole('menuitem', { name })).toHaveCount(0);
+  await reader.page.keyboard.press('Escape');
+  await row.click();
+  await expect.poll(() => reader.app.text()).toContain('Shared text.');
+
+  await owner.context.close();
+  await reader.context.close();
 });

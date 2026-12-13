@@ -123,7 +123,7 @@ const LOOK_MS = 30_000;
 
 function cleanItem(v: unknown): RecentItem | null {
   const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== 'object' || typeof o.at !== 'number' || !Number.isFinite(o.at)) return null;
+  if (!o || typeof o !== 'object' || typeof o.at !== 'number' || !Number.isFinite(o.at) || o.at <= 0) return null;
   const local = typeof o.local === 'string' ? o.local : undefined;
   const cloud = typeof o.cloud === 'string' ? o.cloud : undefined;
   if (!local && !cloud) return null;
@@ -149,6 +149,8 @@ export class RecentDocs {
   private lists: Record<string, RecentList> = {};
   private readonly listeners = new Set<() => void>();
   private sendTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The send under way: one at a time, so two can't both carry a Clear Recent and land out of order (losing an open made since). */
+  private sending: Promise<void> | null = null;
   private lastLook = 0;
 
   constructor(
@@ -266,10 +268,19 @@ export class RecentDocs {
   }
 
   /** Sends what the account hasn't heard. What doesn't arrive (offline) is sent with the next. */
-  async flush(): Promise<void> {
+  flush(): Promise<void> {
     clearTimeout(this.sendTimer);
     this.sendTimer = undefined;
-    if (!this.host.active() || !this.hasPending()) return;
+    // One send at a time: what changes meanwhile goes once it is answered.
+    if (this.sending) return this.sending;
+    if (!this.host.active() || !this.hasPending()) return Promise.resolve();
+    this.sending = this.sendPending().finally(() => {
+      this.sending = null;
+    });
+    return this.sending;
+  }
+
+  private async sendPending(): Promise<void> {
     const key = this.key;
     const list = this.list;
     const what = pending(list);
@@ -294,10 +305,12 @@ export class RecentDocs {
         if (!list.removed.length) delete list.removed;
       }
       this.apply(answer);
-      if (this.hasPending()) this.sendTimer ??= setTimeout(() => void this.flush(), SEND_DELAY_MS);
     } catch {
       // Offline: kept for the next.
+      return;
     }
+    // What changed while this was on its way.
+    if (this.key === key && this.hasPending()) this.sendTimer ??= setTimeout(() => void this.flush(), SEND_DELAY_MS);
   }
 
   private apply(answer: RecentAnswer): void {

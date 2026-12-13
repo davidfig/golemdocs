@@ -144,7 +144,9 @@ test.describe('language fallbacks', () => {
     await expect(titles(page).nth(2)).toHaveText('View');
     await app.blank();
     await app.type('still works');
-    expect(await app.text()).toBe('still works');
+    // Under load the layout worker can still be taking the keys in: wait for it before reading.
+    await app.idle();
+    await expect.poll(() => app.text()).toBe('still works');
   });
 });
 

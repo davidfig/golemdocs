@@ -228,7 +228,7 @@ test('several picked documents are marked read, and unread again, together', { t
   await person.context.close();
 });
 
-test('Don’t Track Updates on a document or a folder: nothing in it shows as unread until it is turned on again', async ({ browser }) => {
+test('Don’t Track Updates on a document or a folder: nothing in it shows as unread until it is turned on again', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'unread-off');
   const { page, app } = person;
   await app.blank();

@@ -70,9 +70,20 @@ async function newScreenFolder(page: Page, name: string): Promise<void> {
   await expect(folderCard(page, name)).toHaveCount(1);
 }
 
+type Listed = { name: string; folderId: string | null };
+
+/**
+ * The account's documents, or null when the test server dropped the request (ECONNRESET under a full run's load): every
+ * caller polls, so a dropped request is simply asked again.
+ */
+async function accountDocuments(page: Page): Promise<Listed[] | null> {
+  const res = await page.request.get('/api/documents').catch(() => null);
+  return res?.ok() ? ((await res.json()) as Listed[]) : null;
+}
+
 /** Waits for every document to be in the account and the page to know it, as a reload during an upload would send the document twice. */
 async function uploaded(page: Page, count: number): Promise<void> {
-  await expect.poll(async () => ((await (await page.request.get('/api/documents')).json()) as unknown[]).length, { timeout: 20_000 }).toBe(count);
+  await expect.poll(async () => (await accountDocuments(page))?.length, { timeout: 20_000 }).toBe(count);
   await expect(page.getByRole('button', { name: 'Saving: Saved' })).toBeVisible({ timeout: 20_000 });
 }
 
@@ -158,7 +169,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       await dragOnto(row(page, 'alpha'), folderRow(page, 'Target'));
       await expect(row(page, 'alpha')).toHaveAttribute('aria-level', '2');
 
-      const inFolder = async () => ((await (await page.request.get('/api/documents')).json()) as { name: string; folderId: string | null }[]).find((d) => d.name === 'alpha.txt')?.folderId;
+      const inFolder = async () => (await accountDocuments(page))?.find((d) => d.name === 'alpha.txt')?.folderId;
       await expect.poll(inFolder, { timeout: 20_000 }).toEqual(expect.any(String));
       await uploaded(page, 1);
       await page.reload();
@@ -252,7 +263,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       const listed = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/documents' && r.request().method() === 'GET');
       await newScreenFolder(page, 'Target');
       await listed;
-      await expect.poll(async () => ((await (await page.request.get('/api/documents')).json()) as unknown[]).length).toBe(1);
+      await expect.poll(async () => (await accountDocuments(page))?.length).toBe(1);
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 100))));
       await expect(card(page, 'alpha')).toHaveCount(1);
       await expect(row(page, 'alpha')).toHaveCount(1);
@@ -265,7 +276,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       answer();
       await uploaded(page, 1);
       await expect(folderCard(page, 'Target').locator('.wm-card-meta')).toHaveText('1 item');
-      await expect.poll(async () => ((await (await page.request.get('/api/documents')).json()) as { folderId: string | null }[])[0]!.folderId).not.toBeNull();
+      await expect.poll(async () => (await accountDocuments(page))?.[0]?.folderId).toEqual(expect.any(String));
       await page.unrouteAll();
       await page.reload();
       await app.ready();

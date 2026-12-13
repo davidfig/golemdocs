@@ -453,7 +453,7 @@ test('Insert › Live Block lists a folder’s notes with a front matter column'
   expect(file.text).toMatch(/<!-- golem:live @list:Vault\/Characters\?columns=role by=[0-9a-f]{24} stamp=[0-9a-f]{8} -->\n\n\| Characters \| role \|\n\| --- \| --- \|\n\| Ann \| captain \|\n\| Bo \| cook \|/);
 });
 
-test('Insert › Live Block counts a folder’s words against a goal, in the line', async ({ app, page }) => {
+test('Insert › Live Block counts a folder’s words against a goal, in the line', { tag: '@heavy' }, async ({ app, page }) => {
   await importVault(app, page, [
     { name: 'Novel/One.md', data: 'It was a dark and stormy night.\n' },
     { name: 'Novel/Two.md', data: 'The end.\n' },

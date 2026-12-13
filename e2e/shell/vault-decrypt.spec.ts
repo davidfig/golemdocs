@@ -80,6 +80,8 @@ const moveVault = (page: Page, from: string, to: string) =>
 const sealedDocs = async (page: Page) => (await cloudDocs(page)).map((d) => ({ ...d, sealed: d.name.startsWith('gde1.') }));
 
 test('in a folder decrypted into the vault: a document moved in is encrypted, one moved out stays encrypted, and Lock leaves nothing behind', { tag: '@heavy' }, async ({ page, app }) => {
+  // Alone it takes about 20 s; under a full run's load the move's encryption alone has taken over 30 s (twice, in the heavy pass).
+  test.setTimeout(120_000);
   await vaultShell(page, { 'Taxes/Return.md': '# Return\n\nThe secret number is 42.\n', 'Plain.md': '# Plain\n\nNot secret yet.\n' });
   await app.goto('?doc=welcome');
   if (!(await sidebar(page).isVisible())) await app.menu('Window', 'Files Sidebar');
@@ -94,7 +96,7 @@ test('in a folder decrypted into the vault: a document moved in is encrypted, on
   // An ordinary document moved into the folder is encrypted, file, name and all, and stays where it was put.
   const plain = (await cloudDocs(page)).find((d) => !d.name.startsWith('gde1.'))!;
   await moveVault(page, 'Plain.md', 'Taxes/Plain.md');
-  await expect.poll(async () => (await sealedDocs(page)).find((d) => d.id === plain.id)?.sealed, { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await sealedDocs(page)).find((d) => d.id === plain.id)?.sealed, { timeout: 60_000 }).toBe(true);
   const file = Buffer.from(await (await page.request.get(`/api/documents/${plain.id}`)).body());
   expect(file.subarray(0, 4).toString()).toBe('GDE1');
   await expect.poll(() => vaultText(page, 'Taxes/Plain.md')).toContain('Not secret yet.');

@@ -10,7 +10,7 @@ import { CLIENT_ORIGIN } from '../ports.ts';
 const marker = async (page: Page) => ((await (await page.request.get('/api/live-marker')).json()) as { workedTo: number | null }).workedTo;
 const updatedAt = async (page: Page, name: string) => (await cloudDocs(page)).find((d) => d.name === name)?.updatedAt ?? 0;
 
-test('a source changed in the account updates the notes that show it in the background, unopened', async ({ browser }) => {
+test('a source changed in the account updates the notes that show it in the background, unopened', { tag: '@heavy' }, async ({ browser }) => {
   test.setTimeout(150_000);
   const { page, context } = await newPerson(browser, 'live-background');
   // The updates run in the live worker: the page would say so if it had to do them itself.

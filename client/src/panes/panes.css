@@ -177,6 +177,12 @@
   padding: 0 4px 0 8px;
 }
 
+/* The format chip (".md ▾") after the document's tab: centred on the tab's name, not pinned to the top of the stretched header. */
+.wm-pane-header > .wm-format-chip {
+  flex: none;
+  align-self: center;
+}
+
 /* However narrow the pane, a gap keeps the title's buttons apart from the far end's: the title gives way first. */
 .wm-pane-lead:not(:empty) + .wm-pane-trail {
   padding-left: 12px;

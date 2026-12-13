@@ -235,9 +235,47 @@ class DirectoryUserDb extends UserDb {
 /**
  * Migrations of catalogues kept in the directory, per directory database: one per user and process,
  * shared by requests that arrive together (locally a migration's statements run one at a time, not as
- * one transaction, so two at once would both make the same tables).
+ * one transaction, so two at once would both make the same tables). Each user's entry is `'done'`, or
+ * when the migration under way started.
  */
-const migratedLocally = new WeakMap<object, Map<string, Promise<number>>>();
+const migratedLocally = new WeakMap<object, Map<string, number | 'done'>>();
+
+/** How often a request waiting on another's migration looks again, and when it gives up on that one and migrates itself. */
+const MIGRATION_POLL_MS = 25;
+const MIGRATION_STALE_MS = 30_000;
+
+/**
+ * Runs `run` for `key` once per process. A request that arrives while another's run is under way waits
+ * for it on its own timers rather than awaiting that request's promise: in Workers a promise carries on
+ * in the request that settled it, so the waiting request's next query would be refused as I/O on behalf
+ * of a different request. A run that fails, or was left hanging (its request went away), is tried again.
+ */
+export async function onceAcrossRequests(
+  started: Map<string, number | 'done'>,
+  key: string,
+  run: () => Promise<unknown>,
+  now: () => number = Date.now,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<void> {
+  for (;;) {
+    const state = started.get(key);
+    if (state === 'done') return;
+    if (state !== undefined && now() - state < MIGRATION_STALE_MS) {
+      await wait(MIGRATION_POLL_MS);
+      continue;
+    }
+    const mine = now();
+    started.set(key, mine);
+    try {
+      await run();
+    } catch (error) {
+      if (started.get(key) === mine) started.delete(key);
+      throw error;
+    }
+    started.set(key, 'done');
+    return;
+  }
+}
 
 async function createDatabase(env: Env, userId: string): Promise<string> {
   // Dev databases live in the same account but can never be mistaken for (or collide with) production's.
@@ -272,16 +310,9 @@ export async function userDb(env: Env, userId: string): Promise<UserDb> {
   if (cataloguesInDirectory(env)) {
     const local = new DirectoryUserDb(env.DIRECTORY, userId, env, env.ENVIRONMENT !== 'local');
     // Once per process: migrating on every request cost several queries (and dropped the cached lists each time).
-    const started = migratedLocally.get(env.DIRECTORY) ?? new Map<string, Promise<number>>();
+    const started = migratedLocally.get(env.DIRECTORY) ?? new Map<string, number | 'done'>();
     migratedLocally.set(env.DIRECTORY, started);
-    let migrating = started.get(userId);
-    if (!migrating) {
-      migrating = migrate(local);
-      started.set(userId, migrating);
-      // One that failed is tried again by the next request.
-      migrating.catch(() => started.delete(userId));
-    }
-    await migrating;
+    await onceAcrossRequests(started, userId, () => migrate(local));
     return local;
   }
   const lookup = () =>

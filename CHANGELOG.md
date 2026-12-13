@@ -6,6 +6,7 @@
 
 - A line with a math symbol such as ≤, ⌈ or ⌉ no longer opens a wide gap above and below it.
 - With the Mac app's title bar hidden, the document's format (".md ▾") on its tab now lines up with the document's name instead of sitting too high.
+- On a self-hosted server, a new account's documents and folders no longer sometimes fail to list in its first moments, leaving the Files sidebar empty.
 
 ## 0.67.0 - 2026-12-13
 

@@ -36,7 +36,8 @@ test.describe('Status Bar', () => {
     await expect(bar.getByRole('button', { name: '3 words' })).toBeVisible();
     await app.run('file.close');
     await expect(page.locator('.wm-nothing-open')).toBeVisible();
-    await expect(bar.locator('.wm-footer-item')).toHaveCount(0);
+    // Only what shows: the mode's name is a hidden item while no mode is on.
+    await expect(bar.locator('.wm-footer-item:visible')).toHaveCount(0);
     await expect(bar.getByRole('group', { name: 'Views' })).toBeHidden();
   });
 

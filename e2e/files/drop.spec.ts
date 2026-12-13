@@ -1,9 +1,17 @@
 // Dragging a file from the desktop onto the window: documents open, pictures ask whether to go in
 // the open document or open on their own.
 
-import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test, type App } from './fixtures';
 import { blankWith, buildPng, dropFile, fixture, formatLabel, importFile, readZip, status, text, waitForOpen } from './helpers';
+
+/** The Files sidebar, shown. */
+async function filesSidebar(app: App): Promise<Locator> {
+  const panel = app.page.locator('.wm-files');
+  if (!(await panel.isVisible())) await app.menu('Window', 'Files Sidebar');
+  await expect(panel).toBeVisible();
+  return panel;
+}
 
 const choice = (page: Page, name: string) => page.getByRole('dialog', { name: `What should be done with ${name}?` });
 
@@ -158,10 +166,10 @@ test('several files dropped together are all imported, and the open document sta
   });
   await expect.poll(() => status(page)).toContain('Imported documents: 2');
   expect(await page.title()).toMatch(/^Welcome/);
-  await app.menu('File', 'Open Recent');
-  const recent = page.getByRole('menu').last();
-  await expect(recent.getByRole('menuitem', { name: /a\.txt/ })).toBeVisible();
-  await expect(recent.getByRole('menuitem', { name: /b\.txt/ })).toBeVisible();
+  // Imported, not opened: they are in the library (the Files sidebar), not in Recent.
+  const files = await filesSidebar(app);
+  await expect(files.getByRole('treeitem', { name: /^a\.txt/ })).toBeVisible();
+  await expect(files.getByRole('treeitem', { name: /^b\.txt/ })).toBeVisible();
 });
 
 test('a Word 97-2003 file dropped with others becomes a Word document', async ({ app, page }) => {
@@ -174,10 +182,8 @@ test('a Word 97-2003 file dropped with others becomes a Word document', async ({
     window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: 300, clientY: 300, bubbles: true, cancelable: true }));
   }, doc.buffer.toString('base64'));
   await expect.poll(() => status(page)).toContain('Imported documents: 2');
-  await app.menu('File', 'Open Recent');
-  const recent = page.getByRole('menu').last();
-  await expect(recent.getByRole('menuitem', { name: /word97\.docx/ })).toBeVisible();
-  await recent.getByRole('menuitem', { name: /word97\.docx/ }).click();
+  const files = await filesSidebar(app);
+  await files.getByRole('treeitem', { name: /^word97\.docx/ }).click();
   await waitForOpen(app, 'word97.docx');
   expect(await formatLabel(page)).toBe('Word Document');
   expect(await app.text()).toContain('Apple');

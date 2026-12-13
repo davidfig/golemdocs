@@ -2375,9 +2375,12 @@ unread.start();
 const recent = new RecentDocs({ owner: () => signedIn?.id ?? null, active: () => account !== null });
 recent.start();
 
+/** Whether a document is one Recent lists once it has an id: the person's own or one shared with them, not help or a picture taken out to edit. */
+const recentKind = (doc: OpenDocument): boolean => !(doc.builtIn || doc.none || doc.detour || doc.inPlace);
+
 /** The ids an open document is known by, for Recent; null for what isn't one of the person's documents (help, nothing open, a picture taken out to edit). */
 function recentIdsOf(doc: OpenDocument): RecentIds | null {
-  if (doc.builtIn || doc.none || doc.detour || doc.inPlace) return null;
+  if (!recentKind(doc)) return null;
   const cloud = doc.shared?.id ?? (doc.localId ? library.local.find((l) => l.id === doc.localId)?.cloudId : undefined) ?? undefined;
   const ids: RecentIds = { ...(doc.localId && { local: doc.localId }), ...(cloud && { cloud }) };
   return ids.local || ids.cloud ? ids : null;
@@ -2392,7 +2395,11 @@ function noteRecent(): void {
   if (!userKnown) return;
   for (const doc of openDocuments()) {
     const ids = recentIdsOf(doc);
-    if (!ids) continue;
+    if (!ids) {
+      // Not saved yet (a new document): when it was opened is kept, for when it is (`noteSavedLater`).
+      if (recentKind(doc) && !recentNoted.has(doc)) recentNoted.set(doc, { key: '|', at: Date.now() });
+      continue;
+    }
     const key = `${ids.local ?? ''}|${ids.cloud ?? ''}`;
     const was = recentNoted.get(doc);
     if (was?.key === key) continue;
@@ -2400,6 +2407,15 @@ function noteRecent(): void {
     recentNoted.set(doc, { key, at });
     recent.opened(ids, at);
   }
+}
+
+/** A new document first saved as it was left (another opened over it): noted at the time it was opened, as it would have been had it stayed open. */
+function noteSavedLater(doc: OpenDocument, local: string): void {
+  if (openDocuments().includes(doc) || !recentKind(doc)) return;
+  const was = recentNoted.get(doc);
+  if (was && was.key !== '|') return;
+  recentNoted.set(doc, { key: `${local}|`, at: was?.at ?? Date.now() });
+  recent.opened({ local }, was?.at ?? Date.now());
 }
 
 /** A document in Recent that is only in this browser there, and has since been uploaded (after signing in, say): the account hears of its open too. */
@@ -3465,6 +3481,7 @@ function saveInBrowser(s: DocumentSession = session): Promise<string | null> {
           })
           .catch(() => undefined);
       doc.localId = info.id;
+      noteSavedLater(doc, info.id);
       // A page opened from the computer and kept here: what is known of it (it came from outside) goes with its new key.
       const page = editorsOf(shown()).page;
       if (doc === shown().doc && page?.active) page.keyed(info.id);

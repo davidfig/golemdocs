@@ -25,6 +25,8 @@ export type MenuItem =
 export interface TopMenu {
   label: string;
   items: MenuItem[];
+  /** The Window menu, where the Mac app's menu bar also puts the system's Minimize and Zoom. */
+  role?: 'window';
 }
 
 /** Whether a menu has anything the open document's format can express (else it's left out). */

@@ -22,6 +22,8 @@ export type NativeEntry =
 export interface NativeTop {
   label: string;
   items: NativeEntry[];
+  /** The page's Window menu: the shell adds Minimize and Zoom to it rather than a Window menu of its own (an older shell ignores this). */
+  windowMenu?: boolean;
 }
 
 /** Commands that belong in the app menu (macOS puts Settings there, with ⌘,) rather than where the page lists them. */
@@ -106,7 +108,7 @@ export function snapshotMenus(registry: CommandRegistry, menus: readonly TopMenu
   for (const menu of menus) {
     if (!hasAvailable(registry, menu.items)) continue;
     const items = entries(menu.items, 0);
-    if (items.length) tops.push({ label: stripMnemonic(menu.label), items });
+    if (items.length) tops.push({ label: stripMnemonic(menu.label), items, ...(menu.role === 'window' && { windowMenu: true }) });
   }
   return { menus: tops, actions };
 }

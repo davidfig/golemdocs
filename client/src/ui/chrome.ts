@@ -1678,6 +1678,7 @@ export class Chrome {
       },
       {
         label: t('panes.menu.window'),
+        role: 'window',
         items: windowMenu(this.options.panes ?? (() => null)),
       },
       {

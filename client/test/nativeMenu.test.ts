@@ -181,3 +181,12 @@ test('the menus are sent again only when they changed', async () => {
   assert.equal(fake.sent.length, 2);
   sync.stop();
 });
+
+test('the Window menu is marked, so the Mac app adds its Minimize and Zoom there instead of a second Window menu', () => {
+  const { registry } = setup();
+  const { menus } = snapshotMenus(registry, [
+    { label: '&File', items: [cmd('file.new')] },
+    { label: '&Window', role: 'window', items: [cmd('file.new')] },
+  ]);
+  assert.deepEqual(menus.map((m) => [m.label, m.windowMenu ?? false]), [['File', false], ['Window', true]]);
+});

@@ -3,7 +3,8 @@
 //! sends the item's id back to the page (the `native-menu` event), which runs the command, so there is one list of
 //! commands and one place that decides what each does.
 //!
-//! The standard app items (About, Hide, Quit) and the Window menu are added here. Cut, Copy and Paste are system
+//! The standard app items (About, Hide, Quit) and the Window menu's Minimize and Zoom are added here: into the page's own
+//! Window menu when the page marks one (`windowMenu`), or as a Window menu of their own after the page's menus. Cut, Copy and Paste are system
 //! items, because the editor has to receive them as real clipboard events.
 
 use serde::Deserialize;
@@ -35,9 +36,13 @@ pub enum Entry {
 }
 
 #[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Top {
     pub label: String,
     pub items: Vec<Entry>,
+    /// The page's Window menu: the system's window items go at its end, and the bar gets no second Window menu.
+    #[serde(default)]
+    pub window_menu: bool,
 }
 
 /// The first item the page marked for the app menu.
@@ -104,7 +109,8 @@ fn append_all<R: Runtime>(app: &AppHandle<R>, into: &Submenu<R>, items: &[Entry]
     Ok(())
 }
 
-/// The whole bar: the app menu, then the page's menus, then Window.
+/// The whole bar: the app menu, then the page's menus, with Minimize and Zoom in the page's Window menu (or in one of
+/// their own at the end, for a page that marks none).
 pub fn build<R: Runtime>(app: &AppHandle<R>, tops: &[Top]) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(app)?;
 
@@ -137,16 +143,27 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, tops: &[Top]) -> tauri::Result<Menu
     application.append(&PredefinedMenuItem::quit(app, None)?)?;
     menu.append(&application)?;
 
+    let mut window = None;
     for top in tops {
         let submenu = Submenu::new(app, &top.label, true)?;
         append_all(app, &submenu, &top.items)?;
+        if top.window_menu && window.is_none() {
+            submenu.append(&PredefinedMenuItem::separator(app)?)?;
+            window = Some(submenu.clone());
+        }
         menu.append(&submenu)?;
     }
 
-    let window = Submenu::new(app, "Window", true)?;
+    let window = match window {
+        Some(window) => window,
+        None => {
+            let window = Submenu::new(app, "Window", true)?;
+            menu.append(&window)?;
+            window
+        }
+    };
     window.append(&PredefinedMenuItem::minimize(app, None)?)?;
     window.append(&PredefinedMenuItem::maximize(app, None)?)?;
-    menu.append(&window)?;
     #[cfg(target_os = "macos")]
     window.set_as_windows_menu_for_nsapp()?;
     Ok(menu)
@@ -175,6 +192,7 @@ mod tests {
         ]}]"#;
         let tops: Vec<Top> = serde_json::from_str(json).unwrap();
         assert_eq!(tops.len(), 1);
+        assert!(!tops[0].window_menu, "a page that marks no Window menu gets the shell's own");
         assert_eq!(tops[0].items.len(), 5);
         match &tops[0].items[1] {
             Entry::Separator => {}
@@ -184,5 +202,12 @@ mod tests {
             Entry::Item { checked, enabled, .. } => assert_eq!((*checked, *enabled), (Some(true), false)),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_page_can_mark_its_window_menu() {
+        let json = r#"[{"label":"View","items":[]},{"label":"Window","windowMenu":true,"items":[]}]"#;
+        let tops: Vec<Top> = serde_json::from_str(json).unwrap();
+        assert_eq!(tops.iter().map(|t| t.window_menu).collect::<Vec<_>>(), [false, true]);
     }
 }

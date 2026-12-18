@@ -18,6 +18,7 @@ import { t } from '../i18n/index.ts';
 import type { LibraryStore } from '../libraryStore.ts';
 import { isSharedWithMe, type LibraryEntry } from '../sync.ts';
 import type { User } from '../auth.ts';
+import { setDragGhost } from './dragGhost.ts';
 import { chevronIcon, h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, smallIcon, toggleClass } from './dom.ts';
 import { setDocumentDrag } from './documentDrag.ts';
 import { fileIcon, setFileName, splitExtension } from './fileIcons.ts';
@@ -1150,6 +1151,8 @@ export class FilesPanel {
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', item.folder.name);
         }
+        const count = this.draggedGroup?.length ?? 1;
+        setDragGhost(e, el, { scope: 'wm-files', count: count > 1 ? t('panels.dashboard.items', { count }) : undefined });
       }
     });
     el.addEventListener('dragend', () => {

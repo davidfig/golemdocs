@@ -139,3 +139,33 @@ test('dragging one of the picked rows onto a folder takes them all', { tag: '@he
   await expect(row(page, 'beta')).toHaveAttribute('aria-level', '2');
   await expect(row(page, 'gamma')).toHaveAttribute('aria-level', '1');
 });
+
+test('a dragged row has a picture of itself under the pointer, a folder too, and several say how many', async ({ app, page }) => {
+  await setup(app);
+  await app.menu('File', 'New Folder');
+  const name = panel(page).getByRole('textbox');
+  await name.fill('Reports');
+  await name.press('Enter');
+  const folder = panel(page).locator('.wm-files-folder', { hasText: 'Reports' });
+  await expect(folder).toHaveCount(1);
+  // What the browser is given to draw while dragging (it can't be photographed itself): a copy of the row on the page's top level.
+  const ghostOf = (target: typeof folder) =>
+    target.evaluate((el) => {
+      let shown: { text: string; inBody: boolean; card: boolean } | null = null;
+      const data = new DataTransfer();
+      data.setDragImage = (image: Element) => {
+        shown = { text: image.textContent ?? '', inBody: image.parentElement === document.body, card: getComputedStyle(image).position === 'fixed' };
+      };
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data, clientX: r.left + 5, clientY: r.top + 5 }));
+      el.dispatchEvent(new DragEvent('dragend', { bubbles: true }));
+      return shown;
+    });
+  expect(await ghostOf(folder)).toEqual({ text: 'Reports', inBody: true, card: true });
+  expect(await ghostOf(row(page, 'alpha'))).toMatchObject({ text: 'alpha.txt', inBody: true });
+  // Gone again once the browser has it.
+  await expect(page.locator('.wm-drag-ghost')).toHaveCount(0);
+  await row(page, 'alpha').click({ modifiers: ['ControlOrMeta'] });
+  await row(page, 'beta').click({ modifiers: ['ControlOrMeta'] });
+  expect(await ghostOf(row(page, 'beta'))).toMatchObject({ text: 'beta.md2 items' });
+});

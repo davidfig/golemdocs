@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.68.2 - Unreleased
+
+### Fixed
+
+- Dragging a folder or document in the Files sidebar shows it under the pointer again (in the desktop app only a file's extension showed, and a folder nothing at all); dragging several says how many.
+
 ## 0.68.1 - 2026-12-13
 
 ### Added

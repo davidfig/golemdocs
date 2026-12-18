@@ -164,7 +164,7 @@ details[open] > .wm-files-row > .wm-files-twist svg {
 /* A phone: a shared folder's sidebar lies over the document rather than squeezing it to a strip beside it, wide enough for a name to be
    read. In the app the Files pane fills the window on a phone instead (one pane at a time, panes/paneSystem.ts). Rows are taller for a finger. */
 @media (max-width: 720px) {
-  .wm-files:not(.wm-pane > .wm-files) {
+  .wm-files:not(.wm-pane > .wm-files):not(.wm-drag-ghost) {
     position: absolute;
     inset: 0 auto 0 0;
     z-index: 9;
@@ -195,4 +195,25 @@ details[open] > .wm-files-row > .wm-files-twist svg {
     color: HighlightText;
     forced-color-adjust: none;
   }
+}
+
+/* The picture dragged with a row (dragGhost.ts): a copy of the row on the page's top level, on a card of its own. */
+.wm-files.wm-drag-ghost {
+  position: fixed;
+  z-index: 2147483647;
+  border: 1px solid var(--wm-border);
+  border-radius: var(--wm-radius);
+  background: var(--wm-menu-bg);
+  pointer-events: none;
+}
+
+.wm-drag-ghost .wm-files-row {
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+
+.wm-drag-ghost-count {
+  padding: 0 8px 3px 24px;
+  color: var(--wm-muted);
 }

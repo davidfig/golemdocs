@@ -56,6 +56,7 @@ dev builds, where they say "isn't available yet"). Update this list as actions a
 - Format ▸ Borders and Shading: None, Box or a side at a time; single or double, width, color, distance from the text; a fill. On paragraphs. Neighbouring paragraphs with the same borders and indents share one box, as in Word
 - Format ▸ Tabs: position, alignment, leader; set, clear, clear all
 - Format ▸ Styles: lists the document's styles and the style box's; apply, new, modify (through the Font, Paragraph, Borders and Shading and Tabs dialogs), delete your own (what used it falls back to what it was based on)
+- Format ▸ Format Cells (a workbook; ⌘1 in the desktop app, ⌘⇧1 in a browser, and the cells' and headers' right-click menus): the number format by category (Number, Currency, Accounting, Date, Time, Percentage, Fraction, Scientific, Text, Custom) with decimals, thousands separator, symbol, negatives and a sample (`sheet/formatCellsDialog.ts`, `sheet/format/formatCode.ts`). Format ▸ Number Format, Borders, Alignment and Merge are the workbook's presets
 - Change Case, Clear Formatting, Style
 - Format Painter: copies the look of the selection (and its paragraph style, alignment, spacing and indent when a whole paragraph is selected), then paints the next selection made with the mouse. One use; Esc cancels. Paints as two undo steps (text, then paragraph)
 - Alignment, Line Spacing, Bullets, Numbering, Indent/Outdent

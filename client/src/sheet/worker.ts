@@ -295,14 +295,15 @@ function cellContent(sheet: Worksheet, row: number, col: number): CellContent {
   const shown = kind === Kind.Empty ? (sheet.rowStyles.get(row) ?? sheet.colStyles.get(col) ?? 0) : style;
   const cellLook = look(book!.styles, book!.theme, shown);
   const locked = isProtected(sheet.protection) && lockedCell(book!, sheet, row, col) && { locked: true };
+  const number = kind === Kind.Number && { number: value };
   if (run) {
     // A hidden cell's formula is not shown while its sheet is protected: only its value.
     if (hiddenFormula(book!, sheet, row, col)) return { input: display, display, isFormula: false, look: cellLook, ...locked };
     const text = row === run.originRow && col === run.originCol ? run.text : shiftFormula(run.text, row - run.originRow, col - run.originCol);
-    return { input: '=' + fromFileFormula(text), display, isFormula: true, look: cellLook, ...(validationAt(sheet.validations, row, col)?.type === 'list' && { list: true }), ...locked };
+    return { input: '=' + fromFileFormula(text), display, isFormula: true, look: cellLook, ...number, ...(validationAt(sheet.validations, row, col)?.type === 'list' && { list: true }), ...locked };
   }
   const rule = validationAt(sheet.validations, row, col);
-  return { input: editText(book!, kind, value, style), display, isFormula: false, look: cellLook, ...(rule?.type === 'list' && rule.dropDown && { list: true }), ...locked };
+  return { input: editText(book!, kind, value, style), display, isFormula: false, look: cellLook, ...number, ...(rule?.type === 'list' && rule.dropDown && { list: true }), ...locked };
 }
 
 /** Where Ctrl+arrow goes from a cell: the edge of the block of filled cells it is in, or the next filled cell, or the sheet's edge. */

@@ -423,3 +423,48 @@
   top: 58px;
   z-index: 5;
 }
+
+/* Format › Format Cells (formatCellsDialog.ts): the categories on the left, the sample and the category's choices on the right. */
+.wm-dialog.wm-link.wm-format-dialog {
+  width: min(560px, calc(100vw - 16px));
+}
+
+.wm-format-cells {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 12px;
+}
+
+.wm-format-categories,
+.wm-format-side,
+.wm-format-options,
+.wm-format-row:not(label) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.wm-format-options {
+  gap: 8px;
+}
+
+.wm-format-row[hidden] {
+  display: none;
+}
+
+.wm-format-sample {
+  box-sizing: border-box;
+  min-height: 24px;
+  padding: 3px 6px;
+  border: 1px solid var(--wm-field-border);
+  border-radius: 4px;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.wm-format-note {
+  margin: 0;
+  color: var(--wm-muted);
+}

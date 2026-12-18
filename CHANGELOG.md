@@ -2,6 +2,15 @@
 
 ## 0.68.2 - Unreleased
 
+### Added
+
+- Format › Format Cells (⌘1 in the desktop app, ⌘⇧1 or Ctrl+Shift+1 in a browser, or right-click the cells) sets a spreadsheet's number format: Number with or without a thousands separator, Currency with its symbol, Accounting, Date, Time, Percentage, Fraction, Scientific, Text or a custom code, with the decimal places, how negative numbers look and a sample of the cell.
+- Format › Number Format has Number with Commas (1,234.50), and right-clicking cells or a column or row header now offers Format Cells and the number formats.
+
+### Changed
+
+- In a spreadsheet, the Format menu now holds the cells' number formats, borders, alignment and Merge (they were in the Sheet menu), and right-clicking a column or row header selects it first.
+
 ### Fixed
 
 - Dragging a folder or document in the Files sidebar shows it under the pointer again (in the desktop app only a file's extension showed, and a folder nothing at all); dragging several says how many.

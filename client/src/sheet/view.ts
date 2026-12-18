@@ -33,7 +33,7 @@ import type { MapPiece } from '../ui/flowMapLayout.ts';
 import { mapColors } from './mapColors.ts';
 import type { PaneOrigin } from '../webgl/pageRenderer.ts';
 import { cellMessage, chartMessage, rangeMessage, sheetMessage } from './a11y.ts';
-import type { Action, FormatState, SheetOp } from '../ui/actions.ts';
+import { NUMBER_FORMAT_GROUPS, type Action, type FormatState, type SheetOp } from '../ui/actions.ts';
 import { CSS_PX_PER_POINT } from '../view/camera.ts';
 import type { Camera } from '../view/camera.ts';
 import type { AtlasLibrary } from '../webgl/text/gpuFace.ts';
@@ -58,6 +58,7 @@ import { askDataTable, askGoalSeek, showGoalSeekStatus } from './whatIfDialogs.t
 import { openScenarioManager } from './scenarioDialog.ts';
 import { askSolver, showSolverResults } from './solverDialog.ts';
 import { askSheetPageSetup } from './pageSetupDialog.ts';
+import { askNumberFormat } from './formatCellsDialog.ts';
 import { sheetThumbnail } from './thumbnail.ts';
 import { parseCells } from './scenarios.ts';
 import type { NewChartKind } from './charts/make.ts';
@@ -131,10 +132,11 @@ const FIT_ROWS = 4096;
 const columnsOf = (r: CellRange): number[] => range(r.c0, Math.min(r.c1, r.c0 + 31));
 const norm = (a: { row: number; col: number }, b: { row: number; col: number }): CellRange => ({ r0: Math.min(a.row, b.row), c0: Math.min(a.col, b.col), r1: Math.max(a.row, b.row), c1: Math.max(a.col, b.col) });
 
-/** The Sheet menu's number formats, as Excel's en-US codes. */
+/** Format › Number Format's formats (and the cells' right-click menu's), as Excel's en-US codes. */
 const NUMBER_FORMATS = {
   numberGeneral: 'General',
   numberNumber: '0.00',
+  numberComma: '#,##0.00',
   numberCurrency: '"$"#,##0.00',
   numberAccounting: '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)',
   numberPercent: '0.00%',
@@ -146,7 +148,7 @@ const NUMBER_FORMATS = {
   numberText: '@',
 } as const;
 
-/** The Sheet menu's borders. */
+/** Format › Borders. */
 const BORDER_OPS = {
   borderAll: 'all',
   borderOutside: 'outside',
@@ -2694,6 +2696,23 @@ export class SheetEditorView {
     const sel = this.selection;
     const inside = hit.row >= sel.r0 && hit.row <= sel.r1 && hit.col >= sel.c0 && hit.col <= sel.c1;
     if (!inside && hit.kind === 'cell') this.select(hit.row, hit.col);
+    // A column's or row's header picks that whole column or row first, unless it is already among those picked, so what
+    // its menu does (a number format, Insert, Hide) is done to it.
+    const g = this.geometry;
+    if (hit.kind === 'columnHeader' && hit.edge?.col === undefined && !(sel.r0 === 0 && sel.r1 === MAX_ROWS - 1 && hit.col >= sel.c0 && hit.col <= sel.c1)) {
+      this.anchor = { row: 0, col: hit.col };
+      this.active = { row: g?.frozenRows ? 0 : Math.round(this.deps.camera.y / (g?.rows.default ?? 1)), col: hit.col };
+      this.ranges = [{ r0: 0, c0: hit.col, r1: MAX_ROWS - 1, c1: hit.col }];
+    } else if (hit.kind === 'rowHeader' && hit.edge?.row === undefined && !(sel.c0 === 0 && sel.c1 === MAX_COLUMNS - 1 && hit.row >= sel.r0 && hit.row <= sel.r1)) {
+      this.anchor = { row: hit.row, col: 0 };
+      this.active = { row: hit.row, col: 0 };
+      this.ranges = [{ r0: hit.row, c0: 0, r1: hit.row, c1: MAX_COLUMNS - 1 }];
+    }
+    if (hit.kind !== 'cell' && this.selection !== sel) {
+      void this.loadContent();
+      this.onState?.();
+      this.deps.render();
+    }
     if (hit.kind !== 'cell' || this.readOnly || !this.worker) return this.menu(clientX, clientY, this.cellItems(hit.kind));
     // On a live range: Stop Updating too (docs/live-blocks.md §9), asked of the worker, which knows the ranges.
     const at = { row: hit.row, col: hit.col };
@@ -2718,9 +2737,12 @@ export class SheetEditorView {
       { label: t('sheet.copy'), run: () => void this.copy(false) },
       { label: t('sheet.paste'), run: () => void this.paste() },
     ];
-    if (kind === 'columnHeader') return [...clipboard, 'separator', op('insertColumnsLeft'), op('deleteColumns'), op('clearContents'), 'separator', op('hideColumns'), op('unhideColumns')];
-    if (kind === 'rowHeader') return [...clipboard, 'separator', op('insertRowsAbove'), op('deleteRows'), op('clearContents'), 'separator', op('hideRows'), op('unhideRows')];
-    return [...clipboard, 'separator', op('insertRowsAbove'), op('insertColumnsLeft'), op('deleteRows'), op('deleteColumns'), 'separator', op('clearContents'), op('clearFormats'), 'separator', op('merge'), op('unmerge')];
+    // How the cells look: Format Cells, and the number formats (Format › Number Format's, in its order).
+    const numbers: PopupItem = { label: t('sheet.numberFormat'), items: NUMBER_FORMAT_GROUPS.flatMap((group, i): PopupItem[] => [...(i ? ['separator' as const] : []), ...group.map(op)]) };
+    const looks: PopupItem[] = this.readOnly ? [] : ['separator', op('formatCells'), numbers];
+    if (kind === 'columnHeader') return [...clipboard, 'separator', op('insertColumnsLeft'), op('deleteColumns'), op('clearContents'), ...looks, 'separator', op('hideColumns'), op('unhideColumns')];
+    if (kind === 'rowHeader') return [...clipboard, 'separator', op('insertRowsAbove'), op('deleteRows'), op('clearContents'), ...looks, 'separator', op('hideRows'), op('unhideRows')];
+    return [...clipboard, 'separator', op('insertRowsAbove'), op('insertColumnsLeft'), op('deleteRows'), op('deleteColumns'), 'separator', op('clearContents'), op('clearFormats'), ...looks, 'separator', op('merge'), op('unmerge')];
   }
 
   private tabItems(): PopupItem[] {
@@ -2944,6 +2966,16 @@ export class SheetEditorView {
     void this.edit({ kind: 'format', ranges: this.ranges, change });
   }
 
+  /** Format › Format Cells (⌘1): the selected cells' number format, picked in a dialog. */
+  private async formatCells(): Promise<void> {
+    if (this.readOnly || this.chart !== null) return;
+    const content = this.content;
+    const sample = content.number !== undefined ? { number: content.number } : content.display ? { text: content.display } : null;
+    const code = await askNumberFormat(content.look?.numFmt ?? 'General', sample);
+    this.focus();
+    if (code !== null) this.format({ numFmt: code });
+  }
+
   /** How the active cell looks, as the toolbar shows a selection's formatting. */
   formatState(): FormatState {
     const layer = this.drawingLayer;
@@ -3117,6 +3149,9 @@ export class SheetEditorView {
         return;
       case 'filter':
         void this.edit({ kind: 'autoFilter', range: this.info?.filter ? null : this.ranges.length === 1 ? sel : { r0: this.active.row, c0: this.active.col, r1: this.active.row, c1: this.active.col } });
+        return;
+      case 'formatCells':
+        void this.formatCells();
         return;
       case 'increaseDecimals':
       case 'decreaseDecimals':

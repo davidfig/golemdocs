@@ -111,7 +111,7 @@ test('a formula typed calculates, spills, and recalculates when what it reads ch
   await expect.poll(async () => (await state(page)).content).toMatchObject({ input: '=F2*10', display: '70', isFormula: true });
 });
 
-test('cells are formatted with the app’s formatting commands and the Sheet menu', { tag: '@heavy' }, async ({ app, page }) => {
+test('cells are formatted with the app’s formatting commands and Format › Number Format', { tag: '@heavy' }, async ({ app, page }) => {
   await open(app, page);
   await clickCell(page, 1, 5);
   await page.keyboard.type('0.25');
@@ -119,9 +119,9 @@ test('cells are formatted with the app’s formatting commands and the Sheet men
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press(`${MOD}+b`);
   await expect.poll(async () => (await state(page)).content.look?.bold).toBe(true);
-  await app.menu('Sheet', 'Number Format', 'Percentage');
+  await app.menu('Format', 'Number Format', 'Percentage');
   await expect.poll(async () => (await state(page)).content.display).toBe('25.00%');
-  await app.menu('Sheet', 'Number Format', 'Decrease Decimal');
+  await app.menu('Format', 'Number Format', 'Decrease Decimal');
   await expect.poll(async () => (await state(page)).content.display).toBe('25.0%');
   await page.keyboard.press(`${MOD}+z`);
   await expect.poll(async () => (await state(page)).content.display).toBe('25.00%');
@@ -130,6 +130,50 @@ test('cells are formatted with the app’s formatting commands and the Sheet men
   await expect.poll(async () => (await state(page)).content.display).toBe('25.000%');
   await page.getByRole('button', { name: 'Currency' }).click();
   await expect.poll(async () => (await state(page)).content.display).toBe('$0.25');
+});
+
+test('Format › Format Cells sets a number format from its categories, and right-clicking a column header offers the number formats', async ({ app, page }) => {
+  await open(app, page);
+  await clickCell(page, 1, 5);
+  await page.keyboard.type('1234.5');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await state(page)).content.display).toBe('1234.5');
+  await app.menu('Format', 'Format Cells…');
+  const dialog = page.getByRole('dialog', { name: 'Format Cells' });
+  await expect(dialog).toBeVisible();
+  // The categories are a list box: Currency, picked with the keyboard, shows its choices and a sample of the cell.
+  const categories = dialog.getByRole('listbox', { name: 'Category' });
+  await expect(categories).toBeFocused();
+  await categories.press('ArrowDown');
+  await categories.press('ArrowDown');
+  await expect(dialog.getByRole('option', { name: 'Currency', selected: true })).toBeVisible();
+  await expect(dialog.getByLabel('Sample')).toHaveText('$1,234.50');
+  const decimals = dialog.getByRole('spinbutton', { name: 'Decimal places' });
+  await decimals.fill('0');
+  await expect(dialog.getByLabel('Sample')).toHaveText('$1,235');
+  await expect(dialog.getByRole('listbox', { name: 'Negative numbers' }).getByRole('option')).toHaveText(['-$1,234', '$1,234 in red', '($1,234)', '($1,234) in red']);
+  await dialog.getByRole('button', { name: 'OK' }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => (await state(page)).content.display).toBe('$1,235');
+  // Opened again, it shows the cell's format; Escape leaves it as it was.
+  await app.menu('Format', 'Format Cells…');
+  await expect(dialog.getByRole('option', { name: 'Currency', selected: true })).toBeVisible();
+  await expect(dialog.getByRole('spinbutton', { name: 'Decimal places' })).toHaveValue('0');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  // The column header's menu: Number Format › Number with Commas, for the whole column.
+  const header = await page.evaluate(() => {
+    const s = (window as unknown as { sheetEditor: { columnEdge(c: number): { y: number }; pointOf(r: number, c: number): { x: number } } }).sheetEditor;
+    return { x: s.pointOf(0, 5).x, y: s.columnEdge(5).y };
+  });
+  const box = (await page.locator('#canvas').boundingBox())!;
+  await page.mouse.click(box.x + header.x, box.y + header.y, { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Number Format' }).click();
+  await page.getByRole('menuitem', { name: 'Number with Commas' }).click();
+  await expect.poll(async () => (await state(page)).active).toEqual({ row: 0, col: 5 });
+  await clickCell(page, 1, 5);
+  await expect.poll(async () => (await state(page)).content.display).toBe('1,234.50');
 });
 
 test('double-clicking a column header’s edge fits the column to its text', async ({ app, page }) => {

@@ -137,6 +137,39 @@ test.describe('Spreadsheets in Screen Reader Mode', () => {
     await expect(cells(app)).toBeFocused();
   });
 
+  test('Format Cells is reached from the keyboard (Shift+F10), worked with the arrow keys, and gives the keyboard back', async ({ app }) => {
+    await openWorkbook(app, 'lookup.xlsx', 'oracle/lookup.xlsx');
+    await cells(app).focus();
+    await app.press('ArrowDown');
+    await app.press('ArrowRight');
+    await app.press('Shift+F10');
+    const menu = app.page.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: 'Format Cells…' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Number Format' })).toBeVisible();
+    await menu.getByRole('menuitem', { name: 'Format Cells…' }).focus();
+    await app.press('Enter');
+    const dialog = app.page.getByRole('dialog', { name: 'Format Cells' });
+    await expect(dialog.getByRole('listbox', { name: 'Category' })).toBeFocused();
+    // Percentage, then Tab to its decimal places, typed, and Enter is OK.
+    for (let i = 0; i < 6; i++) await app.press('ArrowDown');
+    await expect(dialog.getByRole('option', { name: 'Percentage', selected: true })).toBeVisible();
+    await app.press('Tab');
+    await expect(dialog.getByRole('spinbutton', { name: 'Decimal places' })).toBeFocused();
+    await app.press(`${MOD}+a`);
+    await app.page.keyboard.type('1');
+    await app.press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(cells(app)).toBeFocused();
+    await expect.poll(async () => ((await state(app.page)) as unknown as { content: { look?: { numFmt: string } } }).content.look?.numFmt).toBe('0.0%');
+    // Reopened with the browser's key, ⌘⇧1 (Ctrl+Shift+1; ⌘1 is the browser's), on the format just set.
+    await app.press(`${MOD}+Shift+1`);
+    await expect(dialog.getByRole('option', { name: 'Percentage', selected: true })).toBeVisible();
+    await expect(dialog.getByRole('listbox', { name: 'Category' })).toBeFocused();
+    await app.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(cells(app)).toBeFocused();
+  });
+
   test('the cells are drawn in the contrast theme’s colours', async ({ app }) => {
     await app.page.emulateMedia({ forcedColors: 'none', colorScheme: 'light' });
     await openWorkbook(app, 'lookup.xlsx', 'oracle/lookup.xlsx');

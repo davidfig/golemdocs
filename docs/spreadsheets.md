@@ -637,8 +637,13 @@ workbook just opened rather than finding it by name.
 **Done.** Formatting: the app's own commands (Bold, Italic, Underline, Strikethrough, fonts and sizes, Grow and Shrink, text
 and fill colours, alignment, Clear Formatting) work on cells when a workbook is open: `formatAllows` lets them, the chrome
 hands them to the open editor first (`DocumentEngine.format`), and the toolbar shows the active cell's look
-(`SheetEditorView.formatState`, from `CellContent.look`). The Sheet menu adds number formats, decimal places, borders, wrap
-and vertical alignment, and Merge and Center. A change is one `format` edit (`format/styleChange.ts`: `restyle` makes the
+(`SheetEditorView.formatState`, from `CellContent.look`). The Format menu adds, for a workbook only, Format Cells (⌘1 in
+the desktop app, ⌘⇧1 in a browser), number formats, decimal places, borders, alignment (across, up and down, wrap; the document's Align is
+hidden then) and Merge; the cells' and the headers' right-click menus have Format Cells and the number formats too (a
+header's selects its column or row first). Format Cells (`sheet/formatCellsDialog.ts`) picks a number format by Excel's
+categories, with a sample of the active cell (`CellContent.number`); `format/formatCode.ts` turns its choices into an
+en-US code and reads a code back into them (codes from files are normalized first, so `\$#,##0.00` and `[$€-407]` are
+recognized), and a code its choices cannot make is Custom, kept as written. A change is one `format` edit (`format/styleChange.ts`: `restyle` makes the
 style a cell's style becomes, interned, so most cells share a few); whole columns and rows change the column's or row's own
 style and the cells in it that hold something, never a million empty cells. Sort (`sort` edit, `sortRegion` in `sheet/region.ts`: a whole-column
 selection grows sideways to its block, and protection and live ranges are checked over that block; Excel's
@@ -808,7 +813,7 @@ A workbook opens at A1 at 100%: `openSheet` places the camera, and `placeCamera`
 the last document's pages arrive) leaves a workbook alone.
 
 **The Sheet toolbar** (`DEFAULT_LAYOUT` in `toolbarLayout.ts`): currency, percent, more and fewer decimals, borders, merge
-and center, wrap, vertical alignment, sort and filter, as buttons of the Sheet menu's own commands (their icons in
+and center, wrap, vertical alignment, sort and filter, as buttons of the sheet commands (their icons in
 `icons.ts`, `sheet*`). Sheet commands are available only for a workbook (`formatAllows`), so the toolbar is empty, and
 hidden, for every other document, as the Picture toolbar is for anything but a picture.
 

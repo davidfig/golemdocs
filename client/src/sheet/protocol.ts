@@ -224,6 +224,8 @@ export interface CellContent {
   isFormula: boolean;
   /** How it looks (font, fill, alignment, number format), for the toolbar. */
   look?: CellLook;
+  /** Its value when it is a number (a formula's result too): Format Cells shows it in the format being picked. */
+  number?: number;
   /** A list validation offers choices from a drop-down arrow beside it. */
   list?: boolean;
   /** On a protected sheet: the cell is locked (it cannot be typed into). */

@@ -5,6 +5,7 @@
 
 import {
   DEFAULT_STATE,
+  NUMBER_FORMAT_GROUPS,
   SHEET_OPS,
   MEDIA_OPS,
   type MediaOp,
@@ -980,7 +981,12 @@ export class Chrome {
 
     // Excel's Ctrl+T makes a table (Control on a Mac too, where ⌘T is the browser's). A browser elsewhere keeps Ctrl+T for a
     // new tab and never hands it to the page, so there only the desktop app has it.
-    const SHEET_KEYS: Partial<Record<(typeof SHEET_OPS)[number], ShortcutSpec>> = { insertTable: { mac: 'Ctrl+T', ...(isDesktopApp() && { other: 'Ctrl+T' }) }, insertFunction: 'Shift+F3' };
+    // Format Cells is ⌘1 (Ctrl+1), as in Excel; a browser keeps those keys for its tabs, so there it is ⌘⇧1 (Ctrl+Shift+1).
+    const SHEET_KEYS: Partial<Record<(typeof SHEET_OPS)[number], ShortcutSpec>> = {
+      insertTable: { mac: 'Ctrl+T', ...(isDesktopApp() && { other: 'Ctrl+T' }) },
+      insertFunction: 'Shift+F3',
+      formatCells: isDesktopApp() ? 'Mod+1' : 'Mod+Shift+1',
+    };
     for (const op of SHEET_OPS) r.add(a(`sheet.${op}`, t(`sheet.op.${op}`), { kind: 'sheet', op }, { ...(SHEET_ICONS[op] && { icon: SHEET_ICONS[op] }), ...(SHEET_KEYS[op] && { shortcut: SHEET_KEYS[op] }) }));
 
     // Slides: the Slide menu, Insert's slide items and View's (the editor's own keys and context menus do the rest; see slides/view.ts).
@@ -1197,6 +1203,7 @@ export class Chrome {
     const host = this.options.host;
     const r = this.registry;
     const canType = () => r.availableFor({ kind: 'insertText', text: '' });
+    const inSheet = () => !!FORMATS[this.state.kind].sheetEditor;
     const insertText = (text: string, label: string, hint?: string): MenuItem => ({
       type: 'item',
       label,
@@ -1386,6 +1393,29 @@ export class Chrome {
       {
         label: t('chrome.menu.format'),
         items: [
+          // A spreadsheet's cells (these are hidden in other documents, and the document's are hidden in a spreadsheet).
+          cmd('sheet.formatCells'),
+          sub(
+            t('sheet.numberFormat'),
+            NUMBER_FORMAT_GROUPS.flatMap((group, i) => [...(i ? [sep] : []), ...group.map((op) => cmd(`sheet.${op}`))]),
+          ),
+          sub(t('sheet.borders'), [
+            cmd('sheet.borderAll'),
+            cmd('sheet.borderOutside'),
+            cmd('sheet.borderThickOutside'),
+            sep,
+            cmd('sheet.borderTop'),
+            cmd('sheet.borderBottom'),
+            cmd('sheet.borderLeft'),
+            cmd('sheet.borderRight'),
+            cmd('sheet.borderDoubleBottom'),
+            sep,
+            cmd('sheet.borderNone'),
+          ]),
+          // Across and up and down in one submenu: the document's Align (across only) is left out in a spreadsheet.
+          sub(t('sheet.sub.alignment'), [cmd('format.align.left'), cmd('format.align.center'), cmd('format.align.right'), sep, cmd('sheet.alignTop'), cmd('sheet.alignMiddle'), cmd('sheet.alignBottom'), sep, cmd('sheet.wrapText')], 'alignLeft', inSheet),
+          sub(t('sheet.sub.merge'), [cmd('sheet.merge'), cmd('sheet.mergeCenter'), cmd('sheet.unmerge')]),
+          sep,
           cmd('format.font'),
           cmd('format.paragraph'),
           cmd('format.bulletsAndNumbering'),
@@ -1407,7 +1437,7 @@ export class Chrome {
             cmd('format.growFont'),
             cmd('format.shrinkFont'),
           ]),
-          sub(t('chrome.format.align'), [cmd('format.align.left'), cmd('format.align.center'), cmd('format.align.right'), cmd('format.align.justify')], 'alignLeft'),
+          sub(t('chrome.format.align'), [cmd('format.align.left'), cmd('format.align.center'), cmd('format.align.right'), cmd('format.align.justify')], 'alignLeft', () => !inSheet()),
           sub(t('chrome.format.lineSpacing'), [1, 1.15, 1.5, 2, 2.5, 3].map((n) => cmd(`format.spacing.${n}`)), 'lineSpacing'),
           sub(t('chrome.format.changeCase'), ['sentence', 'lower', 'upper', 'title', 'toggle'].map((c) => cmd(`format.case.${c}`))),
           sep,
@@ -1459,38 +1489,6 @@ export class Chrome {
           sub(t('sheet.protection'), [cmd('sheet.protectSheet'), cmd('sheet.unprotectSheet'), cmd('sheet.lockCells'), cmd('sheet.unlockCells')]),
           sub(t('sheet.printArea'), [cmd('sheet.setPrintArea'), cmd('sheet.clearPrintArea')]),
           sub(t('sheet.pageBreaks'), [cmd('sheet.insertPageBreak'), cmd('sheet.removePageBreak'), cmd('sheet.resetPageBreaks')]),
-          sep,
-          sub(t('sheet.sub.merge'), [cmd('sheet.merge'), cmd('sheet.mergeCenter'), cmd('sheet.unmerge')]),
-          sub(t('sheet.numberFormat'), [
-            cmd('sheet.numberGeneral'),
-            cmd('sheet.numberNumber'),
-            cmd('sheet.numberCurrency'),
-            cmd('sheet.numberAccounting'),
-            cmd('sheet.numberPercent'),
-            cmd('sheet.numberScientific'),
-            cmd('sheet.numberFraction'),
-            cmd('sheet.numberDate'),
-            cmd('sheet.numberLongDate'),
-            cmd('sheet.numberTime'),
-            cmd('sheet.numberText'),
-            sep,
-            cmd('sheet.increaseDecimals'),
-            cmd('sheet.decreaseDecimals'),
-          ]),
-          sub(t('sheet.borders'), [
-            cmd('sheet.borderAll'),
-            cmd('sheet.borderOutside'),
-            cmd('sheet.borderThickOutside'),
-            sep,
-            cmd('sheet.borderTop'),
-            cmd('sheet.borderBottom'),
-            cmd('sheet.borderLeft'),
-            cmd('sheet.borderRight'),
-            cmd('sheet.borderDoubleBottom'),
-            sep,
-            cmd('sheet.borderNone'),
-          ]),
-          sub(t('sheet.sub.alignment'), [cmd('sheet.wrapText'), sep, cmd('sheet.alignTop'), cmd('sheet.alignMiddle'), cmd('sheet.alignBottom')]),
           sep,
           cmd('sheet.addSheet'),
           cmd('sheet.renameSheet'),

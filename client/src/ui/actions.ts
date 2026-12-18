@@ -142,6 +142,15 @@ export const SLIDES_OPS = [
 export const SLIDE_ONLY_OPS: ReadonlySet<SlidesOp> = new Set<SlidesOp>(['newSlide', 'duplicateSlide', 'deleteSlide', 'hideSlide', 'moveSlideUp', 'moveSlideDown', 'layout', 'resetSlide', 'notes']);
 
 /** What the spreadsheet editor's commands do (the Sheet menu and toolbar, and the cells' context menu). */
+/** Format › Number Format's formats, in their groups: the same in the menu bar and the cells' right-click menu. */
+export const NUMBER_FORMAT_GROUPS = [
+  ['numberGeneral', 'numberNumber', 'numberComma', 'numberText'],
+  ['numberCurrency', 'numberAccounting', 'numberPercent'],
+  ['numberScientific', 'numberFraction'],
+  ['numberDate', 'numberLongDate', 'numberTime'],
+  ['increaseDecimals', 'decreaseDecimals'],
+] as const satisfies readonly (readonly SheetOp[])[];
+
 /** A spreadsheet command (see SHEET_OPS). */
 export type SheetOp = (typeof SHEET_OPS)[number];
 
@@ -216,8 +225,10 @@ export const SHEET_OPS = [
   'ungroupRows',
   'groupColumns',
   'ungroupColumns',
+  'formatCells',
   'numberGeneral',
   'numberNumber',
+  'numberComma',
   'numberCurrency',
   'numberAccounting',
   'numberPercent',

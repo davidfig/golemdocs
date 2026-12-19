@@ -64,7 +64,7 @@ import { LibraryStore } from './libraryStore.ts';
 import { settingsProfile, stopSettingsSync, syncSettings, type SyncedKey } from './settingsSync.ts';
 import { rereadDrawingOptions } from './ui/drawingOptions.ts';
 import { fillsScreen, isFullScreen, onFillsScreenChange, onFullScreenChange, rereadFullScreenOptions, toggleFullScreen } from './ui/fullScreen.ts';
-import { activeMode, modeName, modeValue, onModesChange, rereadModes, setActiveMode, setModeValue } from './ui/modes.ts';
+import { activeMode, modeName, modeValue, onModesChange, rereadModes, setModeValue } from './ui/modes.ts';
 import { forgetCatalogue, forgetInCatalogue, hasUnsentChanges, isSharedWithMe, loadLocalLibrary, localCopies, putDocInCatalogue, sharedEntry, type LibraryEntry } from './sync.ts';
 import { traced } from './quietRunner.ts';
 import { capturePageThumbnail, drawPages, pictureLayout, readPage, textThumbnail } from './thumbnail.ts';
@@ -10987,14 +10987,13 @@ const footer = new Footer(document.getElementById('footer')!, {
   zoom: (anchor) => chrome.showZoomList(anchor),
   canvasSize: () => chrome.registry.execute('vector.canvasSize'),
   wrap: () => textView.toggleWrap(),
-  leaveMode: () => setActiveMode(null),
+  modes: (anchor) => chrome.showModeList(anchor),
   label: (action) => (action === 'zoom' ? t('chrome.control.zoom') : action === 'canvasSize' ? chrome.registry.get('vector.canvasSize').plainLabel : chrome.registry.get(action === 'goTo' ? 'edit.goTo' : 'tools.wordCount').plainLabel),
 });
-/** The status bar names the mode that is on; pressing the name (or the mode's key again) turns it off. */
+/** The status bar names the mode that is on, or No Mode; pressing it lists the modes to switch to. */
 function showModeInFooter(): void {
   const mode = activeMode();
-  const key = mode && chrome.registry.has(`view.mode.${mode.id}`) ? chrome.registry.get(`view.mode.${mode.id}`).shortcutText : '';
-  footer.setMode(mode && modeName(mode), mode ? t(key ? 'modes.leaveWithKey' : 'modes.leave', { name: modeName(mode), key }) : '');
+  footer.setMode(mode && modeName(mode));
 }
 showModeInFooter();
 

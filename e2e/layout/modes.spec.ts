@@ -40,8 +40,9 @@ test.describe('Modes', () => {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     // The status bar names the mode, and nothing saved has changed.
-    const chip = page.getByRole('button', { name: /^Leave Writing/ });
-    await expect(chip).toBeVisible();
+    const chip = page.locator('.wm-footer-mode');
+    await expect(chip).toHaveText('Writing');
+    await expect(chip).toHaveAccessibleName('Mode: Writing');
     expect(await stored(page, 'word.flow')).toBe(savedFlow);
     expect(await stored(page, 'word.viewModes')).toBe(savedViews);
     // A narrower line while writing stays with Writing.
@@ -50,9 +51,9 @@ test.describe('Modes', () => {
     await app.idle();
     expect(await viewMode(page)).toBe('print');
     expect(await flowChoice(page, 'focus')).toBe(false);
-    await expect(chip).toBeHidden();
+    await expect(chip).toHaveText('No Mode');
     expect(await stored(page, 'word.flow')).toBe(savedFlow);
-    // Pressing the name in the status bar leaves the mode too, and Writing remembered its line.
+    // The status bar's mode lists the modes: None leaves Writing too, and Writing remembered its line.
     await app.press(`${MOD}+Alt+W`);
     await app.idle();
     await openMenu(app, 'View');
@@ -61,8 +62,28 @@ test.describe('Modes', () => {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await chip.click();
+    const list = page.getByRole('listbox', { name: 'Modes' });
+    await expect(list.getByRole('option')).toHaveText(['Writing', 'None', 'New Mode from Current View…', 'Edit Modes…']);
+    await expect(list.getByRole('option', { name: 'Writing' })).toHaveAttribute('aria-selected', 'true');
+    await list.getByRole('option', { name: 'None' }).click();
     await app.idle();
     expect(await viewMode(page)).toBe('print');
+    await expect(chip).toHaveText('No Mode');
+    // And picking a mode there turns it on; picking it again keeps it on.
+    await chip.click();
+    await list.getByRole('option', { name: 'Writing' }).click();
+    await app.idle();
+    expect(await viewMode(page)).toBe('flow');
+    await chip.click();
+    await list.getByRole('option', { name: 'Writing' }).click();
+    await app.idle();
+    expect(await viewMode(page)).toBe('flow');
+    // The keyboard opens the list and picks from it as well.
+    await chip.focus();
+    await page.keyboard.press('Enter');
+    await expect(list).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(list).toBeHidden();
   });
 
   test('View › Modes › New Mode from Current View makes a mode that comes on, and Edit Modes deletes it', async ({ app, page }) => {

@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.70.0 - Unreleased
+
+### Changed
+
+- The status bar always shows the mode you are in (or No Mode); click it to switch to another mode, turn modes off, or make or edit one.
+
 ## 0.69.1 - 2026-12-19
 
 ### Changed

@@ -52,8 +52,8 @@ export interface FooterActions {
   canvasSize?(): void;
   /** Wrap long lines or not (a plain text file). */
   wrap?(): void;
-  /** Turns off the mode that is on (its name in the bar was pressed). */
-  leaveMode?(): void;
+  /** The list of modes (View › Modes), shown by the bar's mode. */
+  modes?(anchor: HTMLElement): void;
   /** The tooltip of a clickable segment. */
   label(action: FooterAction): string;
 }
@@ -118,7 +118,7 @@ export class Footer {
   private readonly views = new Map<ViewMode, HTMLButtonElement>();
   private readonly group: HTMLElement;
   private readonly wrap: HTMLButtonElement;
-  /** The mode that is on (View › Modes): its name, and a press turns it off. */
+  /** The mode that is on (View › Modes), or No Mode: a press lists the modes to switch to. */
   private readonly mode: HTMLButtonElement;
   private readonly actions: FooterActions;
   private shown = '';
@@ -143,19 +143,21 @@ export class Footer {
     this.wrap.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 3.5h13M1.5 7.5h10a2.5 2.5 0 0 1 0 5H8M9.7 10.5 7.7 12.5l2 2M1.5 11.5h3"/></svg>';
     this.wrap.addEventListener('mousedown', (e) => e.preventDefault());
     this.wrap.addEventListener('click', () => actions.wrap?.());
-    this.mode = h('button', { class: 'wm-footer-item wm-footer-link wm-footer-mode', attrs: { type: 'button' } });
-    this.mode.hidden = true;
+    this.mode = h('button', { class: 'wm-footer-item wm-footer-link wm-footer-mode', attrs: { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' } });
+    this.mode.hidden = !actions.modes;
+    // The editor keeps the focus while the list is open, as with the zoom.
     this.mode.addEventListener('mousedown', (e) => e.preventDefault());
-    this.mode.addEventListener('click', () => actions.leaveMode?.());
+    this.mode.addEventListener('click', () => actions.modes?.(this.mode));
     el.replaceChildren(this.items, this.mode, group, this.wrap);
   }
 
-  /** Shows the mode that is on (null: none); `title` says how to leave it. */
-  setMode(name: string | null, title = ''): void {
-    this.mode.hidden = name === null;
-    this.mode.textContent = name ?? '';
-    setAttr(this.mode, 'title', name === null ? null : title);
-    setAttr(this.mode, 'aria-label', name === null ? null : title);
+  /** Shows the mode that is on (null: none). */
+  setMode(name: string | null): void {
+    const shown = name ?? t('modes.statusNone');
+    this.mode.textContent = shown;
+    const label = t('modes.status', { name: shown });
+    setAttr(this.mode, 'title', label);
+    setAttr(this.mode, 'aria-label', label);
   }
 
   setVisible(visible: boolean): void {
@@ -175,6 +177,7 @@ export class Footer {
     });
     this.group.hidden = info.text !== null || !!info.none || !!info.noViews;
     this.wrap.hidden = info.text === null || !!info.none;
+    this.mode.hidden = !this.actions.modes || !!info.none;
     if (info.text) setAttr(this.wrap, 'aria-pressed', String(info.text.wrap));
     for (const [view, button] of this.views) {
       setAttr(button, 'aria-pressed', String(view === info.view));

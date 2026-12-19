@@ -49,6 +49,7 @@ import { MenuBar, cmd, sep, sub, type MenuItem, type TopMenu } from './menu.ts';
 import type { DrawerDocument, DrawerEntry } from './menuDrawer.ts';
 import { closePopup, narrow, openPopup, popupOpenFor, setPopupLayer, showConfirm, showDialog } from './popup.ts';
 import { showZoomList, zoomPresets } from './zoomList.ts';
+import { showOptionList } from './optionList.ts';
 import { IS_MAC, isUsableShortcut, matches, shortcutFromEvent, type Shortcut, type ShortcutSpec } from './shortcuts.ts';
 import { inAppMenuOnMac, installFullScreen, isFullScreen, onFullScreenChange, onInAppMenuChange, setTitleRowHiddenOnMac, titleRowHiddenOnMac, toggleFullScreen } from './fullScreen.ts';
 import { flowOptions, LINE_LENGTHS, setFlowOption, TYPEWRITER_POSITIONS } from './flowOptions.ts';
@@ -353,6 +354,27 @@ export class Chrome {
       this.registry.perform({ kind: 'zoom', to }, t('chrome.perform.zoom'));
       this.options.host.focusEditor();
     });
+  }
+
+  /**
+   * The status bar's mode: a list of the modes, None, and New Mode and Edit Modes, shown by `owner`; a second click closes it. With no
+   * modes, None joins the commands rather than standing alone.
+   */
+  showModeList(owner: HTMLElement): void {
+    const label = (id: string): string => stripMnemonic(this.registry.get(id).label);
+    const on = activeMode()?.id ?? null;
+    const all = modes();
+    // Picking the mode that is on keeps it on (its key would turn it off).
+    const choose = (id: string | null) => () => {
+      setActiveMode(id);
+      this.options.host.focusEditor();
+    };
+    showOptionList(owner, t('modes.list'), [
+      ...all.map((mode) => ({ label: modeName(mode), chosen: mode.id === on, run: choose(mode.id) })),
+      { label: label('view.modes.none'), chosen: on === null, groupEnd: all.length > 0, run: choose(null) },
+      { label: label('view.modes.new'), run: () => this.registry.execute('view.modes.new') },
+      { label: label('view.modes.edit'), run: () => this.registry.execute('view.modes.edit') },
+    ]);
   }
 
   /** Show on One Row came from the account (settingsSync.ts). */

@@ -4,8 +4,7 @@
 import { t } from '../i18n/index.ts';
 import { zoomPercent } from '../view/camera.ts';
 import type { ZoomTarget } from './actions.ts';
-import { h } from './dom.ts';
-import { closePopup, openPopup, popupOpenFor } from './popup.ts';
+import { showOptionList } from './optionList.ts';
 
 export const zoomPresets = (): { label: string; to: ZoomTarget }[] => [
   { label: '500%', to: 5 },
@@ -23,20 +22,10 @@ export const zoomPresets = (): { label: string; to: ZoomTarget }[] => [
 
 /** The list of sizes, shown by `owner` with the size `zoom` (1 = 100%) marked; a second click closes it. `choose` gets the size picked. */
 export function showZoomList(owner: HTMLElement, zoom: number, choose: (to: ZoomTarget) => void): void {
-  if (popupOpenFor(owner)) return closePopup();
   const current = `${zoomPercent(zoom)}%`;
-  const list = h('div', { class: 'wm-list', attrs: { role: 'listbox', 'aria-label': t('chrome.control.zoom') } });
-  for (const preset of zoomPresets()) {
-    const chosen = preset.label === current;
-    const row = h('div', { class: chosen ? 'wm-option active' : 'wm-option', text: preset.label, attrs: { role: 'option', 'aria-selected': String(chosen) } });
-    row.addEventListener('pointerenter', () => {
-      for (const other of list.children) other.classList.toggle('active', other === row);
-    });
-    row.addEventListener('click', () => {
-      closePopup();
-      choose(preset.to);
-    });
-    list.append(row);
-  }
-  openPopup(owner, list);
+  showOptionList(
+    owner,
+    t('chrome.control.zoom'),
+    zoomPresets().map((preset) => ({ label: preset.label, chosen: preset.label === current, run: () => choose(preset.to) })),
+  );
 }

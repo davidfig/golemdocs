@@ -151,7 +151,7 @@ test('a block whose source is gone keeps its last result, and its card says why'
 });
 
 
-test('a block someone else made keeps what it came with until it is made one’s own', async ({ app, page }) => {
+test('a block someone else made keeps what it came with until it is made one’s own', { tag: '@heavy' }, async ({ app, page }) => {
   // Signed by a secret this browser doesn't hold (docs/live-blocks.md §1, *Who a block belongs to*).
   const theirs = 'deadbeef0123456789abcdef';
   await importVault(app, page, [
@@ -188,7 +188,7 @@ test('a block someone else made keeps what it came with until it is made one’s
 
 const REPORT = '---\nstatus: draft\n---\n\n# Intro\n\nHello.\n\n# Costs\n\nWe pay rent.\n\n# Later\n\nEnd.\n';
 
-test('a note shows a section and a front matter field of another note', async ({ app, page }) => {
+test('a note shows a section and a front matter field of another note', { tag: '@heavy' }, async ({ app, page }) => {
   await importVault(app, page, [
     { name: 'Report.md', data: REPORT },
     { name: 'Plan.md', data: 'Status: ![[Report.md#field:status]].\n\n<!-- golem:live Report.md#Costs stamp=00000000 -->\n\nold\n\n<!-- /golem:live -->\n\nEnd of plan.\n' },
@@ -203,7 +203,7 @@ test('a note shows a section and a front matter field of another note', async ({
   expect(text).not.toContain('Hello.');
 });
 
-test('Copy as Live Link copies the section at the caret, and pasting it shows that section', async ({ app, page, context }) => {
+test('Copy as Live Link copies the section at the caret, and pasting it shows that section', { tag: '@heavy' }, async ({ app, page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await importVault(app, page, [
     { name: 'Report.md', data: REPORT },

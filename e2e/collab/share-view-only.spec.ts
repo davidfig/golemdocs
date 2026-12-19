@@ -94,7 +94,7 @@ test('the owner shares a document with "Can view", and the other person opens it
   await guest.context.close();
 });
 
-test('the viewer catches up with a newer save, and the server refuses the viewer\'s own writes', async ({ browser }) => {
+test('the viewer catches up with a newer save, and the server refuses the viewer\'s own writes', { tag: '@heavy' }, async ({ browser }) => {
   const owner = await newPerson(browser, 'owner');
   const guest = await newPerson(browser, 'guest');
   await guest.page.goto('/?doc=welcome');
@@ -167,7 +167,7 @@ async function expectGone(page: Page): Promise<void> {
   expect(await page.content()).not.toContain('the plan');
 }
 
-test('an open viewer lets the document go once the owner removes the person in the Share dialog, and a reload stays gone', async ({ browser }) => {
+test('an open viewer lets the document go once the owner removes the person in the Share dialog, and a reload stays gone', { tag: '@heavy' }, async ({ browser }) => {
   const owner = await newPerson(browser, 'owner');
   const guest = await newPerson(browser, 'guest');
   await guest.page.goto('/?doc=welcome');

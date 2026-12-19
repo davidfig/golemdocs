@@ -185,7 +185,7 @@ test.describe('indent', () => {
     await expect.poll(async () => pPr(app)).not.toMatch(/w:left="[1-9]/);
   });
 
-  test('Decrease Indent at the margin does nothing', async ({ app }) => {
+  test('Decrease Indent at the margin does nothing', { tag: '@heavy' }, async ({ app }) => {
     await app.blank();
     await app.type('flush');
     await tool(app, 'Decrease Indent').click();

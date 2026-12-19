@@ -1,5 +1,15 @@
 # What’s New in Golem Docs
 
+## 0.69.1 - Unreleased
+
+### Changed
+
+- An encrypted folder that locks (Lock, or after a while with nothing done) closes in the Files sidebar, rather than listing everything in it as "Encrypted document".
+
+### Fixed
+
+- Encrypting a folder no longer stops with “the document is not here” when one of its documents was just deleted on another device.
+
 ## 0.69.0 - 2026-12-18
 
 ### Added

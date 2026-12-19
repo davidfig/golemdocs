@@ -13,7 +13,7 @@ import { pickRow } from './rowPicking.ts';
 import { announce } from './announce.ts';
 import { crossesEncryption, documentItems, folderItems as encryptionFolderItems, moveAcrossEncryption, showUnlock } from '../encryption/ui.ts';
 import { isEncryptedFolder } from '../encryption/session.ts';
-import { deletionList, folderContents, folderOf, isInside, outermost, treeRows, type Folder, type TreeRow } from '../folders.ts';
+import { deletionList, folderContents, folderOf, isInside, lockedOpen, outermost, treeRows, type Folder, type TreeRow } from '../folders.ts';
 import { t } from '../i18n/index.ts';
 import type { LibraryStore } from '../libraryStore.ts';
 import { isSharedWithMe, type LibraryEntry } from '../sync.ts';
@@ -183,6 +183,7 @@ export class FilesPanel {
     private readonly library: LibraryStore,
   ) {
     library.subscribe(() => {
+      this.closeLocked();
       if (!this.visible) return;
       this.render();
       this.reveal();
@@ -1208,6 +1209,14 @@ export class FilesPanel {
     this.saveExpanded();
     this.render();
     if (fromButton) this.tree.querySelector<HTMLElement>('.wm-files-row[tabindex="0"]')?.focus();
+  }
+
+  /** Closes the folders that have locked (and those inside them): while locked they hold only placeholders. */
+  private closeLocked(): void {
+    const locked = lockedOpen(this.folders, this.expanded);
+    if (!locked.length) return;
+    for (const id of locked) this.expanded.delete(id);
+    this.saveExpanded();
   }
 
   private toggleFolder(id: string, open = !this.expanded.has(id)): void {

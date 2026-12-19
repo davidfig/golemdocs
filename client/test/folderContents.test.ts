@@ -59,3 +59,11 @@ test('withMoved shows a move with new entries, leaving the ones it was given as 
   assert.equal(untouched, other);
   assert.equal(entry.local!.folderId, 'a', 'the original is unchanged');
 });
+
+import { lockedOpen } from '../src/folders.ts';
+
+test('lockedOpen names the open folders that are locked or inside a locked one, so the sidebar closes them when they lock', () => {
+  const folders = [{ ...folder('diary', null), encrypted: true, locked: true }, { ...folder('2027', 'diary'), encrypted: true, locked: true }, folder('plain', null), { ...folder('taxes', null), encrypted: true, locked: false }];
+  assert.deepEqual(lockedOpen(folders, new Set(['diary', '2027', 'plain', 'taxes', 'deleted'])), ['diary', '2027']);
+  assert.deepEqual(lockedOpen(folders, new Set(['plain'])), []);
+});

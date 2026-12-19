@@ -55,15 +55,17 @@ test('encrypt a folder you made: set up a key, lock, unlock with the key (not a 
   // The document was open: it is open again, encrypted.
   await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('the secret number is 42');
 
-  // Lock: the document closes; the folder keeps its name, and what is in it shows as "Encrypted document".
-  await page.locator('.wm-files-folder', { hasText: 'Taxes' }).click({ button: 'right' });
+  // Lock: the document closes; the folder keeps its name and closes in the Files sidebar (it would list only "Encrypted document").
+  const taxesRow = page.locator('.wm-files-folder', { hasText: 'Taxes' });
+  await expect(taxesRow).toHaveAttribute('aria-expanded', 'true');
+  await taxesRow.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Lock encrypted documents' }).click();
-  const locked = page.locator('.wm-files-file', { hasText: 'Encrypted document' });
-  await expect(locked).toHaveCount(1);
+  await expect(taxesRow).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.wm-files-file', { hasText: 'Encrypted document' })).toHaveCount(0);
   await expect.poll(() => app.text()).not.toContain('secret');
 
-  // Opening it asks for the key: something that isn't one, and a mistyped one, are refused, saying which.
-  await locked.click();
+  // Opening the folder asks for the key: something that isn't one, and a mistyped one, are refused, saying which.
+  await taxesRow.click();
   const unlock = page.getByRole('dialog', { name: 'Unlock Encrypted Documents' });
   const keyField = unlock.getByLabel('Encryption key');
   await keyField.fill('golem-key-1-nonsense');
@@ -76,6 +78,10 @@ test('encrypt a folder you made: set up a key, lock, unlock with the key (not a 
   await keyField.fill(key);
   await unlock.getByRole('button', { name: 'Unlock' }).click();
   await expect(unlock).toHaveCount(0);
+  // Unlocked, the folder opens and its document reads again.
+  await expect(taxesRow).not.toContainText('Encrypted');
+  if ((await taxesRow.getAttribute('aria-expanded')) !== 'true') await taxesRow.click();
+  await page.locator('.wm-files-file').filter({ hasNotText: 'Encrypted document' }).last().click();
   await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('the secret number is 42');
 
   // Decrypt folder…: the server can read it again.

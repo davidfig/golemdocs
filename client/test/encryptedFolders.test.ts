@@ -173,6 +173,23 @@ test('encrypting a folder encrypts what is in it, seals the names of the folders
   assert.equal((await local.saveSaved({ name: 'Later.docx', bytes: bytes(4), folderId: sub.id })).encrypted, true);
 });
 
+test('encrypting a folder goes on past a document deleted since it was listed; anything else still stops it', async () => {
+  await session.createKey();
+  const top = folder(uuid(), { name: 'Diary' });
+  await local.putLocalFolder(top);
+  session.knowFolders([top]);
+  const kept = await local.saveSaved({ name: 'Kept.docx', bytes: bytes(1), folderId: top.id });
+  const gone = await local.saveSaved({ name: 'Gone.docx', bytes: bytes(2), folderId: top.id });
+  const listed = [gone, kept].map(entryOf);
+  // Deleted (on another device, say) after the listing the page encrypts from was made.
+  await local.deleteSaved(gone.id);
+  await convert.encryptFolder(top, [top], listed, guest);
+  assert.equal((await local.getSaved(kept.id, { sealed: true }))!.info.encrypted, true);
+  assert.equal(await local.getSaved(gone.id), null);
+  // A single document that is gone is still an error, saying so.
+  await assert.rejects(convert.encryptDocument(listed[0]!, guest), convert.DocumentGone);
+});
+
 test('no thumbnail is kept for an encrypted document', async () => {
   const { taxes, key } = await encryptedFolder();
   await session.unlock(key);

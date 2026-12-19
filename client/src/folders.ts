@@ -85,6 +85,14 @@ export function isInside(folders: readonly Folder[], id: string | null, ancestor
 }
 
 /**
+ * The open folders (`expanded`) that are locked or inside a locked one: a locked encrypted folder lists only placeholders, so the Files
+ * sidebar closes it when it locks (the idle lock, Lock, a reload) rather than showing a column of "Encrypted document".
+ */
+export function lockedOpen(folders: readonly Folder[], expanded: ReadonlySet<string>): string[] {
+  return [...expanded].filter((id) => folderPath(folders, id).some((f) => f.locked));
+}
+
+/**
  * Of the folders and items picked together (ticked, in a search across every folder), those not
  * inside another picked folder: moving one moves what is in it, so the rest would be pulled out of it.
  */

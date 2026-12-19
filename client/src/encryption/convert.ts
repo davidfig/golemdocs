@@ -6,7 +6,7 @@
 // old form; `finishVersions` completes them the next time the document is opened with its key.
 
 import { isSealed } from '@golemdocs/ops';
-import { convertCloudDocument, downloadCloudVersion, listCloudVersions, listDocuments, listFolders, listTrash, purgeTrash, putFolders, replaceCloudVersion, throwIfFailed, type CloudDocument } from '../cloud.ts';
+import { CloudError, convertCloudDocument, downloadCloudVersion, listCloudVersions, listDocuments, listFolders, listTrash, purgeTrash, putFolders, replaceCloudVersion, throwIfFailed, type CloudDocument } from '../cloud.ts';
 import type { Folder } from '../folders.ts';
 import { openFromCloud } from '../library.ts';
 import { convertLocalVersions, deleteSearchIndexes, getSaved, listLocalFolders, listSaved, listTrashedSaved, purgeTrashedSaved, saveFromCloud, saveSaved, updateLocalFolder, type SavedInfo } from '../storage/local.ts';
@@ -23,15 +23,49 @@ export interface ConvertHost {
   cloud: boolean;
 }
 
+/**
+ * A document that was listed but is gone by the time it is converted: deleted on another device, or through the account, before this
+ * page's listing caught up. It has nothing left to convert, so a folder's conversion goes on without it. Only a document with no copy
+ * here that the account no longer has either (404) is gone; any other failure stops the conversion.
+ */
+export class DocumentGone extends Error {
+  constructor() {
+    super('the document is not here');
+  }
+}
+
+/** The account's copy; DocumentGone if the account no longer has it. */
+async function fromCloud(cloud: NonNullable<LibraryEntry['cloud']>, host: ConvertHost): Promise<{ info: SavedInfo; bytes: Uint8Array; base?: number }> {
+  try {
+    const found = await openFromCloud(cloud, host.owner);
+    return { info: found.info, bytes: new Uint8Array(found.bytes), base: cloud.updatedAt };
+  } catch (error) {
+    if (error instanceof CloudError && error.status === 404) throw new DocumentGone();
+    throw error;
+  }
+}
+
 /** The document as it is now, readable: this browser's copy if it is the newer, else the account's. */
 async function current(entry: LibraryEntry, host: ConvertHost): Promise<{ info: SavedInfo; bytes: Uint8Array; base?: number }> {
-  if (entry.cloud && opensFromCloud(entry)) {
-    const found = await openFromCloud(entry.cloud, host.owner);
-    return { info: found.info, bytes: new Uint8Array(found.bytes), base: entry.cloud.updatedAt };
-  }
+  if (entry.cloud && opensFromCloud(entry)) return fromCloud(entry.cloud, host);
   const saved = entry.local ? await getSaved(entry.local.id) : null;
-  if (!saved) throw new Error('the document is not here');
-  return { info: saved.info, bytes: new Uint8Array(saved.bytes), ...(saved.info.cloudUpdatedAt !== undefined ? { base: saved.info.cloudUpdatedAt } : {}) };
+  if (saved) return { info: saved.info, bytes: new Uint8Array(saved.bytes), ...(saved.info.cloudUpdatedAt !== undefined ? { base: saved.info.cloudUpdatedAt } : {}) };
+  // No copy here (it went with a deletion this page has not heard of yet): the account's, if it still has it.
+  if (entry.cloud) return fromCloud(entry.cloud, host);
+  throw new DocumentGone();
+}
+
+/** Converts each document in turn, leaving out those gone since they were listed. */
+async function convertEach(docs: readonly LibraryEntry[], convert: (entry: LibraryEntry) => Promise<unknown>, progress?: Progress): Promise<void> {
+  for (let i = 0; i < docs.length; i++) {
+    progress?.(i, docs.length);
+    try {
+      await convert(docs[i]!);
+    } catch (error) {
+      if (!(error instanceof DocumentGone)) throw error;
+    }
+  }
+  progress?.(docs.length, docs.length);
 }
 
 const cloudIdOf = (entry: LibraryEntry, info: SavedInfo): string | undefined => entry.cloud?.id ?? info.cloudId;
@@ -242,11 +276,7 @@ export async function encryptFolder(folder: Folder, folders: readonly Folder[], 
   for (const sub of inside) if (!sub.encrypted) await setFolder(sub, { encrypted: true, wrappedKey: await newKey(), name: sub.name }, host);
   const tree = new Set([folder.id, ...inside.map((f) => f.id)]);
   const docs = entries.filter((e) => e.folderId !== null && tree.has(e.folderId) && !e.encrypted && !e.local?.encrypted && !e.cloud?.encrypted);
-  for (let i = 0; i < docs.length; i++) {
-    progress?.(i, docs.length);
-    await encryptDocument(docs[i]!, host);
-  }
-  progress?.(docs.length, docs.length);
+  await convertEach(docs, (entry) => encryptDocument(entry, host), progress);
 }
 
 /**
@@ -258,9 +288,5 @@ export async function decryptFolder(folder: Folder, folders: readonly Folder[], 
   for (const f of [folder, ...inside]) if (f.encrypted) await setFolder(f, { encrypted: false, name: f.name }, host);
   const tree = new Set([folder.id, ...inside.map((f) => f.id)]);
   const docs = entries.filter((e) => e.folderId !== null && tree.has(e.folderId) && (e.local?.encrypted || e.cloud?.encrypted));
-  for (let i = 0; i < docs.length; i++) {
-    progress?.(i, docs.length);
-    await decryptDocument(docs[i]!, host);
-  }
-  progress?.(docs.length, docs.length);
+  await convertEach(docs, (entry) => decryptDocument(entry, host), progress);
 }

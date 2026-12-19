@@ -57,7 +57,9 @@ before decrypting into it can't refuse it (`syncedService`); its question names 
   have encrypted is asked of the account (`learnEncrypted`, `convert.ts`), not taken from the library as last listed; offline, setup is
   refused rather than risk a second key. A key typed in while nothing encrypted is known unlocks, but encrypts nothing until confirmed.
 - **Locked until unlocked.** A locked encrypted document shows in its folder as "Encrypted document" with a padlock, a subfolder of an
-  encrypted folder as "Encrypted folder"; opening either asks for the key. Unlocking opens everything that key encrypted.
+  encrypted folder as "Encrypted folder"; opening either asks for the key. Unlocking opens everything that key encrypted. When a folder
+  locks (Lock, the idle timer, a reload), the Files sidebar closes it and the folders inside it (`lockedOpen` in `folders.ts`): it would list
+  only placeholders.
 - **Unlocked only for the session.** A session ends when the page reloads, the tab closes or the app quits; on Lock; after 15 minutes with
   nothing done (to be set in Options). Locking saves the open encrypted document, closes it, and forgets every decrypted thing.
   An encrypted document that was open when the page reloaded asks for the key at once and opens again once unlocked (`openLocal`).
@@ -131,7 +133,9 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   checkpoint of what it replaces (that would keep a readable copy). Each kept version is then replaced in place, sealed or opened
   (`PUT /api/documents/:id/versions/:version`), which keeps its number and name; `sealed` says which are done, so an interrupted conversion
   is finished the next time the document is opened unlocked.
-- **Converting** a folder is `PUT /api/folders/:id { encrypted }`; the browser then converts what is in it.
+- **Converting** a folder is `PUT /api/folders/:id { encrypted }`; the browser then converts what is in it, from the page's listing. A
+  document in that listing that is gone by then (deleted on another device or through the account before the listing caught up: no copy
+  here and a 404 from the account) is left out (`DocumentGone` in `encryption/convert.ts`); any other failure stops the conversion.
 - **It refuses** for encrypted documents and folders: shares, public links, folder shares, rooms, the search index, thumbnails.
 - **Sizes:** a whole file, or a file sent in chunks (where only the first chunk shows the envelope), must be the size of a sealed file
   (`isSealedSize`, ops): the header and tag around a padded file, so readable bytes added after a sealed start are refused.

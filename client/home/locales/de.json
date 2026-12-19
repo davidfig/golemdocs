@@ -676,5 +676,16 @@
   "live.safe2": "<b>Nichts geht verloren.</b> Fehlt eine Quelle oder lässt sie sich nicht lesen, behält der Block sein letztes Ergebnis und sagt, warum.",
   "live.safe3": "<b>Fremde Blöcke lesen Ihre Dateien nicht.</b> Ein Formular, das Ihnen jemand schickt, behält, was es mitbringt, bis Sie „Zu meinem machen“ wählen.",
   "live.safe4": "<b>Es geschieht auf Ihren Geräten.</b> Die App, die eine Änderung speichert, aktualisiert, was davon abhängt, im Web, auf Ihrem Computer oder auf Ihrem Handy. Auch Änderungen Ihrer KI im Ordner zählen.",
-  "live.safe5": "<b>Keine KI nötig.</b> Jeder Block lässt sich über die Menüs erstellen, einrichten und aktualisieren."
+  "live.safe5": "<b>Keine KI nötig.</b> Jeder Block lässt sich über die Menüs erstellen, einrichten und aktualisieren.",
+  "open.title": "In Golem Docs öffnen | Golem Docs",
+  "open.description": "Ein Link, der eine Notiz in der Golem Docs-App auf Ihrem Computer öffnet.",
+  "open.kicker": "In Golem Docs öffnen",
+  "open.h1": "Ihre Notiz wird in Golem Docs geöffnet…",
+  "open.lede": "Ihr Browser gibt diesen Link an die Golem Docs-App weiter. Sobald die Notiz offen ist, können Sie diesen Tab schließen.",
+  "open.again": "In Golem Docs öffnen",
+  "open.download": "Golem Docs herunterladen",
+  "open.help": "Nichts passiert? Prüfen Sie, ob Golem Docs auf diesem Computer installiert ist, und wählen Sie dann „In Golem Docs öffnen“. Ihr Browser fragt vielleicht zuerst, ob er die App öffnen soll.",
+  "open.private": "Der Name der Notiz bleibt in Ihrem Browser: Er wird nie an golemdocs.com gesendet.",
+  "open.empty.h1": "Dieser Link öffnet nichts.",
+  "open.empty.lede": "Ein Link zu einer Notiz nennt ihren Tresor und ihre Datei nach dem # in der Adresse. Prüfen Sie, ob der ganze Link kopiert wurde."
 }

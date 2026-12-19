@@ -57,6 +57,16 @@ export const readStrings = (lang = SOURCE): Strings => JSON.parse(readFileSync(j
 export const readLayout = (): string => readFileSync(join(here, 'layout.html'), 'utf8');
 export const readPage = (page: PageName): string => readFileSync(join(here, 'pages', `${page}.html`), 'utf8');
 
+/**
+ * The Open page, `/home/open#vault=…&file=…`: a web address for a `golemdocs://open?…` link (client/src/desktop/vaultLink.ts),
+ * for places that make only web links clickable. Its script (site.js) passes the part after `#` on to the app, so the
+ * note's name never reaches the server. It is in no menu, and search engines are told to leave it out.
+ */
+export const OPEN = 'open';
+export const openPath = (lang: string): string => `${langBase(lang)}/${OPEN}`;
+export const openFile = (lang: string): string => `${openPath(lang).slice(1)}/index.html`;
+export const readOpenPage = (): string => readFileSync(join(here, 'open.html'), 'utf8');
+
 
 const escapeHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -290,6 +300,8 @@ interface Frame {
   alternates: ((lang: string) => string) | null;
   content: string;
   extraSlots?: Record<string, string>;
+  /** Keep the page out of search engines. */
+  noindex?: boolean;
 }
 
 function frame(f: Frame): string {
@@ -310,6 +322,7 @@ function frame(f: Frame): string {
     url: f.url,
     ogLocale: OG_LOCALE[lang] ?? lang,
     alternates,
+    robots: f.noindex ? '    <meta name="robots" content="noindex" />\n' : '',
     languages,
     languageName: escapeHtml(LOCALES[lang].name),
     redirect: lang === SOURCE && f.alternates ? redirectScript() : '',
@@ -363,6 +376,25 @@ export function renderPage(lang: string, page: PageName, strings = readStrings(l
   });
 }
 
+/** The Open page in one language. */
+export function renderOpenPage(lang: string, strings = readStrings(lang)): string {
+  const english = lang === SOURCE ? strings : readStrings(SOURCE);
+  const text = (key: string): string => strings[key] ?? english[key];
+  return frame({
+    lang,
+    strings,
+    url: ORIGIN + openPath(lang),
+    title: text('open.title'),
+    description: text('open.description'),
+    docTitle: `Golem Docs · ${text('open.kicker')}`,
+    current: null,
+    alternates: openPath,
+    content: readOpenPage(),
+    extraSlots: { page: OPEN },
+    noindex: true,
+  });
+}
+
 /** An English page of prose in the site's frame: a guide (`site/<name>.md`) or a legal page. `body` is its HTML. */
 export function renderDocPage(opts: { path: string; title: string; description: string; heading: string; body: string }): string {
   return frame({
@@ -386,6 +418,7 @@ export function renderAll(): Map<string, string> {
   for (const lang of LANGS) {
     const strings = readStrings(lang);
     for (const page of PAGES) out.set(pageFile(lang, page), renderPage(lang, page, strings, sources));
+    out.set(openFile(lang), renderOpenPage(lang, strings));
   }
   return out;
 }
@@ -409,6 +442,8 @@ export function route(url: string): { lang: string; page: PageName } | null {
 
 /** What the dev server answers for a page under /home, or null to let others answer (assets, guides, legal pages). */
 export function serve(url: string): string | null {
+  const open = LANGS.find((lang) => url.split(/[?#]/)[0].replace(/\/$/, '') === openPath(lang));
+  if (open) return renderOpenPage(open);
   const hit = route(url);
   return hit ? renderPage(hit.lang, hit.page) : null;
 }

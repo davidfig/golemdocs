@@ -2,6 +2,10 @@
 
 ## 0.70.0 - Unreleased
 
+### Added
+
+- Links to a note can now be web addresses, for apps that only let you click web links: golemdocs.com/home/open#vault=…&file=… opens the note in the desktop app. The note's name stays in your browser and is never sent to golemdocs.com.
+
 ### Changed
 
 - The status bar always shows the mode you are in (or No Mode); click it to switch to another mode, turn modes off, or make or edit one.

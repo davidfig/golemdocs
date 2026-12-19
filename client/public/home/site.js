@@ -469,4 +469,34 @@
       box.hidden = false;
     }).catch(function () { document.getElementById('dl-soon').hidden = false; });
   })();
+
+  // The Open page (/home/open#vault=…&file=…): passes the link on to the app as golemdocs://open?…, the link the app reads
+  // (client/src/desktop/vaultLink.ts). The note is named after `#`, so its name stays in the browser; `?` works too. Only
+  // the link's own fields go on, so the page can open nothing but a note. A moment later it offers to try again or to download the app.
+  (function () {
+    var go = document.getElementById('open-go');
+    if (!go) return;
+    var given = new URLSearchParams(location.search);
+    new URLSearchParams(location.hash.slice(1)).forEach(function (value, name) { given.set(name, value); });
+    var encode = function (text) { return encodeURIComponent(text).replace(/['()!*]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); };
+    var parts = [];
+    ['vault', 'file', 'heading', 'line'].forEach(function (name) {
+      var value = given.get(name);
+      if (name === 'file' && !value) value = given.get('path');
+      if (value && value.trim() && (name !== 'line' || /^[1-9][0-9]*$/.test(value))) parts.push(name + '=' + encode(value));
+    });
+    if (!given.get('file') && !given.get('path')) {
+      go.hidden = true;
+      document.getElementById('open-none').hidden = false;
+      return;
+    }
+    var link = 'golemdocs://open?' + parts.join('&');
+    var again = document.getElementById('open-again');
+    again.href = link;
+    location.href = link;
+    setTimeout(function () {
+      document.getElementById('open-actions').hidden = false;
+      document.getElementById('open-help').hidden = false;
+    }, 1500);
+  })();
 })();

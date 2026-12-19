@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
-  LANGS, MENUS, PAGES, SOURCE, allPaths, journalHtml, latestHtml, pageFile, pagePath, parseChangelog, parseJournalNotes, readLayout, readPage,
-  readSources, readStrings, renderAll, renderPage, route,
+  LANGS, MENUS, PAGES, SOURCE, allPaths, journalHtml, latestHtml, openFile, openPath, pageFile, pagePath, parseChangelog, parseJournalNotes, readLayout,
+  readOpenPage, readPage, readSources, readStrings, renderAll, renderOpenPage, renderPage, route, serve,
 } from '../home/build.ts';
 
 const tags = (s: string) => [...s.matchAll(/<\/?[a-z][^>]*>/gi)].map((m) => m[0]).join('');
@@ -34,16 +34,16 @@ test('the site has a translation of every string for every app language', () => 
 
 test('every slot is filled by the English strings, and every string is used', () => {
   const english = readStrings(SOURCE);
-  const sources = readLayout() + PAGES.map(readPage).join('') + Object.values(english).join('');
+  const sources = readLayout() + PAGES.map(readPage).join('') + readOpenPage() + Object.values(english).join('');
   const used = new Set([...sources.matchAll(/\{\{([\w.-]+)\}\}/g)].map((m) => m[1]));
-  const derived = new Set(PAGES.flatMap((p) => [`${p}.title`, `${p}.description`, `nav.${p}`]).concat(MENUS.map((m) => m.title), ['journal.now', 'journal.added', 'journal.changed', 'journal.fixed', 'journal.inEnglish']));
+  const derived = new Set(PAGES.flatMap((p) => [`${p}.title`, `${p}.description`, `nav.${p}`]).concat(MENUS.map((m) => m.title), ['open.title', 'open.description', 'journal.now', 'journal.added', 'journal.changed', 'journal.fixed', 'journal.inEnglish']));
   for (const key of Object.keys(english)) assert.ok(used.has(key) || derived.has(key), `${key} is unused`);
 });
 
 test('every page in every language declares its language, links its alternates, marks its menu item and is in the sitemap', () => {
   const sitemap = readFileSync(new URL('../public/sitemap.xml', import.meta.url), 'utf8');
   const pages = renderAll();
-  assert.equal(pages.size, LANGS.length * PAGES.length);
+  assert.equal(pages.size, LANGS.length * (PAGES.length + 1)); // and the Open page
   for (const lang of LANGS) {
     for (const page of PAGES) {
       const html = pages.get(pageFile(lang, page))!;
@@ -62,13 +62,35 @@ test('every page in every language declares its language, links its alternates, 
 });
 
 test('links between the pages go to pages that exist', () => {
-  const known = new Set(allPaths());
+  const known = new Set([...allPaths(), ...LANGS.map(openPath)]);
   const guides = /^\/home\/(convert|pdf|images|vector|documents|collaborate|customize|import|obsidian|large-files|privacy|terms)$/;
   // A file the site serves as it is (its script, its styles, the clips and screenshots) must be in client/public.
   const asset = (href: string) => /\.[a-z0-9]+$/.test(href) && existsSync(new URL(`../public${href}`, import.meta.url));
   for (const [file, html] of renderAll()) {
     for (const [, href] of html.matchAll(/(?:href|src|data-src(?:-dark)?)="(\/home[^"#]*)/g)) assert.ok(known.has(href) || guides.test(href) || asset(href), `${file} links ${href}`);
   }
+});
+
+test('the Open page is in every language, served at /home/<lang>/open, and kept out of search engines and the sitemap', () => {
+  const sitemap = readFileSync(new URL('../public/sitemap.xml', import.meta.url), 'utf8');
+  const pages = renderAll();
+  for (const lang of LANGS) {
+    const html = pages.get(openFile(lang))!;
+    assert.ok(html, `${openFile(lang)} is built`);
+    assert.equal(html, renderOpenPage(lang));
+    assert.match(html, new RegExp(`<html lang="${lang}">`));
+    assert.ok(html.includes('<meta name="robots" content="noindex" />'), `${lang} open is noindex`);
+    assert.ok(html.includes('id="open-go"') && html.includes('id="open-none"') && html.includes('id="open-again"'), `${lang} open has its parts`);
+    assert.ok(!html.includes('{{'), `${lang} open has an unfilled slot`);
+    assert.ok(!sitemap.includes(`${openPath(lang)}<`), `${lang} open is not in the sitemap`);
+    assert.equal(serve(openPath(lang)), html);
+    assert.equal(serve(`${openPath(lang)}/`), html);
+  }
+  assert.equal(openPath('en'), '/home/open');
+  assert.equal(openPath('de'), '/home/de/open');
+  // Only English visitors are sent on to their language, keeping the link's # part.
+  assert.match(renderOpenPage('en'), /location\.hash/);
+  assert.ok(!renderAll().get(pageFile('en', 'home'))!.includes('noindex'));
 });
 
 test('paths under /home name a page in a language', () => {

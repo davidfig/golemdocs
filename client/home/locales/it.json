@@ -676,5 +676,16 @@
   "live.safe2": "<b>Non si perde nulla.</b> Se una fonte sparisce o non si riesce a leggere, il blocco conserva l’ultimo risultato e dice perché.",
   "live.safe3": "<b>I blocchi degli altri non leggono i tuoi file.</b> Un modulo che qualcuno ti manda conserva ciò che aveva, finché non scegli «Rendilo mio».",
   "live.safe4": "<b>Succede sui tuoi dispositivi.</b> L’app che salva una modifica aggiorna ciò che ne dipende, sul web, sul tuo computer o sul tuo telefono. Contano anche le modifiche della tua IA alla cartella.",
-  "live.safe5": "<b>Nessuna IA necessaria.</b> Ogni blocco si può creare, impostare e aggiornare dai menu."
+  "live.safe5": "<b>Nessuna IA necessaria.</b> Ogni blocco si può creare, impostare e aggiornare dai menu.",
+  "open.title": "Apri in Golem Docs | Golem Docs",
+  "open.description": "Un link che apre una nota nell’app Golem Docs del tuo computer.",
+  "open.kicker": "Apri in Golem Docs",
+  "open.h1": "Apertura della nota in Golem Docs…",
+  "open.lede": "Il browser sta passando questo link all’app Golem Docs. Quando la nota si apre, puoi chiudere questa scheda.",
+  "open.again": "Apri in Golem Docs",
+  "open.download": "Scarica Golem Docs",
+  "open.help": "Non è successo niente? Controlla che Golem Docs sia installato su questo computer, poi scegli Apri in Golem Docs. Il browser potrebbe chiederti prima se aprire l’app.",
+  "open.private": "Il nome della nota resta nel tuo browser: non viene mai inviato a golemdocs.com.",
+  "open.empty.h1": "Questo link non ha niente da aprire.",
+  "open.empty.lede": "Un link a una nota indica il suo caveau e il suo file dopo il # nell’indirizzo. Controlla che il link sia stato copiato per intero."
 }

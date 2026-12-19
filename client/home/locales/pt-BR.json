@@ -676,5 +676,16 @@
   "live.safe2": "<b>Nada se perde.</b> Se uma origem sumir ou não puder ser lida, o bloco mantém o último resultado e diz por quê.",
   "live.safe3": "<b>Os blocos de outras pessoas não leem seus arquivos.</b> Um formulário que alguém envia a você mantém o que veio nele, até você escolher “Tornar meu”.",
   "live.safe4": "<b>Acontece nos seus dispositivos.</b> O app que salva uma mudança atualiza o que depende dela, na web, no seu computador ou no seu celular. As edições da sua IA na pasta também contam.",
-  "live.safe5": "<b>Não precisa de IA.</b> Todo bloco pode ser criado, configurado e atualizado pelos menus."
+  "live.safe5": "<b>Não precisa de IA.</b> Todo bloco pode ser criado, configurado e atualizado pelos menus.",
+  "open.title": "Abrir no Golem Docs | Golem Docs",
+  "open.description": "Um link que abre uma nota no aplicativo Golem Docs do seu computador.",
+  "open.kicker": "Abrir no Golem Docs",
+  "open.h1": "Abrindo sua nota no Golem Docs…",
+  "open.lede": "Seu navegador está passando este link para o aplicativo Golem Docs. Quando a nota abrir, você pode fechar esta aba.",
+  "open.again": "Abrir no Golem Docs",
+  "open.download": "Baixar o Golem Docs",
+  "open.help": "Nada aconteceu? Verifique se o Golem Docs está instalado neste computador e escolha Abrir no Golem Docs. Seu navegador pode perguntar antes se deve abrir o aplicativo.",
+  "open.private": "O nome da nota fica no seu navegador: ele nunca é enviado para golemdocs.com.",
+  "open.empty.h1": "Este link não tem nada para abrir.",
+  "open.empty.lede": "Um link para uma nota indica o cofre e o arquivo depois do # no endereço. Verifique se o link foi copiado inteiro."
 }

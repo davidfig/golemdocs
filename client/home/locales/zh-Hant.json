@@ -676,5 +676,16 @@
   "live.safe2": "<b>不會遺失任何東西。</b>如果來源不見了或無法讀取，區塊會保留最近一次的結果，並說明原因。",
   "live.safe3": "<b>別人的區塊不會讀取你的檔案。</b>別人寄給你的表單會維持原樣，直到你選擇「設為我的」。",
   "live.safe4": "<b>一切都在你的裝置上進行。</b>儲存變更的應用程式會更新依賴它的內容，無論是在網頁、電腦還是手機上。你的 AI 對資料夾的編輯也一樣。",
-  "live.safe5": "<b>不需要 AI。</b>每個區塊都可以透過選單建立、設定和更新。"
+  "live.safe5": "<b>不需要 AI。</b>每個區塊都可以透過選單建立、設定和更新。",
+  "open.title": "在 Golem Docs 中開啟 | Golem Docs",
+  "open.description": "在你電腦上的 Golem Docs 應用程式中開啟筆記的連結。",
+  "open.kicker": "在 Golem Docs 中開啟",
+  "open.h1": "正在用 Golem Docs 開啟你的筆記…",
+  "open.lede": "瀏覽器正把這個連結交給 Golem Docs 應用程式。筆記開啟後，就可以關閉這個分頁。",
+  "open.again": "在 Golem Docs 中開啟",
+  "open.download": "下載 Golem Docs",
+  "open.help": "沒有反應嗎？請確認這台電腦已安裝 Golem Docs，再選擇「在 Golem Docs 中開啟」。瀏覽器可能會先詢問是否開啟應用程式。",
+  "open.private": "筆記的名稱只留在你的瀏覽器中，絕不會傳送到 golemdocs.com。",
+  "open.empty.h1": "這個連結沒有可開啟的內容。",
+  "open.empty.lede": "筆記的連結會在網址的 # 後面寫出它的保管庫和檔案。請確認整個連結都已複製。"
 }

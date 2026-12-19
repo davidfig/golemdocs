@@ -676,5 +676,16 @@
   "live.safe2": "<b>Rien ne se perd.</b> Si une source disparaît ou ne peut pas être lue, le bloc garde son dernier résultat et dit pourquoi.",
   "live.safe3": "<b>Les blocs des autres ne lisent pas vos fichiers.</b> Un formulaire qu’on vous envoie garde ce qu’il contenait, jusqu’à ce que vous choisissiez « En faire le mien ».",
   "live.safe4": "<b>Tout se passe sur vos appareils.</b> L’app qui enregistre une modification met à jour ce qui en dépend, sur le web, sur votre ordinateur ou sur votre téléphone. Les modifications de votre IA dans le dossier comptent aussi.",
-  "live.safe5": "<b>Aucune IA nécessaire.</b> Chaque bloc peut être créé, réglé et mis à jour depuis les menus."
+  "live.safe5": "<b>Aucune IA nécessaire.</b> Chaque bloc peut être créé, réglé et mis à jour depuis les menus.",
+  "open.title": "Ouvrir dans Golem Docs | Golem Docs",
+  "open.description": "Un lien qui ouvre une note dans l’application Golem Docs de votre ordinateur.",
+  "open.kicker": "Ouvrir dans Golem Docs",
+  "open.h1": "Ouverture de votre note dans Golem Docs…",
+  "open.lede": "Votre navigateur transmet ce lien à l’application Golem Docs. Une fois la note ouverte, vous pouvez fermer cet onglet.",
+  "open.again": "Ouvrir dans Golem Docs",
+  "open.download": "Télécharger Golem Docs",
+  "open.help": "Rien ne s’est passé ? Vérifiez que Golem Docs est installé sur cet ordinateur, puis choisissez Ouvrir dans Golem Docs. Votre navigateur peut d’abord vous demander s’il doit ouvrir l’application.",
+  "open.private": "Le nom de la note reste dans votre navigateur : il n’est jamais envoyé à golemdocs.com.",
+  "open.empty.h1": "Ce lien n’ouvre rien.",
+  "open.empty.lede": "Un lien vers une note indique son coffre et son fichier après le # de l’adresse. Vérifiez que le lien a été copié en entier."
 }

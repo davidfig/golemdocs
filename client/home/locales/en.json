@@ -676,5 +676,16 @@
   "live.safe2": "<b>Nothing is lost.</b> If a source goes missing or can’t be read, the block keeps its last result and says why.",
   "live.safe3": "<b>Someone else’s blocks don’t read your files.</b> A form someone sends you keeps what it came with, until you choose Make It Mine.",
   "live.safe4": "<b>It happens on your devices.</b> The app that saves a change updates what depends on it, on the web, on your computer or on your phone. Your ai’s edits to the folder count too.",
-  "live.safe5": "<b>No ai needed.</b> Every block can be made, set up and updated from the menus."
+  "live.safe5": "<b>No ai needed.</b> Every block can be made, set up and updated from the menus.",
+  "open.title": "Open in Golem Docs | Golem Docs",
+  "open.description": "A link that opens a note in the Golem Docs app on your computer.",
+  "open.kicker": "Open in Golem Docs",
+  "open.h1": "Opening your note in Golem Docs…",
+  "open.lede": "Your browser is handing this link to the Golem Docs app. Once the note opens, you can close this tab.",
+  "open.again": "Open in Golem Docs",
+  "open.download": "Download Golem Docs",
+  "open.help": "Nothing happened? Check that Golem Docs is installed on this computer, then choose Open in Golem Docs. Your browser may ask first whether to open the app.",
+  "open.private": "The note’s name stays in your browser: it is never sent to golemdocs.com.",
+  "open.empty.h1": "This link has nothing to open.",
+  "open.empty.lede": "A link to a note names its vault and file after the # in the address. Check that the whole link was copied."
 }

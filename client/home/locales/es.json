@@ -676,5 +676,16 @@
   "live.safe2": "<b>No se pierde nada.</b> Si un origen desaparece o no se puede leer, el bloque conserva su último resultado y dice por qué.",
   "live.safe3": "<b>Los bloques de otros no leen tus archivos.</b> Un formulario que alguien te envía conserva lo que traía, hasta que eliges «Hacerlo mío».",
   "live.safe4": "<b>Ocurre en tus dispositivos.</b> La app que guarda un cambio actualiza lo que depende de él, en la web, en tu ordenador o en tu móvil. Los cambios de tu IA en la carpeta también cuentan.",
-  "live.safe5": "<b>No hace falta IA.</b> Cada bloque se puede crear, configurar y actualizar desde los menús."
+  "live.safe5": "<b>No hace falta IA.</b> Cada bloque se puede crear, configurar y actualizar desde los menús.",
+  "open.title": "Abrir en Golem Docs | Golem Docs",
+  "open.description": "Un enlace que abre una nota en la aplicación Golem Docs de tu ordenador.",
+  "open.kicker": "Abrir en Golem Docs",
+  "open.h1": "Abriendo tu nota en Golem Docs…",
+  "open.lede": "Tu navegador está pasando este enlace a la aplicación Golem Docs. Cuando se abra la nota, puedes cerrar esta pestaña.",
+  "open.again": "Abrir en Golem Docs",
+  "open.download": "Descargar Golem Docs",
+  "open.help": "¿No ha pasado nada? Comprueba que Golem Docs está instalado en este ordenador y elige Abrir en Golem Docs. Puede que tu navegador pregunte primero si quieres abrir la aplicación.",
+  "open.private": "El nombre de la nota se queda en tu navegador: nunca se envía a golemdocs.com.",
+  "open.empty.h1": "Este enlace no tiene nada que abrir.",
+  "open.empty.lede": "Un enlace a una nota indica su bóveda y su archivo después del # de la dirección. Comprueba que se copió el enlace completo."
 }

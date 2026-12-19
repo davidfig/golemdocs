@@ -676,5 +676,16 @@
   "live.safe2": "<b>不会丢失任何东西。</b>如果源文件不见了或无法读取，块会保留最近一次的结果，并说明原因。",
   "live.safe3": "<b>别人的块不会读取你的文件。</b>别人发给你的表单会保持原样，直到你选择“设为我的”。",
   "live.safe4": "<b>一切都在你的设备上进行。</b>保存更改的应用会更新依赖它的内容，无论是在网页、电脑还是手机上。你的 AI 对文件夹的编辑也一样。",
-  "live.safe5": "<b>不需要 AI。</b>每个块都可以通过菜单创建、设置和更新。"
+  "live.safe5": "<b>不需要 AI。</b>每个块都可以通过菜单创建、设置和更新。",
+  "open.title": "在 Golem Docs 中打开 | Golem Docs",
+  "open.description": "在你电脑上的 Golem Docs 应用中打开笔记的链接。",
+  "open.kicker": "在 Golem Docs 中打开",
+  "open.h1": "正在用 Golem Docs 打开你的笔记…",
+  "open.lede": "浏览器正把这个链接交给 Golem Docs 应用。笔记打开后，就可以关闭这个标签页。",
+  "open.again": "在 Golem Docs 中打开",
+  "open.download": "下载 Golem Docs",
+  "open.help": "没有反应？请确认这台电脑已安装 Golem Docs，然后选择“在 Golem Docs 中打开”。浏览器可能会先询问是否打开应用。",
+  "open.private": "笔记的名称只留在你的浏览器中，绝不会发送到 golemdocs.com。",
+  "open.empty.h1": "这个链接没有可打开的内容。",
+  "open.empty.lede": "笔记的链接会在网址的 # 后面写明它的库和文件。请确认整个链接都已复制。"
 }

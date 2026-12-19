@@ -393,3 +393,19 @@ test.describe('legal pages', () => {
     });
   }
 });
+
+test('the Open page passes a link after # on to the app, and says when there is nothing to open', async ({ page }) => {
+  // The page sends the browser on to golemdocs://, which nothing handles here, so don't wait for it to finish loading.
+  await page.goto('/home/open#vault=David%27s%20Vault&file=Notes%2FIdeas.md&line=3&other=x', { waitUntil: 'commit' });
+  await expect(page.getByRole('heading', { level: 1, name: 'Opening your note in Golem Docs…' })).toBeVisible();
+  // Only the link's own fields go on.
+  const again = page.locator('#open-actions').getByRole('link', { name: 'Open in Golem Docs', exact: true });
+  await expect(again).toBeVisible();
+  await expect(again).toHaveAttribute('href', 'golemdocs://open?vault=David%27s%20Vault&file=Notes%2FIdeas.md&line=3');
+  await expect(page.locator('#open-actions').getByRole('link', { name: 'Download Golem Docs' })).toHaveAttribute('href', '/home/download');
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
+
+  await page.goto('/home/open', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { level: 1, name: 'This link has nothing to open.' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Opening your note in Golem Docs…' })).toBeHidden();
+});

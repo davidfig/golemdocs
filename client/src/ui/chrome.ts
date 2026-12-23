@@ -569,7 +569,7 @@ export class Chrome {
       a('file.livePdf', t('chrome.file.livePdf'), { kind: 'livePdf' }, { tooltip: t('chrome.file.livePdf.tip') }),
       a('file.downloadAll', t('chrome.file.downloadAll'), { kind: 'downloadAll' }, { tooltip: t('chrome.file.downloadAll.tip') }),
       a('file.openSelection', t('chrome.file.openSelection'), { kind: 'openSelection' }, { tooltip: t('chrome.file.openSelection.tip'), visible: (s) => s.kind === 'largetext', enabled: (s) => s.hasSelection }),
-      a('file.share', t('chrome.file.share'), { kind: 'share' }, { tooltip: t('chrome.file.share.tip') }),
+      a('file.share', t('chrome.file.share'), { kind: 'share' }, { icon: 'share', tooltip: t('chrome.file.share.tip') }),
       // As in Mail: one key marks the open document read or unread, whichever it isn't.
       a('file.toggleRead', t('chrome.file.toggleRead'), { kind: 'toggleRead' }, {
         labelFor: (s) => (s.unread ? t('panels.files.markRead') : t('panels.files.markUnread')),
@@ -622,7 +622,7 @@ export class Chrome {
       a('edit.previousHeading', t('a11y.previousHeading'), { kind: 'jump', to: 'heading', backward: true }, { shortcut: 'Mod+Alt+PageUp' }),
       a('edit.nextTable', t('a11y.nextTable'), { kind: 'jump', to: 'table', backward: false }, { shortcut: 'Mod+Alt+Shift+PageDown' }),
       a('edit.previousTable', t('a11y.previousTable'), { kind: 'jump', to: 'table', backward: true }, { shortcut: 'Mod+Alt+Shift+PageUp' }),
-      dialog('edit.searchAll', t('chrome.edit.searchAll'), 'searchAll', { icon: 'find', shortcut: 'Mod+Shift+F' }),
+      dialog('edit.searchAll', t('chrome.edit.searchAll'), 'searchAll', { icon: 'searchAll', shortcut: 'Mod+Shift+F' }),
     );
 
     // View

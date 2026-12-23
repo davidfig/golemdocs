@@ -67,6 +67,16 @@ test.describe('phone layout', () => {
     expect(await noHorizontalScroll(page)).toBe(true);
   });
 
+  test('the top row keeps its file buttons, Search All Documents among them, on a 375 px phone, and that one opens the search', async ({ app, page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await app.goto('?doc=welcome');
+    const row = page.getByRole('toolbar');
+    for (const name of ['New', 'Open', 'Undo', 'Redo', 'Find', 'Search All Documents', 'Share']) await expect(row.getByRole('button', { name, exact: true })).toBeVisible();
+    expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await row.getByRole('button', { name: 'Search All Documents', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Search words or #tags in every document' })).toBeFocused();
+  });
+
   test('buttons that do not fit go behind a "…" button that opens a panel of them', async ({ app, page }) => {
     await page.setViewportSize({ width: 320, height: 700 });
     await app.goto('?doc=welcome');

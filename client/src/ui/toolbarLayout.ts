@@ -106,7 +106,7 @@ export const DEFAULT_LAYOUT: readonly ToolbarLayout[] = [
  * The phone's top row is for the file: these first, then every other button from the visible toolbars
  * except the Formatting one (they end up behind the row's "…" button, see Toolbar.fit).
  */
-export const MOBILE_PRIMARY: readonly string[] = ['file.new', 'file.open', SEPARATOR, 'edit.undo', 'edit.redo', SEPARATOR, 'edit.find', 'file.share'];
+export const MOBILE_PRIMARY: readonly string[] = ['file.new', 'file.open', 'edit.searchAll', SEPARATOR, 'edit.undo', 'edit.redo', SEPARATOR, 'edit.find', 'file.share'];
 
 /**
  * The phone's typing bar, above the keyboard while the document has it: these first, then the rest of the

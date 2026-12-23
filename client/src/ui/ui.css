@@ -3563,6 +3563,13 @@ html.wm-no-titlerow .wm-chrome:not(:has(> .wm-toolbars:not([hidden]) > .wm-toolb
   .wm-toolbar > * {
     flex: none;
   }
+  /* Tighter gaps than a tablet's (the buttons keep their size), so the top row's seven buttons and "…" fit a 375px phone. */
+  .wm-toolbar .wm-tbutton {
+    margin: 0 1px;
+  }
+  .wm-toolbar .wm-tsep {
+    margin: 3px 2px;
+  }
   .wm-toolbar .wm-more {
     margin-left: auto;
     flex: none;

@@ -1,5 +1,15 @@
 # What’s New in Golem Docs
 
+## 0.71.0 - Unreleased
+
+### Added
+
+- On a phone, Search All Documents is now a button on the top row, next to Open, so you can search every document without going through the menu.
+
+### Changed
+
+- Share has an icon on the toolbar, so the phone's top row has room for all its buttons.
+
 ## 0.70.0 - 2026-12-19
 
 ### Added

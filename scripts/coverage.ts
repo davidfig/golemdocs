@@ -2,7 +2,7 @@
 // Run: pnpm test:coverage [package...]. Only files a test loads are listed, so files with no test
 // at all are named in a separate "never loaded" list rather than shown as 0%.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -18,6 +18,21 @@ function sources(dir: string): string[] {
     else if (/\.ts$/.test(name) && !/\.d\.ts$/.test(name)) out.push(file);
   }
   return out;
+}
+
+/** The list says only 'test failed' for a file that crashed (a syntax error, a bad import): its error is what was printed before the file's own line. */
+function crashes(output: string): string[] {
+  const lines = output.split('\n').filter((line) => !/^\s*✔/.test(line));
+  return lines.flatMap((line, i) => (/^✖ \S+\.test\.ts \(/.test(line) ? [lines.slice(Math.max(0, i - 30), i + 1).join('\n')] : []));
+}
+
+/** What went wrong in a run: the reporter's list of failing tests, or the end of the output when it never got that far (a crash). */
+function failures(run: SpawnSyncReturns<string>): string {
+  const at = run.stdout?.lastIndexOf('✖ failing tests:') ?? -1;
+  if (at >= 0) return [...crashes(run.stdout.slice(0, at)), run.stdout.slice(at)].join('\n').trimEnd();
+  const why = run.error?.message ?? (run.signal ? `killed by ${run.signal}` : `exit code ${run.status}`);
+  const tail = `${run.stdout ?? ''}\n${run.stderr ?? ''}`.trimEnd().split('\n').slice(-40).join('\n');
+  return `no list of failing tests (${why}); the end of the output:\n${tail}`;
 }
 
 const wanted = process.argv.slice(2);
@@ -47,8 +62,12 @@ for (const name of packages) {
     }
   }
   const never = sources(path.join(cwd, 'src')).filter((f) => !seen.has(path.basename(f)));
-  console.log(`\n${name}: ${total}% of the lines in files the tests load${run.status ? '  (TESTS FAILED)' : ''}`);
-  if (run.status) failed = true;
+  console.log(`\n${name}: ${total}% of the lines in files the tests load${run.status !== 0 ? '  (TESTS FAILED)' : ''}`);
+  // A run that was killed or never started has a null status.
+  if (run.status !== 0) {
+    failed = true;
+    console.log(failures(run));
+  }
   if (low.length) console.log(`  under ${LOW}%: ${low.join(', ')}`);
   if (never.length) console.log(`  never loaded by a test (${never.length} of ${seen.size + never.length} files): ${never.map((f) => path.relative(path.join(cwd, 'src'), f)).join(', ')}`);
 }

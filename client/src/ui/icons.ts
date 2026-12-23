@@ -36,12 +36,12 @@ export const ICONS: Record<string, string> = {
       `<circle cx="14.5" cy="14.5" r="4.6" fill="${SKY}"/><path d="M12.2 13.3a2.5 2.5 0 0 1 1.9-1.6" stroke="${PAPER}" stroke-width="1.4"/>` +
       outlined('M18 18l3.3 3.3', PURPLE, 2.2),
   ),
-  /** Edit › Search All Documents: Find's lens over a stack of pages, so it doesn't look like Find beside it on a phone. */
+  /** Edit › Search All Documents: Open's folder with Find's lens in front, so it reads as searching the files, not this document. */
   searchAll: svg(
-    `<path d="M9.5 1.5h7.5l3.5 3.5v11a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-13.5a1 1 0 0 1 1-1z" fill="${MIST}"/>` +
-      `<path d="M4.5 5.5h7.5l3.5 3.5v11a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-13.5a1 1 0 0 1 1-1z" fill="${PAPER}"/>` +
-      `<circle cx="10" cy="13.5" r="4.3" fill="${SKY}"/><path d="M7.8 12.4a2.4 2.4 0 0 1 1.8-1.5" stroke="${PAPER}" stroke-width="1.4"/>` +
-      outlined('M13.3 16.8l4.5 4.5', PURPLE, 2.2),
+    `<path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h4.3l2 2.2h8.2A1.5 1.5 0 0 1 20 7.7v2" fill="${ORANGE}"/>` +
+      `<path d="M2.5 5.5V18" /><path d="M2.5 18.5l2.4-8.4a1.5 1.5 0 0 1 1.4-1.1h14.9a1 1 0 0 1 1 1.3l-1.2 4" fill="${BUTTER}"/>` +
+      `<circle cx="14.5" cy="15.5" r="4" fill="${SKY}"/><path d="M12.5 14.5a2.2 2.2 0 0 1 1.6-1.4" stroke="${PAPER}" stroke-width="1.3"/>` +
+      outlined('M17.6 18.6l3.6 3.6', PURPLE, 2),
   ),
   spelling: svg(
     `<text x="2" y="11.2" font-size="10" font-weight="800" font-family="ui-rounded, 'Arial Rounded MT Bold', 'Segoe UI', system-ui, sans-serif" fill="${INK}" stroke="none" letter-spacing="-.3">ABC</text>` +

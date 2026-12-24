@@ -972,6 +972,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   const name = sniffed ? pictureFileName(named, sniffed) : named;
   saveIfEdited(); // the worker is asked for the bytes now, before it switches documents
   rememberView();
+  if (session.loaded && session.view.cameraPlaced && reflowing() && !editorHolds(session)) session.view.readFlowAt(session.view.camera.zoom);
   closeBook();
   const ask = options.ask ?? { key: null };
   openingKey = null;
@@ -1196,9 +1197,9 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   showWatch();
   // Flow view: the worker lays the document out at the window's width from the start, not after a re-layout once the first frame asks,
   // and at the zoom it was left at, which placeCamera puts back once the first pages arrive: laid out at another, the text would
-  // flow again just after it appears.
+  // flow again just after it appears. One not left in Flow before takes the zoom Flow was last read at (see `flowZoom`).
   const savedCamera = session.view.pendingView?.camera;
-  if (savedCamera?.reflow && session.view.mode === 'flow') session.view.camera.zoom = Math.min(Math.max(savedCamera.zoom, session.view.camera.minZoom), session.view.camera.maxZoom);
+  if (reflowing()) session.view.camera.zoom = Math.min(Math.max(savedCamera?.reflow ? savedCamera.zoom : session.view.flowZoom, session.view.camera.minZoom), session.view.camera.maxZoom);
   syncReflow(true);
   s.channel.open(source, {
     opened(docName, format, fixedPages, outdated) {
@@ -1483,7 +1484,7 @@ async function keepWatchedEdits(doc: OpenDocument): Promise<void> {
   if (!kept) return;
   library.putCloud(kept);
   putDocInCatalogue(kept);
-  if (session.doc === doc) notify(t('room.keptAsCopy', { name: kept.name }));
+  if (session.doc === doc) notify(t('room.keptAsCopy', { name: await shownName(kept.name, kept.wrappedKey) }));
   void refreshWatched(doc);
 }
 
@@ -2965,12 +2966,15 @@ async function upload(id: string): Promise<void> {
   library.putCloud(doc);
   putDocInCatalogue(doc);
   if (conflictCopy) {
-    if (id === session.doc.localId) {
-      session.doc.name = doc.name;
-      editorsOf(session).text.rename(doc.name); // a text file is saved under the text editor's name, as in renameDocument
-      chrome.update({ documentName: doc.name });
+    // The account answers with an encrypted document's name sealed. The open document takes it opened, or the next save would seal the
+    // sealed name again, as if that were what it is called. Null once locked, when the document has been closed.
+    const name = await openSealedName(doc.name).catch(() => null);
+    if (name !== null && id === session.doc.localId) {
+      session.doc.name = name;
+      editorsOf(session).text.rename(name); // a text file is saved under the text editor's name, as in renameDocument
+      chrome.update({ documentName: name });
     }
-    notify(t('app.conflictNotice', { before: before ?? t('app.thisDocument'), name: doc.name }));
+    notify(t('app.conflictNotice', { before: before ? await shownName(before, undefined) : t('app.thisDocument'), name: name ?? t('encryption.lockedDocument') }));
   } else if (merged) notify(t('app.mergedNotice', { name: doc.name }));
 }
 
@@ -3497,7 +3501,7 @@ function saveInBrowser(s: DocumentSession = session): Promise<string | null> {
         });
         rememberInUrl(`local:${info.id}`, now);
         // Signed in, the button at the top right says how saving is going; the status bar is the active document's.
-        if (!owner && now === session) setStatus(t('app.savedInBrowser', { name: info.name }));
+        if (!owner && now === session) setStatus(t('app.savedInBrowser', { name }));
       }
       // Shown at once wherever the library is (a new document, or a later save's new order).
       library.putLocal(info);

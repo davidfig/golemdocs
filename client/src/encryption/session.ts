@@ -53,6 +53,17 @@ export function knowKey(key: string | undefined | null): void {
   if (id && key) wrapped.set(id, key);
 }
 
+/**
+ * Forgets every item key but these: all there are, just listed for certain (`learnEncrypted`, convert.ts). What was deleted for good since
+ * this page opened no longer counts as something the person has encrypted, or they would be asked for a key that opens nothing.
+ */
+export function knowOnlyKeys(keys: readonly (string | undefined)[]): void {
+  const ids = new Set(keys.map((key) => (key ? wrappedKeyId(key) : null)));
+  for (const known of [wrapped, unlocked]) for (const id of known.keys()) if (!ids.has(id)) known.delete(id);
+  for (const id of foreign) if (!ids.has(id)) foreign.delete(id);
+  for (const key of keys) knowKey(key);
+}
+
 /** Tells the session the folders there are (the account's, or a guest's): called whenever the library lists them. */
 export function knowFolders(list: readonly SealedFolderInfo[]): void {
   folders = new Map(list.map((f) => [f.id, f]));
@@ -361,6 +372,11 @@ export async function openSealedName(sealed: string): Promise<string> {
   const name = await openName(await keysFor(sealedNameKeyId(sealed)), sealed);
   names.set(sealed, name);
   return name;
+}
+
+/** A name already opened (or not sealed), without waiting: null while it is locked or not opened yet. */
+export function openedName(name: string): string | null {
+  return isSealedName(name) ? (names.get(name) ?? null) : name;
 }
 
 // --- The idle lock ---------------------------------------------------------------------------------------------------------------

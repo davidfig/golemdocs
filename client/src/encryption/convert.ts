@@ -6,14 +6,14 @@
 // old form; `finishVersions` completes them the next time the document is opened with its key.
 
 import { isSealed } from '@golemdocs/ops';
-import { CloudError, convertCloudDocument, downloadCloudVersion, listCloudVersions, listDocuments, listFolders, listTrash, purgeTrash, putFolders, replaceCloudVersion, throwIfFailed, type CloudDocument } from '../cloud.ts';
+import { CloudError, convertCloudDocument, downloadCloudVersion, listCloudVersions, listDocuments, listFolders, listTrash, purgeTrash, putFolders, replaceCloudVersion, throwIfFailed, wrappedKeysInAccount, type CloudDocument } from '../cloud.ts';
 import type { Folder } from '../folders.ts';
 import { openFromCloud } from '../library.ts';
 import { convertLocalVersions, deleteSearchIndexes, getSaved, listLocalFolders, listSaved, listTrashedSaved, purgeTrashedSaved, saveFromCloud, saveSaved, updateLocalFolder, type SavedInfo } from '../storage/local.ts';
 import type { LibraryEntry } from '../sync.ts';
 import { addFoldersToCatalogue, putDocInCatalogue } from '../sync.ts';
 import { opensFromCloud } from '../ui/dashboardFormat.ts';
-import { isEncryptedFolder, isUnlocked, knowDocuments, knowFolders, knowKey, newKey, noteFolder, openSealedFile, openSealedName, sealFileWith, sealNameWith } from './session.ts';
+import { isEncryptedFolder, isUnlocked, knowDocuments, knowFolders, knowOnlyKeys, newKey, noteFolder, openSealedFile, openSealedName, sealFileWith, sealNameWith } from './session.ts';
 
 /** What a conversion needs from the app. */
 export interface ConvertHost {
@@ -189,20 +189,23 @@ export async function finishEncrypting(folders: readonly Folder[], entries: read
 /**
  * Learns, for certain, what the person has encrypted: the account's documents, folders and trash (signed in with sync), and this browser's
  * copies, folders and trash. Before a key is made or first used to encrypt with (`ensureKey`, ui.ts), so a second key is never made beside
- * the first because the library had not been listed. Throws when the account can't be reached.
+ * the first because the library had not been listed. What is gone for good is forgotten, so a new key can be set up once nothing encrypted
+ * is left (a lost key). Throws when the account can't be reached.
  */
 export async function learnEncrypted(host: ConvertHost): Promise<void> {
   const [saved, trashed] = await Promise.all([listSaved(), listTrashedSaved()]);
-  for (const t of trashed) knowKey(t.info.wrappedKey);
-  for (const s of saved) knowKey(s.wrappedKey);
+  // Another account's copies in this browser are not this person's. Signed out, or without sync, whose they are can't be told: all count.
+  const here = [...trashed.map((t) => t.info), ...saved].filter((s) => !host.owner || !s.owner || s.owner === host.owner).map((s) => s.wrappedKey);
   if (!host.cloud) {
-    knowFolders(await listLocalFolders());
+    const folders = await listLocalFolders();
+    knowFolders(folders);
+    knowOnlyKeys([...here, ...folders.map((f) => f.wrappedKey)]);
     return;
   }
-  const [docs, folders, trash] = await Promise.all([listDocuments(), listFolders(), listTrash()]);
+  const [docs, folders, keys] = await Promise.all([listDocuments(), listFolders(), wrappedKeysInAccount()]);
   knowDocuments(docs);
   knowFolders(folders);
-  for (const t of trash) knowKey(t.wrappedKey);
+  knowOnlyKeys([...here, ...keys]);
 }
 
 /** Documents in the trash that are still readable: in the account's (`cloud`), and in this browser's (`local`), by id. */

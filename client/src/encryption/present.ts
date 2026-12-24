@@ -8,7 +8,7 @@ import type { Folder } from '../folders.ts';
 import { t } from '../i18n/index.ts';
 import type { SavedInfo } from '../storage/local.ts';
 import type { LibraryEntry } from '../sync.ts';
-import { hasEncrypted, isUnlocked, knowDocuments, knowFolders, knowKey, opens, openSealedName } from './session.ts';
+import { hasEncrypted, isUnlocked, knowDocuments, knowFolders, knowKey, openedName, opens, openSealedName } from './session.ts';
 
 interface Listing {
   entries: LibraryEntry[];
@@ -64,6 +64,42 @@ export async function presentSealed<T extends Listing>(listing: T): Promise<T> {
     local: listing.local.filter((l) => !lockedLocal.has(l.id)),
     cloud: listing.cloud && listing.cloud.filter((d) => !lockedCloud.has(d.id)),
   };
+}
+
+/**
+ * Entries put together from copies as they are stored, as they should show, at once: a change to the list (a save, an upload that
+ * answered) can't wait for names to be opened, or it would show them sealed until then. A name sealed here, or shown before, is known
+ * already. One that is not (renamed on another device) keeps showing as in `shown`, and is in `unopened`, to be opened with `openNames`.
+ */
+export function presentNow(entries: LibraryEntry[], shown: readonly LibraryEntry[]): { entries: LibraryEntry[]; unopened: string[] } {
+  if (!entries.some(isEncrypted)) return { entries, unopened: [] };
+  const before = new Map(shown.map((e) => [e.key, e]));
+  const unopened: string[] = [];
+  const now = entries.map((entry): LibraryEntry => {
+    if (!isEncrypted(entry)) return entry;
+    const known = isUnlocked() ? openedName(entry.name) : null;
+    if (known === null && isUnlocked()) {
+      knowKey(keyOf(entry));
+      unopened.push(entry.name);
+    }
+    const was = known === null && isUnlocked() ? before.get(entry.key) : undefined;
+    const name = known ?? (was && !was.locked ? was.name : null);
+    if (name === null) return { ...entry, name: t('encryption.lockedDocument'), locked: true, encrypted: true };
+    return {
+      ...entry,
+      name,
+      encrypted: true,
+      // A name not opened yet stays sealed in the copies, to be opened from there.
+      local: entry.local && { ...entry.local, name: openedName(entry.local.name) ?? entry.local.name },
+      cloud: entry.cloud && { ...entry.cloud, name: openedName(entry.cloud.name) ?? entry.cloud.name },
+    };
+  });
+  return { entries: now, unopened };
+}
+
+/** Opens names `presentNow` did not know, for it to know them; whether any could be. */
+export async function openNames(sealed: readonly string[]): Promise<boolean> {
+  return (await Promise.all(sealed.map(opened))).some((name) => name !== null);
 }
 
 async function presentFolder(folder: Folder): Promise<Folder> {

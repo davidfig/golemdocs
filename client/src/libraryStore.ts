@@ -9,6 +9,7 @@
 
 import type { User } from './auth.ts';
 import type { CloudDocument, SharedFolder } from './cloud.ts';
+import { openNames, presentNow } from './encryption/present.ts';
 import type { Folder } from './folders.ts';
 import { listSaved, type SavedInfo } from './storage/local.ts';
 import { loadLibrary, loadLocalLibrary, localCopies, mergeLibrary, presentEntries, type LibraryEntry } from './sync.ts';
@@ -134,11 +135,25 @@ export class LibraryStore {
     this.set(change);
   }
 
+  /**
+   * Shows these copies and account documents, some of them as they are stored: an encrypted one's name is sealed there, and shows opened
+   * (`presentNow`). One not opened before is opened in a moment, and shown then.
+   */
+  private show(local: readonly SavedInfo[], cloud: readonly CloudDocument[]): void {
+    this.set({ entries: this.present(mergeLibrary(local, this.cloudKnown ? cloud : null)) });
+  }
+
+  private present(merged: LibraryEntry[]): LibraryEntry[] {
+    const { entries, unopened } = presentNow(merged, this.entryList);
+    if (unopened.length) void openNames(unopened).then((any) => any && this.show(this.local, this.cloud));
+    return entries;
+  }
+
   /** This browser's copies changed (one saved, or uploaded): read them again. */
   async reloadLocal(): Promise<void> {
     this.localChanges++;
     const local = await localCopies(this.host.account());
-    if (local) this.set({ entries: mergeLibrary(local, this.cloudKnown ? this.cloud : null) });
+    if (local) this.show(local, this.cloud);
   }
 
   /**
@@ -152,14 +167,14 @@ export class LibraryStore {
   /** A copy just saved (or opened from the account), shown without reading them all again. */
   putLocal(info: SavedInfo): void {
     this.localChanges++;
-    this.set({ entries: mergeLibrary([info, ...this.local.filter((l) => l.id !== info.id)], this.cloudKnown ? this.cloud : null) });
+    this.show([info, ...this.local.filter((l) => l.id !== info.id)], this.cloud);
   }
 
   /** Documents just saved to the account (made, renamed or uploaded), shown without listing it again. */
   putCloud(...docs: CloudDocument[]): void {
     const ids = new Set(docs.map((d) => d.id));
     this.cloudKnown = true;
-    this.set({ entries: mergeLibrary(this.local, [...docs, ...this.cloud.filter((d) => !ids.has(d.id))]) });
+    this.show(this.local, [...docs, ...this.cloud.filter((d) => !ids.has(d.id))]);
   }
 
   /** Lists everything again in a moment (several changes in a row make one listing). */
@@ -220,7 +235,7 @@ export class LibraryStore {
     // Unreachable, the account's list as last known stays (its copies here still show).
     if (library.cloud !== null || !account) this.cloudKnown = library.cloud !== null;
     const unreachable = library.cloud === null && account && this.cloudKnown;
-    const entries = unreachable ? mergeLibrary(local, this.cloud) : fresh ? await presentEntries(fresh, library.cloud, library.folders) : library.entries;
+    const entries = unreachable ? this.present(mergeLibrary(local, this.cloud)) : fresh ? await presentEntries(fresh, library.cloud, library.folders) : library.entries;
     if (generation !== this.generation) {
       report();
       return overtaken();

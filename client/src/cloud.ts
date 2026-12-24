@@ -208,6 +208,17 @@ export async function listDocuments(): Promise<CloudDocument[]> {
   return docs.filter((d) => !isDeletedDocument(d));
 }
 
+/**
+ * The wrapped item keys of everything encrypted in the account, as the account has it now: with what was deleted in this session (it may
+ * have been restored elsewhere, or not be gone yet), and with the trash read before and after, so nothing moving in or out is missed.
+ */
+export async function wrappedKeysInAccount(): Promise<string[]> {
+  const read = async (path: string): Promise<{ wrappedKey?: string }[]> => (await check(await send(path))).json();
+  const lists = await Promise.all(['/api/documents', '/api/folders', '/api/trash'].map(read));
+  lists.push(await read('/api/trash'));
+  return lists.flat().flatMap((item) => item.wrappedKey ?? []);
+}
+
 /** A new document; an encrypted one (`key`, its wrapped item key) comes sealed, file and name. */
 export async function createDocument(given: string, bytes: Uint8Array, folderId?: string, key?: string): Promise<CloudDocument> {
   const folder = folderId ? `&folder=${encodeURIComponent(folderId)}` : '';

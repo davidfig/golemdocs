@@ -27,21 +27,29 @@ const keyField = (label: string, autocomplete: 'current-password' | 'new-passwor
 const keyProblem = (error: unknown): string | null =>
   error instanceof KeyError ? (error.problem === 'checksum' ? t('encryption.badChecksum') : t('encryption.badFormat')) : null;
 
-/** Asks for the key and unlocks everything it opens. Resolves whether it did. */
-export async function showUnlock(): Promise<boolean> {
+/**
+ * Asks for the key and unlocks everything it opens. Resolves whether it did. `toEncrypt`: asked for on the way to encrypting something
+ * else, where it says the person has a key already, one for everything, so it isn't taken for that document's or folder's own.
+ */
+export async function showUnlock(toEncrypt = false): Promise<boolean> {
   const { field, input } = keyField(t('encryption.keyLabel'), 'current-password');
-  const done = await showForm(t('encryption.unlockTitle'), [h('p', { text: t('encryption.unlockIntro') }), keyUser(), field], t('encryption.unlockButton'), async (show) => {
-    try {
-      if ((await unlock(input.value)) === 0) {
-        show(t('encryption.wrongKey'));
+  const done = await showForm(
+    t(toEncrypt ? 'encryption.existingTitle' : 'encryption.unlockTitle'),
+    [h('p', { text: t(toEncrypt ? 'encryption.existingIntro' : 'encryption.unlockIntro') }), keyUser(), field],
+    t(toEncrypt ? 'encryption.encryptButton' : 'encryption.unlockButton'),
+    async (show) => {
+      try {
+        if ((await unlock(input.value)) === 0) {
+          show(t('encryption.wrongKey'));
+          return null;
+        }
+        return true;
+      } catch (error) {
+        show(keyProblem(error) ?? (error as Error).message);
         return null;
       }
-      return true;
-    } catch (error) {
-      show(keyProblem(error) ?? (error as Error).message);
-      return null;
-    }
-  });
+    },
+  );
   if (done) {
     announce(t('encryption.unlocked'));
     await host?.refresh();
@@ -99,7 +107,7 @@ export async function ensureKey(): Promise<boolean> {
   }
   if (isUnlocked() && (await confirmKeys())) return true;
   if (!hasEncrypted()) return showSetup();
-  return (await showUnlock()) && confirmKeys();
+  return (await showUnlock(true)) && confirmKeys();
 }
 
 /** Locks everything now (after saving what is open, if it is encrypted). */

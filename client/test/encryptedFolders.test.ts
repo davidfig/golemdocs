@@ -13,8 +13,9 @@ import type { LibraryEntry } from '../src/sync.ts';
 const local = await import('../src/storage/local.ts');
 const session = await import('../src/encryption/session.ts');
 const { presentSealed } = await import('../src/encryption/present.ts');
+const { LibraryStore } = await import('../src/libraryStore.ts');
 const convert = await import('../src/encryption/convert.ts');
-const { newPersonalKey, newItemKey } = await import('../src/encryption/crypto.ts');
+const { newPersonalKey, newItemKey, openPersonalKey, sealName, unwrapItemKey } = await import('../src/encryption/crypto.ts');
 
 const now = 1_700_000_000_000;
 const folder = (id: string, extra: Partial<Folder> = {}): Folder => ({ id, name: id, parentId: null, createdAt: now, updatedAt: now, ...extra });
@@ -379,4 +380,80 @@ test('what was deleted from a folder before it was encrypted is found in the tra
   await convert.purgeReadableTrash(found);
   const left = (await local.listTrashedSaved()).map((r) => r.info.id);
   assert.deepEqual(left, [elsewhere.id]);
+});
+
+test('a save or an upload in an unlocked folder never shows a sealed name, nor loses the padlock of what is locked', async () => {
+  const { taxes, key } = await encryptedFolder();
+  await session.unlock(key);
+  const saved = await local.saveSaved({ name: 'Return.docx', bytes: bytes(1), owner: 'u1', folderId: taxes.id });
+  const user = { id: 'u1', email: 'u@example.com', name: 'U' } as never;
+  const inAccount = { id: 'c1', name: (await local.listSaved())[0]!.name, size: 1, createdAt: now, updatedAt: now, thumbAt: null, folderId: taxes.id, encrypted: true, wrappedKey: saved.wrappedKey! };
+  assert.ok(isSealedName(inAccount.name));
+  globalThis.fetch = (async (input: unknown) => {
+    const answer = { '/api/documents': [], '/api/folders': [taxes], '/api/shared': [] }[String(input)];
+    return new Response(JSON.stringify(answer ?? {}), { status: answer ? 200 : 404, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  const library = new LibraryStore({ account: () => user, signedIn: () => user });
+  await library.refresh();
+  const shown: string[] = [];
+  library.subscribe(() => shown.push(...library.entries.map((e) => `${e.name}${e.locked ? ' (locked)' : ''}${e.encrypted ? ' (encrypted)' : ''}`)));
+  const stored = await local.saveSaved({ id: saved.id, name: 'Return.docx', bytes: bytes(2), owner: 'u1' });
+  library.putLocal(stored);
+  await local.markSynced(saved.id, { cloudId: 'c1', syncedAt: stored.updatedAt, cloudUpdatedAt: now });
+  await library.reloadLocal();
+  library.putCloud(inAccount);
+  assert.deepEqual([...new Set(shown)], ['Return.docx (encrypted)']);
+  assert.ok(shown.length >= 3);
+  // Renamed on another device: a sealed name this browser has not opened. The name shown stays until it has.
+  shown.length = 0;
+  const keys = (await unwrapItemKey(await openPersonalKey(key), saved.wrappedKey!))!;
+  library.putCloud({ ...inAccount, name: await sealName(keys, 'Return 2027.docx'), updatedAt: now + 1 });
+  for (let i = 0; i < 100 && shown.at(-1) !== 'Return 2027.docx (encrypted)'; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual([...new Set(shown)], ['Return.docx (encrypted)', 'Return 2027.docx (encrypted)']);
+  // Locked: a placeholder with a padlock, whatever is put in.
+  session.lock();
+  shown.length = 0;
+  library.putCloud(inAccount);
+  assert.deepEqual(shown, ['Encrypted document (locked) (encrypted)']);
+});
+
+test('once all that was encrypted is deleted for good, nothing counts as encrypted and a new key can be set up; until then it does', async () => {
+  const { taxes, key } = await encryptedFolder();
+  await session.unlock(key);
+  for (const f of await local.listLocalFolders()) await local.removeLocalFolderRecord(f.id); // other tests' folders
+  const saved = await local.saveSaved({ name: 'Return.docx', bytes: bytes(1), folderId: taxes.id });
+  session.lock();
+  await convert.learnEncrypted(guest); // the folder is gone (this browser has none), its document is not
+  assert.equal(session.hasEncrypted(), true);
+  await local.trashSaved(saved.id);
+  await convert.learnEncrypted(guest);
+  assert.equal(session.hasEncrypted(), true, 'one in the trash still needs its key');
+  await local.purgeTrashedSaved();
+  await convert.learnEncrypted(guest);
+  assert.equal(session.hasEncrypted(), false);
+  assert.equal(session.anyLocked(), false);
+  await session.createKey();
+  assert.ok(session.currentKey(), 'a new key encrypts from here');
+});
+
+test('signed in, what counts as encrypted is what the account has now, even deleted here, and never another account’s copies', async () => {
+  const { taxes, key } = await encryptedFolder();
+  await session.unlock(key);
+  const other = await local.saveSaved({ name: 'Theirs.docx', bytes: bytes(1), owner: 'u2', folderId: taxes.id });
+  session.lock();
+  const has: Record<string, unknown[]> = { '/api/documents': [], '/api/folders': [], '/api/trash': [] };
+  globalThis.fetch = (async (input: unknown, init?: RequestInit) =>
+    new Response(JSON.stringify(init?.method === 'DELETE' ? { ok: ['c9'], failed: [] } : has[String(input)]), { headers: { 'content-type': 'application/json' } })) as typeof fetch;
+  await convert.learnEncrypted({ owner: 'u1', cloud: true });
+  assert.equal(session.hasEncrypted(), false, 'another account’s copy');
+  await convert.learnEncrypted({ owner: 'u2', cloud: true });
+  assert.equal(session.hasEncrypted(), true, 'their own');
+  // Deleted here, then restored on another device: left out of the lists shown, but still encrypted with the key.
+  await local.deleteSaved(other.id);
+  const cloud = await import('../src/cloud.ts');
+  await cloud.deleteDocuments(['c9']);
+  has['/api/documents'] = [{ id: 'c9', name: other.name, size: 1, createdAt: now, updatedAt: now, thumbAt: null, encrypted: true, wrappedKey: other.wrappedKey }];
+  assert.deepEqual(await cloud.listDocuments(), []);
+  await convert.learnEncrypted({ owner: 'u1', cloud: true });
+  assert.equal(session.hasEncrypted(), true);
 });

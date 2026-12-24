@@ -2,9 +2,17 @@
 
 ## 0.71.2 - Unreleased
 
+### Changed
+
+- The encryption key dialogs now say that you have one key for everything you encrypt, not one for each document or folder. Encrypting something while locked says you already have a key, and asks for it.
+
 ### Fixed
 
 - The save status no longer sometimes stays on “Saving…” after a document has reached your account.
+- In Flow view, a new document made while a picture or drawing is open no longer opens zoomed out so far that what you type can’t be seen.
+- With an encrypted folder unlocked, the names of its documents no longer turn into scrambled text for a moment in the Files sidebar and on the Open screen each time one is saved.
+- After you delete everything you encrypted, in Trash too, encrypting something sets up a new key instead of asking for the old one until the page is reloaded.
+- An open encrypted document that was also changed on another device, and so becomes a “(conflicted copy)”, keeps its readable name instead of being renamed to scrambled text.
 
 ## 0.71.1 - 2026-12-24
 

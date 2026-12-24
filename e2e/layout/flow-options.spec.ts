@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, MOD, test } from '../fixtures';
-import { isChecked, menuRow, openMenu } from '../shell/helpers';
+import { blankReady, isChecked, menuRow, openMenu, zoom } from '../shell/helpers';
+import { importFile, makePng } from './helpers';
 
 /** The caret's line on the canvas, from its top (CSS pixels), and the canvas's height. */
 const caretOnCanvas = (page: Page) =>
@@ -244,5 +245,23 @@ test.describe('Flow options', () => {
       await page.waitForTimeout(500);
       expect(await page.evaluate(() => (window as unknown as { widths: number[] }).widths)).toEqual([width]);
     });
+  });
+
+  test('a new document after a picture opens at the zoom Flow was read at, not the picture’s', async ({ app, page }) => {
+    await blankReady(app);
+    await app.run('view.flow');
+    await app.idle();
+    await app.press(`${MOD}+=`);
+    await expect.poll(() => zoom(page)).toBeCloseTo(1.25, 2);
+    // A picture much larger than the window is zoomed out until all of it shows.
+    await importFile(app, { name: 'large.png', mimeType: 'image/png', buffer: makePng(4000, 4000) });
+    await expect.poll(() => zoom(page)).toBeLessThan(0.5);
+    await app.run('file.new');
+    await expect.poll(() => page.evaluate(() => window.golem.state().kind)).toBe('docx');
+    await app.idle();
+    expect(await zoom(page)).toBeCloseTo(1.25, 2);
+    await app.type('hello');
+    expect(await app.text()).toContain('hello');
+    expect((await caretOnCanvas(page)).y).toBeGreaterThan(0);
   });
 });

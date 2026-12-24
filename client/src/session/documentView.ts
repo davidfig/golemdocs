@@ -9,6 +9,9 @@ import type { GpuPage } from '../webgl/gpuPage.ts';
 import type { SavedView } from '../viewMemory.ts';
 import type { SavedViewMode } from '../ui/viewMode.ts';
 
+/** The smallest zoom text can still be made out at. */
+const LEGIBLE_ZOOM = 0.25;
+
 export class DocumentView {
   /** `frame`: the element the view fills, whose size is the view's (the document pane's viewport). */
   constructor(private readonly frame: HTMLElement) {}
@@ -28,6 +31,17 @@ export class DocumentView {
   readonly camera = new Camera();
   /** The extent of the pages as arranged, which the camera is kept to. */
   bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 };
+  /**
+   * The zoom the person reads Flow's text at, which a document opened in Flow for the first time takes. The camera's own zoom won't do:
+   * the document before may have been a picture, a drawing or a page grid, zoomed out until all of it fitted.
+   */
+  flowZoom = 1;
+
+  /** Flow was read at `zoom`: the next document opened in Flow takes it, unless text can't be read at it (looked over from afar, or left there by a picture's zoom before that was kept apart). */
+  readFlowAt(zoom: number): void {
+    if (zoom >= LEGIBLE_ZOOM) this.flowZoom = zoom;
+  }
+
   /** Page Grid: the pages side by side in rows (it lasts until the next open). */
   grid = false;
   /** The page grid's columns, and its blank sheets for pages still being laid out. */

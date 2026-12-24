@@ -80,9 +80,30 @@ test('encrypt a folder you made: set up a key, lock, unlock with the key (not a 
   await expect(unlock).toHaveCount(0);
   // Unlocked, the folder opens and its document reads again.
   await expect(taxesRow).not.toContainText('Encrypted');
+  // Until the list has caught up with the key, a click on the folder asks for it again.
+  await expect(taxesRow.locator('.wm-files-unlocked')).toBeVisible({ timeout: 15_000 });
   if ((await taxesRow.getAttribute('aria-expanded')) !== 'true') await taxesRow.click();
   await page.locator('.wm-files-file').filter({ hasNotText: 'Encrypted document' }).last().click();
   await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('the secret number is 42');
+
+  // Edited and saved, its name stays as it is in the Files sidebar: every name shown on the way is noted, and none is sealed or a placeholder.
+  const name = (await page.locator('.wm-files-file[aria-current]').first().textContent())!;
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { namesSeen: string[] }).namesSeen = [] as string[]);
+    const note = () => {
+      for (const row of document.querySelectorAll('.wm-files-file')) if (!seen.includes(row.textContent!)) seen.push(row.textContent!);
+    };
+    note();
+    new MutationObserver(note).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/documents/${doc!.id}`, { timeout: 30_000 });
+  await app.type(' and more');
+  await saved;
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  await page.waitForTimeout(500);
+  const names = await page.evaluate(() => (window as unknown as { namesSeen: string[] }).namesSeen);
+  expect(names).toContain(name);
+  expect(names.filter((n) => n.includes('gde1.') || n.includes('Encrypted document'))).toEqual([]);
 
   // Decrypt folder…: the server can read it again.
   await page.locator('.wm-files-folder', { hasText: 'Taxes' }).click({ button: 'right' });
@@ -125,6 +146,39 @@ test('encrypt a single document from the File menu, and lock it', { tag: '@heavy
   // Locked, it shows in the Files pane as an encrypted document.
   await app.menu('File', 'Encryption', 'Lock encrypted documents');
   await expect(page.locator('.wm-files-file', { hasText: 'Encrypted document' })).toHaveCount(1);
+
+  // Encrypting something else while locked says there is a key already, one for everything, and takes it.
+  await app.menu('File', 'New');
+  await app.type('another one');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(2);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  await app.menu('File', 'Encryption', 'Encrypt document…');
+  await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
+  const existing = page.getByRole('dialog', { name: 'Enter Your Encryption Key' });
+  await expect(existing).toContainText('one key for everything you encrypt, not one for each document or folder');
+  await page.screenshot({ path: test.info().outputPath('existing-key.png') });
+  await existing.getByRole('button', { name: 'Cancel' }).click();
+  await expect(existing).toHaveCount(0);
+
+  // Its key lost: deleted for good, nothing encrypted is left, so the next thing encrypted gets a new key, without a reload.
+  const files = page.locator('.wm-files');
+  await page.locator('.wm-files-file', { hasText: 'Encrypted document' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.locator('.wm-files-file', { hasText: 'Encrypted document' })).toHaveCount(0);
+  await files.getByRole('button', { name: 'Trash', exact: true }).click();
+  await files.getByRole('button', { name: 'Empty Trash' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(files.getByText('The trash is empty.')).toBeVisible({ timeout: 15_000 });
+  await app.menu('File', 'New');
+  await app.type('a second one');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(2);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  await app.menu('File', 'Encryption', 'Encrypt document…');
+  await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
+  await expect(setup.locator('.wm-encryption-key')).toHaveText(/^golem-key-1-/);
+  expect(await setup.locator('.wm-encryption-key').textContent()).not.toBe(key);
+  await page.screenshot({ path: test.info().outputPath('setup-key.png') });
   await person.context.close();
 });
 
@@ -216,5 +270,51 @@ test('encrypting a folder offers to delete for good what was deleted from it bef
   await offer.getByRole('button', { name: 'Delete Forever' }).click();
   await expect(offer).toHaveCount(0);
   await expect.poll(async () => (await trash()).length, { timeout: 15_000 }).toBe(0);
+  await person.context.close();
+});
+
+test('an open encrypted document that becomes a conflicted copy shows its readable name, and keeps it when saved again', { tag: '@heavy' }, async ({ browser }) => {
+  const person = await newPerson(browser, 'encrypted-conflict');
+  const { page, app, context } = person;
+  await app.blank();
+  await app.type('mine');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(1);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  await app.menu('File', 'Encryption', 'Encrypt document…');
+  await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
+  const setup = page.getByRole('dialog', { name: 'Your Encryption Key' });
+  await setup.getByLabel('Paste the key again to confirm you saved it').fill((await setup.locator('.wm-encryption-key').textContent())!);
+  await setup.getByRole('button', { name: 'I saved it' }).click();
+  await expect.poll(async () => (await cloudDocs(page))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('mine');
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  const [doc] = await cloudDocs(page);
+  const earlier = Buffer.from(await (await page.request.get(`/api/documents/${doc!.id}`)).body());
+
+  // Another computer saves its own version (played by a save of an earlier sealed file) while an edit here can't be sent.
+  await app.press('ControlOrMeta+End');
+  await app.type(' and more');
+  await expect.poll(async () => Buffer.compare(Buffer.from(await (await page.request.get(`/api/documents/${doc!.id}`)).body()), earlier), { timeout: 30_000 }).not.toBe(0);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  await context.setOffline(true);
+  await app.type(' while offline');
+  await page.waitForTimeout(3000); // saved in this browser, not sent
+  const elsewhere = await page.request.put(`/api/documents/${doc!.id}`, { data: earlier, headers: { origin: CLIENT_ORIGIN, 'content-type': 'application/octet-stream' } });
+  expect(elsewhere.ok(), await elsewhere.text()).toBe(true);
+  await context.setOffline(false);
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(2);
+
+  await expect(page).toHaveTitle(/^Document1 \(conflicted copy\)/, { timeout: 15_000 });
+  await expect(page.locator('body')).not.toContainText('gde1.');
+  await page.screenshot({ path: test.info().outputPath('conflict-1.png') });
+  // Saved again, it keeps that name.
+  await app.type(' again');
+  await expect(page.locator('.wm-sync')).not.toHaveAttribute('data-state', 'saved');
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  await page.waitForTimeout(3000); // the library is listed again, with the name the account has now
+  await expect(page).toHaveTitle(/^Document1 \(conflicted copy\)/);
+  await expect(page.locator('.wm-files-file', { hasText: 'Document1 (conflicted copy)' })).toHaveCount(1);
+  await expect(page.locator('body')).not.toContainText('gde1.');
+  await page.screenshot({ path: test.info().outputPath('conflict-2.png') });
   await person.context.close();
 });

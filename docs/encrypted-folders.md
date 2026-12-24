@@ -52,6 +52,7 @@ before decrypting into it can't refuse it (`syncedService`); its question names 
   wrapped (AES-KW) by the personal key next to it: on the server for an account's, in IndexedDB for a guest's. Items move freely, between
   folders and into the account at sign-in, with nothing to convert. Changing the personal key rewraps item keys and re-encrypts nothing.
 - **Lost key, lost documents.** No recovery and no reset. Setup does not finish until the key has been pasted back.
+  Once everything a key encrypted is deleted for good, Trash included, encrypting sets up a new key (`knowOnlyKeys`, `session.ts`).
 - **One key, never a second by accident.** New item keys are made only with a personal key known to be the person's (`verified`,
   `session.ts`): one made here, or one seen to open something they encrypted. Before a key is set up or first used to encrypt, what they
   have encrypted is asked of the account (`learnEncrypted`, `convert.ts`), not taken from the library as last listed; offline, setup is
@@ -148,7 +149,9 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   (or throws `LockedError`), `getSaved(id, { sealed: true })` reads it as stored, to upload. A save into an encrypted folder makes the
   document's key. Its local history is kept sealed. No thumbnail, undo steps, search index or edit journal is kept for it.
 - **The cloud client** sends every name of an encrypted document or folder sealed, and a new one's `wrappedKey`.
-- **The library** (`encryption/present.ts`) shows names opened while unlocked, placeholders with a padlock while locked.
+- **The library** (`encryption/present.ts`) shows names opened while unlocked, placeholders with a padlock while locked. A listing opens them
+  (`presentSealed`); a change shown at once between listings (a save, an upload that answered) goes through `presentNow`, which knows every
+  name sealed or shown here already, so a stored (sealed) name never reaches the list.
 - **Trash:** documents deleted from a folder before it was encrypted stay readable in the trash until they are deleted for good. After
   encrypting a folder, the app lists them (`readableTrashIn`, from each trashed document's `folderId`) and offers to delete them for good
   (`offerToPurgeTrash`, `ui.ts`).

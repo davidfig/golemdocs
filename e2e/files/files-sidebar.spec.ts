@@ -315,6 +315,32 @@ test('a document is renamed from its menu, keeping its extension', async ({ app,
   await expect(row(page, 'first')).toHaveCount(1);
 });
 
+test('the open text file renamed from its menu, or from the title, is saved under the new name', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  for (const file of [text('alpha.txt', 'the first'), text('beta.txt', 'the second')]) {
+    await importFile(app, file);
+    await waitForSaved(page, file.name);
+  }
+  // beta.txt, imported last, is the one open: a text file is saved under its text editor's name, which has to follow.
+  await app.menu('Window', 'Files Sidebar');
+  await row(page, 'beta').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await page.locator('.wm-files-rename').fill('gamma');
+  await page.keyboard.press('Enter');
+  await waitForSaved(page, 'gamma.txt');
+  await expect(row(page, 'gamma')).toHaveCount(1);
+  await expect(row(page, 'beta')).toHaveCount(0);
+  // The title renames it the same way.
+  const title = page.getByLabel('Document name');
+  await title.fill('delta');
+  await title.press('Enter');
+  await waitForSaved(page, 'delta.txt');
+  await page.reload();
+  await app.ready();
+  await expect(row(page, 'delta')).toHaveCount(1);
+  await expect(row(page, 'gamma')).toHaveCount(0);
+});
+
 test('a long press with a finger opens a row\'s menu, and lifting the finger does not open the document', { tag: '@heavy' }, async ({ app, page }) => {
   await app.goto('?doc=welcome');
   for (const file of [text('alpha.txt', 'the first'), text('beta.md', '# second')]) {

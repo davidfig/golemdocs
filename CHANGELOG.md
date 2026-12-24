@@ -7,6 +7,7 @@
 - A document or folder dragged onto a folder, in the Files sidebar or on the Open screen, no longer sometimes stays where it was because the list refreshed just as you let go.
 - A document just imported no longer sometimes shows twice in the Files sidebar and on the Open screen.
 - A document moved into a folder just as it finished uploading no longer goes back to where it was after a reload.
+- Renaming the open text file (in the Files sidebar, on the Open screen or in its title) no longer goes back to its old name a moment later.
 
 ## 0.71.0 - 2026-12-23
 

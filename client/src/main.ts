@@ -3133,6 +3133,8 @@ function renameDocument(input: string, s: DocumentSession = session): string | n
   if (!name || !renamable(s)) return null;
   if (name === s.doc.name) return name;
   s.doc.name = name;
+  // A text file is saved under the text editor's name (`fileName`): it is renamed too, or the save would put the old name back.
+  editorsOf(s).text.rename(name);
   if (s === session) chrome.update({ documentName: name });
   documentEdited(s); // saved under the new name, which goes on to the account too
   paneSystem?.refresh();

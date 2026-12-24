@@ -1392,4 +1392,12 @@ export class TextEditorView {
   get fileName(): string {
     return this.name;
   }
+
+  /** The file was renamed: it is saved and downloaded under `name` from now on. Spelling is asked again only if its type changed. */
+  rename(name: string): void {
+    const ext = (n: string) => (/\.[^./]+$/.exec(n)?.[0] ?? '').toLowerCase();
+    const retype = ext(name) !== ext(this.name);
+    this.name = name;
+    if (retype) this.spellReset();
+  }
 }

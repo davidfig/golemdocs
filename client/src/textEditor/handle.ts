@@ -74,6 +74,11 @@ export class TextEditor {
     return this.view?.fileName ?? '';
   }
 
+  /** Renames the open file (see `TextEditorView.rename`). */
+  rename(name: string): void {
+    if (this.view?.active) this.view.rename(name);
+  }
+
   get hasSelection(): boolean {
     return this.view?.hasSelection ?? false;
   }

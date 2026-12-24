@@ -123,3 +123,41 @@ test('a copy\'s account id is known before the library is first read', async () 
   assert.equal(await library.cloudIdOf(saved.id), 'c1');
   assert.equal(await library.cloudIdOf('nope'), undefined);
 });
+
+/** A copy here of the account's c1, edited since it was sent. */
+async function unsentCopy() {
+  const saved = await local.saveFromCloud({ name: 'c1.docx', bytes: new ArrayBuffer(1), owner: 'u1', cloudId: 'c1', cloudUpdatedAt: 1 });
+  const edited = await local.saveSaved({ id: saved.id, name: 'c1.docx', bytes: new Uint8Array([2]), owner: 'u1' });
+  return edited;
+}
+
+test('a listing that read the copies here before an upload answered does not bring back "not sent" when it comes in after', async () => {
+  const library = store();
+  const copy = await unsentCopy();
+  await library.refresh();
+  let release!: () => void;
+  hold = new Promise((resolve) => (release = resolve));
+  const listing = library.refresh(); // reads the copy as not sent, then asks the account
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  // The upload answers meanwhile, and the library reads the copies again (as the upload queue's `settled` does).
+  await local.markSynced(copy.id, { cloudId: 'c1', syncedAt: copy.updatedAt, cloudUpdatedAt: 2 });
+  await library.reloadLocal();
+  release();
+  await listing;
+  const info = library.local.find((l) => l.id === copy.id)!;
+  assert.equal(info.cloudSyncedAt, info.updatedAt, 'still counted as sent');
+});
+
+test('what a listing found out is told once its list shows, so the save button reads that list', async () => {
+  const copy = await unsentCopy();
+  let seen: number | undefined;
+  const library: InstanceType<typeof LibraryStore> = new LibraryStore({
+    account: () => user,
+    signedIn: () => user,
+    listed: () => (seen = library.local.find((l) => l.id === copy.id)?.cloudSyncedAt),
+  });
+  await library.refresh();
+  await local.markSynced(copy.id, { cloudId: 'c1', syncedAt: copy.updatedAt, cloudUpdatedAt: 2 });
+  await library.refresh();
+  assert.equal(seen, copy.updatedAt, 'told after the listing put in the copy as sent');
+});

@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.71.2 - Unreleased
+
+### Fixed
+
+- The save status no longer sometimes stays on “Saving…” after a document has reached your account.
+
 ## 0.71.1 - 2026-12-24
 
 ### Fixed

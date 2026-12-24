@@ -11,7 +11,7 @@ import type { User } from './auth.ts';
 import type { CloudDocument, SharedFolder } from './cloud.ts';
 import type { Folder } from './folders.ts';
 import { listSaved, type SavedInfo } from './storage/local.ts';
-import { loadLibrary, loadLocalLibrary, localCopies, mergeLibrary, type LibraryEntry } from './sync.ts';
+import { loadLibrary, loadLocalLibrary, localCopies, mergeLibrary, presentEntries, type LibraryEntry } from './sync.ts';
 
 export interface LibraryHost {
   /** Whose documents to list (null: signed out, or without sync: this browser's own). */
@@ -38,6 +38,11 @@ export class LibraryStore {
   private problemText: string | null = null;
   /** Bumped by every change and listing: a listing that answers after a newer one, or after a change shown here, is dropped. */
   private generation = 0;
+  /**
+   * Bumped whenever this browser's copies are read again or one is put in (saved, uploaded): a listing reads them before it asks the
+   * account, so one that saw this change while it waited reads them again rather than put back what it read before.
+   */
+  private localChanges = 0;
   /** Whether anything has been listed yet (the first refresh shows what this browser has before asking the account). */
   private listed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -131,6 +136,7 @@ export class LibraryStore {
 
   /** This browser's copies changed (one saved, or uploaded): read them again. */
   async reloadLocal(): Promise<void> {
+    this.localChanges++;
     const local = await localCopies(this.host.account());
     if (local) this.set({ entries: mergeLibrary(local, this.cloudKnown ? this.cloud : null) });
   }
@@ -145,6 +151,7 @@ export class LibraryStore {
 
   /** A copy just saved (or opened from the account), shown without reading them all again. */
   putLocal(info: SavedInfo): void {
+    this.localChanges++;
     this.set({ entries: mergeLibrary([info, ...this.local.filter((l) => l.id !== info.id)], this.cloudKnown ? this.cloud : null) });
   }
 
@@ -188,16 +195,39 @@ export class LibraryStore {
       this.cloudKnown = start.cloud !== null;
       this.set({ entries: start.entries, folders: start.folders, shared: start.shared });
     }
+    const localBefore = this.localChanges;
     const library = await loadLibrary(account, this.host.signedIn());
-    this.host.listed?.({ signedOut: library.signedOut, offline: library.offline });
-    if (generation !== this.generation) return overtaken();
+    // What it found out is told once the list shows it (the button at the top right reads the list), or now if it is dropped.
+    const report = () => this.host.listed?.({ signedOut: library.signedOut, offline: library.offline });
+    if (generation !== this.generation) {
+      report();
+      return overtaken();
+    }
+    // An upload answered (or a save was made) while the account was asked: the copies read before are older than those shown, and
+    // would bring back "not sent" for a document the account has. Read them again.
+    let local = library.local;
+    let fresh: SavedInfo[] | null = null;
+    if (this.localChanges !== localBefore) {
+      fresh = await localCopies(account);
+      if (generation !== this.generation) {
+        report();
+        return overtaken();
+      }
+      if (fresh) local = fresh;
+    }
     this.listed = true;
     this.problemText = library.cloudProblem;
     // Unreachable, the account's list as last known stays (its copies here still show).
     if (library.cloud !== null || !account) this.cloudKnown = library.cloud !== null;
-    const entries = library.cloud === null && account && this.cloudKnown ? mergeLibrary(library.local, this.cloud) : library.entries;
+    const unreachable = library.cloud === null && account && this.cloudKnown;
+    const entries = unreachable ? mergeLibrary(local, this.cloud) : fresh ? await presentEntries(fresh, library.cloud, library.folders) : library.entries;
+    if (generation !== this.generation) {
+      report();
+      return overtaken();
+    }
     // Unless they couldn't be listed: what is shown is better than none.
     this.set({ entries, ...(library.folders && { folders: library.folders }), ...(!library.cloudProblem && { shared: library.shared }), ...(library.sharedFolders && { sharedFolders: library.sharedFolders }) });
+    report();
   }
 
   /** Who is listed changed (signed in or out): start again from what this browser has for them. */

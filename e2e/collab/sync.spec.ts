@@ -118,4 +118,46 @@ test.describe('the save indicator when signed in', () => {
     await expect(person.page.locator('.wm-account')).toHaveAttribute('data-signed-in', 'false');
     await person.context.close();
   });
+
+  test('a listing that read the copies here before an upload answered, and comes in after, leaves it saved', async ({ browser }) => {
+    const person = await newPerson(browser, 'sync');
+    const { page } = person;
+    const isList = (url: string) => new URL(url).pathname === '/api/documents';
+    // The first upload waits until a listing has read the copies here (it still has the document as not sent), and that listing's
+    // answer waits until the upload has answered.
+    let listingAsked!: () => void;
+    const listing = new Promise<void>((resolve) => (listingAsked = resolve));
+    let answerListing!: () => void;
+    const listingHeld = new Promise<void>((resolve) => (answerListing = resolve));
+    let uploads = 0;
+    let lists = 0;
+    let uploadSent!: () => void;
+    const sent = new Promise<void>((resolve) => (uploadSent = resolve));
+    await page.route('**/api/documents**', async (route) => {
+      const request = route.request();
+      if (!isList(request.url())) return route.continue();
+      if (request.method() === 'POST' && ++uploads === 1) {
+        uploadSent();
+        await listing;
+      } else if (request.method() === 'GET' && uploads === 1 && ++lists === 1) {
+        listingAsked();
+        await listingHeld;
+      }
+      await route.continue();
+    });
+    await person.app.blank();
+    await person.app.type('first words');
+    await sent;
+    // A listing now (as the unread marks or another upload's ask for one): it reads the copies here, then asks the account.
+    const answered = page.waitForResponse((r) => isList(r.url()) && r.request().method() === 'POST');
+    await page.evaluate(() => void (window as unknown as { library: { refresh(): Promise<void> } }).library.refresh());
+    expect((await answered).status()).toBe(201);
+    await state(page, 'saved');
+    answerListing();
+    // The listing lands, and the next one (asked once the upload settled) comes and goes: still saved, as it is.
+    await expect.poll(() => lists, { timeout: 15_000 }).toBeGreaterThan(1);
+    await page.waitForTimeout(1500);
+    await state(page, 'saved');
+    await person.context.close();
+  });
 });

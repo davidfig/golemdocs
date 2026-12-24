@@ -312,6 +312,11 @@ function notDeleted(saved: readonly SavedInfo[], user: User | null): SavedInfo[]
   return ownedBy(saved, user?.id ?? null).filter((l) => !isDeleted(l.cloudId) && !isDeleted(l.folderId));
 }
 
+/** The entries for these copies and the account's list, as they show (encrypted names opened): a listing's, with the copies read again. */
+export async function presentEntries(local: SavedInfo[], cloud: CloudDocument[] | null, folders: Folder[] | null): Promise<LibraryEntry[]> {
+  return (await presentSealed({ entries: mergeLibrary(local, cloud), local, cloud, folders })).entries;
+}
+
 /** What this browser has for `user` (null: signed out): instant, and all there is offline. */
 export async function loadLocalLibrary(user: User | null): Promise<{ entries: LibraryEntry[]; local: SavedInfo[]; cloud: CloudDocument[] | null; shared: CloudDocument[]; folders: Folder[] }> {
   const cached = readCatalogue(user);

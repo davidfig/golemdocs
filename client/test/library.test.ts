@@ -808,6 +808,19 @@ test('moving a copy that is uploaded, but not yet in the account\'s list, moves 
   assert.deepEqual(seen, [{ folderId: 'f3' }]);
 });
 
+test('a copy moved with a list from before its upload answered is moved in the account, though its upload had already looked at its folder', async () => {
+  const info = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1, 2, 3) });
+  // The list's entry: read before the upload linked the copy, so it knows no account document.
+  const stale = (await local.getSaved(info.id))!.info;
+  // The upload has answered, linked the copy and found it where it was sent (`placedAsHere`): nothing for it to move.
+  await uploadToCloud(info.id);
+  const seen: { folderId?: string | null }[] = [];
+  movedDuringCreate(info.id, seen);
+  await moveEntries([{ key: info.id, name: 'Doc.docx', size: 3, updatedAt: 1, local: stale, cloud: null, state: 'local-only', folderId: null } as never], 'f3');
+  assert.deepEqual(seen, [{ folderId: 'f3' }]);
+  assert.equal((await local.getSaved(info.id))!.info.folderId, 'f3');
+});
+
 test('a save heard of from the room is fetched even when the library\'s entry is still the version here (a listing overtaken)', async () => {
   const gets = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/documents/c1').length;
   await openFromCloud({ id: 'c1', name: 'Doc.docx', updatedAt: 7 });

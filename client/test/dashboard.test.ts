@@ -67,6 +67,36 @@ test('a document on its way to the account is listed once, by what was sent, unt
   assert.deepEqual(mergeLibrary(here, [sent]).map((e) => e.key).sort(), ['l9', 'new'], 'an upload that failed leaves what the account has showing');
 });
 
+test('a listing that read the copy before its upload answered, and merges after, still lists it once, until a listing has the two linked', () => {
+  const now = Date.now();
+  const sent = cloud({ id: 'new', name: 'Mine.docx', size: 40, createdAt: now, updatedAt: now });
+  makingInAccount('l9', 'Mine.docx', 40);
+  madeInAccount('l9', 'new');
+  // Read before the link was written: the copy doesn't know the document yet.
+  const stale = [local({ id: 'l9', name: 'Mine.docx', size: 40, updatedAt: now })];
+  assert.deepEqual(mergeLibrary(stale, [sent]).map((e) => e.key), ['l9']);
+  // A listing with the two linked: one entry, and the document is no longer held for the copy.
+  const linkedCopy = [local({ id: 'l9', name: 'Mine.docx', size: 40, updatedAt: now, cloudId: 'new', cloudSyncedAt: now })];
+  assert.deepEqual(mergeLibrary(linkedCopy, [sent]).map((e) => [e.key, e.cloud?.id]), [['l9', 'new']]);
+  assert.deepEqual(mergeLibrary([], [sent]).map((e) => e.key), ['new'], 'once seen linked, the document is listed for itself');
+});
+
+test('of two alike uploads, one still on its way doesn\'t take the document the other was given', () => {
+  const now = Date.now();
+  makingInAccount('b', 'Document1.docx', 40);
+  makingInAccount('a', 'Document1.docx', 40);
+  const fromB = cloud({ id: 'fromB', name: 'Document1.docx', size: 40, createdAt: now, updatedAt: now });
+  const fromA = cloud({ id: 'fromA', name: 'Document1.docx', size: 40, createdAt: now + 5, updatedAt: now + 5 });
+  try {
+    madeInAccount('a', 'fromA');
+    const here = [local({ id: 'a', name: 'Document1.docx', size: 40, updatedAt: now }), local({ id: 'b', name: 'Document1.docx', size: 40, updatedAt: now })];
+    assert.deepEqual(mergeLibrary(here, [fromB, fromA]).map((e) => e.key).sort(), ['a', 'b']);
+  } finally {
+    madeInAccount('a');
+    madeInAccount('b');
+  }
+});
+
 test('only the new document is taken for one on its way: others like it stay listed', () => {
   const now = Date.now();
   const old = cloud({ id: 'old', name: 'Document1.docx', size: 40, createdAt: now - 3_600_000, updatedAt: now - 3_600_000 });

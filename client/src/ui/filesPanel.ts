@@ -19,7 +19,7 @@ import type { LibraryStore } from '../libraryStore.ts';
 import { isSharedWithMe, type LibraryEntry } from '../sync.ts';
 import type { User } from '../auth.ts';
 import { setDragGhost } from './dragGhost.ts';
-import { chevronIcon, h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, smallIcon, toggleClass } from './dom.ts';
+import { chevronIcon, h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, smallIcon, toggleClass, whenDragLost } from './dom.ts';
 import { setDocumentDrag } from './documentDrag.ts';
 import { fileIcon, setFileName, splitExtension } from './fileIcons.ts';
 import { renamedFileName } from '../documentName.ts';
@@ -155,6 +155,12 @@ export class FilesPanel {
   private dragged: Dragged | null = null;
   /** Dragging one of several picked rows: all of them go (`dragged` is the one under the pointer). */
   private draggedGroup: Dragged[] | null = null;
+  /**
+   * Something changed during a drag (a listing came in, an earlier move was saved): the rows are redrawn when it ends. Replacing the
+   * dragged row cancels the drag, and replacing the row under a still pointer loses the drop: the browser enters the new row and
+   * lets go before any dragover on it has said it takes the drop.
+   */
+  private redrawAfterDrag = false;
   /**
    * The rows picked (`f:<folder id>`, `d:<document key>`) with Ctrl/Cmd-click, Shift-click or Shift+arrows (`pickRow`), and where a
    * Shift range starts. One row picked is just the row last clicked; two or more are a selection that menus, Delete and dragging act on.
@@ -419,6 +425,8 @@ export class FilesPanel {
 
   /** Opens the folders the open document is in and scrolls to it, once for each document that is opened. */
   private reveal(): void {
+    // Not under a drag: done when it ends, with the rows drawn again.
+    if (this.dragged) return void (this.redrawAfterDrag = true);
     const here = this.host.current();
     const key = `${here.localId}|${here.cloudId}`;
     if (key === this.revealed) return;
@@ -437,6 +445,8 @@ export class FilesPanel {
   }
 
   private render(): void {
+    if (this.dragged) return void (this.redrawAfterDrag = true);
+    this.redrawAfterDrag = false;
     const field = this.tree.querySelector<HTMLInputElement>('input.wm-files-rename');
     this.renameDraft =
       field && this.renaming ? { id: this.renaming, value: field.value, start: field.selectionStart ?? field.value.length, end: field.selectionEnd ?? field.value.length } : null;
@@ -1146,6 +1156,9 @@ export class FilesPanel {
     el.addEventListener('dragstart', (e) => {
       this.dragged = item;
       this.draggedGroup = this.selecting && this.picked.has(id) ? this.pickedItems() : null;
+      whenDragLost(() => {
+        if (this.dragged === item) this.endDrag();
+      });
       if (e.dataTransfer) {
         if (item.kind === 'doc') setDocumentDrag(e.dataTransfer, item.entry.key, item.entry.name);
         else {
@@ -1156,10 +1169,17 @@ export class FilesPanel {
         setDragGhost(e, el, { scope: 'wm-files', count: count > 1 ? t('panels.dashboard.items', { count }) : undefined });
       }
     });
-    el.addEventListener('dragend', () => {
-      this.dragged = null;
-      this.draggedGroup = null;
-    });
+    el.addEventListener('dragend', () => this.endDrag());
+  }
+
+  /** A drag from here is over: what changed during it is drawn (see `redrawAfterDrag`). */
+  private endDrag(): void {
+    this.dragged = null;
+    this.draggedGroup = null;
+    if (this.redrawAfterDrag && this.visible) {
+      this.render();
+      this.reveal();
+    }
   }
 
   /**

@@ -481,8 +481,11 @@ export async function markSynced(id: string, sync: { cloudId: string; syncedAt: 
   await finished(tx);
 }
 
-/** Puts a saved document in a folder (null: the top level). Not an edit: its dates stay as they were. */
-export async function setSavedFolder(id: string, folderId: string | null): Promise<void> {
+/**
+ * Puts a saved document in a folder (null: the top level). Not an edit: its dates stay as they were. Gives back the account's document the
+ * copy was linked to as it was filed, read in the same step (see `moveEntries`).
+ */
+export async function setSavedFolder(id: string, folderId: string | null): Promise<string | undefined> {
   const db = await openDb();
   const tx = db.transaction(META, 'readwrite');
   const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
@@ -495,6 +498,7 @@ export async function setSavedFolder(id: string, folderId: string | null): Promi
     tx.objectStore(META).put(folderId === null ? rest : { ...rest, folderId });
   }
   await finished(tx);
+  return info?.cloudId;
 }
 
 /** Records whether a saved copy is a conversation (for copies saved before that was kept with each save). */

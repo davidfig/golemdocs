@@ -312,6 +312,29 @@ export function isFormField(target: EventTarget | null): boolean {
 /** Whether a drag brings files from outside the page (from the desktop, say). */
 export const isFileDrag = (e: DragEvent): boolean => !!e.dataTransfer?.types.includes('Files');
 
+/** The pointer last pressed anywhere in the page (for `whenDragLost`); listened for once, when first needed. */
+let pressedPointer: number | null = null;
+let watchingPresses = false;
+
+/**
+ * For a list that holds its redraws while one of its rows is dragged: calls `ended` at the first move, with no button down, of the pointer
+ * that started the drag. No pointer moves come during a drag, so one means the drag is over, even if its dragend never came (its row taken
+ * out of the page). Another pointer (a pen hovering, a trackpad beside a finger's drag) is not that drag ending.
+ */
+export function whenDragLost(ended: () => void): void {
+  if (!watchingPresses) {
+    watchingPresses = true;
+    window.addEventListener('pointerdown', (e) => (pressedPointer = e.pointerId), true);
+  }
+  const pointer = pressedPointer;
+  const move = (e: PointerEvent) => {
+    if (e.buttons || e.pointerId !== pointer) return;
+    window.removeEventListener('pointermove', move, true);
+    ended();
+  };
+  window.addEventListener('pointermove', move, true);
+}
+
 /** Keeps focus where it is when a control is pressed with the mouse (the document keeps the caret). */
 export function keepFocus(el: HTMLElement): void {
   el.addEventListener('mousedown', (e) => e.preventDefault());

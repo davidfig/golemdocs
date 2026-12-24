@@ -83,8 +83,13 @@ export function hasUnsentChanges(local: SavedInfo): boolean {
   return !local.cloudId || local.updatedAt > (local.cloudSyncedAt ?? 0);
 }
 
-/** This tab's copies being made in the account, by browser copy id: what was sent, and when. */
-const beingMade = new Map<string, { name: string; size: number; at: number }>();
+/**
+ * This tab's copies being made in the account, by browser copy id: what was sent, and when; once the upload has answered, the document
+ * it made (`made`), until a listing has the copy linked to it.
+ */
+const beingMade = new Map<string, { name: string; size: number; at: number; made?: { id: string; at: number } }>();
+/** How long a document made by an upload is still taken for its copy while no listing has the two linked. */
+const MADE_HELD_MS = 60_000;
 /** How much older than its upload a document can look, as the server's clock isn't this one. */
 const CLOCK_SKEW_MS = 60_000;
 
@@ -93,9 +98,15 @@ export function makingInAccount(localId: string, name: string, size: number): vo
   beingMade.set(localId, { name, size, at: Date.now() });
 }
 
-/** The upload has answered (and its copy is linked to the document), or failed. */
-export function madeInAccount(localId: string): void {
-  beingMade.delete(localId);
+/**
+ * The upload has answered, and its copy is linked to the document `cloudId`; or, with no id, it failed. A listing that read this browser's
+ * copies before the link was written, and merges after, would still list the copy and the document apart: until a listing has them linked
+ * (or for `MADE_HELD_MS` at most), the document is still taken for the copy.
+ */
+export function madeInAccount(localId: string, cloudId?: string): void {
+  const sent = beingMade.get(localId);
+  if (sent && cloudId) beingMade.set(localId, { ...sent, made: { id: cloudId, at: Date.now() } });
+  else beingMade.delete(localId);
 }
 
 /**
@@ -104,7 +115,15 @@ export function madeInAccount(localId: string): void {
  */
 function documentsBeingMade(cloud: readonly CloudDocument[], linked: ReadonlySet<string>): Set<string> {
   const found = new Set<string>();
+  const now = Date.now();
+  // Those that have answered first, by the id they were given: one still on its way can't then take their document for its own.
+  for (const [localId, sent] of beingMade) {
+    if (!sent.made) continue;
+    if (linked.has(sent.made.id) || now - sent.made.at > MADE_HELD_MS) beingMade.delete(localId);
+    else found.add(sent.made.id);
+  }
   for (const sent of beingMade.values()) {
+    if (sent.made) continue;
     let newest: CloudDocument | null = null;
     for (const d of cloud) {
       if (linked.has(d.id) || found.has(d.id) || d.name !== sent.name || d.size !== sent.size || d.createdAt < sent.at - CLOCK_SKEW_MS) continue;

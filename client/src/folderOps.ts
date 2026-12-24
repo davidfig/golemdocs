@@ -219,7 +219,20 @@ export async function moveEntries(entries: readonly LibraryEntry[], folderId: st
   // What did move is recorded, here too, even when some did not (and that is then reported).
   const refused = new Set(result.failed.map((f) => f.id));
   if (result.ok.length) moveDocsInCatalogue(result.ok, folderId);
-  for (const entry of entries) if (entry.local && !refused.has(cloudIdOf(entry) ?? '')) await setSavedFolder(entry.local.id, folderId);
+  // A copy not linked to the account as far as the list knows may be linked by now, its upload answering. It is filed here first and its
+  // link read in the same step: either that sees the link, and the account's document is moved here, or the upload sees the folder
+  // afterwards and moves it there (`placedAsHere`). One way or the other, the account has it where it was put.
+  const late: string[] = [];
+  for (const entry of entries) {
+    if (!entry.local || refused.has(cloudIdOf(entry) ?? '')) continue;
+    const linked = await setSavedFolder(entry.local.id, folderId);
+    if (linked && !cloudIdOf(entry)) late.push(linked);
+  }
+  if (late.length) {
+    const moved = await moveDocuments(late, folderId);
+    if (moved.ok.length) moveDocsInCatalogue(moved.ok, folderId);
+    result.failed.push(...moved.failed);
+  }
   // Links are only written for a move that all happened.
   if (!result.failed.length) linksAfter?.();
   throwIfFailed(result);

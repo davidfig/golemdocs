@@ -165,13 +165,16 @@ async function placedAsHere(localId: string, sentFolder: string | undefined, doc
 export async function uploadToCloud(localId: string, retry = true, host: MergeHost = CLOSED, merges = MERGES): Promise<Uploaded> {
   // Taken now, not when it is sent: a change the AI chat makes while this is on its way goes with the next upload, and keeps its flag.
   const mine = takeOwnChange(localId);
+  let made: string | undefined;
   try {
-    return await sendToCloud(localId, retry, host, merges, mine);
+    const result = await sendToCloud(localId, retry, host, merges, mine);
+    made = result.doc.id;
+    return result;
   } catch (error) {
     if (!mine) wroteFromOutside(localId);
     throw error;
   } finally {
-    madeInAccount(localId);
+    madeInAccount(localId, made);
   }
 }
 
@@ -281,7 +284,7 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
         made.set(id, await placedAsHere(id, info.folderId, result));
       }
     } finally {
-      for (const { id } of sending) madeInAccount(id);
+      for (const { id } of sending) madeInAccount(id, made.get(id)?.id);
     }
   };
   for (const id of localIds) {

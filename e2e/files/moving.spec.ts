@@ -103,9 +103,56 @@ async function dropWithListingMidDrag(page: Page, from: Locator, to: Locator): P
   await page.mouse.up();
 }
 
+/** Drags `from` over `to`, has a listing come in while the pointer rests there, and lets go straight after: the rows under the pointer would be new ones. */
+async function dropWithListingBeforeRelease(page: Page, from: Locator, to: Locator): Promise<void> {
+  const a = await boxOf(from);
+  const b = await boxOf(to);
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + a.width / 2 + 10, a.y + a.height / 2 + 10, { steps: 3 });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 5 });
+  await page.mouse.move(b.x + b.width / 2 + 1, b.y + b.height / 2 + 1);
+  await page.evaluate(() => {
+    const { library } = window as unknown as { library: { update(change: { entries: unknown }): void; entries: unknown[] } };
+    library.update({ entries: [...library.entries] });
+  });
+  await page.mouse.move(b.x + b.width / 2 + 2, b.y + b.height / 2 + 2);
+  await page.mouse.up();
+}
+
+/**
+ * Makes a folder named `name` with `make`, holding back the save of its name, and drags `from` onto it: the save answers while the pointer
+ * rests on the folder, and what the page does then (it draws the list again) comes just before the drop.
+ */
+async function dropAsFolderSaveAnswers(page: Page, make: (name: string) => Promise<void>, name: string, from: Locator, to: () => Locator): Promise<void> {
+  let saves = 0;
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  // The first save makes the folder, the second names it.
+  await page.route('**/api/folders**', async (route) => {
+    if (route.request().method() === 'PUT' && ++saves === 2) await held;
+    await route.continue();
+  });
+  await make(name);
+  await expect.poll(() => saves).toBe(2);
+  const a = await boxOf(from);
+  const b = await boxOf(to());
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + a.width / 2 + 10, a.y + a.height / 2 + 10, { steps: 3 });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 5 });
+  await page.mouse.move(b.x + b.width / 2 + 1, b.y + b.height / 2 + 1);
+  const answered = page.waitForResponse((res) => res.url().includes('/api/folders') && res.request().method() === 'PUT');
+  answer();
+  await answered;
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.mouse.move(b.x + b.width / 2 + 2, b.y + b.height / 2 + 2);
+  await page.mouse.up();
+}
+
 for (const engine of ['chromium', 'webkit'] as const) {
   test.describe(engine, () => {
-    test('sidebar: a document and a folder dragged onto a folder go in it, stay after a reload, and a drag to the empty part takes one back to the top level', { tag: '@heavy' }, async ({ browser, baseURL }) => {
+    test('sidebar: a document and a folder dragged onto a folder go in it, stay after a reload, and a drag to the empty part takes one back to the top level', async ({ browser, baseURL }) => {
       const { page, app } = await start(engine, browser, baseURL, ['alpha.txt', 'beta.txt']);
       await newSidebarFolder(page, 'Target');
       await newSidebarFolder(page, 'Inner');
@@ -131,7 +178,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       await expect(row(page, 'alpha')).toHaveAttribute('aria-level', '1');
     });
 
-    test('sidebar: a folder can\'t be dragged into itself or into a folder inside it', { tag: '@heavy' }, async ({ browser, baseURL }) => {
+    test('sidebar: a folder can\'t be dragged into itself or into a folder inside it', async ({ browser, baseURL }) => {
       const { page } = await start(engine, browser, baseURL, []);
       await newSidebarFolder(page, 'Outer');
       await newSidebarFolder(page, 'Inner');
@@ -148,6 +195,19 @@ for (const engine of ['chromium', 'webkit'] as const) {
       const { page } = await start(engine, browser, baseURL, ['alpha.txt']);
       await newSidebarFolder(page, 'Target');
       await dropWithListingMidDrag(page, row(page, 'alpha'), folderRow(page, 'Target'));
+      await expect(row(page, 'alpha')).toHaveAttribute('aria-level', '2');
+    });
+
+    test('sidebar: a listing that comes in just before the drop doesn\'t lose it', async ({ browser, baseURL }) => {
+      const { page } = await start(engine, browser, baseURL, ['alpha.txt']);
+      await newSidebarFolder(page, 'Target');
+      await dropWithListingBeforeRelease(page, row(page, 'alpha'), folderRow(page, 'Target'));
+      await expect(row(page, 'alpha')).toHaveAttribute('aria-level', '2');
+    });
+
+    test('sidebar: an earlier change saved just before the drop doesn\'t lose it', async ({ browser, baseURL }) => {
+      const { page } = await start(engine, browser, baseURL, ['alpha.txt']);
+      await dropAsFolderSaveAnswers(page, (name) => newSidebarFolder(page, name), 'Target', row(page, 'alpha'), () => folderRow(page, 'Target'));
       await expect(row(page, 'alpha')).toHaveAttribute('aria-level', '2');
     });
 
@@ -289,6 +349,23 @@ for (const engine of ['chromium', 'webkit'] as const) {
       await app.menu('File', 'Open…');
       await newScreenFolder(page, 'Target');
       await dropWithListingMidDrag(page, card(page, 'alpha'), folderCard(page, 'Target'));
+      await expect(card(page, 'alpha')).toHaveCount(0);
+      await expect(folderCard(page, 'Target').locator('.wm-card-meta')).toHaveText('1 item');
+    });
+
+    test('Open screen: a listing that comes in just before the drop doesn\'t lose it', async ({ browser, baseURL }) => {
+      const { page, app } = await start(engine, browser, baseURL, ['alpha.txt']);
+      await app.menu('File', 'Open…');
+      await newScreenFolder(page, 'Target');
+      await dropWithListingBeforeRelease(page, card(page, 'alpha'), folderCard(page, 'Target'));
+      await expect(card(page, 'alpha')).toHaveCount(0);
+      await expect(folderCard(page, 'Target').locator('.wm-card-meta')).toHaveText('1 item');
+    });
+
+    test('Open screen: an earlier change saved just before the drop doesn\'t lose it', async ({ browser, baseURL }) => {
+      const { page, app } = await start(engine, browser, baseURL, ['alpha.txt']);
+      await app.menu('File', 'Open…');
+      await dropAsFolderSaveAnswers(page, (name) => newScreenFolder(page, name), 'Target', card(page, 'alpha'), () => folderCard(page, 'Target'));
       await expect(card(page, 'alpha')).toHaveCount(0);
       await expect(folderCard(page, 'Target').locator('.wm-card-meta')).toHaveText('1 item');
     });

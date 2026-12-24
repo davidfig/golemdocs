@@ -21,7 +21,7 @@ import type { User } from '../auth.ts';
 import { formatSize, matchesSearch, relativeTime, syncBadge } from './dashboardFormat.ts';
 import { t } from '../i18n/index.ts';
 import { Thumbnails } from './dashboardThumbnails.ts';
-import { h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, segmented, smallIcon } from './dom.ts';
+import { h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, segmented, smallIcon, whenDragLost } from './dom.ts';
 import { takeDropped, type Dropped } from '../storage/droppedFiles.ts';
 import { fileIcon, setFileName, splitExtension } from './fileIcons.ts';
 import { renamedFileName } from '../documentName.ts';
@@ -189,7 +189,10 @@ export class Dashboard {
   /** What has been typed in the name field so far (and where the caret is), kept when the cards are rebuilt under it. */
   private renameDraft: { id: string; value: string; start: number; end: number } | null = null;
   private dragged: Dragged | null = null;
-  /** A listing came in during a drag: the cards are redrawn when it ends (redrawing the one being dragged would cancel the drag). */
+  /**
+   * Something changed during a drag (a listing came in, an earlier move was saved): the cards are redrawn when it ends. Redrawing the
+   * one being dragged cancels the drag, and replacing the card under a still pointer loses the drop (see `FilesPanel.redrawAfterDrag`).
+   */
   private redrawAfterDrag = false;
   /** While the cards are being replaced: the rename field losing its place isn't the user leaving it. */
   private rebuilding = false;
@@ -220,13 +223,12 @@ export class Dashboard {
     private readonly library: LibraryStore,
   ) {
     host.trash.store.subscribe(() => {
-      if (this.visible && this.inTrash && !this.dragged) this.render();
+      if (this.visible && this.inTrash) this.render();
     });
     library.subscribe(() => {
       if (!this.visible) return;
       this.notice.textContent = library.problem ?? '';
-      if (this.dragged) this.redrawAfterDrag = true;
-      else this.render();
+      this.render();
     });
     this.search = h('input', { class: 'wm-input wm-dash-search', attrs: { type: 'search', placeholder: t('panels.dashboard.search'), 'aria-label': t('panels.dashboard.search') } });
     this.notice = h('p', { class: 'wm-dash-notice', attrs: { role: 'status' } });
@@ -675,6 +677,7 @@ export class Dashboard {
   // --- Rendering ---------------------------------------------------------------------------
 
   private render(): void {
+    if (this.dragged) return void (this.redrawAfterDrag = true);
     this.redrawAfterDrag = false;
     const field = this.grid.querySelector<HTMLInputElement>('.wm-card-name-input');
     this.renameDraft =
@@ -1560,6 +1563,9 @@ export class Dashboard {
     el.addEventListener('dragstart', (e) => {
       this.dragged = item;
       el.classList.add('wm-dragging');
+      whenDragLost(() => {
+        if (this.dragged === item) this.endDrag(el);
+      });
       if (e.dataTransfer) {
         if (item.kind === 'doc') setDocumentDrag(e.dataTransfer, item.entry.key, item.entry.name);
         else {
@@ -1568,11 +1574,14 @@ export class Dashboard {
         }
       }
     });
-    el.addEventListener('dragend', () => {
-      this.dragged = null;
-      el.classList.remove('wm-dragging');
-      if (this.redrawAfterDrag && this.visible) this.render();
-    });
+    el.addEventListener('dragend', () => this.endDrag(el));
+  }
+
+  /** A drag from here is over: what changed during it is drawn (see `redrawAfterDrag`). */
+  private endDrag(el: HTMLElement): void {
+    this.dragged = null;
+    el.classList.remove('wm-dragging');
+    if (this.redrawAfterDrag && this.visible) this.render();
   }
 
   /** A folder (or crumb) that takes documents and folders dragged here, and files dropped from the computer. */

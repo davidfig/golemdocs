@@ -1,5 +1,13 @@
 # What’s New in Golem Docs
 
+## 0.71.1 - Unreleased
+
+### Fixed
+
+- A document or folder dragged onto a folder, in the Files sidebar or on the Open screen, no longer sometimes stays where it was because the list refreshed just as you let go.
+- A document just imported no longer sometimes shows twice in the Files sidebar and on the Open screen.
+- A document moved into a folder just as it finished uploading no longer goes back to where it was after a reload.
+
 ## 0.71.0 - 2026-12-23
 
 ### Added

@@ -1,6 +1,6 @@
 # What’s New in Golem Docs
 
-## 0.71.1 - Unreleased
+## 0.71.1 - 2026-12-24
 
 ### Fixed
 

@@ -2967,6 +2967,7 @@ async function upload(id: string): Promise<void> {
   if (conflictCopy) {
     if (id === session.doc.localId) {
       session.doc.name = doc.name;
+      editorsOf(session).text.rename(doc.name); // a text file is saved under the text editor's name, as in renameDocument
       chrome.update({ documentName: doc.name });
     }
     notify(t('app.conflictNotice', { before: before ?? t('app.thisDocument'), name: doc.name }));

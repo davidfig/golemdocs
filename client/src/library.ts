@@ -245,9 +245,15 @@ export async function keepAsConflictCopy(localId: string): Promise<CloudDocument
     return null;
   }
   const cloud = (await listDocuments().catch(() => [])).find((d) => d.id === info.cloudId);
-  const doc = await create(await copyName(info), besideOriginal(cloud, info));
-  await markSynced(localId, { cloudId: info.cloudId, syncedAt: info.updatedAt, cloudUpdatedAt: info.cloudUpdatedAt });
-  return doc;
+  try {
+    const doc = await create(await copyName(info), besideOriginal(cloud, info));
+    await markSynced(localId, { cloudId: info.cloudId, syncedAt: info.updatedAt, cloudUpdatedAt: info.cloudUpdatedAt });
+    return doc;
+  } finally {
+    // `create` counts the copy here as on its way to the account, but the copy stays the original's: the new document is not its, so a
+    // listing must show that one for itself (no id: nothing held).
+    madeInAccount(localId);
+  }
 }
 
 /**

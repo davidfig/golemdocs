@@ -194,6 +194,8 @@ export class Dashboard {
    * one being dragged cancels the drag, and replacing the card under a still pointer loses the drop (see `FilesPanel.redrawAfterDrag`).
    */
   private redrawAfterDrag = false;
+  /** Stops watching for a drag that ended without its dragend (`whenDragLost`). */
+  private stopDragWatch: (() => void) | null = null;
   /** While the cards are being replaced: the rename field losing its place isn't the user leaving it. */
   private rebuilding = false;
   private readonly crumbs: HTMLElement;
@@ -1563,7 +1565,8 @@ export class Dashboard {
     el.addEventListener('dragstart', (e) => {
       this.dragged = item;
       el.classList.add('wm-dragging');
-      whenDragLost(() => {
+      this.stopDragWatch?.();
+      this.stopDragWatch = whenDragLost(() => {
         if (this.dragged === item) this.endDrag(el);
       });
       if (e.dataTransfer) {
@@ -1579,6 +1582,8 @@ export class Dashboard {
 
   /** A drag from here is over: what changed during it is drawn (see `redrawAfterDrag`). */
   private endDrag(el: HTMLElement): void {
+    this.stopDragWatch?.();
+    this.stopDragWatch = null;
     this.dragged = null;
     el.classList.remove('wm-dragging');
     if (this.redrawAfterDrag && this.visible) this.render();

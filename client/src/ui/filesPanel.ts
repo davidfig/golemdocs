@@ -161,6 +161,8 @@ export class FilesPanel {
    * lets go before any dragover on it has said it takes the drop.
    */
   private redrawAfterDrag = false;
+  /** Stops watching for a drag that ended without its dragend (`whenDragLost`). */
+  private stopDragWatch: (() => void) | null = null;
   /**
    * The rows picked (`f:<folder id>`, `d:<document key>`) with Ctrl/Cmd-click, Shift-click or Shift+arrows (`pickRow`), and where a
    * Shift range starts. One row picked is just the row last clicked; two or more are a selection that menus, Delete and dragging act on.
@@ -1156,7 +1158,8 @@ export class FilesPanel {
     el.addEventListener('dragstart', (e) => {
       this.dragged = item;
       this.draggedGroup = this.selecting && this.picked.has(id) ? this.pickedItems() : null;
-      whenDragLost(() => {
+      this.stopDragWatch?.();
+      this.stopDragWatch = whenDragLost(() => {
         if (this.dragged === item) this.endDrag();
       });
       if (e.dataTransfer) {
@@ -1174,6 +1177,8 @@ export class FilesPanel {
 
   /** A drag from here is over: what changed during it is drawn (see `redrawAfterDrag`). */
   private endDrag(): void {
+    this.stopDragWatch?.();
+    this.stopDragWatch = null;
     this.dragged = null;
     this.draggedGroup = null;
     if (this.redrawAfterDrag && this.visible) {

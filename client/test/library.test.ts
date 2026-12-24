@@ -385,6 +385,11 @@ test('changes kept as a conflicted copy (someone else holds the document) go to 
   assert.equal(info.name, 'Doc.docx');
   assert.equal(info.cloudSyncedAt, info.updatedAt, 'and counts as sent');
   assert.equal(cloudVersion, 1, 'the original is untouched');
+  // A listing shows the conflicted copy as a document of its own, not taken for the copy here (which is still the original's). A fresh id:
+  // the fake server gives out the same ids in every test, and an earlier one may still hold its own 'c2'.
+  const { mergeLibrary } = await import('../src/sync.ts');
+  const listed = mergeLibrary([info], [{ ...copy!, id: 'c2-listed', createdAt: Date.now(), updatedAt: Date.now() }]);
+  assert.ok(listed.some((e) => e.cloud?.id === 'c2-listed' && !e.local), 'the conflicted copy is listed');
   // Opened again from a newer version of the account's, it takes that one.
   cloudVersion = 4;
   cloudBytes = bytes(7);

@@ -26,13 +26,24 @@ export function displayDocumentName(name: string, kind: string): string {
 
 /**
  * The extension the format box shows beside the name, lower case: the document's own when it is one of its kind's (a WAV among the
- * audio kinds reads ".wav", not the kind's first, ".mp3"), else the kind's first.
+ * audio kinds reads ".wav", not the kind's first, ".mp3"), else the kind's first. A kind that lists none (the text editor, which opens
+ * any text file, and an HTML page shown as a page) reads as whatever the file has, or `fallback` for a name with no extension.
  */
-export function shownExtension(name: string, extensions: readonly string[]): string {
+export function shownExtension(name: string, extensions: readonly string[], fallback = ''): string {
   const [, own] = splitExtension(name);
   const lower = own.toLowerCase();
-  if (lower && extensions.some((e) => e.toLowerCase() === lower)) return lower;
-  return (extensions[0] ?? '').toLowerCase();
+  if (lower && (!extensions.length || extensions.some((e) => e.toLowerCase() === lower))) return lower;
+  return (extensions[0] ?? fallback).toLowerCase();
+}
+
+/**
+ * An open file's name once `typed` in its title, which shows the name without its extension: the extension it had stays (it says what
+ * the file is, "main.py"), unless a new one is typed ("main.js"). An ending with no letter in it ("Plan v1.2") is part of the name.
+ */
+export function retitledFileName(old: string, typed: string): string {
+  const name = cleanDocumentName(typed).replace(/\.+$/, '');
+  if (!name || /[a-z]/i.test(splitExtension(name)[1])) return name;
+  return cleanDocumentName(name + splitExtension(old)[1]);
 }
 
 /**

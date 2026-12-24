@@ -148,7 +148,7 @@ import { readClipboard, writeClipboardRich, type Clipboard } from './ui/clipboar
 import { clipboardLiveLink } from './live/liveMarks.ts';
 import { showPasteSpecialDialog } from './ui/pasteSpecialDialog.ts';
 import { attachTextInput, editKey, focusTextInput, type EditKey } from './ui/textInput.ts';
-import { cleanDocumentName } from './documentName.ts';
+import { cleanDocumentName, retitledFileName } from './documentName.ts';
 import { PropertiesDialog } from './ui/propertiesDialog.ts';
 import { TrashActions } from './ui/trashActions.ts';
 import { VaultDialog } from './ui/vaultDialog.ts';
@@ -3132,7 +3132,8 @@ const renamable = (s: DocumentSession = session) => !s.doc.builtIn && !s.doc.sha
  * saves it under that name. Returns the name kept, or null.
  */
 function renameDocument(input: string, s: DocumentSession = session): string | null {
-  let name = cleanDocumentName(input);
+  // A text file and an HTML page keep the extension they came with too, which the title shows beside the name.
+  let name = s.doc.kind === 'txt' || s.doc.kind === 'page' ? retitledFileName(s.doc.name, input) : cleanDocumentName(input);
   // Audio and video keep the extension they came with (a .mov is no .mp4), unless a new one is given.
   if (name && isMediaName(s.doc.name) && !isMediaName(name)) name += s.doc.name.slice(s.doc.name.lastIndexOf('.'));
   if (!name || !renamable(s)) return null;

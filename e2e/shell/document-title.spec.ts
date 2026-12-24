@@ -16,6 +16,49 @@ test.describe('Document name', () => {
     await expect(page).toHaveTitle(/^Quarterly report/);
   });
 
+  test('a text file or HTML page keeps its extension when renamed, unless a new one is typed', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    const rename = async (typed: string) => {
+      await title(page).click();
+      await title(page).fill(typed);
+      await page.keyboard.press('Enter');
+    };
+    const open = (name: string, text: string) => page.evaluate(async ([n, t]) => window.golem.doc.open(`local:${await window.golem.vault.store(n, t)}`), [name, text] as const);
+    /** The names of the documents saved in this browser: what the file is really called. */
+    const saved = () =>
+      page.evaluate(
+        () =>
+          new Promise<string[]>((resolve) => {
+            const request = indexedDB.open('word');
+            request.onsuccess = () => {
+              const all = request.result.transaction('meta').objectStore('meta').getAll();
+              all.onsuccess = () => {
+                request.result.close();
+                resolve((all.result as { name: string }[]).map((d) => d.name));
+              };
+            };
+          }),
+      );
+    const chip = page.locator('.wm-doctitle .wm-format-chip .wm-dropdown-name');
+
+    await open('main.py', 'print(1)');
+    await expect(title(page)).toHaveValue('main');
+    await rename('util');
+    await expect.poll(saved).toContain('util.py');
+    await expect(title(page)).toHaveValue('util');
+    await expect(chip).toHaveText('.py');
+    await rename('util.js');
+    await expect.poll(saved).toContain('util.js');
+    await expect(title(page)).toHaveValue('util');
+    await expect(chip).toHaveText('.js');
+
+    await open('Plan.html', '<!doctype html><title>Plan</title><style>body{color:red}</style><p>A page</p><script>1</script>');
+    await expect(title(page)).toHaveValue('Plan');
+    await rename('Trip');
+    await expect.poll(saved).toContain('Trip.html');
+    await expect(chip).toHaveText('.html');
+  });
+
   test('Escape leaves the name as it was', async ({ app, page }) => {
     await app.blank();
     const before = await title(page).inputValue();

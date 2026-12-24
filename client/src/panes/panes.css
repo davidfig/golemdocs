@@ -181,6 +181,7 @@
 .wm-pane-header > .wm-format-chip {
   flex: none;
   align-self: center;
+  line-height: inherit; /* the tab's name is plain text at the header's line height, not a field */
 }
 
 /* However narrow the pane, a gap keeps the title's buttons apart from the far end's: the title gives way first. */

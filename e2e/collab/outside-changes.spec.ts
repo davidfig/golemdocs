@@ -131,3 +131,32 @@ test('the same paragraph changed here and elsewhere is still kept as a conflicte
   expect(await cloudText(page, doc.id)).toContain('Only line, theirs.');
   await person.context.close();
 });
+
+test('an open text file that becomes a conflicted copy keeps that name when it is saved again', async ({ browser }) => {
+  const person = await newPerson(browser, 'outside-text');
+  const { page, context } = person;
+  const names = async () => ((await (await page.request.get('/api/documents')).json()) as { name: string }[]).map((d) => d.name).sort();
+  const text = async (id: string) => (await (await page.request.get(`/api/documents/${id}`)).body()).toString('utf8');
+  const doc = await uploadDoc(page, 'Notes.txt', Buffer.from('one line'));
+  const app = await openCloud(page, doc.id);
+  await expect.poll(() => app.text()).toContain('one line');
+
+  // The same line changed here, while it can't be sent, and elsewhere.
+  await app.focus();
+  await app.press('ControlOrMeta+End');
+  await context.setOffline(true);
+  await app.type(' mine');
+  await expect.poll(() => savedUnsent(page, doc.id), { timeout: 15_000 }).toBe(true);
+  await saveElsewhere(page, doc.id, Buffer.from('one line theirs'));
+  await context.setOffline(false);
+  await expect.poll(names, { timeout: 30_000 }).toEqual(['Notes (conflicted copy).txt', 'Notes.txt']);
+  await expect(page).toHaveTitle(/^Notes \(conflicted copy\)\.txt/);
+
+  // Saved again: a text file is saved under the text editor's own name, which has to be the copy's by now.
+  const copy = ((await (await page.request.get('/api/documents')).json()) as { id: string; name: string }[]).find((d) => d.name.includes('conflicted'))!;
+  await app.type(' again');
+  await expect.poll(() => text(copy.id), { timeout: 30_000 }).toBe('one line mine again');
+  expect(await names()).toEqual(['Notes (conflicted copy).txt', 'Notes.txt']);
+  expect(await text(doc.id)).toBe('one line theirs');
+  await person.context.close();
+});

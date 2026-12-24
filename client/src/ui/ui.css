@@ -1830,6 +1830,9 @@ html.wm-no-titlerow .wm-chrome:not(:has(> .wm-toolbars:not([hidden]) > .wm-toolb
   background: none;
   color: var(--wm-muted);
   font: inherit;
+  /* As a field does: Chromium lays out the name's field at the font's own line height, whatever is set, and any other here
+     rounds to a baseline a pixel off the name's. */
+  line-height: normal;
   transition: background var(--wm-ease), border-color var(--wm-ease), color var(--wm-ease);
 }
 

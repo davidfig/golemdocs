@@ -161,6 +161,15 @@ test('hidden, the window buttons are centred in what is at the top: the first to
   await expect.poll(last).toBe(null);
 });
 
+test('hidden, a text file’s extension shows once, on the chip and not on its tab', async ({ app, page }) => {
+  await macShell(page, true);
+  await app.goto('?doc=welcome');
+  await page.evaluate(async () => window.golem.doc.open(`local:${await window.golem.vault.store('main.py', 'print(1)')}`));
+  const doc = page.locator('.wm-pane-header:not([hidden])', { has: page.locator('.wm-format-chip') });
+  await expect(doc.getByRole('tab', { selected: true })).toHaveText('main');
+  await expect(doc.locator('.wm-format-chip')).toContainText('.py');
+});
+
 test('hidden, the format chip follows the name to the document tab, whose name leaves out the extension', async ({ app, page }) => {
   await macShell(page, true);
   await newDocument(app);

@@ -13,6 +13,8 @@
 - With an encrypted folder unlocked, the names of its documents no longer turn into scrambled text for a moment in the Files sidebar and on the Open screen each time one is saved.
 - After you delete everything you encrypted, in Trash too, encrypting something sets up a new key instead of asking for the old one until the page is reloaded.
 - An open encrypted document that was also changed on another device, and so becomes a “(conflicted copy)”, keeps its readable name instead of being renamed to scrambled text.
+- The title bar shows a text file’s own extension, such as `.txt`, instead of `.largetext`, and an HTML page’s instead of `.page`. In Chrome, the extension also lines up with the name.
+- Renaming an open text file or HTML page in the title bar keeps its extension (`main.py` renamed to “util” is `util.py`, not `util.txt`), unless you type a new one.
 
 ## 0.71.1 - 2026-12-24
 

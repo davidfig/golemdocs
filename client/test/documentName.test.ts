@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanDocumentName, displayDocumentName, renamedFileName, shownExtension } from '../src/documentName.ts';
+import { cleanDocumentName, displayDocumentName, renamedFileName, retitledFileName, shownExtension } from '../src/documentName.ts';
 
 test('cleanDocumentName removes characters a file name cannot hold and tidies spaces', () => {
   assert.equal(cleanDocumentName('  Q3 / budget:  "final"?  '), 'Q3 budget final');
@@ -56,4 +56,24 @@ test('the format box shows the file\'s own extension when it is one of its kind\
   assert.equal(shownExtension('song.mp3', audio), '.mp3');
   assert.equal(shownExtension('Untitled', audio), '.mp3');
   assert.equal(shownExtension('notes.txt', audio), '.mp3');
+});
+
+test('the format box shows a text file\'s own extension, whatever it is, and .txt for a name with none', () => {
+  // The text editor's kind lists no extensions, as it opens any text file.
+  assert.equal(shownExtension('Notes.txt', [], '.txt'), '.txt');
+  assert.equal(shownExtension('main.PY', [], '.txt'), '.py');
+  assert.equal(shownExtension('Makefile', [], '.txt'), '.txt');
+  assert.equal(shownExtension('Plan.htm', [], '.html'), '.htm');
+});
+
+test('retitledFileName keeps the extension of an open file unless a new one is typed', () => {
+  assert.equal(retitledFileName('main.py', 'util'), 'util.py');
+  assert.equal(retitledFileName('main.py', 'util.py'), 'util.py');
+  assert.equal(retitledFileName('main.py', 'util.js'), 'util.js');
+  assert.equal(retitledFileName('notes.txt', 'config.env'), 'config.env');
+  // Digits alone after a dot are a version, not an extension; nor is a dot left at the end.
+  assert.equal(retitledFileName('notes.txt', 'Plan v1.2'), 'Plan v1.2.txt');
+  assert.equal(retitledFileName('notes.txt', 'Plan.'), 'Plan.txt');
+  assert.equal(retitledFileName('Makefile', 'Build'), 'Build');
+  assert.equal(retitledFileName('main.py', '  '), '');
 });

@@ -2279,7 +2279,7 @@ export class Chrome {
         groups: () => convertGroups(documentKind(this.state)).map(({ group, kinds }) => ({ heading: t(`menus.format.group.${group}`), values: kinds })),
         name: (kind) => FORMATS[kind as DocumentKind].label,
         // The open document's own extension when it is one of its kind's (a .wav is audio, whose first extension is .mp3).
-        short: (kind) => (kind === documentKind(this.state) ? shownExtension(this.state.documentName ?? '', FORMATS[kind as DocumentKind].extensions) : (FORMATS[kind as DocumentKind].extensions[0] ?? '').toLowerCase()) || `.${kind}`,
+        short: (kind) => (kind === documentKind(this.state) ? shownExtension(this.state.documentName ?? '', FORMATS[kind as DocumentKind].extensions, kind === 'page' ? '.html' : '.txt') : (FORMATS[kind as DocumentKind].extensions[0] ?? '').toLowerCase()) || `.${kind}`,
       },
       (value) => {
         const to = value as DocumentKind;

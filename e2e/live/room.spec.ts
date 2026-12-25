@@ -41,6 +41,7 @@ test('the owner updates a block of a document edited together, and the person it
   // The budget changes elsewhere; the guest types meanwhile; the owner updates. The guest's edit stays, and both see 250.
   const response = await owner.page.request.put(`/api/documents/${budget.id}?base=${budget.updatedAt}`, { data: Buffer.from('Item,Cost\nRent,250\n'), headers: { origin: CLIENT_ORIGIN } });
   expect(response.status(), await response.text()).toBe(200);
+  await guest.app.focus(); // closing the card leaves the keyboard on nothing
   await guest.app.press('ControlOrMeta+End');
   await guest.app.type(' Signed.');
   await expect.poll(() => owner.app.text(), { timeout: 20_000 }).toContain('Signed.');

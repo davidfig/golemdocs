@@ -128,6 +128,8 @@ test.describe('two devices in one document', () => {
     await dialog.getByLabel('Number of columns').first().fill('2');
     await dialog.getByLabel('Number of rows').first().fill('2');
     await dialog.getByRole('button', { name: 'OK' }).click();
+    // The table arrives a moment after the dialog closes: what is typed before then goes above it.
+    await expect.poll(() => a.page.evaluate(() => window.golem.doc.text())).toContain('\t');
     await a.focus();
     await a.type('cell one');
     await expect.poll(async () => (await b.text()).includes('cell one')).toBe(true);

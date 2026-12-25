@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- What you type straight after File › New goes into the new document. For a moment it could go into the document that was open before.
+- When a document takes a moment to open or be made, the loading screen now shows in place of the one that was open, and typing no longer goes into the old one. Whatever you asked for last is what opens: a slow New no longer opens over a document you have gone on to.
 - The save status no longer sometimes stays on “Saving…” after a document has reached your account.
 - In Flow view, a new document made while a picture or drawing is open no longer opens zoomed out so far that what you type can’t be seen.
 - With an encrypted folder unlocked, the names of its documents no longer turn into scrambled text for a moment in the Files sidebar and on the Open screen each time one is saved.

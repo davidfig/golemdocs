@@ -249,6 +249,11 @@ export class TextEditorView {
     return this.doc?.edited ?? false;
   }
 
+  /** The file is read far enough to be typed in (see `refusal`). */
+  get takesTyping(): boolean {
+    return !!this.doc?.index.done;
+  }
+
   get canUndo(): boolean {
     return this.doc?.canUndo ?? false;
   }

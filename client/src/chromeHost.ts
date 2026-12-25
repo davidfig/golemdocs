@@ -18,6 +18,7 @@ import { nearestPage, type Bounds } from './document/arrange.ts';
 import type { GpuPage } from './webgl/gpuPage.ts';
 import { CSS_PX_PER_POINT, zoomAnchor, type Camera } from './view/camera.ts';
 import type { FindTab } from './ui/findDialog.ts';
+import type { Making, OpenAsk } from './session/documentSession.ts';
 import { blankSource, lastNewKind, rememberNewKind, untitledNumber } from './ui/newKinds.ts';
 import { PICTURE_KINDS, VECTOR_KINDS } from './ui/formats.ts';
 import { acceptList, worksWithoutDocument, type ImageOp, type SheetOp, type SlidesOp, type MediaOp, type AudioOp, type VectorOp, type Action, type DocumentKind, type ActionKind, type ChromeHost, type FormMode, type ListedDocument, type HistoryStep, type Sample, type ViewMode, type ZoomTarget } from './ui/index.ts';
@@ -25,6 +26,9 @@ import { t } from './i18n/index.ts';
 
 /** The types New makes by drawing a blank document's pages as a new document of its own (see `convertToPicture` in main.ts). */
 const SEPARATE_KINDS = [...PICTURE_KINDS, ...VECTOR_KINDS];
+
+/** A file asked for: the pane it opens in, whether it still is (nothing else was asked for there since), and the end of its loading screen. */
+export type Asked = { pane: string; current(): boolean; end(): void };
 
 export interface AppHooks {
   /** Show (or hide) the dashboard of all documents. */
@@ -34,7 +38,14 @@ export interface AppHooks {
   /** No document is open (it was closed): only what needs none can be done. */
   nothingOpen(): boolean;
   /** Chooses the folder a new document is filed in: `folderId`, or (left out) the open document's. */
-  prepareNew(folderId: string | null | undefined): Promise<void>;
+  prepareNew(folderId: string | null | undefined, making?: Making): Promise<void>;
+  /**
+   * New begins: the open document is covered by the loading screen, and what is typed is held for the one being made (ui/typeAhead.ts).
+   * Gives what `open` is told, to know that document by.
+   */
+  beginNew(): Making;
+  /** Runs something on the document being made, once it is open and its pane has the keyboard; false (not run) if something else has taken its place. */
+  onceOpen(making: Making, run: () => Promise<void> | void): Promise<boolean>;
   /** The active document's view: its camera, and its size in CSS pixels (the pane's, not the canvas's). */
   view(): { camera: Camera; width: number; height: number };
   /** The caret's place in the view (CSS pixels from its top left), if the document has one: a zoom keeps it where it is. */
@@ -44,15 +55,15 @@ export interface AppHooks {
   pages(): readonly GpuPage[];
   bounds(): Bounds;
   /** Opens a new document; `store: false` keeps it out of the library until it is edited (a blank that only becomes a picture or drawing). */
-  open(source: DocumentSource, options?: { store?: boolean }): void;
+  open(source: DocumentSource, options?: { store?: boolean; making?: Making; pane?: string }): void;
   /** The names of the documents in the library, so a new one is not given a name already there. */
   documentNames(): string[];
   /** Opens a picked or dropped audio or video file, played from the file itself (and kept only if it is small enough: see media/mediaFiles.ts). */
   openMediaFile(file: File): void;
-  /** Resolves once a document other than the one open now has opened. */
-  documentReady(): Promise<void>;
-  /** Cover the editor with the loading screen for `name` (else take it away). */
-  loading(name: string | null): void;
+  /** A file is asked for: covers the editor with the loading screen for `name`. */
+  loading(name: string): Asked;
+  /** Takes a pane's loading screen away: nothing is opening there after all. */
+  uncover(pane: string): void;
   openSample(id: string): void;
   /** Send changes that haven't reached the account yet, now. */
   syncNow(): Promise<void>;
@@ -177,7 +188,7 @@ export interface AppHooks {
   /** Opens the large-text editor's selected lines as an ordinary document. */
   openSelection(): void;
   /** Open a text file too big to be a document: in the viewer. */
-  openLarge(name: string, bytes: Uint8Array): void | Promise<void>;
+  openLarge(name: string, bytes: Uint8Array, options?: { ask?: OpenAsk }): void | Promise<void>;
   /** The open document is a picture (its own undo history, and no text editing). */
   isPicture(): boolean;
   stepPicture(direction: 'undo' | 'redo'): Promise<void>;
@@ -334,39 +345,44 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
   let untitled = 0;
 
   /** Takes the loading screen away and says the file can't be opened. */
-  const unsupported = (file: File): void => {
+  const unsupported = (file: File, asked: Asked): void => {
     const dot = file.name.lastIndexOf('.');
-    // Nothing opens, so nothing is filed: the folder it was to go in isn't left for the next document.
-    void app.prepareNew(null);
-    app.loading(null);
+    // Nothing opens, so nothing is filed: the folder it was to go in isn't left for the next document (unless that is on its way already).
+    if (asked.current()) {
+      void app.prepareNew(null);
+      asked.end();
+    }
     app.notify(t('app.unsupportedOpen', { kind: dot >= 0 ? file.name.slice(dot + 1).toUpperCase() : '?', name: file.name }));
   };
 
   const openFile = (file: File): void => {
     // Audio and video play straight from the file, never read into memory: they can be gigabytes (see docs/media.md).
     if (isMediaName(file.name)) return app.openMediaFile(file);
-    app.loading(file.name);
+    const asked = app.loading(file.name);
     const known = sourceFromFile(file.name, new ArrayBuffer(0)) !== null;
     void file
       .arrayBuffer()
       .then(async (bytes) => {
+        // Something else was asked for while it was read: it doesn't open over that.
+        if (!asked.current()) return;
         if (!known) {
           // An extension we don't know: text is text whatever it is called, binary files are not opened.
-          if (!looksLikeText(new Uint8Array(bytes))) return unsupported(file);
-          return app.open({ kind: 'txt', name: file.name, bytes });
+          if (!looksLikeText(new Uint8Array(bytes))) return unsupported(file, asked);
+          return app.open({ kind: 'txt', name: file.name, bytes }, { pane: asked.pane });
         }
         const source = sourceFromFile(file.name, bytes)!;
         // A table too big to be a document opens in the text editor instead (plain text always does, through `open`).
-        if (source.kind !== 'txt' && usesTextEngine(source.kind, bytes.byteLength)) return app.openLarge(file.name, new Uint8Array(bytes));
-        if (source.kind !== 'image') return app.open(source);
+        if (source.kind !== 'txt' && usesTextEngine(source.kind, bytes.byteLength)) return app.openLarge(file.name, new Uint8Array(bytes), { ask: { key: null, pane: asked.pane } });
+        if (source.kind !== 'image') return app.open(source, { pane: asked.pane });
         // BMP and SVG open as PNG; PNG, JPEG, WebP and GIF as they are.
         const picture = await toPng(source.name, new Uint8Array(bytes));
-        app.open({ kind: 'image', name: picture.name, bytes: picture.bytes.slice().buffer });
+        if (!asked.current()) return;
+        app.open({ kind: 'image', name: picture.name, bytes: picture.bytes.slice().buffer }, { pane: asked.pane });
       })
       .catch((e: unknown) => {
         // Unreadable (moved or deleted since it was picked), or a picture that can't be decoded.
         console.error(e);
-        unsupported(file);
+        unsupported(file, asked);
       });
   };
 
@@ -458,24 +474,41 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
       switch (action.kind) {
         case 'setFormMode':
           return app.setFormMode(action.mode);
-        case 'new':
-          await app.prepareNew(action.folderId);
-          {
+        case 'new': {
+          const making = app.beginNew();
+          try {
+            await app.prepareNew(action.folderId, making);
+            // Something else was asked for meanwhile (another New, a file): opening this one now would replace it.
+            if (!making.current()) {
+              making.needs = 0;
+              return;
+            }
             const base = t('app.blankDocumentName');
             untitled = untitledNumber(base, app.documentNames(), untitled);
             const kind = action.docKind ?? lastNewKind();
             const { source, converted } = blankSource(kind, `${base}${untitled}`);
-            const ready = converted ? app.documentReady() : null;
+            // A conversion opens the blank, then what it becomes.
+            if (converted) making.needs = 2;
             // A picture or drawing is made from the blank's pages as a document of its own: the blank is not kept beside it.
-            app.open(source, { store: !SEPARATE_KINDS.includes(kind) });
-            if (ready) {
-              await ready;
-              await app.convert(kind);
+            app.open(source, { store: !SEPARATE_KINDS.includes(kind), making });
+            if (converted) {
+              // Gone on to something else: that is not what is to be converted.
+              if (!(await app.onceOpen(making, () => app.convert(kind)))) {
+                making.needs = 1;
+                if (making.current()) app.uncover(making.pane);
+                return;
+              }
             }
             // Made, so New makes it next (opening the blank it started from noted a Word document).
             rememberNewKind(kind);
+          } catch (e) {
+            // Nothing opened: what was typed is let go. The conversion failed: the blank stays, and is the new document.
+            making.needs = making.opens ? 1 : 0;
+            if (making.current()) app.uncover(making.pane);
+            throw e;
           }
           return;
+        }
         case 'newChat':
           return app.newChat();
         case 'toggleChat':

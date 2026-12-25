@@ -7,7 +7,7 @@ import { t } from '../i18n/index.ts';
 import { clipboardLiveLink } from '../live/liveMarks.ts';
 import type { MessageKey } from '../i18n/index.ts';
 import { h, iconButton, CLOSE_ICON } from '../ui/dom.ts';
-import { attachTextInput, focusTextInput } from '../ui/textInput.ts';
+import { attachTextInput, documentField, focusTextInput } from '../ui/textInput.ts';
 import { showPopupMenu } from '../ui/popupMenu.ts';
 import type { PopupItem } from '../ui/popupMenu.ts';
 import { onContextMenu } from '../ui/contextMenu.ts';
@@ -1227,6 +1227,11 @@ export class SheetEditorView {
     this.deps.render();
   }
 
+  /** The workbook is read, so its cells can be typed in. */
+  get takesTyping(): boolean {
+    return !!this.book && this.progress === null;
+  }
+
   get canUndo(): boolean {
     return (this.book?.canUndo ?? false) || this.inFlight > 0;
   }
@@ -1300,6 +1305,8 @@ export class SheetEditorView {
         void this.copy(name === 'cut');
       });
     }
+    documentField(this.cellEditor);
+    documentField(this.formulaInput);
     this.cellEditor.addEventListener('keydown', (e) => this.editorKey(e));
     this.cellEditor.addEventListener('input', () => {
       this.formulaInput.value = this.cellEditor.value;

@@ -47,6 +47,13 @@ export type Jump = { source: string; paragraph?: number; find: string; place?: {
 /** A picture edited away from its document (see `editPicture`), put in place of the old one once the document is open again. */
 export type EditedPicture = { source: string; at: { paragraph: number; offset: number }; bytes: Uint8Array; ext: string; aspect: number };
 /**
+ * A document File › New is making: how many documents have opened for it so far, and how many it takes (a conversion opens a blank, then
+ * what it becomes). `asked`: its open has been asked for, so any other document that opens after that has taken its place.
+ * `current`: whether nothing else has been asked for in its pane since; a New overtaken is given up, so it never opens over what came after it.
+ */
+export type Making = { opens: number; needs: number; asked: boolean; readonly pane: string; current(): boolean };
+
+/**
  * What an open is for, besides the document: the source it was asked for by (taken as the session's `viewKey`), and where to go or what to say
  * once it is open. Handed to `openSource` or in `OpenOptions.ask`, and taken by `beginOpen` into the document (`OpenDocument.asked`).
  */
@@ -65,11 +72,15 @@ export type OpenAsk = {
   notice?: string;
   /** A drawing was just embedded in it (a Markdown note's Insert › Drawing): the drawings it had before, so the new one is opened for drawing once it shows. */
   newDrawing?: Set<string>;
+  /** The File › New that is making it, for what is typed meanwhile. */
+  making?: Making;
   /** The document pane it opens in, by its session's id (Open to the Side, a pane brought back after a restart); none: the active one. */
   pane?: string;
 };
 
 export interface OpenDocument {
+  /** The File › New that made it (see `Making`). */
+  making?: Making;
   /** Its id among the documents saved in this browser (null until first saved). */
   localId: string | null;
   /** When its oldest unsaved edit was made (performance.now()), or 0 when everything is saved. */

@@ -123,8 +123,19 @@ export function focusTextInput(input: HTMLTextAreaElement): void {
   else input.focus({ preventScroll: true });
 }
 
+/** The textareas wired by `attachTextInput`: a key or text that comes to one is for the open document. */
+const editorInputs = new WeakSet<object>();
+export const isEditorInput = (target: unknown): boolean => typeof target === 'object' && target !== null && editorInputs.has(target);
+
+/** Fields of the browser's own that are part of the document all the same (a cell being typed in). */
+const documentFields = new WeakSet<object>();
+export const documentField = (field: HTMLElement): void => void documentFields.add(field);
+/** Whether what is typed in `target` goes into the open document. */
+export const isDocumentField = (target: unknown): boolean => isEditorInput(target) || (typeof target === 'object' && target !== null && documentFields.has(target));
+
 /** Wires the textarea an editor keeps focus in: typed text, input methods, copy, cut and paste. Key presses are the editor's (see `editKey`). */
 export function attachTextInput(input: HTMLTextAreaElement, h: TextInputHandlers): void {
+  editorInputs.add(input);
   // Typed text arrives as input events (after keyboard layouts, dead keys and input methods have done their work), never as raw key presses.
   input.addEventListener('beforeinput', (e) => {
     if (e.isComposing || e.inputType === 'insertCompositionText') return;

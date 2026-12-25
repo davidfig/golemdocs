@@ -8,7 +8,7 @@ test.beforeEach(({ page }) => statusBarOn(page));
 
 const LINES = 150_000;
 const FIRST = 'שלום مرحبا สวัสดี नमस्ते ⇒ 𐌰';
-const BIG = Buffer.from([FIRST, ...Array.from({ length: LINES - 1 }, (_, i) => `Line ${i + 2} the quick brown fox`)].join('\n') + '\n', 'utf8');
+const BIG = Buffer.from([FIRST, ...Array.from({ length: LINES - 1 }, (_, i) => `Line ${i + 2} the quick brown fox`)].join('\n'), 'utf8');
 
 test('a line in other scripts is drawn from the script pages', async ({ app, page }) => {
   await openBigFile(app, 'scripts.txt', BIG, LINES);

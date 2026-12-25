@@ -26,10 +26,10 @@ async function scene(text: string, columns = 10): Promise<{ scene: LineScene; in
 
 test('rows are estimated from the length of each line and laying a line out corrects them', async () => {
   const { scene: s } = await scene('short\n' + 'x'.repeat(35) + '\nend\n', 10);
-  assert.equal(s.totalRows, 1 + 4 + 1);
+  assert.equal(s.totalRows, 1 + 4 + 1 + 1); // the last, empty line is after the final line ending
   assert.equal(s.top(2), 5 * LINE);
   // The estimate goes by bytes (never fewer than characters), so wide characters, which are three bytes and two cells, are over-counted.
-  const wide = await scene('日本語日本語日本語日本語日本語\n', 10);
+  const wide = await scene('日本語日本語日本語日本語日本語', 10);
   wide.scene.rebuild(); // back to the estimate
   assert.equal(wide.scene.totalRows, 5); // 45 bytes
   assert.equal(wide.scene.settle(0), -2); // thirty cells: really three
@@ -43,11 +43,11 @@ test('the entry at a height, and the row in it', async () => {
   assert.deepEqual(s.locate(LINE * 1.5), { entry: 1, within: 0 });
   assert.deepEqual(s.locate(LINE * 3.2), { entry: 1, within: 2 });
   assert.deepEqual(s.locate(LINE * 4.2), { entry: 2, within: 0 });
-  assert.deepEqual(s.locate(1e9), { entry: 2, within: 0 });
+  assert.deepEqual(s.locate(1e9), { entry: 3, within: 0 });
 });
 
 test('without wrapping every line is one row and the content is as wide as the widest line seen', async () => {
-  const { scene: s } = await scene('abc\n' + 'x'.repeat(200) + '\n');
+  const { scene: s } = await scene('abc\n' + 'x'.repeat(200));
   s.wrap = false;
   s.rebuild();
   assert.equal(s.totalRows, 2);
@@ -74,7 +74,7 @@ test('a caret box and a click agree', async () => {
 test('a click above, below and beyond the text lands at the start, the end, and the end of the line', async () => {
   const { scene: s } = await scene('abc\ndef\n');
   assert.deepEqual(s.pointAt(0, -50), { line: 0, col: 0 });
-  assert.deepEqual(s.pointAt(0, 1e6), { line: 1, col: 3 });
+  assert.deepEqual(s.pointAt(0, 1e6), { line: 2, col: 0 });
   assert.deepEqual(s.pointAt(1e6, LINE * 0.5), { line: 0, col: 3 });
   assert.deepEqual(s.pointAt(-1e6, LINE * 0.5), { line: 0, col: 0 });
 });

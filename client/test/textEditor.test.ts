@@ -15,12 +15,12 @@ async function indexOf(text: string): Promise<LineIndex> {
 
 const all = (index: LineIndex) => Array.from({ length: index.count }, (_, i) => lineText(index, i).text);
 
-test('lines are found for \\n, \\r\\n, a missing final newline, blank lines and \\r alone', async () => {
-  assert.deepEqual(all(await indexOf('a\nb\nc\n')), ['a', 'b', 'c']);
+test('lines are found for \\n, \\r\\n, with and without a final newline (which starts an empty line), blank lines and \\r alone', async () => {
+  assert.deepEqual(all(await indexOf('a\nb\nc\n')), ['a', 'b', 'c', '']);
   assert.deepEqual(all(await indexOf('a\r\nb\r\nc')), ['a', 'b', 'c']);
   assert.deepEqual(all(await indexOf('a\n\n\nb')), ['a', '', '', 'b']);
-  assert.deepEqual(all(await indexOf('\n')), ['']);
-  assert.deepEqual(all(await indexOf('one\rtwo\rthree\r')), ['one', 'two', 'three']);
+  assert.deepEqual(all(await indexOf('\n')), ['', '']);
+  assert.deepEqual(all(await indexOf('one\rtwo\rthree\r')), ['one', 'two', 'three', '']);
   assert.deepEqual(all(await indexOf('mixed\r\nendings\nhere')), ['mixed', 'endings', 'here']);
   const empty = await indexOf('');
   assert.equal(empty.count, 0);

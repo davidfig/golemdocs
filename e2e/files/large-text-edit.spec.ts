@@ -11,7 +11,7 @@ test.beforeEach(({ page }) => statusBarOn(page));
 const LINES = 150_000;
 
 /** ~9 MB of numbered lines. */
-const BIG = Buffer.from(Array.from({ length: LINES }, (_, i) => `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`).join('\n') + '\n', 'utf8');
+const BIG = Buffer.from(Array.from({ length: LINES }, (_, i) => `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`).join('\n'), 'utf8');
 
 const open = (app: Parameters<typeof openBigFile>[0], name = 'big.txt', buffer: Buffer = BIG) => openBigFile(app, name, buffer, LINES);
 
@@ -135,7 +135,7 @@ test('the edited file downloads with the changes, and nothing else changed', asy
 // (it timed out when the machine was busy) and says nothing more about "one step that can be undone".
 const MARKED = 200;
 const BIG_MARKED = Buffer.from(
-  Array.from({ length: LINES }, (_, i) => `Line ${i + 1} the ${i < MARKED ? 'marked' : 'quick brown'} fox jumps over the lazy dog ${'.'.repeat(12)}`).join('\n') + '\n',
+  Array.from({ length: LINES }, (_, i) => `Line ${i + 1} the ${i < MARKED ? 'marked' : 'quick brown'} fox jumps over the lazy dog ${'.'.repeat(12)}`).join('\n'),
   'utf8',
 );
 
@@ -225,7 +225,7 @@ test('File › Open Selection as Document opens the selected lines as an ordinar
 });
 
 test('without wrapping, the view scrolls sideways to keep the caret in sight', async ({ app, page }) => {
-  const long = Buffer.from(Array.from({ length: LINES }, (_, i) => (i === 0 ? `START ${'0123456789'.repeat(400)} END` : `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`)).join('\n') + '\n', 'utf8');
+  const long = Buffer.from(Array.from({ length: LINES }, (_, i) => (i === 0 ? `START ${'0123456789'.repeat(400)} END` : `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`)).join('\n'), 'utf8');
   await open(app, 'wide.txt', long);
   await page.keyboard.press('Alt+z'); // wrapping off
   await expect.poll(async () => (await state(page)).wrap).toBe(false);

@@ -12,6 +12,7 @@
 - When a document takes a moment to open or be made, the loading screen now shows in place of the one that was open, and typing no longer goes into the old one. Whatever you asked for last is what opens: a slow New no longer opens over a document you have gone on to.
 - A new document shows in the Files sidebar right away. It used to wait until you paused typing.
 - A document moved to one folder and straight away to another, just as it finished uploading, stays in the second folder on your account too.
+- Pressing Enter at the end of the last line of a text file moves the caret to the new line, so what you type next goes there. A file that ends in a line break shows that empty last line.
 - The save status no longer sometimes stays on “Saving…” after a document has reached your account.
 - In Flow view, a new document made while a picture or drawing is open no longer opens zoomed out so far that what you type can’t be seen.
 - With an encrypted folder unlocked, the names of its documents no longer turn into scrambled text for a moment in the Files sidebar and on the Open screen each time one is saved.

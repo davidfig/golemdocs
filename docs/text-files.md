@@ -16,7 +16,8 @@ Windows-1252 (it is saved as UTF-8, which keeps every character).
 
 - **Model.** `pieceTable.ts` keeps the text as pieces of two never-changed buffers (the file as opened, and one edits append
   to); an edit swaps a few pieces and copies no text, and undo puts the removed pieces back by reference. `lineIndex.ts`
-  gives each line's start; `reindex(at, removeLength, insertLength)` rescans only the lines an edit touched and moves the
+  gives each line's start (a line ending at the very end of the file starts one more, empty line, so the caret has a line to
+  be on after Enter there; an empty file has no lines); `reindex(at, removeLength, insertLength)` rescans only the lines an edit touched and moves the
   rest by the change in length. Measured in Node on a 46 MB, 500,000-line log: a keystroke 0.22 ms and Enter 0.26 ms
   (budget 5 ms), Replace All over 500,000 matches 0.46 s plus 0.05 s to index the result (budget 2 s), the file as UTF-8 4 ms
   and as UTF-16 0.22 s (budget 1 s). Memory with edits was not measured in a browser: a Replace All briefly holds the old and

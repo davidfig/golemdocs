@@ -163,7 +163,7 @@ test('a change reports the lines it touched and whether there are more or fewer'
   await doc.index.build();
   const split = doc.replace(1, 0, bytes('\n'));
   assert.deepEqual([split?.firstLine, split?.lineDelta], [0, 1]);
-  assert.equal(doc.index.count, 4);
+  assert.equal(doc.index.count, 5);
   const join = doc.replace(1, 1, new Uint8Array(0));
   assert.equal(join?.lineDelta, -1);
   const inside = doc.replace(0, 0, bytes('zz'));
@@ -178,10 +178,10 @@ test('a rewritten text can be swapped in, and undone and redone, without losing 
   await rewritten.index.build();
   doc.swap({ table: rewritten.table, index: rewritten.index });
   assert.equal(text(doc.table.flatten()), 'REWRITTEN\n');
-  assert.equal(doc.index.count, 1);
+  assert.equal(doc.index.count, 2);
   doc.undo();
   assert.equal(text(doc.table.flatten()), '0 one\ntwo\n');
-  assert.equal(doc.index.count, 2);
+  assert.equal(doc.index.count, 3);
   doc.undo();
   assert.equal(text(doc.table.flatten()), 'one\ntwo\n');
   doc.redo();
@@ -195,12 +195,12 @@ test('editing a 500,000-line file touches only the lines around the edit', async
   for (let i = 0; i < 500_000; i++) big.set(line, i * line.length);
   const doc = new TextDocument(big);
   await doc.index.build();
-  assert.equal(doc.index.count, 500_000);
+  assert.equal(doc.index.count, 500_001); // the last is empty, after the final line ending
   const started = performance.now();
   for (let i = 0; i < 200; i++) doc.replace(40_000_000 + i, 0, bytes('k'), 'type');
   doc.replace(40_000_300, 0, bytes('\n'));
   const elapsed = performance.now() - started;
-  assert.equal(doc.index.count, 500_001);
+  assert.equal(doc.index.count, 500_002);
   assert.equal(lineText(doc.index, 399_999).text.startsWith('x'), true);
   assert.equal(lineText(doc.index, 400_000).text.startsWith('kkk'), true);
   // Coverage instrumentation makes hot loops about 20 times slower; rescanning every line would still be far beyond this.

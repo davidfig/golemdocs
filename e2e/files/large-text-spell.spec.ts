@@ -8,7 +8,7 @@ test.beforeEach(({ page }) => statusBarOn(page));
 
 const LINES = 150_000;
 const filler = (i: number) => `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`;
-const make = (first: string) => Buffer.from([first, ...Array.from({ length: LINES - 1 }, (_, i) => filler(i + 1))].join('\n') + '\n', 'utf8');
+const make = (first: string) => Buffer.from([first, ...Array.from({ length: LINES - 1 }, (_, i) => filler(i + 1))].join('\n'), 'utf8');
 
 test('a misspelled word is marked, and the right-click menu replaces it with a suggestion', async ({ app, page }) => {
   await openBigFile(app, 'prose.txt', make('This sentense has a mispelled word.'), LINES);

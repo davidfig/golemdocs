@@ -8,7 +8,7 @@ test.beforeEach(({ page }) => statusBarOn(page));
 
 const LINES = 150_000;
 const FAMILY = '👨‍👩‍👧‍👦';
-const BIG = Buffer.from([`go ${FAMILY}${'🇯🇵'} end`, ...Array.from({ length: LINES - 1 }, (_, i) => `Line ${i + 2} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`)].join('\n') + '\n', 'utf8');
+const BIG = Buffer.from([`go ${FAMILY}${'🇯🇵'} end`, ...Array.from({ length: LINES - 1 }, (_, i) => `Line ${i + 2} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`)].join('\n'), 'utf8');
 
 test('an emoji sequence is one character of two cells', async ({ app, page }) => {
   await openBigFile(app, 'emoji.txt', BIG, LINES);

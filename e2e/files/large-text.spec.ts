@@ -17,7 +17,7 @@ function bigText(): Buffer {
     const tail = NEEDLES.includes(n) ? 'NEEDLE-XYZ here' : 'the quick brown fox jumps over the lazy dog';
     out.push(`Line ${n} ${tail} ${'.'.repeat(12)}`);
   }
-  return Buffer.from(out.join('\n') + '\n', 'utf8');
+  return Buffer.from(out.join('\n'), 'utf8');
 }
 
 const BIG = bigText();

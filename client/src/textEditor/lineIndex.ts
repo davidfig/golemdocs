@@ -1,8 +1,10 @@
 // Where each line of a big text file starts, found without turning the file into strings. The file stays
 // bytes; lines are found by looking for the line ending (\n, with a \r before it dropped; a file with no \n
-// but some \r is split at those). Building is done in slices that give the page back its turn, so the
-// first lines can be shown while the rest is still being found. Once built, an edit updates only the lines
-// it touched (`reindex`), so typing in a 50 MB file does not look at the rest of it.
+// but some \r is split at those). A line ending at the very end of the file starts one more, empty line, which is
+// where the caret goes when Enter is pressed there; only an empty file has no lines. Building is done in slices
+// that give the page back its turn, so the first lines can be shown while the rest is still being found. Once
+// built, an edit updates only the lines it touched (`reindex`), so typing in a 50 MB file does not look at the
+// rest of it.
 
 import { PieceTable } from './pieceTable.ts';
 
@@ -89,8 +91,7 @@ export class LineIndex {
       const at = table.indexOf(separator, position);
       if (at < 0) break;
       position = at + 1;
-      // A line ending at the very end of the file ends the last line; it doesn't start another.
-      if (position < length) this.add(position);
+      this.add(position);
       if (this.lines % 2048 === 0 && performance.now() - sliceStart > this.sliceMs) {
         this.scanned = position;
         onProgress?.(this);
@@ -109,8 +110,6 @@ export class LineIndex {
     const { table } = this;
     const from = this.starts[line];
     let to = line + 1 < this.lines ? this.starts[line + 1] - 1 : table.length;
-    // The last line: a final line ending is not part of it.
-    if (line + 1 >= this.lines && to > from && table.byteAt(to - 1) === this.separator) to--;
     if (this.separator === 10 && to > from && table.byteAt(to - 1) === 13) to--;
     return { from, to };
   }
@@ -143,16 +142,18 @@ export class LineIndex {
     const regionStart = this.lines ? this.starts[first] : 0;
     const oldEnd = this.lines ? (last + 1 < this.lines ? this.starts[last + 1] : oldLength) : 0;
     const regionEnd = oldEnd + delta;
+    // With no lines after the region, a line ending at its end starts the empty last line (and an emptied last line is still one).
+    const toEnd = last + 1 >= this.lines;
     const found: number[] = [];
-    if (regionStart < regionEnd) {
+    if (newLength > 0) {
       found.push(regionStart);
       let position = regionStart;
       while (position < regionEnd) {
         const sep = table.indexOf(separator, position);
         if (sep < 0 || sep >= regionEnd) break;
         position = sep + 1;
-        // The start at the region's end is the next line's, which is already in the list.
-        if (position < regionEnd) found.push(position);
+        // The start at the region's end is the next line's, which is already in the list if there is one.
+        if (position < regionEnd || toEnd) found.push(position);
       }
     }
     const removed = last - first + 1;

@@ -7,7 +7,7 @@ import { clickAt, expectLine, openBigFile, statusBarOn } from '../files/large-he
 test.beforeEach(({ page }) => statusBarOn(page));
 
 const LINES = 150_000;
-const BIG = Buffer.from(Array.from({ length: LINES }, (_, i) => `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`).join('\n') + '\n', 'utf8');
+const BIG = Buffer.from(Array.from({ length: LINES }, (_, i) => `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`).join('\n'), 'utf8');
 
 /** Fires an input event at the focused textarea, as a phone keyboard does. */
 const inputEvent = (page: import('@playwright/test').Page, inputType: string, data?: string) =>

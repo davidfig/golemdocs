@@ -10,7 +10,7 @@ import { newPerson, waitForCloudDoc } from './helpers';
 test.use({ trace: 'off' });
 
 const LINES = 150_000;
-const BIG = Buffer.from(Array.from({ length: LINES }, (_, i) => `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`).join('\n') + '\n', 'utf8');
+const BIG = Buffer.from(Array.from({ length: LINES }, (_, i) => `Line ${i + 1} the quick brown fox jumps over the lazy dog ${'.'.repeat(12)}`).join('\n'), 'utf8');
 
 test('an edited large file is uploaded and opens again from the account in the large-text editor', async ({ browser }) => {
   const person = await newPerson(browser, 'large');

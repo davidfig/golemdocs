@@ -71,10 +71,46 @@ test('a word away follows the rich editor: over the word and the spaces after it
 test('typing replaces the selection, and a pasted line break becomes the file\'s own', async () => {
   const doc = await open('one two\r\nthree\r\n');
   assert.equal(run(doc, planInsert(doc.index, range([0, 4], [0, 7]), 'x\ny')), 'one x\r\ny\r\nthree\r\n');
-  assert.equal(doc.index.count, 3);
+  assert.equal(doc.index.count, 4);
   const unix = await open('a\nb');
   assert.equal(run(unix, planInsert(unix.index, caret(0, 1), 'x\r\ny\rz')), 'ax\ny\nz\nb');
   assert.equal(planInsert(unix.index, caret(0, 0), ''), null);
+});
+
+test('Enter at the end of the text starts a line that what is typed next goes on, and undo and redo follow', async () => {
+  for (const [source, entered, after] of [
+    ['Hello', 'Hello\n', 'Hello\nthere'],
+    ['one\r\ntwo', 'one\r\ntwo\r\n', 'one\r\ntwo\r\nthere'],
+    ['one\rtwo', 'one\rtwo\r', 'one\rtwo\rthere'],
+    ['one\ntwo\n', 'one\ntwo\n\n', 'one\ntwo\n\nthere'],
+  ]) {
+    const doc = await open(source);
+    const lines = doc.index.count;
+    const end = docEnd(doc.index);
+    const enter = planInsert(doc.index, { anchor: end, focus: end }, '\n')!;
+    assert.equal(run(doc, enter), entered);
+    const at = posOf(doc.index, enter.caret);
+    assert.deepEqual(at, { line: lines, col: 0 }, JSON.stringify(source));
+    assert.deepEqual(docEnd(doc.index), at);
+    const typed = planInsert(doc.index, { anchor: at, focus: at }, 'there')!;
+    assert.equal(run(doc, typed), after);
+    assert.deepEqual(posOf(doc.index, typed.caret), { line: lines, col: 5 });
+    // Undone, the caret is back on the empty line, which is still there; undone again, at the end of the line above.
+    assert.deepEqual(posOf(doc.index, doc.undo()!.caret), at);
+    assert.deepEqual(posOf(doc.index, doc.undo()!.caret), end);
+    assert.equal(doc.index.count, lines);
+    assert.deepEqual(posOf(doc.index, doc.redo()!.caret), at);
+    assert.deepEqual(posOf(doc.index, doc.redo()!.caret), { line: lines, col: 5 });
+    assert.equal(text(doc.table.flatten()), after);
+  }
+});
+
+test('Backspace on the empty last line takes the final line ending away, and Delete before it does too', async () => {
+  const back = await open('ab\r\n');
+  assert.equal(run(back, planBackspace(back.index, caret(1, 0))), 'ab');
+  assert.equal(back.index.count, 1);
+  const del = await open('ab\n');
+  assert.equal(run(del, planDelete(del.index, caret(0, 2))), 'ab');
 });
 
 test('Backspace deletes a character, a selection, or the break before the line', async () => {

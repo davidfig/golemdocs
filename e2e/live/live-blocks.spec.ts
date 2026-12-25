@@ -474,7 +474,8 @@ test('Insert › Live Block counts a folder’s words against a goal, in the lin
   await dialog.getByRole('spinbutton', { name: 'Goal' }).fill('50000');
   await expect(dialog.locator('.wm-live-address')).toHaveText('![[@count:Vault/Novel?goal=50000]]');
   await dialog.getByRole('button', { name: 'Insert', exact: true }).click();
-  await expect.poll(() => app.text(), { timeout: 20_000 }).toContain('Words so far: 9 / 50,000');
+  // Read without selecting: the block arrives a moment after the dialog closes, and would replace a selection made by app.text().
+  await expect.poll(() => page.evaluate(() => window.golem.doc.text()), { timeout: 20_000 }).toContain('Words so far: 9 / 50,000');
   const file = await app.download(() => app.menu('File', 'Download'));
   expect(file.text).toMatch(/Words so far: <!-- golem:live @count:Vault\/Novel\?goal=50000 by=[0-9a-f]{24} stamp=/);
 });

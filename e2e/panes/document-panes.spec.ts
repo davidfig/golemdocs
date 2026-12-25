@@ -268,17 +268,18 @@ test.describe('Several document panes', () => {
 
   test('each pane keeps the view of its own kind of file: a Markdown note in Flow beside a Word document in Print Layout', async ({ app, page }) => {
     await withSavedDocument(app, 'Side F');
-    const viewIn = async (index: number): Promise<string> => {
+    // The view follows a moment after the pane becomes the active one.
+    const expectView = async (index: number, view: string): Promise<void> => {
       await clickPane(page, index);
       await expect.poll(async () => (await documentPanes(page))[index]!.active).toBe(true);
-      return page.evaluate(() => window.golem.state().viewMode);
+      await expect.poll(() => page.evaluate(() => window.golem.state().viewMode)).toBe(view);
     };
-    expect(await viewIn(0)).toBe('print');
+    await expectView(0, 'print');
     await row(page, 'Side F').click({ modifiers: ['Alt'] });
     await expect.poll(() => titles(page), { timeout: 15_000 }).toEqual(['Welcome to Golem Docs', 'Side F.md']);
     await app.idle();
-    expect(await viewIn(1)).toBe('flow');
-    expect(await viewIn(0)).toBe('print');
+    await expectView(1, 'flow');
+    await expectView(0, 'print');
   });
 
   test('a workbook opens to the side, and after a reload both panes show it from its first cell', { tag: '@heavy' }, async ({ app, page }) => {

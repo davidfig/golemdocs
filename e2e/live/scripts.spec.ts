@@ -124,6 +124,8 @@ test('a note showing a script’s result is updated when a note the script reads
   await app.type('Spice. ');
   await expect.poll(async () => {
     await openFile(app, page, 'Reading.md');
+    // Already open: it is shown at once, but its text can't be read until the page has caught up.
+    await expect.poll(() => app.text(), { timeout: 5_000 }).not.toBe('');
     return app.text();
   }, { timeout: 60_000, intervals: [3_000] }).toContain('Spice. A desert planet.');
 });

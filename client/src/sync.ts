@@ -83,6 +83,17 @@ export function hasUnsentChanges(local: SavedInfo): boolean {
   return !local.cloudId || local.updatedAt > (local.cloudSyncedAt ?? 0);
 }
 
+/** How long a new document stored only to be listed is left out of the uploads: its first save, which sends it, is at most 10 seconds away. */
+export const FIRST_SAVE_MS = 30_000;
+
+/**
+ * Whether a copy is a new document's blank, stored a moment ago only so that it is listed. Its first save is on its way and uploads it. One
+ * that never got that save (the page went away) is uploaded like any other once `FIRST_SAVE_MS` has passed.
+ */
+export function waitsForFirstSave(local: SavedInfo, now = Date.now()): boolean {
+  return local.blank === 'listed' && now - local.updatedAt < FIRST_SAVE_MS;
+}
+
 /**
  * This tab's copies being made in the account, by browser copy id: what was sent, and when; once the upload has answered, the document
  * it made (`made`), until a listing has the copy linked to it.

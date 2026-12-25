@@ -493,3 +493,20 @@ test('New › .png, on to another pane, and that pane closed: the picture is sti
   await expect.poll(async () => paneTitles(page), { timeout: 15_000 }).toEqual([expect.stringMatching(/\.png$/)]);
   await expect(page.locator('.wm-loading:visible')).toHaveCount(0);
 });
+
+for (const [search, option] of [
+  ['docx', 'Word Document (.docx)'],
+  ['png', 'PNG Image (.png)'],
+] as const)
+  test(`${option} asked for in a pane that is then closed: the pane that is left takes typing at once`, async ({ app, page }) => {
+    const [, other] = await twoPanes(app, page);
+    await clickPane(page, other);
+    await slowStore(page, 1500);
+    await newOfType(page, search, option);
+    await page.keyboard.type('lost');
+    await app.menu('Window', 'Close Pane');
+    await expect.poll(async () => (await paneTitles(page)).length).toBe(1);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' and more');
+    await expect.poll(async () => (await app.outline())?.map((p) => p.text), { timeout: 5000 }).toEqual([expect.stringMatching(/^\w+ and more$/)]);
+  });

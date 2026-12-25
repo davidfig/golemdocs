@@ -72,6 +72,8 @@ export type OpenAsk = {
   notice?: string;
   /** A drawing was just embedded in it (a Markdown note's Insert › Drawing): the drawings it had before, so the new one is opened for drawing once it shows. */
   newDrawing?: Set<string>;
+  /** What opens is still a new document's blank: stored as one (`SavedInfo.blank`), or made from one. A New's own first document always is. */
+  blank?: boolean;
   /** The File › New that is making it, for what is typed meanwhile. */
   making?: Making;
   /** The document pane it opens in, by its session's id (Open to the Side, a pane brought back after a restart); none: the active one. */
@@ -98,6 +100,10 @@ export interface OpenDocument {
    * and edits go to the cloud directly (or through the room), never to a copy of it here.
    */
   shared: { id: string; role: 'editor' | 'viewer'; dirty: boolean; uploading: boolean; error: string | null; known?: Set<string> } | null;
+  /** Made with New, with nothing changed in it since: what is saved of it is a blank (`SavedInfo.blank`). */
+  blank?: boolean;
+  /** It has been in a room shared with others: it may hold what they typed, so nothing saved of it is taken for a blank, a save asked for before it joined included. */
+  sharedOnce?: boolean;
   /** The folder a new document goes in when it is first saved (null: the top level). */
   newFolder: string | null;
   /** Its name, as the title shows it and it is saved under. */

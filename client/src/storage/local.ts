@@ -42,6 +42,13 @@ export interface SavedInfo {
    * from the bytes on every save of a `.md`; absent on copies saved before it was kept (main.ts checks those once) and on anything else.
    */
   conversation?: boolean;
+  /**
+   * The blank a New starts from, as nothing has been typed in it yet: no version is kept of it when a save replaces it. `listed`: stored
+   * only so that it is listed, a moment before its first save (see `waitsForFirstSave` in ../sync.ts); `saved`: saved like any other.
+   */
+  blank?: 'listed' | 'saved';
+  /** The account's version (`cloudUpdatedAt`) that is such a blank: the account is told not to keep it when a save replaces it. */
+  cloudBlank?: number;
 }
 
 /** A first-page thumbnail, and which save of the document it shows. */
@@ -247,6 +254,8 @@ interface WriteInput {
   decrypt?: true;
   /** No version is kept of what this save replaces (a conversion: it would be the copy in the other form). */
   noVersion?: true;
+  /** These bytes are a new document's blank (`SavedInfo.blank`). Absent, the copy is one no more. */
+  blank?: 'listed' | 'saved';
   /** Set by `sealed`: whether the bytes and name are sealed. */
   encrypted?: boolean;
 }
@@ -409,6 +418,9 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
   };
   if (input.journal) info.journal = input.journal;
   else delete info.journal;
+  // Over something that is no blank it is none, whatever the page thinks: another tab, the vault or the account wrote there meanwhile.
+  if (input.blank && (!existing || existing.blank)) info.blank = input.blank;
+  else delete info.blank;
   if (input.encrypted) {
     info.encrypted = true;
     if (input.wrappedKey) info.wrappedKey = input.wrappedKey;
@@ -458,9 +470,9 @@ export function saveFromCloudIfSent(input: WriteInput & { cloudId: string; cloud
 
 /**
  * Records that the saved copy as of `syncedAt` (its `updatedAt` when it was read for upload) is
- * what's in the cloud. Saves made while it was uploading stay out of sync. A `name` renames it.
+ * what's in the cloud. Saves made while it was uploading stay out of sync. A `name` renames it; `blank`: what was sent is a new document's blank.
  */
-export async function markSynced(id: string, sync: { cloudId: string; syncedAt: number; cloudUpdatedAt?: number; name?: string; syncedHashes?: readonly string[]; base?: Uint8Array }): Promise<void> {
+export async function markSynced(id: string, sync: { cloudId: string; syncedAt: number; cloudUpdatedAt?: number; name?: string; syncedHashes?: readonly string[]; base?: Uint8Array; blank?: boolean }): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([META, MANIFESTS, BASES], 'readwrite');
   const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
@@ -468,8 +480,10 @@ export async function markSynced(id: string, sync: { cloudId: string; syncedAt: 
     // The chunks the cloud copy now has, for the next upload to leave out.
     const manifest = sync.syncedHashes ? ((await done(tx.objectStore(MANIFESTS).get(id))) as StoredManifest | undefined) : undefined;
     if (manifest) tx.objectStore(MANIFESTS).put({ ...manifest, syncedHashes: [...sync.syncedHashes!] }, id);
+    const { cloudBlank: _was, ...rest } = info;
     tx.objectStore(META).put({
-      ...info,
+      ...rest,
+      ...(sync.blank && sync.cloudUpdatedAt !== undefined && { cloudBlank: sync.cloudUpdatedAt }),
       ...(sync.name !== undefined && { name: sync.name }),
       cloudId: sync.cloudId,
       cloudSyncedAt: sync.syncedAt,
@@ -874,7 +888,7 @@ async function versionDue(db: IDBDatabase, id: string, nextSize: number): Promis
       done(tx.objectStore(HISTORY).get(id)) as Promise<LocalVersion[] | undefined>,
       done(tx.objectStore(MANIFESTS).get(id)) as Promise<StoredManifest | undefined>,
     ]);
-    if (!info) return null;
+    if (!info || info.blank) return null;
     const kept = list ?? [];
     if (kept.some((v) => v.version === info.updatedAt)) return null;
     const lastAt = kept.length ? Math.max(...kept.map((v) => v.version)) : null;
@@ -1166,7 +1180,7 @@ export async function rebaseSaved(id: string, change: { seenUpdatedAt: number; b
   const db = await openDb();
   const before = await getSaved(id);
   if (!before || before.info.updatedAt !== change.seenUpdatedAt) return false;
-  await keepWhole(db, id, before.info, before.bytes);
+  if (!before.info.blank) await keepWhole(db, id, before.info, before.bytes);
   const tx = db.transaction([META, BYTES, MANIFESTS, BASES], 'readwrite');
   const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
   const chunked = (await done(tx.objectStore(MANIFESTS).get(id))) !== undefined;
@@ -1174,7 +1188,8 @@ export async function rebaseSaved(id: string, change: { seenUpdatedAt: number; b
     await finished(tx);
     return false;
   }
-  tx.objectStore(META).put({ ...info, size: change.bytes.byteLength, updatedAt: Math.max(Date.now(), info.updatedAt + 1), cloudUpdatedAt: change.cloudUpdatedAt } satisfies SavedInfo);
+  const { blank: _was, ...rest } = info;
+  tx.objectStore(META).put({ ...rest, size: change.bytes.byteLength, updatedAt: Math.max(Date.now(), info.updatedAt + 1), cloudUpdatedAt: change.cloudUpdatedAt } satisfies SavedInfo);
   tx.objectStore(BYTES).put(own(change.bytes), id);
   keepBase(tx, id, change.base, change.cloudUpdatedAt);
   await finished(tx);

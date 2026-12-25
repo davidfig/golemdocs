@@ -65,7 +65,7 @@ import { settingsProfile, stopSettingsSync, syncSettings, type SyncedKey } from 
 import { rereadDrawingOptions } from './ui/drawingOptions.ts';
 import { fillsScreen, isFullScreen, onFillsScreenChange, onFullScreenChange, rereadFullScreenOptions, toggleFullScreen } from './ui/fullScreen.ts';
 import { activeMode, modeName, modeValue, onModesChange, rereadModes, setModeValue } from './ui/modes.ts';
-import { forgetCatalogue, forgetInCatalogue, hasUnsentChanges, isSharedWithMe, loadLocalLibrary, localCopies, putDocInCatalogue, sharedEntry, type LibraryEntry } from './sync.ts';
+import { FIRST_SAVE_MS, forgetCatalogue, forgetInCatalogue, hasUnsentChanges, isSharedWithMe, loadLocalLibrary, localCopies, putDocInCatalogue, sharedEntry, waitsForFirstSave, type LibraryEntry } from './sync.ts';
 import { traced } from './quietRunner.ts';
 import { capturePageThumbnail, drawPages, pictureLayout, readPage, textThumbnail } from './thumbnail.ts';
 import { CommentsPanel, type CommentInfo } from './ui/commentsPanel.ts';
@@ -1078,6 +1078,8 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     asked: ask,
     ...(ask.notice && { notice: ask.notice }),
     ...(ask.making && { making: ask.making }),
+    // Once anything is changed in it, it is one no more (`documentEdited`).
+    blank: ask.blank || ask.making?.opens === 1,
     name,
     kind: kindOfSource(source),
     ...(options.detour && { detour: true }),
@@ -1172,13 +1174,17 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     const latest = openTicket();
     const sameDocument = (!!options.localId && options.localId === session.doc.localId) || (!!options.shared && options.shared.id === session.doc.shared?.id);
     const known = options.pdfPassword ?? (sameDocument ? session.doc.pdfPassword : undefined);
-    void pdfPasswordFor(source.name, source.kind, new Uint8Array(source.bytes), known, () => uncover(pane)).then(
+    void pdfPasswordFor(source.name, source.kind, new Uint8Array(source.bytes), known, () => latest() && uncover(pane)).then(
       (unlocked) => {
         if (!latest()) return;
         if (unlocked) open(source, { ...options, pdfChecked: true, pdfPassword: unlocked.password });
         else setStatus(t('dialogs.pdfPassword.cancelled', { name: source.name }));
       },
-      (e: unknown) => latest() && void reportOpenFailure((e as Error).message),
+      (e: unknown) => {
+        if (!latest()) return;
+        uncover(pane);
+        void reportOpenFailure((e as Error).message);
+      },
     );
     return;
   }
@@ -1337,7 +1343,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
         checkLive(s.doc.localId);
       }
       // A file the person added is kept in the document store as soon as it is open, edited or not.
-      else if (options.store && opening === s.doc) documentEdited(s);
+      else if (options.store && opening === s.doc) keepOpened(s);
     },
     journal(seq, ops) {
       const journal = opening.journal;
@@ -1387,8 +1393,8 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       paneOf(s)().editors.pointers?.update(list);
     },
     remoteEdit() {
-      // Other people's edits are part of this document too, so they're kept in this browser.
-      documentEdited();
+      // Other people's edits are part of this document too, so they're kept in this browser. Its own, whichever pane has the keyboard.
+      if (opening === s.doc) documentEdited(s);
     },
     review(review) {
       reviewChanged(opening, review);
@@ -1606,6 +1612,11 @@ function roomStateChanged(state: RoomState, s: DocumentSession = session): void 
   const was = doc.room;
   doc.room = state;
   if (state.mode === 'shared') doc.journal?.clear(); // the room holds the edits now
+  // What the others typed is in it, whatever this browser's copy was: never taken for a new document's blank.
+  if (state.mode === 'shared') {
+    doc.sharedOnce = true;
+    doc.blank = false;
+  }
   // Someone joined while the Markdown source shows: it goes back to the document now, before their edits arrive under it.
   if (state.mode === 'shared' && s.markdownSource?.doc === doc && shown) void leaveMarkdownSource();
   if (shown) screenReader.room(state.people.filter((p) => !p.me).map((p) => p.name));
@@ -2230,8 +2241,14 @@ let saving: Promise<unknown> = Promise.resolve();
 let savesInFlight = 0;
 
 
-/** Schedules a save for once editing pauses. */
+/** The document was edited: it is saved once editing pauses. */
 function documentEdited(s: DocumentSession = session): void {
+  s.doc.blank = false;
+  saveSoon(s);
+}
+
+/** Schedules a save for once editing pauses. */
+function saveSoon(s: DocumentSession): void {
   if (s.doc.inPlace) return;
   s.thumbnailQuiet.touch();
   if (s.doc.detour) {
@@ -2248,6 +2265,15 @@ function documentEdited(s: DocumentSession = session): void {
     pageTask('autosave');
     void saveInBrowser(s);
   }, Math.max(0, wait));
+}
+
+/**
+ * A document that has just opened is kept in this browser once editing pauses. One made with New is also stored at once, so it is
+ * listed while its first words are typed; the blank a New is made from isn't, as it is about to become something else.
+ */
+function keepOpened(s: DocumentSession = session): void {
+  if (s.doc.making && s.doc.blank && !halfMade(s.doc) && !s.doc.localId) void saveInBrowser(s, { listing: true });
+  saveSoon(s);
 }
 
 /**
@@ -2775,7 +2801,7 @@ async function connect(lookup: Promise<User | null> = currentUser()): Promise<vo
   await refreshLibrary();
   void connectVault();
   if (account) {
-    uploads.add(...library.local.filter(hasUnsentChanges).map((info) => info.id));
+    queueUnsent();
     void flushUploads();
   }
   showSync();
@@ -3152,13 +3178,28 @@ function connectionChanged(): void {
 window.addEventListener('offline', connectionChanged);
 window.addEventListener('online', connectionChanged);
 
+let queueLater = 0;
+/** Queues what the account hasn't got. A document New has only just listed is left to its first save, and looked at again after that. */
+function queueUnsent(): void {
+  const unsent = library.local.filter(hasUnsentChanges);
+  uploads.add(...unsent.filter((info) => !waitsForFirstSave(info)).map((info) => info.id));
+  clearTimeout(queueLater);
+  if (!unsent.some((info) => waitsForFirstSave(info))) return;
+  queueLater = window.setTimeout(async () => {
+    await library.reloadLocal();
+    if (!account) return;
+    queueUnsent();
+    void flushUploads();
+  }, FIRST_SAVE_MS);
+}
+
 /** Tries the uploads that failed again, now (the button's Try again). */
 async function syncNow(): Promise<void> {
   saveIfEdited();
   await saving;
   uploads.failures.clear();
   uploads.backOnline();
-  uploads.add(...library.local.filter(hasUnsentChanges).map((info) => info.id));
+  queueUnsent();
   showSync();
   await flushUploads();
 }
@@ -3230,7 +3271,7 @@ function renameDocument(input: string, s: DocumentSession = session): string | n
   // A text file is saved under the text editor's name (`fileName`): it is renamed too, or the save would put the old name back.
   editorsOf(s).text.rename(name);
   if (s === session) chrome.update({ documentName: name });
-  documentEdited(s); // saved under the new name, which goes on to the account too
+  saveSoon(s); // saved under the new name, which goes on to the account too
   paneSystem?.refresh();
   return s.doc.name;
 }
@@ -3529,13 +3570,15 @@ function backfillThumbnail(id: string): void {
 let cleared = false;
 
 /** Saves the open document in this browser. Returns its id, or null if that failed. */
-function saveInBrowser(s: DocumentSession = session): Promise<string | null> {
+/** `listing`: a new document stored before anything is typed, only so that it is listed. The save after it is its first, as far as anyone is told. */
+function saveInBrowser(s: DocumentSession = session, { listing = false } = {}): Promise<string | null> {
   clearTimeout(s.autosaveTimer);
   if (cleared || s.doc.detour || s.doc.inPlace) return Promise.resolve(null);
   // What is on screen doesn't have the merge yet: saved now, it would go over it.
-  if (s.doc.merging) return s.doc.merging.then(() => saveInBrowser(s));
+  if (s.doc.merging) return s.doc.merging.then(() => saveInBrowser(s, { listing }));
   const doc = s.doc;
   doc.unsavedSince = 0;
+  const blank = doc.blank ? (listing ? 'listed' : 'saved') : undefined; // as the bytes asked for below are, whatever is typed next
   const name = fileName(s);
   // The session its pane shows by the time the save is written (each open in a pane makes it a new one): whether the document is
   // still there to show what saving did.
@@ -3560,7 +3603,7 @@ function saveInBrowser(s: DocumentSession = session): Promise<string | null> {
       const journal = doc.journal && marked ? { session: doc.journal.session, seq, ...(absorbed && { absorbed }) } : undefined;
       // The undo steps go with the bytes they fit, so Undo still works when the document is next opened here (docs/undo-history.md).
       const undo = marked ? (await marked).undo : undefined;
-      const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: await bytes, owner, folderId, journal, undo });
+      const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: await bytes, owner, folderId, journal, undo, blank: doc.sharedOnce ? undefined : blank });
       if (journal) {
         doc.journal!.saved(info.id, info.updatedAt, seq);
         for (const journalSession of absorbed ?? []) removeJournal(localStorage, info.id, journalSession);
@@ -3590,7 +3633,7 @@ function saveInBrowser(s: DocumentSession = session): Promise<string | null> {
         });
         rememberInUrl(`local:${info.id}`, now);
         // Signed in, the button at the top right says how saving is going; the status bar is the active document's.
-        if (!owner && now === session) setStatus(t('app.savedInBrowser', { name }));
+        if (!owner && !listing && now === session) setStatus(t('app.savedInBrowser', { name }));
       }
       // Shown at once wherever the library is (a new document, or a later save's new order).
       library.putLocal(info);
@@ -3613,7 +3656,7 @@ function saveInBrowser(s: DocumentSession = session): Promise<string | null> {
               putDocInCatalogue(renamed);
             }
           }
-        } else scheduleUpload(info.id);
+        } else if (!listing) scheduleUpload(info.id);
       }
       showSync();
       return info.id;
@@ -3927,8 +3970,8 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
   const cloudId = saved.info.cloudId;
   const source = sourceFromFile(saved.info.name, saved.bytes) ?? { kind: 'docx', name: saved.info.name, bytes: saved.bytes };
   // A huge text file (imported in a ZIP, say) opens in the viewer, as it does from the computer.
-  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask });
-  open(source, { localId: id, cloudId, ask });
+  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask: { ...ask, blank: !!saved.info.blank } });
+  open(source, { localId: id, cloudId, ask: { ...ask, blank: !!saved.info.blank } });
   bringBackEdits(saved.info, source, kept ?? null, undo);
   const doc = session.doc;
   if (cloudId && !doc.roomRequested) {
@@ -4961,6 +5004,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   clearTimeout(session.autosaveTimer);
   const doc = session.doc;
   doc.unsavedSince = 0;
+  const blank = doc.blank && !keepBook ? 'saved' : undefined;
   // Live blocks stay live in the document; a file of a format with no way to mark them holds only their results (docs/live-blocks.md §3).
   const liveEntry = doc.localId ? library.entries.find((e) => e.local?.id === doc.localId) : undefined;
   const liveLost = !KEEPS_LIVE.has(to) && liveEntry ? liveKeeper.mayHaveLive(liveEntry.key).catch(() => false) : Promise.resolve(false);
@@ -4972,7 +5016,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const done = saving.then(async () => {
     const kept = keepBook && doc.localId ? ((await getSavedManifest(doc.localId).catch(() => null)) ?? (await getSaved(doc.localId).catch(() => null))) : null;
     const folderId = kept?.info.folderId;
-    return saveSaved({ id: keepBook ? undefined : (doc.localId ?? undefined), name, bytes: await bytes, owner: account?.id, folderId });
+    return saveSaved({ id: keepBook ? undefined : (doc.localId ?? undefined), name, bytes: await bytes, owner: account?.id, folderId, blank: doc.sharedOnce ? undefined : blank });
   });
   saving = done.catch(() => null);
   let info: SavedInfo;
@@ -4997,7 +5041,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   if (!source) throw new Error(t('app.cannotOpenFormat', { label: FORMATS[to].label }));
   address(new URLSearchParams());
   // So it opens without the password; only a PDF still is one (converted back from a document kept beside its locked original).
-  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice, making: doc.making }, ...(doc.pdfPassword !== undefined && to === 'pdf' && { pdfPassword: doc.pdfPassword }) });
+  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice, making: doc.making, blank: !!info.blank }, ...(doc.pdfPassword !== undefined && to === 'pdf' && { pdfPassword: doc.pdfPassword }) });
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: session.doc.name, kind: session.doc.kind });
   giveBack(was);
@@ -5033,8 +5077,8 @@ async function convertToPicture(to: 'png' | 'jpeg' | 'webp' | 'gif'): Promise<vo
     if (!latest() || !backInto(pane)) return blankStays(doc);
     const notice = layout.count < session.pages.length ? t('app.pictureShortened', { name, count: layout.count }) : t('app.convertedToPicture', { name });
     newDocumentFolder = folderOfDocument(session.doc);
-    open({ kind: 'image', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice, making: doc.making } });
-    documentEdited(); // saved, so it is there in the library next to the document it was made from
+    open({ kind: 'image', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice, making: doc.making, blank: doc.blank } });
+    keepOpened(); // saved, so it is there in the library next to the document it was made from
     giveBack(was);
   } catch (e) {
     blankStays(doc);
@@ -5060,8 +5104,8 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
     const was = session.id;
     if (!latest() || !backInto(pane)) return blankStays(doc);
     newDocumentFolder = folderOfDocument(session.doc);
-    open({ kind: 'svg', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice: t('app.convertedToDrawing', { name }), making: doc.making } });
-    documentEdited();
+    open({ kind: 'svg', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice: t('app.convertedToDrawing', { name }), making: doc.making, blank: doc.blank } });
+    keepOpened();
     giveBack(was);
   } catch (e) {
     blankStays(doc);
@@ -5422,7 +5466,7 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
   focusInput();
   // A file that came from somewhere is kept in this browser at once, as a document is (a big one only once it is edited, so looking costs nothing).
   if (options.localId) backfillThumbnail(options.localId);
-  else if (!big && !options.shared) documentEdited();
+  else if (!big && !options.shared) keepOpened();
   const cloudId = options.shared?.id ?? (options.localId ? library.local.find((d) => d.id === options.localId)?.cloudId : undefined);
   if (cloudId) void accountKnown.then(() => joinTextRoom(opening, cloudId));
   giveBack(was);
@@ -5583,7 +5627,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   sayReady(opening, name);
   focusInput();
   // A workbook that came from somewhere is kept in this browser at once, as a document is.
-  if (!options.localId && !options.shared) documentEdited();
+  if (!options.localId && !options.shared) keepOpened();
   giveBack(was);
 }
 
@@ -5646,7 +5690,7 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   syncPagesPanel();
   requestRender();
   // A deck that came from somewhere is kept in this browser at once, as a document is.
-  if (!options.localId && !options.shared) documentEdited();
+  if (!options.localId && !options.shared) keepOpened();
   giveBack(now);
 }
 
@@ -5668,7 +5712,7 @@ async function openAsDocument(): Promise<boolean> {
     const before = session.doc;
     await saveNow();
     const ready = nextDocumentReady();
-    open({ kind: 'pptx', name: before.name, bytes: saved.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined });
+    open({ kind: 'pptx', name: before.name, bytes: saved.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
     await ready;
     return true;
   }
@@ -5679,7 +5723,7 @@ async function openAsDocument(): Promise<boolean> {
     await saveNow();
     const ready = nextDocumentReady();
     const kind = before.kind === 'csv' || before.kind === 'tsv' ? before.kind : 'xlsx';
-    open({ kind, name: before.name, bytes: saved.file.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined });
+    open({ kind, name: before.name, bytes: saved.file.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
     await ready;
     return true;
   }
@@ -5692,7 +5736,7 @@ async function openAsDocument(): Promise<boolean> {
   const before = session.doc;
   await saveNow();
   const ready = nextDocumentReady();
-  open({ kind: 'txt', name: textView.fileName, bytes: bytes.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined });
+  open({ kind: 'txt', name: textView.fileName, bytes: bytes.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
   await ready;
   return true;
 }
@@ -7914,7 +7958,7 @@ async function typeInto(end: (into: boolean) => void, making: Making): Promise<v
   const here = () => session.doc.making === making;
   // A text file and a workbook take no typing until their editor has read them, a moment after they open.
   const open = () => here() && making.opens >= making.needs && session.loaded && !loadingScreen.visible && (textView.editor ?? sheetView.editor)?.takesTyping !== false;
-  while (!open() && making.needs && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
+  while (!open() && making.needs && making.current() && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
   if (!open() || !typeAhead.any) return end(false);
   // The person has gone on to something else (a search box, a dialog): the keyboard is not taken from it.
   if (modalOpen() || (isFormField(document.activeElement) && !isDocumentField(document.activeElement))) return end(false);
@@ -8546,7 +8590,10 @@ async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boole
   const put = await refreshWith(source, undefined, quiet);
   // In, and the document is the saved copy now: its journal follows that copy, and holds nothing (the outside change put in included).
   // Done before anything else can run, so an edit made just after is kept on top of it (docs/edit-journal.md).
-  if (put === true && session.doc === doc) doc.journal?.replaced(saved.info.updatedAt);
+  if (put === true && session.doc === doc) {
+    doc.journal?.replaced(saved.info.updatedAt);
+    doc.blank = !!saved.info.blank;
+  }
   return put || session.doc !== doc;
 }
 
@@ -11873,6 +11920,7 @@ registerDocumentPane({
       flowMap.setPages(first.pages);
     }
     paneSessions.delete(id);
+    typeAhead.dropFor(id); // a New on its way there: what is typed now is for the pane that is left
     waitingForPane.delete(id);
     if (wasActive) runWaiting(session);
     stopListeningOnSurface(s.surface);

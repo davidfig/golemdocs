@@ -55,6 +55,26 @@ test('the first save of a document keeps what it replaces, and saves in a burst 
   assert.deepEqual(new Set(await bytesOf(old)), new Set([1]));
 });
 
+test('a save over a new document’s blank keeps no version of it when its owner’s app says so, and the next one keeps the first words', async () => {
+  const doc = await create(bytes(1));
+  const put = (as: string, at: { updatedAt: number }, data: Uint8Array, query: string) => call(as, 'PUT', `/api/documents/${doc.id}?${query.replace('BASE', String(at.updatedAt))}`, { body: data, type: DOCX });
+  clock += MIN;
+  const first = (await (await put(OWNER, doc, bytes(2), 'base=BASE&blank=1')).json()) as any;
+  assert.deepEqual(await versions(doc.id), []);
+  await save(first, bytes(3), MIN);
+  assert.deepEqual((await versions(doc.id)).map((v) => v.version), [first.updatedAt]);
+  // Not without the version it means, nor from someone else.
+  const other = await create(bytes(1));
+  clock += MIN;
+  assert.equal((await call(OWNER, 'PUT', `/api/documents/${other.id}?blank=1`, { body: bytes(2), type: DOCX })).status, 200);
+  assert.equal((await versions(other.id)).length, 1);
+  const shared = await create(bytes(1));
+  await share(shared.id, EDITOR, 'editor');
+  clock += MIN;
+  assert.equal((await call(EDITOR, 'PUT', `/api/documents/${shared.id}?base=${shared.updatedAt}&blank=1`, { body: bytes(2), type: DOCX })).status, 200);
+  assert.equal((await versions(shared.id)).length, 1);
+});
+
 test('a save after a pause keeps the version the pause began with', async () => {
   const doc = await create(bytes(1));
   let at = await save(doc, bytes(2), MIN);

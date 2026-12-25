@@ -826,6 +826,116 @@ test('a copy moved with a list from before its upload answered is moved in the a
   assert.equal((await local.getSaved(info.id))!.info.folderId, 'f3');
 });
 
+test('a new document’s blank is never kept as a version, whatever replaces it; what is typed first is', async () => {
+  for (const blank of ['listed', 'saved'] as const) {
+    const info = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1), blank });
+    // Replaced by a conversion, a save after a reload, another tab: none of them says anything about the blank.
+    await local.saveSaved({ id: info.id, name: 'Doc.md', bytes: bytes(1, 2) });
+    assert.deepEqual(await local.listVersions(info.id), [], blank);
+    assert.equal((await local.getSaved(info.id))!.info.blank, undefined);
+    await local.saveSaved({ id: info.id, name: 'Doc.md', bytes: bytes(1, 2, 3) });
+    assert.deepEqual((await local.listVersions(info.id)).map((v) => v.size), [2], blank);
+  }
+  // Listed, then saved while still blank, then typed in.
+  const info = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1), blank: 'listed' });
+  await local.saveSaved({ id: info.id, name: 'Doc.docx', bytes: bytes(1), blank: 'saved' });
+  await local.saveSaved({ id: info.id, name: 'Doc.docx', bytes: bytes(1, 2) });
+  assert.deepEqual(await local.listVersions(info.id), []);
+});
+
+test('a save over something that is no blank never marks it as one, so its versions are kept', async () => {
+  const info = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1), blank: 'saved' });
+  await local.saveSaved({ id: info.id, name: 'Doc.docx', bytes: bytes(1, 2) }); // from outside: the vault folder, another tab
+  // The page still showing the blank renames it, say, once it has shown what came.
+  const renamed = await local.saveSaved({ id: info.id, name: 'Plan.docx', bytes: bytes(1, 2), blank: 'saved' });
+  assert.equal(renamed.blank, undefined);
+  await local.saveSaved({ id: info.id, name: 'Plan.docx', bytes: bytes(1, 2, 3) });
+  assert.ok((await local.listVersions(info.id)).some((v) => v.size === 2));
+});
+
+test('a document New has only listed waits for its first save to be uploaded, and is not left behind without one', async () => {
+  const listed = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1), blank: 'listed' });
+  assert.equal(sync.waitsForFirstSave(listed), true);
+  assert.equal(sync.hasUnsentChanges(listed), true);
+  assert.equal(sync.waitsForFirstSave(listed, listed.updatedAt + sync.FIRST_SAVE_MS), false, 'the page went away before that save');
+  assert.equal(sync.waitsForFirstSave(await local.saveSaved({ id: listed.id, name: 'Doc.docx', bytes: bytes(1), blank: 'saved' })), false);
+  assert.equal(sync.waitsForFirstSave(await local.saveSaved({ id: listed.id, name: 'Doc.docx', bytes: bytes(2) })), false);
+});
+
+test('the account is asked to keep no version of a blank it was sent, and only of that', async () => {
+  const saves = () => calls.filter((c) => c.method === 'PUT').map((c) => new URL(c.url, 'http://x').searchParams.get('blank'));
+  const info = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1), blank: 'saved' });
+  await uploadToCloud(info.id);
+  await local.saveSaved({ id: info.id, name: 'Doc.docx', bytes: bytes(1, 2) });
+  await uploadToCloud(info.id);
+  await local.saveSaved({ id: info.id, name: 'Doc.docx', bytes: bytes(1, 2, 3) });
+  await uploadToCloud(info.id);
+  assert.deepEqual(saves(), ['1', null]);
+  // Typed in while the blank was on its way: the account has the blank all the same.
+  cloudHas = false;
+  calls = [];
+  const other = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1), blank: 'saved' });
+  const server = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+    if (init?.method === 'POST') await local.saveSaved({ id: other.id, name: 'Doc.docx', bytes: bytes(1, 2) });
+    return server(input as string, init as RequestInit);
+  }) as typeof fetch;
+  await uploadToCloud(other.id);
+  globalThis.fetch = server;
+  await uploadToCloud(other.id);
+  assert.deepEqual(saves(), ['1']);
+});
+
+test('two quick moves as an upload finishes leave the account and this browser with the second folder', async () => {
+  const info = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1, 2, 3) });
+  // Both moves go by a list read before the upload linked the copy, so neither knows of the account's document.
+  const stale = (await local.getSaved(info.id))!.info;
+  await uploadToCloud(info.id);
+  const entry = { key: info.id, name: 'Doc.docx', size: 3, updatedAt: 1, local: stale, cloud: null, state: 'local-only', folderId: null } as never;
+  // The account takes the first move's request only after the second's, if the second is sent meanwhile.
+  const server = globalThis.fetch;
+  let account: string | null = null;
+  let requests = 0;
+  globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
+    if (init?.method !== 'PATCH' || String(input) !== '/api/documents') return server(input as string, init as RequestInit);
+    const body = JSON.parse(String(init.body)) as { ids: string[]; folderId: string | null };
+    if (++requests === 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    account = body.folderId;
+    return new Response(JSON.stringify({ ok: body.ids, failed: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  await Promise.all([moveEntries([entry], 'f1'), moveEntries([entry], 'f2')]);
+  assert.equal((await local.getSaved(info.id))!.info.folderId, 'f2', 'this browser');
+  assert.equal(account, 'f2', 'the account');
+});
+
+test('a move made while the upload is moving the document to where it was put before is the one the account keeps', async () => {
+  const info = await local.saveSaved({ name: 'Doc.docx', bytes: bytes(1, 2, 3) });
+  const stale = (await local.getSaved(info.id))!.info;
+  const server = globalThis.fetch;
+  let account: string | null = null;
+  let requests = 0;
+  let sending = () => {};
+  const firstSent = new Promise<void>((resolve) => (sending = resolve));
+  globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
+    // Moved to f1 while its document is being made: the upload sends that move itself.
+    if (init?.method === 'POST' && String(input).startsWith('/api/documents')) await local.setSavedFolder(info.id, 'f1');
+    if (init?.method !== 'PATCH' || String(input) !== '/api/documents') return server(input as string, init as RequestInit);
+    const body = JSON.parse(String(init.body)) as { ids: string[]; folderId: string | null };
+    if (++requests === 1) {
+      sending();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    account = body.folderId;
+    return new Response(JSON.stringify({ ok: body.ids, failed: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  const upload = uploadToCloud(info.id);
+  await firstSent;
+  await moveEntries([{ key: info.id, name: 'Doc.docx', size: 3, updatedAt: 1, local: stale, cloud: null, state: 'local-only', folderId: 'f1' } as never], 'f2');
+  await upload;
+  assert.equal((await local.getSaved(info.id))!.info.folderId, 'f2', 'this browser');
+  assert.equal(account, 'f2', 'the account');
+});
+
 test('a save heard of from the room is fetched even when the library\'s entry is still the version here (a listing overtaken)', async () => {
   const gets = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/documents/c1').length;
   await openFromCloud({ id: 'c1', name: 'Doc.docx', updatedAt: 7 });

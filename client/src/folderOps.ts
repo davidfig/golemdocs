@@ -4,6 +4,7 @@
 import { listFolders, moveDocuments, putFolders, renameCloudDocument, throwIfFailed, type BatchResult } from './cloud.ts';
 import { childNamed, folderContents, folderOf, folderPath, isInside, parentsFirst, type Folder } from './folders.ts';
 import { deleteLocalFolder, listLocalFolders, putLocalFolder, putLocalFolderByPath, removeLocalFolderRecord, setSavedFolder, setSavedName, updateLocalFolder } from './storage/local.ts';
+import { inTurn } from './moveTurns.ts';
 import type { LibraryChange } from './linkRename.ts';
 import { isEncryptedFolder, newKey, sealNameWith } from './encryption/session.ts';
 import { folderNameKey } from '@golemdocs/ops';
@@ -206,8 +207,16 @@ export function withMoved(entries: readonly LibraryEntry[], moved: readonly Libr
   });
 }
 
-/** Moves documents to a folder (null: the top level); the account's in one request. */
-export async function moveEntries(entries: readonly LibraryEntry[], folderId: string | null): Promise<void> {
+/**
+ * Moves documents to a folder (null: the top level); the account's in one request. A move of one still being moved waits for that one
+ * (`inTurn`), so the last place it was put is the one that stays, here and in the account.
+ */
+export function moveEntries(entries: readonly LibraryEntry[], folderId: string | null): Promise<void> {
+  const ids = entries.flatMap((e) => [e.local?.id, e.cloud?.id ?? e.local?.cloudId].filter((id) => id !== undefined));
+  return inTurn(ids, () => moveNow(entries, folderId));
+}
+
+async function moveNow(entries: readonly LibraryEntry[], folderId: string | null): Promise<void> {
   // A copy linked to the account is moved there too, even when the account's list hasn't come yet.
   const cloudIdOf = (e: LibraryEntry) => e.cloud?.id ?? e.local?.cloudId;
   const cloudIds = entries.flatMap((e) => {

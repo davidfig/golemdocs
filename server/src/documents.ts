@@ -964,7 +964,9 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     // until they see a newer one, so the app can show what changed since (docs/unread.md).
     const mine = url.searchParams.get('mine') === '1' && userId === ownerId;
     const pin = !converting && !mine && (await sawVersion(db, id, row.updated_at).catch(() => false));
-    if (!converting) await checkpoint(env, ownerId, db, row, { nextSize, ...(current ? { etag: current.etag } : {}), ...(pin ? { pin: true } : {}) });
+    // The blank a new document started from is no version of it: the owner's app says so (`blank=1`) of the very version it is based on.
+    const overBlank = url.searchParams.get('blank') === '1' && base !== null && userId === ownerId;
+    if (!converting && !overBlank) await checkpoint(env, ownerId, db, row, { nextSize, ...(current ? { etag: current.etag } : {}), ...(pin ? { pin: true } : {}) });
     if (delta) {
       const saved = await applyDelta(env, ownerId, id, row.r2_key, body, await previousManifest(env, row.r2_key), { maxBytes: MAX_BYTES, ...(encrypted ? { sealedWith: key } : {}), ...(current ? { etagMatches: current.etag } : {}) });
       ({ added, dropped } = saved);

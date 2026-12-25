@@ -8,6 +8,7 @@ import { takeOwnChange, uploaded, wroteFromOutside } from './unread.ts';
 import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, createChunked, createDocument, createDocuments, downloadDocument, listDocuments, moveDocuments, saveChunked, saveCloudVersion, saveDocument, uploadThumbnail, type ChunkSource, type CloudDocument } from './cloud.ts';
 import { CHUNK_ALGO } from './storage/chunker.ts';
 import type { Manifest } from './storage/chunker.ts';
+import { inTurn } from './moveTurns.ts';
 import { getChunks, getSaved, getSavedManifest, getSyncedBase, getThumbnail, listSaved, markSynced, openInfo, rebaseSaved, saveFromCloud, saveFromCloudIfSent, saveSaved, setSavedFolder, type SavedInfo } from './storage/local.ts';
 import { isSealed } from '@golemdocs/ops';
 import { encryptedDocumentKey, isEncryptedFolder, isUnlocked, newKey, openSealedFile, openSealedName, sealNameWith } from './encryption/session.ts';
@@ -153,12 +154,15 @@ function besideOriginal(cloud: CloudDocument | undefined, info: SavedInfo): stri
  * copy was in when it started, and the account's folder is the one shown, so the move would be undone. Not worth failing the upload
  * over: if the account refuses (it doesn't have that folder yet, say), the document stays where it was sent.
  */
-async function placedAsHere(localId: string, sentFolder: string | undefined, doc: CloudDocument): Promise<CloudDocument> {
-  const now = ((await getSavedManifest(localId)) ?? (await getSaved(localId, { sealed: true })))?.info;
-  if (!now || (now.folderId ?? null) === (sentFolder ?? null)) return doc;
-  const folderId = now.folderId ?? null;
-  const moved = await moveDocuments([doc.id], folderId).catch(() => null);
-  return moved?.ok.includes(doc.id) ? { ...doc, folderId } : doc;
+function placedAsHere(localId: string, sentFolder: string | undefined, doc: CloudDocument): Promise<CloudDocument> {
+  // In turn with the person's own moves of it (`moveEntries`), and the folder read when the turn comes: the last one is what is sent.
+  return inTurn([localId, doc.id], async () => {
+    const now = ((await getSavedManifest(localId)) ?? (await getSaved(localId, { sealed: true })))?.info;
+    if (!now || (now.folderId ?? null) === (sentFolder ?? null)) return doc;
+    const folderId = now.folderId ?? null;
+    const moved = await moveDocuments([doc.id], folderId).catch(() => null);
+    return moved?.ok.includes(doc.id) ? { ...doc, folderId } : doc;
+  });
 }
 
 /** Uploads the saved browser copy to the cloud (creating the cloud document the first time). `host` decides about a merge (see MergeHost). */
@@ -183,11 +187,13 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
   // An ordinary document left in an encrypted folder (its folder's encryption cut short) is never sent readable, which the account refuses
   // anyway: it waits here until it is encrypted (convert.ts `finishEncrypting`, while unlocked). docs/encrypted-folders.md
   if (!info.encrypted && isEncryptedFolder(info.folderId)) throw new Error(t('encryption.finishPending'));
+  // What this replaces in the account is a new document's blank: no version to keep.
+  const overBlank = info.cloudBlank !== undefined && info.cloudBlank === info.cloudUpdatedAt;
   let doc: CloudDocument;
   let conflictCopy = false;
   try {
     doc = info.cloudId
-      ? await (manifest ? saveChunked(info.cloudId, manifest, source, known, info.name, info.cloudUpdatedAt, mine) : saveDocument(info.cloudId, bytes!, info.name, info.cloudUpdatedAt, mine))
+      ? await (manifest ? saveChunked(info.cloudId, manifest, source, known, info.name, info.cloudUpdatedAt, mine, overBlank) : saveDocument(info.cloudId, bytes!, info.name, info.cloudUpdatedAt, mine, overBlank))
       : await create(info.name);
   } catch (error) {
     if (!info.cloudId || !(error instanceof CloudError)) throw error;
@@ -216,7 +222,7 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
       throw error;
     }
   }
-  await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, ...(manifest && { syncedHashes: manifest.chunks.map((c) => c.h) }), ...(bytes && { base: bytes }) });
+  await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, blank: !!info.blank, ...(manifest && { syncedHashes: manifest.chunks.map((c) => c.h) }), ...(bytes && { base: bytes }) });
   // Sent from this app: seen by the person, unless it was the AI's or a script's change, or what it was based on hadn't been seen (docs/unread.md).
   uploaded(doc, conflictCopy ? undefined : info.cloudUpdatedAt, mine);
   if (!conflictCopy) doc = await placedAsHere(localId, info.folderId, doc);
@@ -285,7 +291,7 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
       for (const [i, result] of results.entries()) {
         if ('error' in result) continue;
         const { id, info } = sending[i]!;
-        await markSynced(id, { cloudId: result.id, syncedAt: info.updatedAt, cloudUpdatedAt: result.updatedAt, base: sending[i]!.bytes });
+        await markSynced(id, { cloudId: result.id, syncedAt: info.updatedAt, cloudUpdatedAt: result.updatedAt, base: sending[i]!.bytes, blank: !!info.blank });
         uploaded(result, undefined, takeOwnChange(id));
         made.set(id, await placedAsHere(id, info.folderId, result));
       }

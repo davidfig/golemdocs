@@ -19,7 +19,7 @@ test('opening a Markdown document reports it, lays out its pages and finishes', 
   assert.equal(opened.annotating, false);
   const done = await waitFor('done', (m) => m.doc === 1);
   assert.equal(done.pages, 1);
-  const layout = posted.find((m) => m.type === 'layout' && m.doc === 1);
+  const layout = posted.find((m) => m.type === 'layout' && m.doc === 1 && m.pages.length > 0); // an update can come before the page is done
   assert.ok(layout && layout.type === 'layout' && layout.pages.length === 1 && layout.order.length === 1);
 });
 

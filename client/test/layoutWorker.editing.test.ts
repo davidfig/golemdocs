@@ -12,6 +12,8 @@ after(stopWorker);
 
 const md = async (doc: number) => decode(await convert(doc, 'md'));
 const layouts = (doc: number, from = 0) => posted.slice(from).filter((m): m is Extract<FromWorker, { type: 'layout' }> => m.type === 'layout' && m.doc === doc);
+/** The first layout update since `from` with a page in it: the first ones have none when a page takes longer than a slice (a slow machine). */
+const laidOut = (doc: number, from = 0) => waitFor('layout', (m) => m.doc === doc && m.pages.length > 0, from);
 const pause = (ms = 500) => new Promise((r) => setTimeout(r, ms));
 
 // --- selection --------------------------------------------------------------------------------
@@ -544,33 +546,29 @@ test('setColumns reports the columns of the section', async () => {
 
 test('reflow lays pages out at the width asked for, and null goes back to the document page size', async () => {
   const doc = await openMarkdown(Array.from({ length: 60 }, (_, i) => `Paragraph ${i} with some words in it to fill space.`).join('\n\n'));
-  assert.equal(layouts(doc).at(0)!.pages[0].width, 612);
+  assert.equal((await laidOut(doc)).pages[0].width, 612);
   let from = posted.length;
   send({ type: 'reflow', width: 300 });
-  await waitFor('layout', (m) => m.doc === doc, from);
+  await laidOut(doc, from);
   await pause(300);
   assert.ok(layouts(doc, from).flatMap((l) => l.pages).every((p) => p.width === 300));
   from = posted.length;
   send({ type: 'reflow', width: null });
-  await waitFor('layout', (m) => m.doc === doc, from);
+  await laidOut(doc, from);
   await pause(300);
   assert.ok(layouts(doc, from).flatMap((l) => l.pages).every((p) => p.width === 612));
 });
 
 test('formatting marks are drawn on pages laid out after they are turned on', async () => {
   const doc = await openMarkdown('marks here\n');
-  const plain = layouts(doc)[0].pages[0].glyphCount;
+  const plain = (await laidOut(doc)).pages[0].glyphCount;
   let from = posted.length;
   send({ type: 'marks', on: true });
-  await waitFor('layout', (m) => m.doc === doc, from);
-  await pause(300);
-  const withMarks = layouts(doc, from).at(-1)!.pages[0].glyphCount;
+  const withMarks = (await laidOut(doc, from)).pages[0].glyphCount;
   assert.ok(withMarks > plain, `marks add glyphs (${plain} then ${withMarks})`);
   from = posted.length;
   send({ type: 'marks', on: false });
-  await waitFor('layout', (m) => m.doc === doc, from);
-  await pause(300);
-  assert.equal(layouts(doc, from).at(-1)!.pages[0].glyphCount, plain);
+  assert.equal((await laidOut(doc, from)).pages[0].glyphCount, plain);
 });
 
 test('a long document is laid out over several pages, and the page list follows edits', async () => {

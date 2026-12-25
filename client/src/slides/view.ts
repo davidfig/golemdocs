@@ -106,6 +106,8 @@ export class SlidesEditorView {
   private readonly masterBar = h('div', { class: 'wm-slides-masterbar', attrs: { hidden: '', role: 'region', 'aria-label': t('slides.masterView') } });
   private readonly notesInput = h('textarea', { class: 'wm-input wm-slides-notes-input', attrs: { 'aria-label': t('slides.notes'), placeholder: t('slides.notesPlaceholder') } });
   deck: Deck | null = null;
+  /** Raised by every opening and closing, so a deck that has been read knows whether it is still wanted. */
+  private ticket = 0;
   fileName = '';
   readOnly = false;
   private placed: Placed[] = [];
@@ -224,14 +226,18 @@ export class SlidesEditorView {
   // ---- Opening and saving ---------------------------------------------------------------------------------------------
 
   async open(name: string, bytes: Uint8Array): Promise<void> {
-    this.fonts ??= await SlideFonts.create(this.deps.fontBase, () => this.fontsArrived());
+    const ticket = ++this.ticket;
     let deck: Deck;
     try {
+      this.fonts ??= await SlideFonts.create(this.deps.fontBase, () => this.fontsArrived());
+      if (ticket !== this.ticket) return;
       deck = await Deck.read(bytes);
     } catch (e) {
-      this.deps.openFailed((e as Error).message);
+      if (ticket === this.ticket) this.deps.openFailed((e as Error).message);
       return;
     }
+    // Left meanwhile: shown now, it would be in the place of the document opened since, and saved over it.
+    if (ticket !== this.ticket) return;
     this.deck = deck;
     this.fileName = name;
     this.scenes.clear();
@@ -254,6 +260,7 @@ export class SlidesEditorView {
   }
 
   close(): void {
+    this.ticket++; // whatever is still being read is not wanted any more
     this.presenter?.close();
     this.notesFor = null;
     this.presenter = null;

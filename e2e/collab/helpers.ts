@@ -413,3 +413,21 @@ async function clickTopLinkOnce(page: Page, canvas: Locator): Promise<void> {
   await page.mouse.click(box.x + box.width / 2, box.y + (flow ? 34 : Math.min(box.width, 816) * 0.16));
 }
 
+/** What the account has of a document. */
+export const accountBytes = async (page: Page, id: string): Promise<Buffer> => Buffer.from(await (await page.request.get(`/api/documents/${id}`)).body());
+
+/** An owner with a document shared with someone who may edit it, open in that person's browser, alone. */
+export async function sharedAlone(browser: Browser, name: string, bytes: Buffer): Promise<{ owner: Person; bob: Person; id: string }> {
+  const owner = await newPerson(browser, 'owner');
+  const bob = await newPerson(browser, 'bob');
+  await bob.page.goto('/?doc=welcome');
+  await bob.app.ready();
+  await owner.page.goto('/?doc=welcome');
+  await owner.app.ready();
+  const { id } = await uploadDoc(owner.page, name, bytes);
+  await shareWith(owner.page, id, bob.email, 'editor');
+  await bob.page.goto(`/?doc=shared:${id}`);
+  await bob.app.ready();
+  await expect.poll(async () => ((await roomOf(bob.page)) as { mode?: string } | null)?.mode, { timeout: 30_000 }).toBe('solo');
+  return { owner, bob, id };
+}

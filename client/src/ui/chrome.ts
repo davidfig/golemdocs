@@ -221,7 +221,7 @@ export class Chrome {
     narrow().addEventListener('change', () => this.fitRow(true));
     this.corner = this.buildCorner();
     this.docMeta = this.buildDocumentMeta();
-    this.docTitle = new DocumentTitle(this.menuBar.el, this.corner, this.docMeta, (name) => host.renameDocument(name), () => host.focusEditor());
+    this.docTitle = new DocumentTitle(this.menuBar.el, this.corner, this.docMeta, () => host.documentRenamer(), () => host.focusEditor());
     this.el = h('div', { class: 'wm-chrome' }, this.menuBar.el, this.docTitle.el, this.corner, this.toolbarsEl);
     document.getElementById('footer')?.before(this.keysEl);
     this.trackTyping();

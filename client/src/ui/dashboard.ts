@@ -24,7 +24,8 @@ import { Thumbnails } from './dashboardThumbnails.ts';
 import { h, iconButton, isFileDrag, menuText, PADLOCK, PADLOCK_OPEN, segmented, smallIcon, whenDragLost } from './dom.ts';
 import { takeDropped, type Dropped } from '../storage/droppedFiles.ts';
 import { fileIcon, setFileName, splitExtension } from './fileIcons.ts';
-import { renamedFileName } from '../documentName.ts';
+import { isXmlName, renamedFileName } from '../documentName.ts';
+import { isTextName } from '../formats/textFiles.ts';
 import { confirmDelete, deleteTitle } from './deleteDialog.ts';
 import { pickFolder } from './folderPicker.ts';
 import { ICONS, iconElement } from './icons.ts';
@@ -962,7 +963,7 @@ export class Dashboard {
     let open: HTMLElement;
     if (this.renaming === id) {
       const input = this.nameField(id, splitExtension(doc.name)[0], t('chrome.title.label'), 120, (typed) => {
-        const name = renamedFileName(doc.name, typed);
+        const name = renamedFileName(doc.name, typed, isTextName(doc.name) && !isXmlName(doc.name)); // an .xml's bytes aren't here to ask
         return name ? () => this.sharedChange(async () => void (await renameCloudDocument(doc.id, name))) : null;
       });
       open = h('div', { class: 'wm-card-open' }, thumb, h('span', { class: 'wm-card-name' }, fileIcon(doc.name), input), h('span', { class: 'wm-card-meta', text: meta }));

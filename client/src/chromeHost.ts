@@ -89,6 +89,8 @@ export interface AppHooks {
   showPasteSpecial(): void;
   /** Give the document a new name (cleaned for use in a file name). Returns the name kept, or null if it can't be renamed. */
   renameDocument(name: string): string | null;
+  /** What gives the document open now a new name later, whichever is the open one by then. */
+  documentRenamer(): (name: string) => void;
   /** Show the document's properties (title, author…) to look at or change. */
   showProperties(): void;
   /** File ▸ Version History: the earlier versions of the open document. */
@@ -749,6 +751,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
     focusEditor: app.focusEditor,
     notify: app.notify,
     renameDocument: app.renameDocument,
+    documentRenamer: app.documentRenamer,
     samples: app.samples,
     saved: app.saved,
     history: app.history,

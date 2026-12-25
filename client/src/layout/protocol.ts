@@ -336,6 +336,8 @@ export type ToWorker =
   | { type: 'roomReleased'; doc: number }
   /** Leaving the page: tell the room (of `doc`, or of every open document when left out). */
   | { type: 'leave'; doc?: number }
+  /** Leaves the room of `doc`, which stays open: it may join again (`joinRoom`). */
+  | { type: 'leaveRoom'; doc: number }
   /**
    * The open document is closed and none replaces it (the page now shows something the worker does not hold: a plain text file):
    * `doc`, or every open document when left out.

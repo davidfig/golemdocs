@@ -798,6 +798,8 @@ export interface ChromeHost {
   notify(message: string, kind?: ToastKind): void;
   /** Gives the document a new name (cleaned for a file name); returns the name kept, or null if it can't be renamed. */
   renameDocument(name: string): string | null;
+  /** What gives the document open now a new name later, whichever is the open one by then (the title, typed in and then left for another pane). */
+  documentRenamer(): (name: string) => void;
   /** The vault folder (desktop app), or null in a browser: where it is (null while none is chosen) and a way to show it in the file manager. */
   vaultFolder?(): { path: string | null; problem?: string | null; reveal(): void; retry(): void } | null;
   /** File › Copy Link to Note (desktop app): copy a `golemdocs://` link to the open document, at the heading the caret is under. */

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanDocumentName, displayDocumentName, renamedFileName, retitledFileName, shownExtension } from '../src/documentName.ts';
+import { importDocument, isFormat } from '../src/formats/convert.ts';
+import { sourceFromFile } from '../src/formats/source.ts';
+import { splitExtension } from '../src/ui/fileIcons.ts';
+import { FORMATS } from '../src/ui/formats.ts';
+import { cleanDocumentName, displayDocumentName, renamedFileName, retitledFileName, shownExtension, textFileNameOf } from '../src/documentName.ts';
 
 test('cleanDocumentName removes characters a file name cannot hold and tidies spaces', () => {
   assert.equal(cleanDocumentName('  Q3 / budget:  "final"?  '), 'Q3 budget final');
@@ -43,6 +47,48 @@ test('renamedFileName does not double an extension typed with the name, and clea
   assert.equal(renamedFileName('Report.docx', 'Q3: budget'), 'Q3 budget.docx');
 });
 
+test('renamedFileName gives a text file the extension typed, as its title does, and keeps the old one when only a name is', () => {
+  for (const typed of ['util.js', 'util', 'util.PY', 'a.test.js', 'notes.md', 'Plan v1.2', 'x.docx', 'photo.png']) assert.equal(renamedFileName('main.py', typed), retitledFileName('main.py', typed));
+  assert.equal(renamedFileName('main.py', 'util.js'), 'util.js');
+  assert.equal(renamedFileName('main.py', 'util'), 'util.py');
+  assert.equal(renamedFileName('main.py', 'util.PY'), 'util.PY');
+  assert.equal(renamedFileName('main.py', 'a.test.js'), 'a.test.js');
+  assert.equal(renamedFileName('Makefile.txt', 'Build'), 'Build.txt');
+  assert.equal(renamedFileName('main.py', 'main'), null);
+  // An extension the app doesn't know: called what saving it would call it.
+  assert.equal(renamedFileName('main.py', 'config.env'), textFileNameOf('config.env'));
+});
+
+test('renamedFileName never makes a document that is not text into another kind of file', () => {
+  assert.equal(renamedFileName('Report.docx', 'Report.txt'), 'Report.txt.docx');
+  assert.equal(renamedFileName('Photo.png', 'Photo.js'), 'Photo.js.png');
+  assert.equal(renamedFileName('Book.xlsx', 'Book.csv'), 'Book.csv.xlsx');
+});
+
+test('a text file is not given the extension of a format that is not text', () => {
+  assert.equal(retitledFileName('main.py', 'x.docx'), 'x.docx.py');
+  assert.equal(retitledFileName('main.py', 'photo.png'), 'photo.png.py');
+  assert.equal(retitledFileName('main.py', 'song.mp3'), 'song.mp3.py');
+  assert.equal(retitledFileName('main.py', 'notes.md'), 'notes.md');
+});
+
+test('a text file takes the extension of exactly the formats that can read any text', async () => {
+  const texts = ['', 'def f(x):\n    return x < 3 and "a" & 1\n', '{"a": [1, 2]}', '= == |===\n{| \n.. x::\n#+BEGIN\n\\end{doc} \\input{} }}} {{{ $$$ #let x = (\n"""\n<<<'].map((text) => new TextEncoder().encode(text));
+  const extensions = Object.values(FORMATS).flatMap((format) => format.extensions).concat(['.docm', '.dotx', '.doc', '.fodt', '.xhtml', '.mht', '.tab', '.latex', '.asciidoc', '.rest', '.mediawiki', '.dbk', '.nxml', '.markdown', '.xlsm', '.potx', '.wdoc', '.json', '.xml', '.js']);
+  for (const extension of new Set(extensions.filter((e) => splitExtension(`x${e}`)[1]).map((e) => e.toLowerCase()))) {
+    const reads = async (bytes: Uint8Array) => {
+      const kind = sourceFromFile(`main${extension}`, bytes.slice().buffer as ArrayBuffer)!.kind;
+      return isFormat(kind) && (await importDocument(kind, bytes).then(() => true, () => false));
+    };
+    const readsAll = (await Promise.all(texts.map(reads))).every(Boolean);
+    assert.equal(retitledFileName('main.py', `x${extension}`), readsAll ? `x${extension}` : `x${extension}.py`, extension);
+  }
+  assert.equal(retitledFileName('main.py', 'main.rtf'), 'main.rtf.py');
+  assert.equal(renamedFileName('main.py', 'main.svg'), 'main.svg.py');
+  assert.equal(renamedFileName('main.py', 'main.ipynb'), 'main.ipynb.py');
+  assert.equal(retitledFileName('Plan.html', 'Plan.eml'), 'Plan.eml.html');
+});
+
 test('renamedFileName gives null for an empty name or no change', () => {
   assert.equal(renamedFileName('Report.docx', '  '), null);
   assert.equal(renamedFileName('Report.docx', '.docx'), null);
@@ -76,4 +122,10 @@ test('retitledFileName keeps the extension of an open file unless a new one is t
   assert.equal(retitledFileName('notes.txt', 'Plan.'), 'Plan.txt');
   assert.equal(retitledFileName('Makefile', 'Build'), 'Build');
   assert.equal(retitledFileName('main.py', '  '), '');
+});
+
+test('an .xml whose bytes are not known to be plain text keeps its extension', () => {
+  assert.equal(renamedFileName('Book.xml', 'Book.md', false), 'Book.md.xml');
+  assert.equal(renamedFileName('Book.xml', 'Novel', false), 'Novel.xml');
+  assert.equal(renamedFileName('data.xml', 'data.md'), 'data.md');
 });

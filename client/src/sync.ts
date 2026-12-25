@@ -69,18 +69,23 @@ export function classify(local: SavedInfo | null, cloud: CloudDocument | null, c
   if (!local.cloudId) return 'local-only';
   if (!cloudKnown) return 'unknown';
   if (!cloud) return 'local-only'; // deleted from the cloud elsewhere
-  const localChanged = hasUnsentChanges(local);
+  const localChanged = hasUnsentEdits(local);
   // Copies linked before the cloud's date was recorded count as unchanged there.
   const cloudChanged = local.cloudUpdatedAt !== undefined && cloud.updatedAt !== local.cloudUpdatedAt;
   if (localChanged && cloudChanged) return 'conflict';
   if (localChanged) return 'local-ahead';
-  if (cloudChanged) return 'cloud-ahead';
-  return 'synced';
+  if (cloudChanged) return 'cloud-ahead'; // renamed here too, perhaps: the name given here stays when the account's version comes
+  return local.nameUnsent ? 'local-ahead' : 'synced';
 }
 
-/** Whether a browser copy has changes its account doesn't: never uploaded, or saved since. */
-export function hasUnsentChanges(local: SavedInfo): boolean {
+/** Whether a browser copy holds contents its account doesn't: never uploaded, or saved since. */
+export function hasUnsentEdits(local: SavedInfo): boolean {
   return !local.cloudId || local.updatedAt > (local.cloudSyncedAt ?? 0);
+}
+
+/** Whether a browser copy has changes its account doesn't: its contents, or only its name. */
+export function hasUnsentChanges(local: SavedInfo): boolean {
+  return hasUnsentEdits(local) || !!local.nameUnsent;
 }
 
 /** How long a new document stored only to be listed is left out of the uploads: its first save, which sends it, is at most 10 seconds away. */
@@ -158,7 +163,7 @@ export function mergeLibrary(local: readonly SavedInfo[], cloud: readonly CloudD
     const useCloud = c !== null && state === 'cloud-ahead';
     entries.push({
       key: l.id,
-      name: useCloud ? c.name : l.name,
+      name: useCloud && !l.nameUnsent ? c.name : l.name,
       size: useCloud ? c.size : l.size,
       updatedAt: Math.max(l.updatedAt, c?.updatedAt ?? 0),
       local: l,
@@ -177,11 +182,11 @@ export function mergeLibrary(local: readonly SavedInfo[], cloud: readonly CloudD
 
 /**
  * Browser copies of documents deleted from the account elsewhere, which can go: they have nothing
- * the account is missing. (One edited here since is uploaded again instead, so no work is lost.)
+ * the account is missing (a name for a document that is gone is nothing). (One edited here since is uploaded again instead, so no work is lost.)
  */
 export function deletedElsewhere(local: readonly SavedInfo[], cloud: readonly CloudDocument[]): SavedInfo[] {
   const ids = new Set(cloud.map((d) => d.id));
-  return local.filter((l) => l.cloudId && !ids.has(l.cloudId) && !hasUnsentChanges(l));
+  return local.filter((l) => l.cloudId && !ids.has(l.cloudId) && !hasUnsentEdits(l));
 }
 
 export interface Library {

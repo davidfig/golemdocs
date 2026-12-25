@@ -162,7 +162,10 @@ through them) and once before each merge to `main`, which takes stages 2, 3 and 
    layer), and the two that listen for keys on `window` act on them only while their pane is the active one; no kind of document
    keeps the keyboard in its pane any more, except while the audio editor is open. What is built for a pane refers to it by id and
    asks for the session it shows now (`paneOf`): each open makes the pane a new session, and a vector editor that kept the one it
-   was loaded for stopped taking arrow keys once a drawing was opened again in place (`accessibility/controls.spec.ts`). Left: the
+   was loaded for stopped taking arrow keys once a drawing was opened again in place (`accessibility/controls.spec.ts`). A press in
+   another pane makes that one active before what was being typed in this one is committed (on blur), so a commit, a timer or a
+   finished promise takes its document when it starts, never the global `session` when it ends
+   (`panes/left-for-other-pane.spec.ts`). Left: the
    address, which still follows any pane's open (step 10).
 
    Step 9 so far: each pane's F6 stops are its own (`documentRegions(s)`: its viewport, or the parts of its own editors), and focus

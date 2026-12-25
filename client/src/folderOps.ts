@@ -1,10 +1,11 @@
 // Changes to the folder hierarchy. Signed in with sync, the folders are the account's (and a change
 // is made there first, so it only happens if it is saved); otherwise they are this browser's.
 
-import { listFolders, moveDocuments, putFolders, renameCloudDocument, throwIfFailed, type BatchResult } from './cloud.ts';
+import { listFolders, moveDocuments, putFolders, throwIfFailed, type BatchResult } from './cloud.ts';
 import { childNamed, folderContents, folderOf, folderPath, isInside, parentsFirst, type Folder } from './folders.ts';
 import { deleteLocalFolder, listLocalFolders, putLocalFolder, putLocalFolderByPath, removeLocalFolderRecord, setSavedFolder, setSavedName, updateLocalFolder } from './storage/local.ts';
 import { inTurn } from './moveTurns.ts';
+import { renameInAccount } from './names.ts';
 import type { LibraryChange } from './linkRename.ts';
 import { isEncryptedFolder, newKey, sealNameWith } from './encryption/session.ts';
 import { folderNameKey } from '@golemdocs/ops';
@@ -255,8 +256,8 @@ export async function renameEntry(entry: LibraryEntry, name: string): Promise<vo
   const linksAfter = linkKeeper?.({ kind: 'rename', key: entry.key, name });
   // A copy linked to the account is renamed there too, even when the account's list hasn't come yet.
   const cloudId = entry.cloud?.id ?? entry.local?.cloudId;
-  if (cloudId) putDocInCatalogue(await renameCloudDocument(cloudId, name));
-  if (entry.local) await setSavedName(entry.local.id, name);
+  if (cloudId) putDocInCatalogue(await renameInAccount(cloudId, entry.local?.id, name));
+  else if (entry.local) await setSavedName(entry.local.id, name);
   linksAfter?.();
 }
 

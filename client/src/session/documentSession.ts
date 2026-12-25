@@ -32,6 +32,7 @@ import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
 import type { Ignored } from '../spelling/ignored.ts';
 import type { EditJournal } from '../storage/editJournal.ts';
+import type { SavedInfo } from '../storage/local.ts';
 import type { DocumentSession as PaneSession } from '../panes/documentPane.ts';
 import type { Region } from '../ui/focusRegions.ts';
 import type { DocumentKind, FormatState, FormMode } from '../ui/index.ts';
@@ -99,7 +100,7 @@ export interface OpenDocument {
    * A document someone else owns, opened straight from the cloud: it has no copy in this browser
    * and edits go to the cloud directly (or through the room), never to a copy of it here.
    */
-  shared: { id: string; role: 'editor' | 'viewer'; dirty: boolean; uploading: boolean; error: string | null; known?: Set<string> } | null;
+  shared: SharedState | null;
   /** Made with New, with nothing changed in it since: what is saved of it is a blank (`SavedInfo.blank`). */
   blank?: boolean;
   /** It has been in a room shared with others: it may hold what they typed, so nothing saved of it is taken for a blank, a save asked for before it joined included. */
@@ -108,6 +109,8 @@ export interface OpenDocument {
   newFolder: string | null;
   /** Its name, as the title shows it and it is saved under. */
   name: string;
+  /** While the layout worker, the slides editor or page view is still reading it: the name it began opening with, so one given meanwhile is told apart, and kept. */
+  openingAs?: string;
   /** What it is edited as: Word, PDF, Markdown, text… It decides which tools are on offer. */
   kind: DocumentKind;
   /** A picture taken from a document to be edited, and put back when done: never saved on its own (see `editPicture`). */
@@ -127,6 +130,13 @@ export interface OpenDocument {
   /** A merge with the account's copy is being put into it (see `mergeHost`): its saves wait for it, or they would save over the merge. */
   merging?: Promise<void>;
   /**
+   * What is stored of it has a merge that what is on screen doesn't, until it is opened again: a save meanwhile goes to the "(conflicted
+   * copy)" that has what was typed (`copy`, or a new one), never over the merge.
+   */
+  behind?: { copy?: SavedInfo };
+  /** The last save asked for while a merge is on its way (`merging`): the one to write if the document is left before it is in. */
+  taken?: object;
+  /**
    * In an encrypted folder (docs/encrypted-folders.md): saved sealed, never in a room, with no edit journal (it would keep the edits
    * readable in this browser), and closed when the session locks.
    */
@@ -137,6 +147,24 @@ export interface OpenDocument {
    * not sent to the account.
    */
   pdfPassword?: string;
+}
+
+/** See `OpenDocument.shared`. A changed drawing or picture opened again in its own place keeps the same one. */
+export interface SharedState {
+  /** Empty while it is being made in a shared folder. */
+  id: string;
+  role: 'editor' | 'viewer';
+  /** Edited since the last contents taken to send. */
+  dirty: boolean;
+  /** How many uploads of it are running or waiting. */
+  uploading: number;
+  error: string | null;
+  known?: Set<string>;
+  /** The upload that hasn't begun, which takes newer contents if there are any by then; and when the last one asked for is done. */
+  waiting?: { bytes: Promise<Uint8Array>; sent: Promise<void> };
+  sent?: Promise<void>;
+  /** Its contents as last taken before it had an `id`: sent once it has, if it isn't open any more. */
+  early?: Promise<Uint8Array>;
 }
 
 /** A save's thumbnail waits this long after the last edit (and for an idle moment) before it is drawn. */

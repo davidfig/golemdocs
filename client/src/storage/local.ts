@@ -27,6 +27,8 @@ export interface SavedInfo {
   cloudSyncedAt?: number;
   /** The cloud copy's `updatedAt` as of that sync (the server's clock), to tell whether it has changed since. */
   cloudUpdatedAt?: number;
+  /** It was given a name here that the account hasn't been told yet (see ../names.ts): sent when next possible, after a restart too. */
+  nameUnsent?: true;
   /** The folder it is in (see ../folders.ts); absent at the top level. */
   folderId?: string;
   /** The account it was a copy for, until that account lost sync (see `releaseToGuest`); its cloud link is that account's. */
@@ -416,6 +418,11 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
     // Strictly increasing per document, so "saved after the last sync" is always decidable.
     updatedAt: Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1),
   };
+  // A name given here that the account hasn't got stays, whatever name the account's version comes with. One given with a save is as new.
+  // (An encrypted copy's names are sealed, each differently, so they can't be told apart here: its name goes with its upload.)
+  if (cloud) {
+    if (existing?.nameUnsent && existing.cloudId === cloud.id) info.name = existing.name;
+  } else if (existing?.cloudId && existing.name !== input.name && !existing.encrypted && !input.encrypted) info.nameUnsent = true;
   if (input.journal) info.journal = input.journal;
   else delete info.journal;
   // Over something that is no blank it is none, whatever the page thinks: another tab, the vault or the account wrote there meanwhile.
@@ -470,9 +477,10 @@ export function saveFromCloudIfSent(input: WriteInput & { cloudId: string; cloud
 
 /**
  * Records that the saved copy as of `syncedAt` (its `updatedAt` when it was read for upload) is
- * what's in the cloud. Saves made while it was uploading stay out of sync. A `name` renames it; `blank`: what was sent is a new document's blank.
+ * what's in the cloud. Saves made while it was uploading stay out of sync. A `name` renames it; `blank`: what was sent is a new document's blank;
+ * `sentName`: the name that went with it, as stored.
  */
-export async function markSynced(id: string, sync: { cloudId: string; syncedAt: number; cloudUpdatedAt?: number; name?: string; syncedHashes?: readonly string[]; base?: Uint8Array; blank?: boolean }): Promise<void> {
+export async function markSynced(id: string, sync: { cloudId: string; syncedAt: number; cloudUpdatedAt?: number; name?: string; sentName?: string; syncedHashes?: readonly string[]; base?: Uint8Array; blank?: boolean }): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([META, MANIFESTS, BASES], 'readwrite');
   const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
@@ -480,9 +488,10 @@ export async function markSynced(id: string, sync: { cloudId: string; syncedAt: 
     // The chunks the cloud copy now has, for the next upload to leave out.
     const manifest = sync.syncedHashes ? ((await done(tx.objectStore(MANIFESTS).get(id))) as StoredManifest | undefined) : undefined;
     if (manifest) tx.objectStore(MANIFESTS).put({ ...manifest, syncedHashes: [...sync.syncedHashes!] }, id);
-    const { cloudBlank: _was, ...rest } = info;
+    const { cloudBlank: _was, nameUnsent, ...rest } = info;
     tx.objectStore(META).put({
       ...rest,
+      ...(nameUnsent && sync.name === undefined && sync.sentName !== info.name && { nameUnsent }),
       ...(sync.blank && sync.cloudUpdatedAt !== undefined && { cloudBlank: sync.cloudUpdatedAt }),
       ...(sync.name !== undefined && { name: sync.name }),
       cloudId: sync.cloudId,
@@ -524,14 +533,50 @@ export async function setSavedConversation(id: string, conversation: boolean): P
   await finished(tx);
 }
 
-/** Gives a saved copy a new name, leaving its contents (and when they were saved) as they are. An encrypted one's is sealed. */
-export async function setSavedName(id: string, name: string): Promise<void> {
+/** The name a saved copy has (an encrypted one's opened), or null when there is none. */
+export async function getSavedName(id: string): Promise<string | null> {
+  const db = await openDb();
+  const info = (await done(db.transaction(META).objectStore(META).get(id))) as SavedInfo | undefined;
+  return info ? (await openInfo(info)).name : null;
+}
+
+/** What is kept of a saved copy beside its bytes, or null when there is none. An encrypted one's name is as stored: sealed. */
+export async function getSavedInfo(id: string): Promise<SavedInfo | null> {
+  const db = await openDb();
+  return ((await done(db.transaction(META).objectStore(META).get(id))) as SavedInfo | undefined) ?? null;
+}
+
+/** The account has been given `name`: true when that is still the copy's name (or the copy is gone), so there is nothing more to send. */
+export async function nameSent(id: string, name: string): Promise<boolean> {
+  const before = await getSavedInfo(id);
+  if (!before) return true;
+  if ((await openInfo(before)).name !== name) return false;
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
+  const same = !info || info.name === before.name;
+  if (info && same && info.nameUnsent) {
+    const { nameUnsent: _sent, ...rest } = info;
+    tx.objectStore(META).put(rest);
+  }
+  await finished(tx);
+  return same;
+}
+
+/**
+ * Gives a saved copy a new name, leaving its contents (and when they were saved) as they are. An encrypted one's is sealed. `unsent`: the
+ * account hasn't been told yet, which is remembered until it has (`nameSent`); otherwise it is the name the account has.
+ */
+export async function setSavedName(id: string, name: string, { unsent = false } = {}): Promise<void> {
   const db = await openDb();
   const before = (await done(db.transaction(META).objectStore(META).get(id))) as SavedInfo | undefined;
   const stored = before?.encrypted && before.wrappedKey ? await sealNameWith(before.wrappedKey, name) : name;
   const tx = db.transaction(META, 'readwrite');
   const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
-  if (info) tx.objectStore(META).put({ ...info, name: stored });
+  if (info) {
+    const { nameUnsent: _was, ...rest } = info;
+    tx.objectStore(META).put({ ...rest, name: stored, ...(unsent && info.cloudId && { nameUnsent: true as const }) });
+  }
   await finished(tx);
 }
 
@@ -628,7 +673,7 @@ export async function adoptGuestDocuments(owner: string): Promise<string[]> {
     // A copy of another account's document is a new document for this one: linked to that one, it
     // would be taken for deleted (it isn't in this account's list) or saved over someone else's.
     if (releasedFrom !== undefined && releasedFrom !== owner) {
-      const { cloudId: _id, cloudSyncedAt: _synced, cloudUpdatedAt: _updated, folderId: _folder, ...own } = info;
+      const { cloudId: _id, cloudSyncedAt: _synced, cloudUpdatedAt: _updated, nameUnsent: _name, folderId: _folder, ...own } = info;
       store.put({ ...own, owner });
     } else store.put({ ...info, owner });
   }

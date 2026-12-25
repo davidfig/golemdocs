@@ -7,7 +7,7 @@ import { deskColor, onThemeChange, pagesDark, rereadTheme } from './ui/theme.ts'
 import { FrameMonitor, debugFlags, onDebugFlagsChange } from './debug.ts';
 import { currentUser, forgetLapsedAccount, lapsedAccount, remembered, signOut as signOutOfCloud, type User } from './auth.ts';
 import { createChromeHost } from './chromeHost.ts';
-import { CloudError, createInSharedFolder, deleteDocuments, downloadCloudVersion, downloadDocument, downloadIndex, folderViewUrl, listCloudVersions, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, renameCloudDocument, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
+import { CloudError, createInSharedFolder, deleteDocuments, downloadCloudVersion, downloadDocument, downloadIndex, folderViewUrl, listCloudVersions, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
 import { CHUNK_MIN_FILE, chunkBytes } from './storage/chunker.ts';
 import { archiveFiles, zipDocuments } from './storage/archive.ts';
 import { ConvertWorker, startConvertWorker } from './desktop/convertClient.ts';
@@ -38,13 +38,15 @@ import {
   deleteSaved,
   getSaved,
   getUndo,
-  getSavedManifest,
+  getSavedInfo, getSavedManifest,
   getThumbnail, getImage, saveImage,
   listLocalFolders,
   listSaved,
   markSynced,
   saveFromCloud,
   saveSaved,
+  setSavedName,
+  getSavedName,
   saveThumbnail,
   deleteSearchIndexes,
   listSearchIndexes,
@@ -65,7 +67,9 @@ import { settingsProfile, stopSettingsSync, syncSettings, type SyncedKey } from 
 import { rereadDrawingOptions } from './ui/drawingOptions.ts';
 import { fillsScreen, isFullScreen, onFillsScreenChange, onFullScreenChange, rereadFullScreenOptions, toggleFullScreen } from './ui/fullScreen.ts';
 import { activeMode, modeName, modeValue, onModesChange, rereadModes, setModeValue } from './ui/modes.ts';
-import { FIRST_SAVE_MS, forgetCatalogue, forgetInCatalogue, hasUnsentChanges, isSharedWithMe, loadLocalLibrary, localCopies, putDocInCatalogue, sharedEntry, waitsForFirstSave, type LibraryEntry } from './sync.ts';
+import { inTurn } from './moveTurns.ts';
+import { inNameTurn, namesSettled, sendName as sendNameOf } from './names.ts';
+import { FIRST_SAVE_MS, forgetCatalogue, forgetInCatalogue, hasUnsentChanges, hasUnsentEdits, isSharedWithMe, loadLocalLibrary, localCopies, putDocInCatalogue, sharedEntry, waitsForFirstSave, type LibraryEntry } from './sync.ts';
 import { traced } from './quietRunner.ts';
 import { capturePageThumbnail, drawPages, pictureLayout, readPage, textThumbnail } from './thumbnail.ts';
 import { CommentsPanel, type CommentInfo } from './ui/commentsPanel.ts';
@@ -140,7 +144,7 @@ import { SpellMenu } from './ui/spellMenu.ts';
 import { ThesaurusDialog } from './ui/thesaurusDialog.ts';
 import { loadIgnored, saveIgnored, withIgnored } from './spelling/ignored.ts';
 import { makeDocumentPane } from './session/documentPaneDom.ts';
-import { DocumentSession, noDocument, type EditedPicture, type Jump, type Making, type OpenAsk, type OpenDocument } from './session/documentSession.ts';
+import { DocumentSession, noDocument, type EditedPicture, type Jump, type Making, type OpenAsk, type OpenDocument, type SharedState } from './session/documentSession.ts';
 import { showColumnsDialog } from './ui/columnsDialog.ts';
 import { showParagraphDialog } from './ui/paragraphDialog.ts';
 import { showPageSetupDialog } from './ui/pageSetupDialog.ts';
@@ -150,7 +154,8 @@ import { showPasteSpecialDialog } from './ui/pasteSpecialDialog.ts';
 import { TypeAhead } from './ui/typeAhead.ts';
 import { matches } from './ui/shortcuts.ts';
 import { attachTextInput, editKey, focusTextInput, isDocumentField, type EditKey } from './ui/textInput.ts';
-import { cleanDocumentName, retitledFileName } from './documentName.ts';
+import { cleanDocumentName, isXmlName, renamedFileName, retitledFileName, textFileNameOf } from './documentName.ts';
+import { splitExtension } from './ui/fileIcons.ts';
 import { PropertiesDialog } from './ui/propertiesDialog.ts';
 import { TrashActions } from './ui/trashActions.ts';
 import { VaultDialog } from './ui/vaultDialog.ts';
@@ -222,7 +227,7 @@ import { isZipName, mayBeEncrypted, sourceFromFile, stem, storedSource } from '.
 import { pdfPasswordFor } from './ui/pdfPassword.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
 import { pictureFileName, sniffImage } from './formats/images.ts';
-import { LARGE_TEXT_BYTES, hasExtension, isProseName, textFileName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
+import { LARGE_TEXT_BYTES, hasExtension, isProseName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
 import { isVectorFormat } from './formats/roomDoc.ts';
 import { ensureUids } from './vector/nodes.ts';
 import { docAddress, findByTitle, parseDocAddress, splitLink, type LinkPlaces } from './formats/wikiLinks.ts';
@@ -1012,6 +1017,14 @@ function uncover(pane: string): void {
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
 type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean; /** The password of a PDF locked with one (asked for, or known from the document it opens in place of). */ pdfPassword?: string };
 
+/** Documents renamed in a list while not open, by what each is opened as: one that was read before the rename still has an old name (`from`). */
+const renamedUnopened = new Map<string, { from: string[]; name: string; saved: boolean }>();
+
+/** An open is about to read the document afresh: a rename already saved needs no more minding. */
+function readingAfresh(key: string | null): void {
+  if (key && renamedUnopened.get(key)?.saved) renamedUnopened.delete(key);
+}
+
 /** Everything that starts a new document, before whatever shows it is asked for it: the old one is put away, the page's state is reset, and `session.doc` is the new one. */
 /** How many documents have begun opening (the automation API's `doc.open` waits for the next). */
 let opensBegun = 0;
@@ -1063,9 +1076,15 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   // A new session for it, taking over what goes on from the one before (see `DocumentSession.next`), which is let go of. A changed
   // drawing keeps showing its old page until the new one is laid out, so nothing flashes in between.
   const keepPages = !!options.pictureEdit && source.kind === 'svg' && session.pages.length > 0;
+  // And one shared with the person is still that one, not a new document of their own.
+  const again = options.pictureEdit ? session.doc.shared : null;
+  const from = options.shared ?? again;
+  // Opened again in its own place while a merge of it is on its way: its saves wait for that too.
+  const merge = options.localId ? merges.get(options.localId) : undefined;
   const doc: OpenDocument = {
     localId: options.localId ?? null,
-    journal: !options.shared && !options.detour && !encrypted && journalsSupported() ? new EditJournal(localStorage, crypto.randomUUID(), pageId) : null,
+    ...(merge && { merging: merge.done, ...(merge.stored && { behind: {} }) }),
+    journal: !from && !options.detour && !encrypted && journalsSupported() ? new EditJournal(localStorage, crypto.randomUUID(), pageId) : null,
     ...(encrypted && { encrypted: true }),
     ...(options.pdfPassword !== undefined && { pdfPassword: options.pdfPassword }),
     unsavedSince: 0,
@@ -1073,7 +1092,8 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     room: null,
     roomRequested: false,
     ignored: { words: [], rules: [] },
-    shared: options.shared?.role === 'editor' || options.shared?.role === 'viewer' ? { id: options.shared.id, role: options.shared.role, dirty: false, uploading: false, error: null } : null,
+    // (The same object: uploads of it go on, and one still being made in a shared folder gets its id once it is, `newInSharedFolder`.)
+    shared: again ?? (from?.role === 'editor' || from?.role === 'viewer' ? { id: from.id, role: from.role, dirty: false, uploading: 0, error: null } : null),
     newFolder: options.localId ? null : newDocumentFolder,
     asked: ask,
     ...(ask.notice && { notice: ask.notice }),
@@ -1096,6 +1116,13 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   // Meant for this document only: a later one isn't filed there by mistake.
   newDocumentFolder = null;
   const opening = session.doc;
+  // Renamed in a list since it was read. Once whatever shows it has it, which every opener sees to before it waits for anything.
+  const renamed = ask.key ? renamedUnopened.get(ask.key) : undefined;
+  if (ask.key) renamedUnopened.delete(ask.key);
+  if (renamed && renamed.name !== name && (renamed.from.includes(name) || renamed.from.includes(named))) {
+    const s = session;
+    queueMicrotask(() => s.doc === opening && renameDocument(renamed.name, s));
+  }
   showSync();
   if (!keepPages) {
     pagesPanel.setPages(session.pages);
@@ -1167,6 +1194,15 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     if (text !== null) return openConversation(options, text);
   }
   intoPane(options.ask);
+  // A changed drawing in the text is put back in its document first, so the change is saved with it; then this opens, whatever opens its kind (unless another was asked for meanwhile).
+  if (session.embeddedDrawing?.latest != null && !options.pictureEdit) {
+    const still = openTicket();
+    const pane = session.id;
+    void leaveEmbeddedDrawing(false).then(() => {
+      if (still() && backInto(pane)) open(source, options);
+    });
+    return;
+  }
   // A PDF locked with a password (or a document made from one) is asked for it, and opens with it, staying locked (formats/pdfUnlock.ts);
   // without it, nothing opens. The same document opened again in place of itself (a watched save, a conversion) knows it already.
   if ((source.kind === 'pdf' || source.kind === 'wdoc') && !options.pdfChecked && mayBeEncrypted(new Uint8Array(source.bytes))) {
@@ -1245,17 +1281,12 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     return;
   }
   nextOpen();
-  // A changed drawing in the text is put back in its document first, so the change is saved with it; then this opens (unless another was asked for meanwhile).
-  if (session.embeddedDrawing?.latest != null && !options.pictureEdit) {
-    const still = openTicket();
-    void leaveEmbeddedDrawing(false).then(() => still() && open(source, options));
-    return;
-  }
   const start = performance.now();
   // A changed picture or drawing (or one watched, saved by whoever holds it) opened in place of itself keeps its room rather than
   // leaving and joining again (when nothing is edited together in it).
   const keptRoom = (options.pictureEdit || options.keepRoom) && session.doc.room?.mode === 'solo' ? session.doc.room : null;
   let { name, opening } = beginOpen(source, options);
+  opening.openingAs = name;
   // The session this open makes: what the worker says of the document goes to it, whichever is shown when the answer comes.
   const s = session;
   let firstPage = 0;
@@ -1271,16 +1302,20 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   syncReflow(true);
   s.channel.open(source, {
     opened(docName, format, fixedPages, outdated) {
-      name = opening.name = docName;
+      // Renamed while it was being read: the name it was given stays.
+      if (opening.name === opening.openingAs) opening.name = docName;
+      else saveSoon(s); // saved whole now, with the extension of what it turned out to be (see saveNameOnly)
+      opening.openingAs = undefined;
+      name = opening.name;
       // A .wdoc's kind was guessed from its name: the view of the kind it turns out to be.
       if (format !== opening.kind && opening === session.doc) {
         opening.kind = format;
         rereadViewMode();
       } else opening.kind = format;
-      screenReader.layer.setName(docName);
+      screenReader.layer.setName(name);
       s.annotating = fixedPages;
       // A document saved by an older version as plain text (a .wdoc of the text lens): the text editor takes it from here.
-      if (format === 'txt' && !options.asDocument && !options.pictureEdit) void migrateText(s.doc, docName, options);
+      if (format === 'txt' && !options.asDocument && !options.pictureEdit) void migrateText(s.doc, name, options);
       if (outdated) opening.notice = outdatedPages();
       spellDialog.sendLive();
       startIgnored(s.doc, s);
@@ -1333,7 +1368,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       const { jump, picture } = opening.asked;
       opening.asked = { key: opening.asked.key };
       if (jump && jump.source === s.viewKey) goToHit(jump);
-      if (picture && picture.source === s.viewKey) putEditedPicture(picture);
+      if (picture && picture.source === s.viewKey) putEditedPicture(picture, s);
       if (opening.notice) {
         setStatus(opening.notice);
         opening.notice = undefined;
@@ -1421,15 +1456,17 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       s.vectorSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
       if (state.scene) {
         s.latestVectorScene = state.scene;
-        if (vector?.editor.active) vector.syncScene(state.scene);
+        // Its own pane's editor, whichever pane has the keyboard.
+        const own = s.editors.vector;
+        if (own?.editor.active) own.syncScene(state.scene);
         pagesPanel.refresh();
       }
       requestRender();
     },
     shapes(state) {
       s.layerSteps = { canUndo: state.canUndo, canRedo: state.canRedo };
-      drawLayer.bind(state.width, state.height, state.shapes);
-      if (isPicture()) void loadPictureBase();
+      (s.editors.draw ?? drawLayer).bind(state.width, state.height, state.shapes);
+      if (isPicture(s)) whenActive(s, 'pictureBase', () => void loadPictureBase());
       requestRender();
     },
   }, requestedRoom, keptRoom !== null, keptRoom ? options.version : undefined, options.pdfPassword);
@@ -1477,12 +1514,16 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     session.watchedNext = Math.max(session.watchedNext ?? 0, updatedAt ?? 0);
     return;
   }
+  const pane = session.id;
+  // The person went to another pane while it was fetched: it waits for its own to have the keyboard again.
+  let away = false;
+  const left = (): boolean => session.doc !== doc && ((away = !!sessionShowing(doc)), true);
   session.watchedOpening = true;
   try {
     const shared = doc.shared ? sharedDocs.get(doc.shared.id) : undefined;
     // Not from the library's list alone: a save heard just after the document opened (someone taking it over) would be dropped.
     const cloudId = !shared && doc.localId ? await library.cloudIdOf(doc.localId) : undefined;
-    if (session.doc !== doc) return;
+    if (left()) return;
     if (!doc.shared && !cloudId) throw new Error('not in the account yet'); // tried again in a moment
     if (doc.shared && !shared) throw new Error('not in the shared list yet');
     const wait = (): void => {
@@ -1491,12 +1532,12 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     const ask: OpenAsk = { key: session.viewKey }; // back where it was
     if (shared) {
       const bytes = await downloadDocument(shared.id);
-      if (session.doc !== doc) return;
+      if (left()) return;
       wait();
       open(storedSource(shared.name, bytes), { shared, keepRoom: true, version: updatedAt, ask });
     } else if (cloudId) {
       const { info, bytes } = await openFromCloud({ id: cloudId, name: doc.name, updatedAt }, account?.id);
-      if (session.doc !== doc) return;
+      if (left()) return;
       wait();
       const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
       open(source, { localId: info.id, cloudId, keepRoom: true, version: updatedAt, ask });
@@ -1506,10 +1547,14 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
     console.warn('could not open the saved document again', e);
     window.setTimeout(() => void refreshWatched(doc, updatedAt), WATCHED_RETRY_MS);
   } finally {
-    session.watchedOpening = false;
-    const next = session.watchedNext;
-    session.watchedNext = null;
-    if (next !== null) void refreshWatched(session.doc, next || undefined);
+    // Its pane's, whichever has the keyboard now (opened again, the document has a new session there).
+    const s = paneSessions.get(pane);
+    if (s) {
+      const next = away ? Math.max(s.watchedNext ?? 0, updatedAt ?? 0) : s.watchedNext;
+      s.watchedOpening = false;
+      s.watchedNext = null;
+      if (next !== null) void refreshWatched(s.doc, next || undefined);
+    }
   }
 }
 
@@ -1532,7 +1577,7 @@ async function accountSaved(doc: OpenDocument, updatedAt: number): Promise<void>
   // Never older than the save heard of: the listing may have been overtaken by another before it landed (see `cloudAtLeast`).
   const cloud = cloudAtLeast(library.entries.find((e) => e.local?.id === doc.localId)?.cloud, { id: info.cloudId, name: info.name, updatedAt });
   await openFromCloud(cloud, account.id).catch(() => {});
-  if (!newPending() && session.doc === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openLocal(doc.localId);
+  if (!newPending() && session.doc === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openStored(doc);
 }
 
 /** Someone else holds the open document (one edited by one person at a time): says so, and is true. Also true, saying nothing, for a moment while its newest save is being opened. */
@@ -1849,7 +1894,7 @@ function describeRoom(state: RoomState): string {
 const openDocuments = (): OpenDocument[] => sessions().map((s) => s.doc);
 
 /** Others may be editing the open document with this person now (a room). */
-const sharedLive = (): boolean => session.doc.room?.mode === 'shared';
+const sharedLive = (s: DocumentSession = session): boolean => s.doc.room?.mode === 'shared';
 
 
 // Every pane's document is kept and leaves its room, not only the one with the keyboard: the layout worker's rooms, and those
@@ -2286,9 +2331,9 @@ function saveIfEdited(s: DocumentSession = session): Promise<unknown> {
   // The audio editor is only ever the active pane's.
   const audio = s === session ? audioEditor : null;
   if (audio?.recording) void audio.finishRecording();
-  if (s.doc.shared) return s.doc.shared.dirty ? uploadShared(s) : Promise.resolve();
+  if (s.doc.shared) return uploadShared(s);
   audio?.flushDraft();
-  return s.doc.unsavedSince ? saveInBrowser(s) : Promise.resolve();
+  return s.doc.unsavedSince ? saveInBrowser(s, { leaving: true }) : Promise.resolve();
 }
 
 // A shared document has no copy in this browser. When this user is the only one editing it, the
@@ -2304,47 +2349,82 @@ function sharedEdited(s: DocumentSession = session): void {
   chrome.accountChanged();
 }
 
+/** Uploads of shared documents running or waiting, of any document, open or not. */
+let sharedUploads = 0;
+
+/** Sends the shared document as it is now, if it was edited since it was last taken; done once everything of it asked for so far has gone. */
 async function uploadShared(s: DocumentSession = session): Promise<void> {
   const doc = s.doc;
   const shared = doc.shared;
-  // A new document in a shared folder has no id until it is made there (`newInSharedFolder`): its edits wait for that.
-  if (!shared || !shared.dirty || shared.uploading || !shared.id) return;
+  if (!shared) return;
+  if (!shared.dirty) return shared.sent;
   // Someone else holds it: never sent over theirs (it can't be changed here meanwhile).
   if (doc.room?.watching || doc.room?.catchingUp) return;
   clearTimeout(s.sharedTimer);
-  shared.dirty = false;
-  shared.uploading = true;
-  shared.error = null;
-  showSync();
-  try {
-    // No name: only the owner renames it (`fileName()` would also be the next document's, if one is
-    // being opened). The whole document goes, so what it is edited as (Markdown...) is kept.
-    // Asked for now, before anything is awaited: whoever called this may next close the pane or open another document in it, and a
-    // save asked for after that would be refused, or answered with the next document's bytes (sent over this one).
-    const bytes = await (editorBytes('stored', s) ?? s.channel.save());
-    if (bytes.length >= CHUNK_MIN_FILE) {
-      // A big document goes as chunks, and after the first save of this session only those that changed.
-      const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
-      const byHash = new Map(fresh.map((c) => [c.hash, c.bytes]));
-      putDocInCatalogue(await saveChunked(shared.id, manifest, async (hashes) => hashes.map((hash) => ({ hash, bytes: byHash.get(hash)! })), shared.known ?? new Set()));
-      shared.known = new Set(manifest.chunks.map((c) => c.h));
-    } else {
-      putDocInCatalogue(await saveDocument(shared.id, bytes));
-      shared.known = undefined;
-    }
-    library.refreshSoon();
-    // Without a room (it could not be reached when the document opened): try it again now the account answers.
-    joinRoomOf(doc, shared.id);
-  } catch (e) {
-    // Refused because the room started saving: the edits are in the room's hands now.
-    if (!(e instanceof CloudError && e.status === 423)) {
-      shared.dirty = true;
-      shared.error = (e as Error).message;
-    }
-  } finally {
-    shared.uploading = false;
-    if (doc === session.doc) showSync();
+  // Asked for now, before anything is awaited: whoever called this may next close the pane or open another document in it, and a
+  // save asked for after that would be refused, or answered with the next document's bytes (sent over this one).
+  const asked = editorBytes('stored', s) ?? s.channel.save();
+  asked.catch(() => {}); // handled in its turn
+  // A new document in a shared folder has no id until it is made there (`newInSharedFolder`): its edits wait for that.
+  if (!shared.id) {
+    shared.early = asked;
+    return;
   }
+  shared.dirty = false;
+  shared.error = null;
+  return sendShared(doc, shared, asked);
+}
+
+/**
+ * Sends contents of a shared document (`asked`) to its owner's account. One upload runs at a time and at most one waits: newer contents
+ * asked for meanwhile go in the place of the waiting one's.
+ */
+function sendShared(doc: OpenDocument, shared: SharedState, asked: Promise<Uint8Array>): Promise<void> {
+  if (shared.waiting) {
+    const before = shared.waiting.bytes;
+    shared.waiting.bytes = asked.catch(() => before);
+    shared.waiting.bytes.catch(() => {});
+    return shared.waiting.sent;
+  }
+  shared.uploading++;
+  sharedUploads++;
+  const upload = { bytes: asked, sent: Promise.resolve() };
+  // In turn: a changed drawing or picture is opened again as it goes, and the save of the one before must not land after its own.
+  upload.sent = inTurn([`shared:${shared.id}`], async () => {
+    shared.waiting = undefined;
+    try {
+      // No name: only the owner renames it (`fileName()` would also be the next document's, if one is
+      // being opened). The whole document goes, so what it is edited as (Markdown...) is kept.
+      const bytes = await upload.bytes;
+      if (bytes.length >= CHUNK_MIN_FILE) {
+        // A big document goes as chunks, and after the first save of this session only those that changed.
+        const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
+        const byHash = new Map(fresh.map((c) => [c.hash, c.bytes]));
+        putDocInCatalogue(await saveChunked(shared.id, manifest, async (hashes) => hashes.map((hash) => ({ hash, bytes: byHash.get(hash)! })), shared.known ?? new Set()));
+        shared.known = new Set(manifest.chunks.map((c) => c.h));
+      } else {
+        putDocInCatalogue(await saveDocument(shared.id, bytes));
+        shared.known = undefined;
+      }
+      library.refreshSoon();
+      // Without a room (it could not be reached when the document opened): try it again now the account answers.
+      joinRoomOf(doc, shared.id);
+    } catch (e) {
+      // Refused because the room started saving: the edits are in the room's hands now. One that waits has them too.
+      if (!(e instanceof CloudError && e.status === 423) && !shared.waiting) {
+        shared.dirty = true;
+        shared.error = (e as Error).message;
+      }
+    } finally {
+      shared.uploading--;
+      sharedUploads--;
+      if (shared === session.doc.shared) showSync();
+    }
+  });
+  shared.waiting = upload;
+  shared.sent = upload.sent;
+  showSync();
+  return upload.sent;
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -3065,8 +3145,19 @@ function joinRoomOf(doc: OpenDocument, cloudId: string): void {
   session.channel.joinRoom(room);
 }
 
+/** Joins the room of `doc` again, which left it to be opened again (see openStored) but stays open after all. */
+function rejoinRoom(doc: OpenDocument): void {
+  const cloudId = library.local.find((d) => d.id === doc.localId)?.cloudId;
+  if (session.doc !== doc || !cloudId) return;
+  doc.roomRequested = false;
+  joinRoomOf(doc, cloudId);
+}
+
 /** One upload: the queue says when (and handles what failing means); here is what it changes on screen. */
 async function upload(id: string): Promise<void> {
+  // Only its name is new: that goes alone, whoever else has the document open.
+  const kept = await getSavedInfo(id);
+  if (kept?.cloudId && kept.nameUnsent && !hasUnsentEdits(kept)) return sendName(id, kept.cloudId);
   // Someone else holds the open document: this copy is never sent over theirs (what it had is kept as a copy instead).
   if (id === session.doc.localId && (session.doc.room?.watching || session.doc.room?.catchingUp)) return keepWatchedEdits(session.doc);
   // Edited together in its room (edits made offline, say, queued again once back): the room has them and the server saves it,
@@ -3074,19 +3165,28 @@ async function upload(id: string): Promise<void> {
   // An offline room was a shared one (a room lost while alone is let go of), as in roomStateChanged.
   if (openDocuments().some((d) => d.localId === id && d.room && d.room.mode !== 'solo')) return;
   const before = library.local.find((d) => d.id === id)?.name;
+  // A rename from a list still on its way goes first, or it could reach the account after this one's name and undo it.
+  if (kept?.cloudId) await inNameTurn(kept.cloudId, async () => {});
   const { doc, conflictCopy, merged } = await uploadToCloud(id, true, mergeHost);
   // A document made in this session gets its room once it is in the account (and one without a room, as it could not be reached, tries again).
   if (id === session.doc.localId && !conflictCopy) joinRoomOf(session.doc, doc.id);
   library.putCloud(doc);
   putDocInCatalogue(doc);
+  // Renamed while it was being sent: the upload carried the old name, and may have reached the account after the new one did.
+  if (!conflictCopy && !merged) {
+    const [here, there] = await Promise.all([getSavedName(id), openSealedName(doc.name)]).catch(() => [null, null]);
+    if (here !== null && here !== there) void sendName(id, doc.id).catch(() => undefined);
+  }
   if (conflictCopy) {
     // The account answers with an encrypted document's name sealed. The open document takes it opened, or the next save would seal the
     // sealed name again, as if that were what it is called. Null once locked, when the document has been closed.
     const name = await openSealedName(doc.name).catch(() => null);
-    if (name !== null && id === session.doc.localId) {
-      session.doc.name = name;
-      editorsOf(session).text.rename(name); // a text file is saved under the text editor's name, as in renameDocument
-      chrome.update({ documentName: name });
+    const shown = sessions().find((s) => s.doc.localId === id);
+    if (name !== null && shown) {
+      shown.doc.name = name;
+      editorsOf(shown).text.rename(name); // a text file is saved under the text editor's name, as in renameDocument
+      if (shown === session) chrome.update({ documentName: name });
+      paneSystem?.refresh();
     }
     notify(t('app.conflictNotice', { before: before ? await shownName(before, undefined) : t('app.thisDocument'), name: name ?? t('encryption.lockedDocument') }));
   } else if (merged) notify(t('app.mergedNotice', { name: doc.name }));
@@ -3099,55 +3199,190 @@ async function upload(id: string): Promise<void> {
  * in place. Anything typed while that happens is merged in the same way (it is "mine", the merge "theirs"); if it can't be, it is kept
  * as a "(conflicted copy)" document of its own and the merged version is opened, so nothing is ever lost.
  */
+/** A merge on its way into the copy here of a document (`mergeHost`), whether or not it is open. */
+interface Merge {
+  /** Over: it is in, or it won't be. */
+  done: Promise<void>;
+  /** The copy here is the merge now. */
+  stored: boolean;
+  /** Whether it may still be put in the copy: asked just before it is. */
+  begin(): boolean;
+  end(): void;
+  /** Ends it, for an open that has waited long enough: it isn't put in any more, or, being put in, it is waited for once more. */
+  giveUp(): Promise<void>;
+}
+
+/** By the id of the copy. */
+const merges = new Map<string, Merge>();
+/** How many merges were put in copies here, for an open to know that what it read may be from before one. */
+let mergesStored = 0;
+/** How long opening a document waits for a merge of it: the account may never answer. */
+const MERGE_WAIT_MS = 5_000;
+
+const withId = (localId: string): OpenDocument[] => openDocuments().filter((doc) => doc.localId === localId);
+
+function beginMerge(localId: string): Merge {
+  let resolve!: () => void;
+  const done = new Promise<void>((r) => (resolve = r));
+  const were = withId(localId);
+  let begun = false;
+  let ended = false;
+  const merge: Merge = {
+    done,
+    stored: false,
+    // Opened again since (as another format, say), it was opened without the merge.
+    begin: () => (begun = !ended && withId(localId).every((doc) => were.includes(doc))),
+    end() {
+      if (ended) return;
+      ended = true;
+      merges.delete(localId);
+      for (const doc of new Set([...were, ...openDocuments()])) if (doc.merging === done) doc.merging = undefined;
+      resolve();
+    },
+    giveUp() {
+      // Being put in, nothing it waits for any more is the account's.
+      if (begun) return Promise.race([done, new Promise<void>((r) => window.setTimeout(r, MERGE_WAIT_MS))]);
+      merge.end();
+      return done;
+    },
+  };
+  merges.set(localId, merge);
+  for (const doc of were) doc.merging = done;
+  return merge;
+}
+
+/**
+ * Before a copy is read to be opened: a merge of it is in, or given up, and its last save written, also the one of a document left while
+ * the merge was on its way. Given up, the copy is as it was with that save, and the upload keeps the two apart (a conflicted copy).
+ */
+async function copySettled(localId: string | undefined): Promise<void> {
+  const merge = localId === undefined ? undefined : merges.get(localId);
+  if (merge) {
+    const late = new Promise<boolean>((r) => window.setTimeout(() => r(true), MERGE_WAIT_MS));
+    if (await Promise.race([merge.done.then(() => false), late])) await merge.giveUp();
+  }
+  await saving;
+}
+
 const mergeHost: MergeHost = {
   async replace({ localId, mine, merged, write }) {
-    const doc = session.doc;
-    if (doc.localId !== localId) return write();
-    if (doc.unsavedSince !== 0 || doc.merging || doc.shared) return false;
-    let done!: () => void;
-    doc.merging = new Promise((resolve) => (done = resolve));
+    const open = session.doc.localId === localId ? session : sessions().find((s) => s.doc.localId === localId);
+    const doc = open?.doc;
+    // (One to be opened again anyway takes what is stored by then.)
+    const putIn = !!open && !doc!.behind;
+    if (putIn && (doc!.unsavedSince !== 0 || doc!.merging || doc!.shared)) return false;
+    // In a pane without the keyboard it can't be opened again now: merged only in place, or that pane's next edit would go over the merge.
+    if (putIn && open !== session && !takesStored(open!)) return false;
+    const merge = beginMerge(localId);
+    /** Shown in other panes too: opened again there. */
+    let others: OpenDocument[] = [];
     try {
-      if (!(await write())) return false;
+      if (!(await write(merge.begin))) return false;
+      merge.stored = true;
+      mergesStored++;
+      others = withId(localId).filter((other) => other !== doc && !other.behind);
+      // What is on screen is behind until it is put in (`refreshFromStore`), or opened again.
+      for (const shown of [...others, ...(putIn ? [doc!] : [])]) shown.behind = {};
+      if (!putIn || !doc) return true;
       let before = mine;
       let next = merged;
-      for (let attempt = 0; attempt < 3 && session.doc === doc; attempt++) {
+      for (let attempt = 0; attempt < 3 && sessionShowing(doc); attempt++) {
         if (doc.unsavedSince === 0) {
           const put = await refreshFromStore(doc);
           // In, in place: anything typed from now on is on top of the merge.
           if (put === true) return true;
           // It can't be put in place (a text file in its own editor, say): opened again, nothing being unsaved.
           if (put === false && doc.unsavedSince === 0) {
-            if (session.doc === doc) await openLocal(localId);
+            merge.end();
+            await openStored(doc);
             return true;
           }
         }
         // Typed meanwhile: what is on screen is `before` plus that typing, without the account's changes. Merge it in too.
-        const onScreen = await session.channel.save();
+        const shown = sessionShowing(doc);
+        if (!shown) return true; // closed: what was typed is saved as a conflicted copy (`behind`)
+        doc.unsavedSince = 0; // what is typed from here on isn't in the bytes asked for
+        const onScreen = await shown.channel.save();
         const { mergeStored } = await import('./formats/merge.ts');
         const again = await mergeStored(before, onScreen, next);
-        if (!again) return keepTyping(doc, onScreen);
-        doc.unsavedSince = 0;
+        if (!again) return await keepTyping(doc, onScreen, merge);
         await saveSaved({ id: localId, name: doc.name, bytes: again });
         before = onScreen;
         next = again;
       }
-      return session.doc !== doc || keepTyping(doc, await session.channel.save());
+      const shown = sessionShowing(doc);
+      if (!shown) return true;
+      doc.unsavedSince = 0;
+      return await keepTyping(doc, await shown.channel.save(), merge);
     } finally {
-      doc.merging = undefined;
-      done();
+      merge.end();
+      for (const other of others) void openStored(other);
     }
   },
 };
 
+/** Opens a document again from what is stored of it, in the pane that shows it: now, or once that pane has the keyboard. */
+async function openStored(doc: OpenDocument): Promise<void> {
+  const s = sessionShowing(doc);
+  const id = doc.localId;
+  if (!s || !id) return;
+  doc.behind ??= {};
+  if (doc.unsavedSince === 0) clearTimeout(s.autosaveTimer); // nothing it would save isn't saved
+  // Nor may its room give what it has to whoever comes there (the same document in another pane, say). One that is watched gives nothing:
+  // who comes there reads the account's.
+  const leaves = doc.room?.mode === 'solo' && !isPicture(s) && doc.kind !== 'pdf' && !editorsOf(s).sheet.active && !editorsOf(s).slides.active;
+  if (leaves) {
+    s.channel.leaveRoom();
+    leaveTextRoom(s);
+    roomGone(doc);
+    doc.roomRequested = true; // joined again once it is opened again
+  }
+  // The person may go on to another pane while a merge of it is waited for, or open something else here, or it may be put in place after all.
+  const asked = openRequests.get(s.id);
+  await copySettled(id);
+  if (!doc.behind && doc.localId === id) {
+    // Put in place, it stays open: back into the room it left.
+    if (leaves && sessionShowing(doc) === s) whenActive(s, 'joinRoomOf', () => rejoinRoom(doc));
+    return;
+  }
+  if (openRequests.get(s.id) !== asked || newPending(s.id)) return;
+  // By its address, which is the conflicted copy's if one was saved from here meanwhile.
+  whenActive(s, 'openStored', () => sessionShowing(doc) === s && openSource(`local:${id}`, 'replace', { pane: s.id }));
+}
+
+/** The document of session `s` is behind what is stored of it (`OpenDocument.behind`), and has something to save: it is the conflicted copy from now on. Its name (from `leftAs`, the one it had, when it was left since). */
+function becomeCopy(s: DocumentSession, leftAs?: string): string {
+  const { doc } = s;
+  const copy = doc.behind?.copy;
+  doc.behind = undefined;
+  const before = leftAs ?? doc.name;
+  doc.newFolder = library.local.find((d) => d.id === doc.localId)?.folderId ?? null;
+  doc.localId = copy?.id ?? null;
+  doc.name = copy?.name ?? conflictCopyName(before);
+  if (leftAs === undefined) editorsOf(s).text.rename(doc.name); // (left, the pane's text editor has another's)
+  // Its edits so far are in the save about to be made; the next ones are kept with the copy.
+  if (doc.journal) {
+    doc.journal.clear();
+    doc.journal = new EditJournal(localStorage, crypto.randomUUID(), pageId);
+  }
+  if (s === session) chrome.update({ documentName: doc.name });
+  paneSystem?.refresh();
+  if (!copy) notify(t('app.conflictNotice', { before, name: doc.name }));
+  return doc.name;
+}
+
 /** What was typed during a merge couldn't be merged: it becomes a "(conflicted copy)" of its own, and the merged document is opened. */
-async function keepTyping(doc: OpenDocument, onScreen: Uint8Array): Promise<boolean> {
+async function keepTyping(doc: OpenDocument, onScreen: Uint8Array, merge: Merge): Promise<boolean> {
   // Beside the original, wherever it is now (not at the top level).
   const folderId = doc.localId ? (await getSaved(doc.localId).catch(() => null))?.info.folderId : undefined;
   const copy = await saveSaved({ name: conflictCopyName(doc.name), bytes: onScreen, owner: account?.id, folderId: folderId ?? undefined });
   library.putLocal(copy);
   if (account) uploads.add(copy.id);
-  doc.unsavedSince = 0;
-  if (session.doc === doc && doc.localId) await openLocal(doc.localId);
+  // Typed since then: saved into the copy too, before anything opens in its place.
+  doc.behind = { copy };
+  if (doc.unsavedSince === 0) doc.journal?.clear(); // the copy has it all
+  merge.end();
+  await openStored(doc);
   notify(t('app.conflictNotice', { before: doc.name, name: copy.name }));
   return true;
 }
@@ -3271,7 +3506,11 @@ function renameDocument(input: string, s: DocumentSession = session): string | n
   // A text file is saved under the text editor's name (`fileName`): it is renamed too, or the save would put the old name back.
   editorsOf(s).text.rename(name);
   if (s === session) chrome.update({ documentName: name });
-  saveSoon(s); // saved under the new name, which goes on to the account too
+  // Still being read: its name is saved by itself. A save of the whole document waits for it to be read, and is lost if another document
+  // takes its place first (one already due still comes).
+  // Behind what is stored of it (`behind`): only its name is new, and the whole document would be saved as a conflicted copy.
+  if ((s.doc.openingAs !== undefined || s.doc.behind) && s.doc.localId) saveNameOnly(s, fileName(s));
+  else saveSoon(s); // saved under the new name, which goes on to the account too
   paneSystem?.refresh();
   return s.doc.name;
 }
@@ -3569,30 +3808,65 @@ function backfillThumbnail(id: string): void {
 /** Set once the user clears this browser's data: nothing more is saved before the page reloads. */
 let cleared = false;
 
-/** Saves the open document in this browser. Returns its id, or null if that failed. */
-/** `listing`: a new document stored before anything is typed, only so that it is listed. The save after it is its first, as far as anyone is told. */
-function saveInBrowser(s: DocumentSession = session, { listing = false } = {}): Promise<string | null> {
-  clearTimeout(s.autosaveTimer);
-  if (cleared || s.doc.detour || s.doc.inPlace) return Promise.resolve(null);
-  // What is on screen doesn't have the merge yet: saved now, it would go over it.
-  if (s.doc.merging) return s.doc.merging.then(() => saveInBrowser(s, { listing }));
+/**
+ * What a save of the document in session `s` writes, asked for now, while the worker (or the large-text editor) still has it: it can be
+ * written later, when another document may be open in its place.
+ */
+function takeSave(s: DocumentSession, listing: boolean) {
   const doc = s.doc;
-  doc.unsavedSince = 0;
-  const blank = doc.blank ? (listing ? 'listed' : 'saved') : undefined; // as the bytes asked for below are, whatever is typed next
-  const name = fileName(s);
-  // The session its pane shows by the time the save is written (each open in a pane makes it a new one): whether the document is
-  // still there to show what saving did.
-  const shown = paneOf(s);
-  // Asked for now, while the worker (or the large-text editor) still has this document.
+  const blank: SavedInfo['blank'] = doc.blank ? (listing ? 'listed' : 'saved') : undefined; // as the bytes asked for below are, whatever is typed next
   // A Markdown document shown as its source is saved as the document with the source merged in, never as the bare text.
   const source = s.markdownSource?.doc === doc ? s.markdownSource : null;
   const editor = source ? null : editorSave('stored', s);
   const marked = source || editor ? null : s.channel.saveMarked();
   const bytes = source ? sourceMerged(source, editorsOf(s).text.snapshot()!) : (editor?.bytes ?? marked!.then((saved) => saved.bytes));
-  bytes.catch(() => {}); // handled below, once earlier saves are written
+  bytes.catch(() => {}); // handled in `saveInBrowser`, once earlier saves are written
+  // The name its copy had, to tell whether it is given another by the time this is written.
+  const storedAs = library.local.find((d) => d.id === doc.localId)?.name;
+  return { name: fileName(s), storedAs, blank, editor, marked, bytes };
+}
+
+/** Saves the open document in this browser. Returns its id, or null if that failed. */
+/** `listing`: a new document stored before anything is typed, only so that it is listed. The save after it is its first, as far as anyone is told. */
+/** `leaving`: another document may be open in its place next, or its pane closed. */
+function saveInBrowser(s: DocumentSession = session, { listing = false, leaving = false } = {}): Promise<string | null> {
+  clearTimeout(s.autosaveTimer);
+  if (cleared || s.doc.detour || s.doc.inPlace) return Promise.resolve(null);
+  // What is on screen doesn't have the merge yet: saved now, it would go over it.
+  // Once it is done there may be nothing left to save: what was typed went into the merge, or into a conflicted copy.
+  const doc = s.doc;
+  if (doc.merging) {
+    // Left by then, it can't be asked for any more. The last one taken as it may be left has all of it.
+    const taken = leaving ? takeSave(s, listing) : null;
+    if (taken) doc.taken = taken;
+    return doc.merging.then(() => {
+      const last = !!taken && doc.taken === taken;
+      if (last) doc.taken = undefined;
+      if (!doc.unsavedSince) return doc.localId;
+      if (sessionShowing(doc)) return saveInBrowser(s, { listing });
+      return last ? writeSave(s, taken, listing) : saving.then(() => doc.localId);
+    });
+  }
+  return writeSave(s, null, listing);
+}
+
+/** Writes a save of the document of session `s`: as `taken` when it was left, or as it is now. */
+function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null, listing: boolean): Promise<string | null> {
+  const doc = s.doc;
+  // Not over a merge that it doesn't have.
+  const copyName = doc.behind ? becomeCopy(s, taken?.name) : null;
+  doc.unsavedSince = 0;
+  const { blank, editor, marked, bytes, name: takenName } = taken ?? takeSave(s, listing);
+  let name = taken && copyName ? copyName : takenName;
+  // The session its pane shows by the time the save is written (each open in a pane makes it a new one): whether the document is
+  // still there to show what saving did.
+  const shown = paneOf(s);
   const done = saving.then(async () => {
     const created = !doc.localId;
     try {
+      // Renamed since it was left: it keeps that name.
+      const now = taken && !copyName && doc.localId ? await getSavedName(doc.localId) : null;
+      if (now !== null && now !== taken!.storedAs) name = now;
       const owner = account?.id;
       const folderId = created ? (doc.newFolder ?? undefined) : undefined;
       // A renamed document breaks the links to it, unless they are written again once it is saved.
@@ -3650,11 +3924,10 @@ function saveInBrowser(s: DocumentSession = session, { listing = false } = {}): 
           const cloudId = info.cloudId;
           const cloud = cloudId ? library.cloud.find((d) => d.id === cloudId) : undefined;
           if (cloudId && cloud && cloud.name !== info.name) {
-            const renamed = await renameCloudDocument(cloudId, info.name).catch(() => null); // tried again at the next save
-            if (renamed) {
-              library.putCloud(renamed);
-              putDocInCatalogue(renamed);
-            }
+            void sendName(info.id, cloudId)
+              .then(() => library.reloadLocal()) // no longer one with a name to send
+              .then(showSync)
+              .catch(() => undefined); // tried again at the next save
           }
         } else if (!listing) scheduleUpload(info.id);
       }
@@ -3670,6 +3943,53 @@ function saveInBrowser(s: DocumentSession = session, { listing = false } = {}): 
   savesInFlight++;
   void done.finally(() => savesInFlight--);
   return done;
+}
+
+/** Gives the account's document the name its copy here has (names.ts), apart from `saving`, which must never wait for the account. */
+const sendName = (localId: string, cloudId: string): Promise<void> =>
+  sendNameOf(localId, cloudId, (renamed) => {
+    library.putCloud(renamed);
+    putDocInCatalogue(renamed);
+  });
+
+/** Saves the name of a document that is still being read, or is behind what is stored of it, as a rename of one that isn't open: here first, then in the account. */
+function saveNameOnly(s: DocumentSession, name: string): void {
+  const doc = s.doc;
+  const local = (work: () => Promise<void>): Promise<void> => {
+    const done = saving.then(work).catch((e: unknown) => {
+      const still = sessionShowing(doc);
+      if (still && !doc.behind) saveSoon(still); // tried again with the whole document
+      else reportError(t('app.saveFailed', { message: (e as Error).message }));
+    });
+    saving = done;
+    savesInFlight++;
+    return done.finally(() => void savesInFlight--);
+  };
+  void local(async () => {
+    const find = () => library.entries.find((e) => e.local?.id === doc.localId);
+    if (!find()) await library.reloadLocal(); // just after a reload, the list may not be here yet
+    const entry = find();
+    if (!entry) throw new Error(t('app.documentNotOpen'));
+    const id = entry.local!.id;
+    // Under the extension it has: the file itself is as it was (a .doc's bytes called .docx would not open). A text file's or an HTML page's is typed.
+    const extension = splitExtension(entry.name)[1];
+    const kept = doc.kind === 'txt' || doc.kind === 'page' || !extension ? name : splitExtension(name)[0] + extension;
+    const linksAfter = keepLinks({ kind: 'rename', key: entry.key, name: kept });
+    await setSavedName(id, kept, { unsent: true });
+    await library.reloadLocal();
+    linksAfter();
+    showSync();
+    const cloudId = entry.cloud?.id ?? entry.local!.cloudId;
+    if (!cloudId) return void (account && scheduleUpload(id));
+    void sendName(id, cloudId)
+      // The account can't be reached, or won't have it now: the copy counts as one with something to send (`nameUnsent`), and goes with the uploads.
+      .catch(() => void (account && !cleared && scheduleUpload(id)))
+      .then(async () => {
+        if (cleared) return;
+        await library.reloadLocal();
+        showSync();
+      });
+  });
 }
 
 async function signIn(options: { dashboard?: boolean } = {}): Promise<void> {
@@ -3739,6 +4059,9 @@ async function signOut(): Promise<void> {
   if (await signOutQuietly()) location.replace(location.pathname);
 }
 
+/** How long signing out waits for names on their way to the account. */
+const NAMES_WAIT_MS = 5000;
+
 /** `signOut` without the reload; false if the user cancelled or the sign-out failed. */
 async function signOutQuietly(): Promise<boolean> {
   const user = signedIn;
@@ -3748,6 +4071,8 @@ async function signOutQuietly(): Promise<boolean> {
   // A lossy file's edits being written as a draft: once there, signing out says it would lose them, and removes them.
   await audioEditor?.draftsWritten();
   uploads.backOnline();
+  // A name on its way has a moment to get there; one that doesn't is counted below as unsent.
+  await namesSettled(NAMES_WAIT_MS);
   await flushUploads();
   // The same copies the Documents page lists (not those of documents already deleted from the account).
   const unsent: { name: string }[] = ((await localCopies(user)) ?? []).filter(hasUnsentChanges);
@@ -3943,14 +4268,17 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
   const pane = session.id;
   const early = earlySaved?.id === id ? earlySaved.saved : null;
   earlySaved = null;
+  if (!early) readingAfresh(ask.key);
   const latest = openTicket();
   // Reopened straight after leaving it (Back, say), its last edits may still be on their way to this
   // browser's copy: reading the copy before they land would open, and then save, the older one.
-  if (!early) await saving;
+  if (!early) await copySettled(id);
+  const before = early ? 0 : mergesStored;
   const saved = await (early ?? getSaved(id).catch(() => null));
   const kept = saved && (await keptEdits(saved.info));
   const undo = saved && (await getUndo(saved.info).catch(() => null));
   if (!latest()) return;
+  if (mergesStored !== before) return openLocal(id, ask); // it may have been read before a merge
   if (!saved) {
     // Encrypted, and locked (as reloading leaves it): it opens once unlocked, as from the list (docs/encrypted-folders.md).
     const sealed = await getSaved(id, { sealed: true }).catch(() => null);
@@ -4274,8 +4602,9 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
       }
       return storedBytes(entry);
     }
-    const snapshot = await session.channel.snapshot().catch(() => null);
-    if (!snapshot || session.doc !== open) return null;
+    const shown = sessionShowing(open);
+    const snapshot = await shown?.channel.snapshot().catch(() => null);
+    if (!snapshot || sessionShowing(open) !== shown) return null;
     roomSnapshots.set(entry.key, snapshot.changes);
     return snapshot.bytes.slice().buffer;
   },
@@ -4304,7 +4633,10 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
       roomSnapshots.delete(entry.key);
       if (changes === undefined || !open.room.liveUpdater || open.shared) return false;
       const source = sourceFromFile(entry.name, bytes.slice().buffer) ?? { kind: 'docx' as const, name: entry.name, bytes: bytes.slice().buffer };
-      const done = await refreshWith(source, changes);
+      // Its own pane, whichever has the keyboard by now; none, and the update isn't made.
+      const shown = sessionShowing(open);
+      if (!shown) return false;
+      const done = await refreshWith(source, changes, false, shown);
       if (done === 'typed') retryRoomUpdate(entry.key);
       else roomRetries.delete(entry.key);
       return done === true;
@@ -4331,7 +4663,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     library.putLocal(info);
     if (account) scheduleUpload(info.id);
     // Brought up to date from its source, not changed by anyone: highlighted for a moment, not kept to review.
-    if (open && open.localId === info.id && open.unsavedSince === 0 && !(await refreshFromStore(open, true))) await openLocal(info.id);
+    if (open && open.localId === info.id && open.unsavedSince === 0 && !(await refreshFromStore(open, true))) await openStored(open);
     return true;
   },
   report(entry, report) {
@@ -4595,7 +4927,8 @@ async function storeVaultDocument(path: string, bytes: Uint8Array, key: string |
   library.putLocal(info);
   if (!entry) void refreshLibrary();
   if (account) scheduleUpload(info.id);
-  if (isOpen && session.doc.localId === info.id && session.doc.unsavedSince === 0 && !(await refreshFromStore(session.doc))) await openLocal(info.id);
+  const { doc } = session;
+  if (isOpen && doc.localId === info.id && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openStored(doc);
   sourceSaved(info.id);
   return info.id;
 }
@@ -4760,25 +5093,38 @@ async function newInSharedFolder(share: SharedFolder, folderId: string, docKind?
   const ready = nextDocumentReady();
   newAsk();
   open(source, { shared: { id: '', name: t('app.newDocumentName'), size: 0, createdAt: 0, updatedAt: 0, thumbAt: null, role: 'editor', owner: share.owner } });
-  const doc = session.doc;
+  const { shared } = session.doc;
+  // The session showing it, in whichever pane has the keyboard. Changed already, a drawing has been opened again in its place: it is
+  // the same one while it has the same `shared`.
+  const shown = (): DocumentSession | undefined => sessions().find((s) => !!shared && s.doc.shared === shared);
   try {
     await ready;
-    if (converted) await convertTo(docKind ?? lastNewKind());
-    if (session.doc !== doc || !doc.shared) return;
-    const bytes = (await editorBytes('stored')) ?? (await session.channel.save());
-    const made = await createInSharedFolder(share.ownerId, folderId, fileName(), bytes);
+    if (converted) {
+      const pane = shown()?.id;
+      const was = session.id;
+      if (!pane || !backInto(pane)) return;
+      await convertTo(docKind ?? lastNewKind());
+      giveBack(was);
+    }
+    const s = shown();
+    if (!shared || !s) return;
+    const name = fileName(s);
+    const bytes = await (editorBytes('stored', s) ?? s.channel.save());
+    const made = await createInSharedFolder(share.ownerId, folderId, name, bytes);
     sharedDocs.set(made.id, sharedFolderDoc(share, made));
-    if (session.doc !== doc || !doc.shared) return;
-    doc.shared.id = made.id;
-    rememberInUrl(`shared:${made.id}`);
-    joinRoomOf(doc, made.id);
-    if (doc.shared.dirty) void uploadShared();
+    shared.id = made.id;
     library.refreshSoon();
+    const now = shown();
+    // Left already: what was typed in it since is sent as it was when it was left.
+    if (!now) return void (shared.early && sendShared(s.doc, shared, shared.early));
+    rememberInUrl(`shared:${made.id}`, now);
+    whenActive(now, 'joinRoomOf', () => joinRoomOf(now.doc, made.id));
+    if (shared.dirty) void uploadShared(now);
   } catch (e) {
-    if (session.doc === doc && doc.shared) doc.shared.error = (e as Error).message;
+    if (shared) shared.error = (e as Error).message;
     void reportOpenFailure((e as Error).message, (message) => t('app.sharedFolderAddFailed', { message }));
   }
-  if (session.doc === doc) showSync();
+  if (shared && session.doc.shared === shared) showSync();
 }
 
 /** Import, inside a folder shared with this user as an editor: files from this computer, each added there as it is. */
@@ -4845,6 +5191,7 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
   intoPane(ask);
   const pane = session.id;
   const latest = openTicket();
+  readingAfresh(ask.key);
   // The copy made here is the account's: who that is (and whether they have sync) must be known first.
   await accountKnown;
   try {
@@ -4856,7 +5203,8 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
     worker.warm(); // the fonts load while the document downloads
     // A copy here with changes not uploaded yet opens as it is; uploading it sorts out the rest. So
     // whatever is still being saved to it lands first.
-    await saving;
+    await copySettled(library.local.find((d) => d.cloudId === id)?.id);
+    const before = mergesStored;
     const { info, bytes, stored } = await openFromCloud({ id, name, updatedAt: cloud?.updatedAt }, account?.id, {
       early: true,
       progress: (share) => setStatus(t('app.openingProgress', { name, percent: Math.round(share * 100) })),
@@ -4872,7 +5220,18 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
     const kept = await keptEdits(info);
     // Undo steps are kept only with a copy saved here: one just written from the account's has none.
     const undo = stored ? null : await getUndo(info).catch(() => null);
-    if (!latest()) return; // something else was opened meanwhile: this one is saved here, for next time
+    if (!latest()) {
+      // Something else was opened meanwhile: this one is saved here, for next time, under the name a list gave it while it came.
+      // (One the account hasn't answered yet is seen to by `renameListed`, which finds this copy, stored by then.)
+      await stored;
+      const renamed = renamedUnopened.get(`cloud:${id}`);
+      if (renamed?.saved && renamed.from.includes(info.name)) {
+        await setSavedName(info.id, renamed.name);
+        await library.reloadLocal();
+      }
+      return;
+    }
+    if (!stored && mergesStored !== before) return openCloud(id, ask); // it may have been read before a merge
     const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
     if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id, ask });
     else {
@@ -5172,6 +5531,7 @@ async function editPicture(picture: NonNullable<SelectionUpdate['picture']>): Pr
 async function finishPictureDetour(apply: boolean): Promise<void> {
   const back = pictureDetour;
   if (!back || !session.doc.detour) return;
+  const pane = session.id;
   let picture: EditedPicture | undefined;
   try {
     if (apply && back.edited) {
@@ -5183,16 +5543,17 @@ async function finishPictureDetour(apply: boolean): Promise<void> {
     reportError(t('picture.editFailed', { message: (e as Error).message }));
     return;
   }
+  if (pictureDetour !== back) return; // left meanwhile
   pictureDetour = null;
   pictureDetourBar.update(null);
-  openSource(back.source, 'none', picture && { picture });
+  openSource(back.source, 'none', { pane, ...(picture && { picture }) });
 }
 
 /** The document is open again: its picture is the one selected, and the edited one goes in its place. */
-function putEditedPicture(back: EditedPicture): void {
-  session.channel.command({ kind: 'select', paragraph: back.at.paragraph, from: back.at.offset, to: back.at.offset + 1 });
-  session.channel.replacePicture(back.bytes, back.ext, back.aspect);
-  documentEdited();
+function putEditedPicture(back: EditedPicture, s: DocumentSession): void {
+  s.channel.command({ kind: 'select', paragraph: back.at.paragraph, from: back.at.offset, to: back.at.offset + 1 });
+  s.channel.replacePicture(back.bytes, back.ext, back.aspect);
+  documentEdited(s);
 }
 
 
@@ -5486,11 +5847,12 @@ async function sourceMerged(source: NonNullable<typeof session.markdownSource>, 
 }
 
 async function showMarkdownSource(): Promise<void> {
-  const doc = session.doc;
-  if (session.sourceSwitching || session.markdownSource || textView.active || doc.kind !== 'md' || !session.loaded || session.doc.none) return;
+  const s = session;
+  const doc = s.doc;
+  if (s.sourceSwitching || session.markdownSource || textView.active || doc.kind !== 'md' || !session.loaded || session.doc.none) return;
   // Others' edits would arrive in the document under the text and be lost when it comes back.
   if (doc.shared || doc.room?.mode === 'shared' || doc.room?.watching) return reportError(t('app.sourceWhileShared'));
-  session.sourceSwitching = true;
+  s.sourceSwitching = true;
   try {
     const [, snapshot, file] = await Promise.all([textView.load(), session.channel.snapshot(), session.channel.convert('md')]);
     if (session.doc !== doc || textView.active || sharedLive()) return; // someone joined meanwhile
@@ -5501,7 +5863,7 @@ async function showMarkdownSource(): Promise<void> {
   } catch (e) {
     reportError((e as Error).message);
   } finally {
-    session.sourceSwitching = false;
+    s.sourceSwitching = false;
   }
   requestRender();
   focusInput();
@@ -5509,51 +5871,54 @@ async function showMarkdownSource(): Promise<void> {
 
 /** Back from the source to the document, with what was changed in it merged in. */
 async function leaveMarkdownSource(): Promise<void> {
-  const source = session.markdownSource;
-  if (!source || session.sourceSwitching) return;
-  session.sourceSwitching = true;
+  // Its own pane's throughout: the person may go to another while the text is merged.
+  const s = session;
+  const view = editorsOf(s).text;
+  const source = s.markdownSource;
+  if (!source || s.sourceSwitching) return;
+  s.sourceSwitching = true;
   try {
     const doc = source.doc;
     // The merge takes a moment, and the text can still be typed in meanwhile: merged again until it has stopped changing.
     let text = source.text;
     let merged: Uint8Array | null = null;
     for (;;) {
-      const bytes = textView.snapshot() ?? new Uint8Array(0);
+      const bytes = view.snapshot() ?? new Uint8Array(0);
       const now = new TextDecoder().decode(bytes);
       if (now === text) break;
       text = now;
       merged = now === source.text ? null : await sourceMerged(source, bytes);
-      if (session.doc !== doc || session.markdownSource !== source) return;
+      if (sessionShowing(doc) !== s || s.markdownSource !== source) return;
     }
     // Put in as edits where it can be (one step for Undo, the view kept), from the document as it was when the source opened.
     // Something else changed it since (another person's edit, a change from outside): merged into it as it is now instead.
-    let opened = merged && sourceFromFile(fileName(), merged.slice().buffer);
+    let opened = merged && sourceFromFile(fileName(s), merged.slice().buffer);
     let done: boolean | 'typed' = !opened || source.refused === true;
     for (let tries = 0; opened && done !== true && !source.refused && tries < 3; tries++) {
-      const base = tries === 0 ? source : { ...source, ...(await session.channel.snapshot().then((s) => ({ base: s.bytes, changes: s.changes }))) };
+      const base = tries === 0 ? source : { ...source, ...(await s.channel.snapshot().then((now) => ({ base: now.bytes, changes: now.changes }))) };
       if (tries > 0) {
         merged = await sourceMerged(base, new TextEncoder().encode(text));
-        opened = sourceFromFile(fileName(), merged.slice().buffer);
+        opened = sourceFromFile(fileName(s), merged.slice().buffer);
         if (!opened) break;
       }
-      done = await session.channel.refresh(opened, null, base.changes, true).catch(() => false);
-      if (session.doc !== doc || session.markdownSource !== source) return;
+      done = await s.channel.refresh(opened, null, base.changes, true).catch(() => false);
+      if (sessionShowing(doc) !== s || s.markdownSource !== source) return;
       if (done === false) break;
     }
     // Edited together, the document can't be opened again in its place: the text stays, and a second ask goes back without it.
-    if (done !== true && opened && sharedLive()) {
+    if (done !== true && opened && sharedLive(s)) {
       source.refused = true;
       return reportError(t('app.sourceNotMerged'));
     }
-    session.markdownSource = null;
-    textView.close();
-    session.view.camera.x = source.view.x;
-    session.view.camera.y = source.view.y;
-    session.view.camera.zoom = source.view.zoom;
-    arrange();
+    s.markdownSource = null;
+    view.close();
+    s.view.camera.x = source.view.x;
+    s.view.camera.y = source.view.y;
+    s.view.camera.zoom = source.view.zoom;
+    arrange(s);
     if (screenReaderOn()) announce(t('app.sourceHidden'));
     if (done === true) {
-      if (merged) documentEdited();
+      if (merged) documentEdited(s);
       return;
     }
     if (!opened) return;
@@ -5561,14 +5926,21 @@ async function leaveMarkdownSource(): Promise<void> {
     // first, since what the worker has is the document without the text.
     const cloudId = doc.localId ? library.local.find((d) => d.id === doc.localId)?.cloudId : undefined;
     doc.unsavedSince = 0;
-    open(opened, { localId: doc.localId ?? undefined, cloudId });
-    documentEdited();
+    const whole = opened;
+    const put = (): void => {
+      open(whole, { localId: doc.localId ?? undefined, cloudId });
+      documentEdited();
+    };
+    const was = session.id;
+    if (!backInto(s.id)) return whenActive(s, 'sourceMerged', put);
+    put();
+    giveBack(was);
   } catch (e) {
     reportError((e as Error).message);
   } finally {
-    session.sourceSwitching = false;
+    s.sourceSwitching = false;
     requestRender();
-    focusInput();
+    if (s === session) focusInput();
   }
 }
 
@@ -5657,11 +6029,13 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
   const { opening } = beginOpen({ kind: 'pptx', name, bytes: new ArrayBuffer(0) }, { localId: options.localId, shared: options.shared, keepRoom: keptRoom !== null, ask: options.ask });
   session.channel.close();
+  opening.openingAs = name;
   try {
     const reading = slidesView.open(name, bytes);
     giveBack(was); // it takes a moment to read
     await reading;
   } catch (e) {
+    if (!sessionShowing(opening)) return;
     notComing(options.ask?.making);
     uncover(pane);
     return reportOpenFailure((e as Error).message);
@@ -5669,7 +6043,13 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
   // Another document was opened while the deck was read, or another pane gone to.
   const now = session.id;
   if (sessionShowing(opening) && !backInto(pane)) return uncover(pane);
-  if (session.doc !== opening || !slidesView.active) return;
+  if (session.doc !== opening) return;
+  // It could not be read (the editor has said so): nothing more is coming.
+  if (!slidesView.active) {
+    uncover(pane);
+    return giveBack(now);
+  }
+  opening.openingAs = undefined;
   slidesView.readOnly = options.shared?.role === 'viewer';
   // A deck opens with its first slide fitted to the window.
   slidesView.fitFirst(session.view.width, session.view.height);
@@ -5702,30 +6082,33 @@ const MAX_SELECTION_BYTES = 5 * 1024 * 1024;
  * of the file (it is the same file: the editor shows it again when it is opened next). True when there is a document to go on with.
  */
 async function openAsDocument(): Promise<boolean> {
+  const pane = session.id;
   if (session.markdownSource) {
     await leaveMarkdownSource();
     return !textView.active;
   }
   if (slidesView.active) {
-    const saved = await slidesView.save();
-    if (!saved) return false;
     const before = session.doc;
+    const saved = await slidesView.save();
+    if (!saved || session.doc !== before) return false;
     await saveNow();
+    if (session.doc !== before) return false; // another pane gone to, or another document opened
     const ready = nextDocumentReady();
     open({ kind: 'pptx', name: before.name, bytes: saved.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
     await ready;
-    return true;
+    return session.id === pane;
   }
   if (sheetView.active) {
-    const saved = await sheetView.save();
-    if (!saved) return false;
     const before = session.doc;
+    const saved = await sheetView.save();
+    if (!saved || session.doc !== before) return false;
     await saveNow();
+    if (session.doc !== before) return false; // another pane gone to, or another document opened
     const ready = nextDocumentReady();
     const kind = before.kind === 'csv' || before.kind === 'tsv' ? before.kind : 'xlsx';
     open({ kind, name: before.name, bytes: saved.file.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
     await ready;
-    return true;
+    return session.id === pane;
   }
   if (!textView.active) return true;
   const bytes = textView.snapshot();
@@ -5735,10 +6118,11 @@ async function openAsDocument(): Promise<boolean> {
   }
   const before = session.doc;
   await saveNow();
+  if (session.doc !== before) return false;
   const ready = nextDocumentReady();
   open({ kind: 'txt', name: textView.fileName, bytes: bytes.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
   await ready;
-  return true;
+  return session.id === pane;
 }
 
 /** File › Open Selection as Document: the selected lines of a big text file, as a text document that can be formatted and converted. */
@@ -5750,9 +6134,6 @@ function openSelection(): void {
   newAsk();
   open({ kind: 'txt', name: `${t('textEditor.selectionName', { name: stem(textView.fileName) })}.txt`, bytes: bytes.buffer as ArrayBuffer }, { asDocument: true });
 }
-
-/** The name a big text file is saved under: one that opens as text again (a file with no extension gets `.txt`). */
-const textFileNameOf = (name: string): string => textFileName(name, sourceFromFile(name, new ArrayBuffer(0)) !== null);
 
 // --- Links to other documents ----------------------------------------------------------------
 // A link to `doc:Title` (what [[Title]] is in wiki markup) opens the stored document of that title,
@@ -6437,7 +6818,7 @@ function send(command: WireCommand, s: DocumentSession = session): void {
   if (command.kind !== 'move' && command.kind !== 'pointer' && command.kind !== 'select' && command.kind !== 'selectAll' && command.kind !== 'find' && command.kind !== 'spellNext' && command.kind !== 'spellWords' && command.kind !== 'spellIgnored' && command.kind !== 'spellCheck' && command.kind !== 'autoFormat' && command.kind !== 'autoCorrect' && command.kind !== 'spellAt' && command.kind !== 'countWords' && command.kind !== 'getProperties' && command.kind !== 'selectWord') {
     editSent ||= performance.now();
     editsSent++;
-    if (FORMATS[s.doc.kind].editable || (s.annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited();
+    if (FORMATS[s.doc.kind].editable || (s.annotating && ANNOTATION_EDITS.has(command.kind))) documentEdited(s);
   }
   s.channel.command(command);
 }
@@ -7406,6 +7787,8 @@ function linkKeyChanged(e: { metaKey: boolean; ctrlKey: boolean }): void {
 window.addEventListener('keydown', linkKeyChanged, true);
 window.addEventListener('keyup', linkKeyChanged, true);
 window.addEventListener('blur', () => linkKeyChanged({ metaKey: false, ctrlKey: false }));
+/** The document of the link the form was last opened over. */
+let linkIn: OpenDocument | null = null;
 /** The form that opens over a link: its text and address to change, or to take the link off. */
 const linkPopover = new LinkPopover({
   editable: () => (FORMATS[session.doc.kind].editable || (!!FORMATS[session.doc.kind].sheetEditor && !sheetView.readOnly)) && session.doc.shared?.role !== 'viewer' && !session.annotating,
@@ -7414,17 +7797,20 @@ const linkPopover = new LinkPopover({
   focusEditor: focusInput,
   apply: (target, choice) => {
     // The caret goes into the link (the commands run in order), so the change is to that link.
-    if (target.page === undefined || target.x === undefined || target.y === undefined) return;
-    send({ kind: 'pointer', page: target.page, x: target.x, y: target.y });
-    send(choice ? { kind: 'setLink', url: choice.url, text: choice.text } : { kind: 'removeLink' });
+    const shown = linkIn && sessionShowing(linkIn);
+    if (!shown || target.page === undefined || target.x === undefined || target.y === undefined) return;
+    send({ kind: 'pointer', page: target.page, x: target.x, y: target.y }, shown);
+    send(choice ? { kind: 'setLink', url: choice.url, text: choice.text } : { kind: 'removeLink' }, shown);
     focusInput();
   },
 });
 for (const type of ['keydown', 'wheel']) window.addEventListener(type, () => linkPopover.hideHover(), true);
 /** Opens the link form over the document at a window point, and applies what it comes back with to the selection. */
 function editLink(draft: LinkDraft, at: { clientX: number; clientY: number }): void {
+  const { doc } = session;
   void linkPopover.edit(draft, at).then((choice) => {
-    if (choice !== undefined) send(choice ? { kind: 'setLink', url: choice.url, text: choice.text } : { kind: 'removeLink' });
+    const shown = sessionShowing(doc);
+    if (choice !== undefined && shown) send(choice ? { kind: 'setLink', url: choice.url, text: choice.text } : { kind: 'removeLink' }, shown);
     focusInput();
   });
 }
@@ -7433,12 +7819,14 @@ const textPopover = new TextPopover();
 function editAltText(at?: { clientX: number; clientY: number }): void {
   const picture = session.selectedPicture;
   if (!picture) return reportError(t('a11y.alt.none'));
+  const { doc } = session;
   const page = session.pagesById.get(picture.page);
   const rect = session.surface.getBoundingClientRect();
   const scale = session.view.camera.zoom * CSS_PX_PER_POINT;
   const place = at ?? (page ? { clientX: rect.left + (page.x + picture.x - session.view.camera.x) * scale, clientY: rect.top + (page.y + picture.y + picture.height - session.view.camera.y) * scale - 14 } : { clientX: rect.left + 40, clientY: rect.top + 40 });
   void textPopover.edit({ title: t('a11y.alt.title'), field: t('a11y.alt.field'), label: t('a11y.alt.label'), hint: t('a11y.alt.hint') }, picture.description ?? '', place).then((text) => {
-    if (text !== undefined && text !== (picture.description ?? '')) send({ kind: 'describePicture', text });
+    const shown = sessionShowing(doc);
+    if (shown && text !== undefined && text !== (picture.description ?? '')) send({ kind: 'describePicture', text }, shown);
     focusInput();
   });
 }
@@ -7456,6 +7844,7 @@ function hoverLink(at: Hover): void {
     overLink = url !== null && hoverInside;
     overCheckbox = !!found?.checkbox && hoverInside;
     updateCursor();
+    if (asked && hit && hoverInside && url) linkIn = session.doc;
     if (asked && hit && hoverInside && url) linkPopover.show({ url, text: found!.text, page: hit.page.id, x: hit.x, y: hit.y, clientX: asked.clientX, clientY: asked.clientY });
     else linkPopover.leave();
     const moved = hoverAt as Hover | null; // the pointer may have moved while asking
@@ -8079,6 +8468,14 @@ const chromeHost = createChromeHost({
       .then(focusInput);
   },
   renameDocument,
+  documentRenamer: () => {
+    const { doc } = session;
+    return (name) => {
+      // Opened again in place while the name was typed (a picture turned, say), it is another `OpenDocument`.
+      const shown = sessionShowing(doc) ?? (doc.localId === null ? undefined : sessions().find((s) => s.doc.localId === doc.localId));
+      if (shown) renameDocument(name, shown);
+    };
+  },
   showProperties: () => propertiesDialog.open(),
   showVersionHistory: () => {
     // What was typed a moment ago is part of the history it is about to show.
@@ -8515,7 +8912,7 @@ if (isDesktopApp()) {
       // Something typed and not sent: a comment, or a field (a link, a name, Find...) with text in it.
       const field = document.activeElement;
       if (commentsPanel.hasDraft || (isFormField(field) && ((field as HTMLInputElement).value ?? field?.textContent ?? '').trim() !== '')) return 'typing';
-      if (!uploads.settled || docs.some((doc) => doc.shared?.dirty || doc.shared?.uploading)) return 'uploading';
+      if (!uploads.settled || sharedUploads || docs.some((doc) => doc.shared?.dirty)) return 'uploading';
       if (vaultService?.current.progress) return 'syncing';
       if (audioEditor?.recording || audioEditor?.playing || [...document.querySelectorAll<HTMLMediaElement>('audio, video')].some((media) => !media.paused)) return 'playing';
       if (modalOpen()) return 'dialog';
@@ -8569,8 +8966,12 @@ async function refreshIfTouched(doc: OpenDocument, touched: string[]): Promise<v
   if (!touched.includes(doc.localId) && !(cloudId && touched.includes(cloudId))) return;
   // The account's copy has the file's text now: make this browser's copy that, unless it has edits the account hasn't got.
   if (account && entry?.cloud) await openFromCloud(entry.cloud, account.id).catch(() => {});
-  if (session.doc === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openLocal(doc.localId);
+  if (doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openStored(doc);
 }
+
+/** Whether a pane shows a document that what is stored can be put into in place. */
+const takesStored = (s: DocumentSession): boolean =>
+  s.loaded && !editorsOf(s).text.active && !s.annotating && !isPicture(s) && !isDrawing(s) && !s.embeddedDrawing && !s.view.grid;
 
 /**
  * Puts what is stored for the open document into it in place, as edits (see the worker's `refresh`): only what changed is laid out again,
@@ -8580,27 +8981,29 @@ async function refreshIfTouched(doc: OpenDocument, touched: string[]): Promise<v
 async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boolean | 'typed'> {
   // Still opening (a vault sync or the account's save arriving at launch): waited for, or the document would be opened all over again.
   if (!session.loaded && doc === session.doc) await nextDocumentReady(30_000, null);
-  if (session.doc !== doc) return true;
-  if (!doc.localId || !session.loaded || textView.active || session.annotating || isPicture() || isDrawing() || session.embeddedDrawing || session.view.grid) return false;
+  const s = sessionShowing(doc);
+  if (!s) return true;
+  if (!doc.localId || !takesStored(s)) return false;
   const saved = await getSaved(doc.localId).catch(() => null);
   // Renamed too: opened again, so everything that shows its name has the new one.
-  if (!saved || session.doc !== doc || saved.info.name !== doc.name) return false;
+  if (!saved || sessionShowing(doc) !== s || saved.info.name !== doc.name) return false;
   const source = sourceFromFile(saved.info.name, saved.bytes) ?? { kind: 'docx', name: saved.info.name, bytes: saved.bytes };
   if (usesTextEngine(source.kind, saved.bytes.byteLength)) return false;
-  const put = await refreshWith(source, undefined, quiet);
+  const put = await refreshWith(source, undefined, quiet, s);
   // In, and the document is the saved copy now: its journal follows that copy, and holds nothing (the outside change put in included).
   // Done before anything else can run, so an edit made just after is kept on top of it (docs/edit-journal.md).
-  if (put === true && session.doc === doc) {
+  if (put === true && sessionShowing(doc)) {
     doc.journal?.replaced(saved.info.updatedAt);
     doc.blank = !!saved.info.blank;
+    doc.behind = undefined;
   }
-  return put || session.doc !== doc;
+  return put || !sessionShowing(doc);
 }
 
 /** Puts `source` (the open document's new content) into it in place, keeping the view on the text at its top; false if it can't be. */
-function refreshWith(source: DocumentSource, changes?: number, quiet = false): Promise<boolean | 'typed'> {
-  const top = pageAt(session.view.width / 2, 0);
-  return session.channel.refresh(source, top && { page: top.page.id, x: top.x, y: top.y }, changes, false, quiet);
+function refreshWith(source: DocumentSource, changes?: number, quiet = false, s: DocumentSession = session): Promise<boolean | 'typed'> {
+  const top = pageAt(s.view.width / 2, 0, s);
+  return s.channel.refresh(source, top && { page: top.page.id, x: top.x, y: top.y }, changes, false, quiet);
 }
 
 /** Starts (or restarts, after signing in or out) keeping the vault folder in step. */
@@ -9047,20 +9450,69 @@ const chatPlaces = {
   },
 };
 
-/** Renames a listed document to `name` (a whole file name): the open one through the editor, so it is saved under it; any other as it is kept. */
+/** Renames a listed document to `name` (a whole file name): an open one, in any pane, through its editor, so it is saved under it; any other as it is kept. */
 async function renameListed(entry: LibraryEntry, name: string): Promise<void> {
-  const ids = openDocumentIds();
-  const open = (ids.localId !== null && entry.local?.id === ids.localId) || (ids.cloudId !== null && entry.cloud?.id === ids.cloudId);
-  if (!open) return renameEntry(entry, name);
-  if (!renameDocument(name)) throw new Error(t('app.renameRefused'));
-  await saveNow();
+  const keys = openedAs(entry);
+  const shows = (s: DocumentSession) => {
+    const ids = documentIds(s.doc);
+    return (s.viewKey !== null && keys.includes(s.viewKey)) || (ids.localId !== null && entry.local?.id === ids.localId) || (ids.cloudId !== null && entry.cloud?.id === ids.cloudId);
+  };
+  const shown = () => [activeSession(), ...sessions()].find(shows);
+  // An .xml takes another extension only as a text file: as Markdown, say, a DocBook book would be nothing but its markup.
+  if (isXmlName(entry.name) && !isXmlName(name) && !shown() && !(await isPlainXml(entry))) {
+    const kept = renamedFileName(entry.name, name, false);
+    if (!kept) return;
+    name = kept;
+  }
+  const open = shown();
+  if (open) {
+    if (!renameDocument(name, open)) throw new Error(t('app.renameRefused'));
+    await saveNow(open);
+    return;
+  }
+  // It may be on its way to a pane, already read under its old name: `beginOpen` gives it this one.
+  const renamed = { from: [...keys.flatMap((key) => renamedUnopened.get(key)?.from ?? []), entry.name], name, saved: false };
+  for (const key of keys) renamedUnopened.set(key, renamed);
+  try {
+    await saving; // the last save of it, just after leaving it, still has the old name
+    await renameEntry(entry, name);
+    renamed.saved = true;
+    if (entry.cloud) {
+      // Opened from now on, it is under the new name, though the account hasn't been listed again.
+      const listed = library.cloud.find((d) => d.id === entry.cloud!.id);
+      if (listed && !listed.encrypted) library.putCloud({ ...listed, name });
+      // Downloaded while the account was being told: a copy that wasn't here to be renamed.
+      const copy = entry.local ? undefined : (await listSaved()).find((d) => d.cloudId === entry.cloud!.id);
+      if (copy && renamed.from.includes(copy.name)) {
+        await setSavedName(copy.id, name);
+        await library.reloadLocal();
+      }
+    }
+  } catch (e) {
+    for (const key of keys) if (renamedUnopened.get(key) === renamed) renamedUnopened.delete(key);
+    throw e;
+  }
 }
 
+/** Whether a listed .xml file is plain text, as far as its bytes can be had: not one of the documents written in XML, nor one kept as a document. */
+async function isPlainXml(entry: LibraryEntry): Promise<boolean> {
+  try {
+    const bytes = (entry.local && !opensFromCloud(entry) ? (await getSaved(entry.local.id))?.bytes : null) ?? (entry.cloud ? await downloadDocument(entry.cloud.id) : null);
+    return !!bytes && sourceFromFile(entry.name, bytes)?.kind === 'txt';
+  } catch {
+    return false;
+  }
+}
+
+/** What a listed document may be opened as (`openSource`). */
+const openedAs = (entry: LibraryEntry): string[] => [...(entry.local ? [`local:${entry.local.id}`] : []), ...(entry.cloud ? [`cloud:${entry.cloud.id}`] : [])];
+
 /** The open document's ids: in this browser, and in the account (its own copy's, or one shared with this user). */
-const openDocumentIds = (): { localId: string | null; cloudId: string | null } => {
-  const doc = activeSession().doc;
-  return { localId: doc.localId, cloudId: doc.shared?.id ?? library.local.find((d) => d.id === doc.localId)?.cloudId ?? null };
-};
+const openDocumentIds = (): { localId: string | null; cloudId: string | null } => documentIds(activeSession().doc);
+const documentIds = (doc: OpenDocument): { localId: string | null; cloudId: string | null } => ({
+  localId: doc.localId,
+  cloudId: doc.shared?.id ?? library.local.find((d) => d.id === doc.localId)?.cloudId ?? null,
+});
 
 const dashboard = new Dashboard(document.body, {
   ...libraryHost,
@@ -9960,6 +10412,15 @@ function rememberMediaPosition(seconds: number, duration: number): void {
  */
 function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } | { url: string; size: number }, options: OpenOptions & { vaultPath?: string } = {}): void {
   intoPane(options.ask);
+  // A changed drawing in the text first, as in `open` (a file from the computer or the vault folder comes straight here).
+  if (session.embeddedDrawing?.latest != null) {
+    const still = openTicket();
+    const pane = session.id;
+    void leaveEmbeddedDrawing(false).then(() => {
+      if (still() && backInto(pane)) openMedia(name, kind, input, options);
+    });
+    return;
+  }
   nextOpen();
   // Opened again in place of itself (watching, it was saved): it keeps its room.
   const keptRoom = options.keepRoom && session.sheetRoomHandle ? session.doc.room : null;
@@ -10158,7 +10619,11 @@ const pageView = {
   memory: pageMemory,
   /** How an HTML file opens: as it was last shown on this device, else as a page when it is one. */
   viewFor: (key: string | null, html: string): 'page' | 'document' | 'source' => openingView(html, key ? pageMemory.view(key) : null),
-  open: async (spec: { key: string | null; name: string; path: string; stored: Uint8Array; origin: Omit<PageOrigin, 'hash' | 'markedHash'> }): Promise<void> => (await loadPageView()).open(spec),
+  open: async (spec: { key: string | null; name: string; path: string; stored: Uint8Array; origin: Omit<PageOrigin, 'hash' | 'markedHash'> }, wanted: () => boolean): Promise<void> => {
+    const controller = await loadPageView();
+    // Left while its code came (nothing was there yet for `close` to tell): shown now, it would be saved over the document opened since.
+    if (wanted()) await controller.open(spec);
+  },
   close: (): void => pageController()?.close(),
   saved: (key: string): void => pageController()?.saved(key),
   keyed: (key: string): void => pageController()?.keyed(key),
@@ -10273,9 +10738,11 @@ const pageEngine: DocumentEngine = {
  */
 function openPage(source: DocumentSource & { name: string }, options: OpenOptions, stored: Uint8Array): void {
   intoPane(options.ask);
+  const pane = session.id;
   const latest = openTicket();
   const { name, opening } = beginOpen(source, { ...options, pageChecked: true });
   session.doc.kind = 'page';
+  opening.openingAs = name;
   session.channel.close();
   // Nothing in it is edited here, so no room is ever asked for (see joinRoomOf).
   opening.roomRequested = true;
@@ -10290,8 +10757,17 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
     // Null when the shell can't tell (too old) or the question failed: counted as downloaded, so foreign until marked (trustOf).
     const downloaded = inVault ? await bridge!.downloaded(path).catch(() => null) : false;
     if (!latest()) return;
-    await pageView.open({ key, name, path, stored, origin: { role: options.shared?.role ?? entry?.cloud?.role, byOther: entry?.cloud?.byOther === true, imported: imported || (key ? pageView.memory.imported(key) : false), downloaded } });
-    if (!latest() || session.doc !== opening) return;
+    // The person may have gone on to another pane meanwhile: the page is shown where it was asked for (each pane has its own page view), and they keep the keyboard.
+    const was = session.id;
+    if (!backInto(pane)) return uncover(pane);
+    const showing = pageView.open({ key, name, path, stored, origin: { role: options.shared?.role ?? entry?.cloud?.role, byOther: entry?.cloud?.byOther === true, imported: imported || (key ? pageView.memory.imported(key) : false), downloaded } }, () => sessionShowing(opening) !== undefined);
+    giveBack(was);
+    await showing;
+    opening.openingAs = undefined;
+    if (!latest()) return;
+    const now = session.id;
+    if (sessionShowing(opening) && !backInto(pane)) return uncover(pane);
+    if (session.doc !== opening) return;
     session.loaded = true;
     documentReady();
     loadingScreen.hide();
@@ -10301,8 +10777,11 @@ function openPage(source: DocumentSource & { name: string }, options: OpenOption
     setStatus(notice ?? t('app.ready', { name }));
     // A file that came from the computer is kept in this browser at once, as a document is.
     if (imported) documentEdited();
+    giveBack(now);
   })().catch((e: unknown) => {
-    if (latest()) reportOpenFailure((e as Error).message);
+    if (!latest()) return;
+    uncover(pane);
+    void reportOpenFailure((e as Error).message);
   });
 }
 
@@ -10329,7 +10808,9 @@ function showSourceBar(name: string): void {
 /** View › HTML as Page, as Document, Source: saves what was changed, then opens the file again shown that way (and remembers it). */
 async function setHtmlView(view: 'page' | 'document' | 'source'): Promise<void> {
   if (htmlViewNow() === view) return;
+  const { doc } = session;
   await saveNow();
+  if (session.doc !== doc) return;
   const id = session.doc.localId;
   if (!id) return;
   const key = library.entries.find((e) => e.local?.id === id)?.key ?? id;
@@ -10617,6 +11098,60 @@ Object.assign(window, {
 /** The active pane's vector editor, once that pane has shown a drawing (each pane loads its own: `DocumentSession.editors.vector`). */
 let vector: VectorSession | null = null;
 
+/** Whether a session's document is a drawing others are editing too: its changes go to the room. */
+const editedTogether = (s: DocumentSession): boolean => isDrawing(s) && isVectorFormat(s.doc.kind as Format) && sharedLive(s);
+
+/** The document each changed drawing was opened again as, in its place. */
+const drawingReopened = new WeakMap<OpenDocument, OpenDocument>();
+
+/** Opens a changed drawing's file in place of the drawing (`doc`, in `pane`) and saves it soon. The person may have gone to another pane, and keeps the keyboard there. */
+function reopenDrawing(pane: string, doc: OpenDocument, bytes: Uint8Array): void {
+  // Changed twice in a row: it has been opened again since.
+  for (let next = drawingReopened.get(doc); next; next = drawingReopened.get(doc)) doc = next;
+  const was = session.id;
+  if (paneSessions.get(pane)?.doc !== doc || !backInto(pane)) return void keepDrawing(doc, bytes);
+  open({ kind: 'svg', name: doc.name, bytes: bytes.slice().buffer }, { grid: session.view.grid, localId: doc.localId ?? undefined, pictureEdit: true });
+  drawingReopened.set(doc, session.doc);
+  documentEdited();
+  giveBack(was);
+}
+
+/** A drawing left before its last change could be opened in its place: the change goes into its saved copy. */
+async function keepDrawing(doc: OpenDocument, bytes: Uint8Array): Promise<void> {
+  if (doc.shared) return keepSharedDrawing(doc.shared.id, bytes);
+  const done = saving.then(async () => {
+    if (cleared) return null;
+    const { newStoredDrawing, rewriteStoredDrawing, svgText } = await import('./formats/vectorDoc.ts');
+    const { text } = await svgText(bytes);
+    const saved = doc.localId ? await getSaved(doc.localId) : null;
+    if (doc.localId && !saved) return null; // deleted meanwhile
+    const file = saved ? ((await rewriteStoredDrawing(new Uint8Array(saved.bytes), text)) ?? bytes) : await newStoredDrawing(text);
+    const info = await saveSaved({ id: saved?.info.id, name: saved?.info.name ?? doc.name, bytes: file, owner: account?.id });
+    doc.localId = info.id;
+    library.putLocal(info);
+    if (account) scheduleUpload(info.id);
+    return info.id;
+  });
+  saving = done.catch(() => null);
+  await done.catch((e: unknown) => reportError(t('app.saveFailed', { message: (e as Error).message })));
+}
+
+/** As `keepDrawing`, for one shared with the person: it has no copy here, so the change goes into the account's, or they are told it didn't. */
+async function keepSharedDrawing(id: string, bytes: Uint8Array): Promise<void> {
+  try {
+    // After what was sent as it was left.
+    await inTurn([`shared:${id}`], async () => {
+      const { rewriteStoredDrawing, svgText } = await import('./formats/vectorDoc.ts');
+      const { text } = await svgText(bytes);
+      const stored = new Uint8Array(await downloadDocument(id));
+      putDocInCatalogue(await saveDocument(id, (await rewriteStoredDrawing(stored, text)) ?? bytes));
+    });
+    library.refreshSoon();
+  } catch (e) {
+    reportError(t('app.saveFailed', { message: (e as Error).message }));
+  }
+}
+
 /** The active pane's vector editor, loaded (on its viewport, camera and surface) the first time that pane shows a drawing. */
 async function loadVector(): Promise<VectorSession> {
   const s = session;
@@ -10635,21 +11170,23 @@ async function loadVector(): Promise<VectorSession> {
       // A drawing edited together sends each change to the room as changes to its nodes, and undoes through the room.
       sceneCommitted: (scene, base) => {
         pagesPanel.refresh(); // the thumbnail shows the drawing as it is now (see thumbnailPixels), whichever way it is saved
-        if (!isDrawing() || !isVectorFormat(session.doc.kind as Format) || !sharedLive()) return false;
+        // The pane's document, not the active one: text being typed is put in when the person clicks in another pane, which has the keyboard by then.
+        const shown = pane();
+        if (!editedTogether(shown)) return false;
         ensureUids(scene);
-        session.channel.setVectorScene(scene, base);
-        documentEdited();
+        shown.channel.setVectorScene(scene, base);
+        documentEdited(shown);
         return true;
       },
       step: (direction) => {
-        if (!isDrawing() || !isVectorFormat(session.doc.kind as Format) || !sharedLive()) return false;
-        session.channel.stepVector(direction);
+        const shown = pane();
+        if (!editedTogether(shown)) return false;
+        shown.channel.stepVector(direction);
         return true;
       },
-      reopen(bytes) {
-        const doc = session.doc;
-        open({ kind: 'svg', name: doc.name, bytes: bytes.slice().buffer }, { grid: session.view.grid, localId: doc.localId ?? undefined, pictureEdit: true });
-        documentEdited();
+      reopener: () => {
+        const { id, doc } = pane();
+        return (bytes) => reopenDrawing(id, doc, bytes);
       },
       notice: (message) => setStatus(message),
       focusEditor: focusInput,
@@ -10679,33 +11216,41 @@ function embeddedRect(s: DocumentSession = session): { x: number; y: number; wid
 }
 
 async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string): Promise<void> {
-  const doc = session.doc;
+  const s = session;
+  const doc = s.doc;
+  const here = (): boolean => sessionShowing(doc) === s;
   try {
     const vectorSession = await loadVector();
-    const bytes = await session.channel.media(svg);
-    if (doc !== session.doc || session.embeddedDrawing) return;
-    const width = session.pagesById.get(pageId)?.images.find((i) => i.svg === svg)?.width ?? 0;
-    session.embeddedDrawing = { svg, page: pageId, latest: null, width, ...(embed !== undefined && { embed }) };
-    await vectorSession.openEmbedded(bytes, {
-      changed: (text) => {
-        if (session.embeddedDrawing) session.embeddedDrawing.latest = text;
-        requestRender();
+    const bytes = await s.channel.media(svg);
+    if (!here() || s.embeddedDrawing) return;
+    const width = s.pagesById.get(pageId)?.images.find((i) => i.svg === svg)?.width ?? 0;
+    s.embeddedDrawing = { svg, page: pageId, latest: null, width, ...(embed !== undefined && { embed }) };
+    await vectorSession.openEmbedded(
+      bytes,
+      {
+        changed: (text) => {
+          if (s.embeddedDrawing) s.embeddedDrawing.latest = text;
+          requestRender();
+        },
+        leave: () => void leaveEmbeddedDrawing(true, s),
       },
-      leave: () => void leaveEmbeddedDrawing(),
-    });
+      () => here() && s.embeddedDrawing !== null,
+    );
+    if (!here()) return;
+    drawingDetourFor = s;
     drawingDetourBar.update(t('vector.detour.message', { name: doc.name }));
-    focusInput();
+    if (s === session) focusInput();
   } catch {
-    session.embeddedDrawing = null;
+    s.embeddedDrawing = null;
     drawingDetourBar.update(null);
-    vector?.closeEmbedded();
+    if (here()) s.editors.vector?.closeEmbedded();
   }
   requestRender();
 }
 
 /** Puts a new version of the stored drawing an embed (`![[body]]`) names in its document, in the library. Whether it did. */
-async function saveEmbeddedDrawing(body: string, svg: string): Promise<boolean> {
-  const entry = findByTitle(embedTitle(body), library.entries.filter((e) => e.key !== session.doc.localId && !(session.doc.shared && e.cloud?.id === session.doc.shared.id)), linkPlaces());
+async function saveEmbeddedDrawing(body: string, svg: string, { doc }: DocumentSession): Promise<boolean> {
+  const entry = findByTitle(embedTitle(body), library.entries.filter((e) => e.key !== doc.localId && !(doc.shared && e.cloud?.id === doc.shared.id)), linkPlaces());
   if (!entry || entry.state === 'conflict') return false;
   try {
     const found = entry.cloud && opensFromCloud(entry) ? await openFromCloud(entry.cloud, account?.id) : entry.local ? await getSaved(entry.local.id) : null;
@@ -10722,28 +11267,35 @@ async function saveEmbeddedDrawing(body: string, svg: string): Promise<boolean> 
   }
 }
 
-let leavingDrawing: Promise<void> | null = null;
+/** Embedded drawings being put back in their documents, by session. */
+const leavingDrawing = new Map<DocumentSession, Promise<void>>();
 
+/** The session whose drawing the bar below is about. */
+let drawingDetourFor: DocumentSession = session;
 /** Says a drawing of the document is being edited, with Done (the same as Escape or a press outside it) and Cancel (the drawing stays as it was). */
 const drawingDetourBar = new DetourBar(
   session.viewport,
-  () => void leaveEmbeddedDrawing(),
+  () => void leaveEmbeddedDrawing(true, drawingDetourFor),
   () => {
-    if (session.embeddedDrawing) session.embeddedDrawing.latest = null;
-    void leaveEmbeddedDrawing();
+    if (drawingDetourFor.embeddedDrawing) drawingDetourFor.embeddedDrawing.latest = null;
+    void leaveEmbeddedDrawing(true, drawingDetourFor);
   },
 );
 
-/** Done with the embedded drawing: if it changed, the document gets the new version (and is opened again to show it, unless `reopen` is false: another document is opening). */
-function leaveEmbeddedDrawing(reopen = true): Promise<void> {
-  leavingDrawing ??= putBackDrawing(reopen).finally(() => (leavingDrawing = null));
-  return leavingDrawing;
+/** Done with the embedded drawing of session `s`: if it changed, the document gets the new version (and is opened again to show it, unless `reopen` is false: another document is opening). */
+function leaveEmbeddedDrawing(reopen = true, s: DocumentSession = session): Promise<void> {
+  let leaving = leavingDrawing.get(s);
+  if (!leaving) leavingDrawing.set(s, (leaving = putBackDrawing(reopen, s).finally(() => leavingDrawing.delete(s))));
+  return leaving;
 }
 
-async function putBackDrawing(reopen: boolean): Promise<void> {
-  const e = session.embeddedDrawing;
-  const vectorSession = vector;
+async function putBackDrawing(reopen: boolean, s: DocumentSession): Promise<void> {
+  const e = s.embeddedDrawing;
+  const vectorSession = s.editors.vector;
   if (!e || !vectorSession) return;
+  // Its own document throughout: the person may go to another pane meanwhile.
+  const { doc } = s;
+  const here = (): boolean => sessionShowing(doc) === s;
   try {
     if (e.latest !== null) {
       const picture = await vectorSession.picture(e.latest);
@@ -10751,26 +11303,28 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
       const width = Math.round((e.width || picture.width) * 12700);
       const height = Math.round((width * picture.height) / Math.max(picture.width, 1));
       // A drawing embedded from another document (`![[...]]`) is that document's: the change goes into it, and this one is opened again to show it.
-      if (e.embed !== undefined && (await saveEmbeddedDrawing(e.embed, e.latest))) {
-        if (!reopen) return;
-        if (session.doc.localId) {
-          await saveNow();
-          openSource(`local:${session.doc.localId}`, 'replace');
+      if (e.embed !== undefined && (await saveEmbeddedDrawing(e.embed, e.latest, s))) {
+        if (!reopen || !here()) return;
+        if (doc.localId) {
+          await saveNow(s);
+          // Opened again through the open path, so once its pane has the keyboard.
+          whenActive(s, 'drawingPutBack', () => here() && openSource(`local:${doc.localId}`, 'replace'));
           return;
         }
-        session.channel.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
+        s.channel.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
         return;
       }
-      session.channel.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
-      documentEdited();
+      if (!here()) return;
+      s.channel.putDrawing({ svg: e.latest, png: picture.png, width, height }, e.svg);
+      documentEdited(s);
     }
   } catch (error) {
     reportError((error as Error).message);
   } finally {
-    session.embeddedDrawing = null;
-    drawingDetourBar.update(null);
-    vectorSession.closeEmbedded();
-    focusInput();
+    s.embeddedDrawing = null;
+    if (drawingDetourFor === s) drawingDetourBar.update(null);
+    if (here()) vectorSession.closeEmbedded();
+    if (s === session) focusInput();
     requestRender();
   }
 }
@@ -10781,13 +11335,18 @@ async function putBackDrawing(reopen: boolean): Promise<void> {
 
 /** Starts editing the open drawing: reads its SVG from the document. A drawing that comes back after a change is the editor's already. */
 async function showDrawing(): Promise<void> {
-  const doc = session.doc;
+  const s = session;
+  const doc = s.doc;
+  // Asked again after each wait: started once its pane shows another document, the editor would save the drawing over that one.
+  const here = (): boolean => sessionShowing(doc) === s;
   try {
     const vectorSession = await loadVector();
-    if (vectorSession.editor.active || doc !== session.doc) return;
-    await vectorSession.open(await session.channel.convert(doc.kind as Format));
+    if (vectorSession.editor.active || !here()) return;
+    const bytes = await s.channel.convert(doc.kind as Format);
+    if (!here()) return;
+    await vectorSession.open(bytes, here);
     // A drawing edited together: the editor is given the drawing with the ids its nodes have in the room.
-    if (session.latestVectorScene) vectorSession.syncScene(session.latestVectorScene);
+    if (here() && s.latestVectorScene) vectorSession.syncScene(s.latestVectorScene);
   } catch {
     // The page's own picture of the drawing stays.
   }
@@ -10990,8 +11549,8 @@ function makeDrawLayer(viewport: HTMLElement, camera: Camera, surface: HTMLEleme
     setStyle: (change) => setDrawStyle(change),
     sample: async (at): Promise<string | null> => samplePicture(await of().channel.pictureBase(), made.shapes, at, of() === session ? (workingFrame() ?? undefined) : undefined),
     changed: () => requestRender(),
-    shapesChanged: changeShapes,
-    undo: () => stepShapes('undo'),
+    shapesChanged: (shapes, base) => changeShapes(shapes, base, of()),
+    undo: () => stepShapes('undo', of()),
     frameShown: () => (of() === session ? workingFrame() : null),
     drawOnFrame: () => !gifFrames.all,
   });
@@ -11002,17 +11561,17 @@ let drawLayer = makeDrawLayer(session.viewport, session.view.camera, session.sur
 firstSession().editors.draw = drawLayer;
 
 /** The shapes drawn over the picture changed (from `base`, when drawn here): the worker keeps them, and the picture is saved with them. */
-function changeShapes(shapes: Shape[], base?: Shape[]): void {
-  session.channel.setShapes(shapes, base);
+function changeShapes(shapes: Shape[], base: Shape[] | undefined, s: DocumentSession): void {
+  s.channel.setShapes(shapes, base);
   // Something new drawn after an undo of a change to the picture: that change can't be redone over it.
-  session.pictureHistory.redo = [];
-  documentEdited();
+  s.pictureHistory.redo = [];
+  documentEdited(s);
 }
 
 /** Undo or redo of the person's own changes to the shapes; saved like any change. */
-function stepShapes(direction: 'undo' | 'redo'): void {
-  session.channel.stepShapes(direction);
-  documentEdited();
+function stepShapes(direction: 'undo' | 'redo', s: DocumentSession = session): void {
+  s.channel.stepShapes(direction);
+  documentEdited(s);
 }
 
 // The picture's shapes as layers in a list beside it (see ui/pictureLayersPanel.ts); it shares the vector panel's open or closed setting.

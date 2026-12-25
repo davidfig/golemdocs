@@ -401,3 +401,34 @@ export async function drawerItem(page: Page, name: RegExp): Promise<void> {
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('dialog', { name: 'Menu' }).getByRole('menuitem', { name }).first().click();
 }
+
+/** What this browser keeps of a document: its name, and its bytes. */
+export async function stored(page: Page, id: string): Promise<{ name: string; bytes: Buffer }> {
+  const { name, base64 } = await page.evaluate(
+    (id) =>
+      new Promise<{ name: string; base64: string }>((resolve, reject) => {
+        const request = indexedDB.open('word');
+        request.onsuccess = () => {
+          const tx = request.result.transaction(['meta', 'bytes']);
+          const meta = tx.objectStore('meta').get(id);
+          const bytes = tx.objectStore('bytes').get(id);
+          tx.onerror = () => reject(tx.error);
+          tx.oncomplete = () => {
+            request.result.close();
+            let text = '';
+            for (const byte of new Uint8Array(bytes.result as ArrayBuffer)) text += String.fromCharCode(byte);
+            resolve({ name: (meta.result as { name: string }).name, base64: btoa(text) });
+          };
+        };
+      }),
+    id,
+  );
+  return { name, bytes: Buffer.from(base64, 'base64') };
+}
+
+/** A Word document's text, as it is kept: the file itself, or in its container. */
+export function wordText(bytes: Buffer): string {
+  const parts = readZip(bytes);
+  const inner = parts.find((part) => part.name === 'document.docx');
+  return inner ? wordText(inner.bytes) : (parts.find((part) => part.name === 'word/document.xml')?.bytes.toString('utf8') ?? '');
+}

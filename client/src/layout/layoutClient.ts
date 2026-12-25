@@ -243,6 +243,11 @@ export class LayoutChannel {
     this.connection.send({ type: 'roomReleased', doc: this.doc });
   }
 
+  /** Leaves the open document's room, and goes on without: it may join again (`joinRoom`). */
+  leaveRoom(): void {
+    this.connection.send({ type: 'leaveRoom', doc: this.doc });
+  }
+
   /** The page is going away: leave the document's collaboration room. */
   leave(): void {
     if (this.doc > 0) this.connection.send({ type: 'leave', doc: this.doc });

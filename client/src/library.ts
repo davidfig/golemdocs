@@ -27,9 +27,10 @@ export interface Uploaded {
 export interface MergeHost {
   /**
    * `merged` (of `mine`, the copy as uploaded, and the cloud's) is ready, and `write` makes it the copy here (false if the copy changed
-   * meanwhile). Answers whether it is in: false keeps the two apart, as a conflicted copy.
+   * meanwhile, or `begin`, asked just before, once nothing more is waited for from the account, says no). Answers whether it is in: false
+   * keeps the two apart, as a conflicted copy.
    */
-  replace(merge: { localId: string; mine: Uint8Array; merged: Uint8Array; write: () => Promise<boolean> }): Promise<boolean>;
+  replace(merge: { localId: string; mine: Uint8Array; merged: Uint8Array; write: (begin?: () => boolean) => Promise<boolean> }): Promise<boolean>;
 }
 
 /** Nobody has the copy open: it is replaced as it is. */
@@ -62,9 +63,10 @@ async function mergeWithCloud(info: SavedInfo, bytes: Uint8Array, host: MergeHos
     localId: info.id,
     mine: bytes,
     merged,
-    write: async () => {
+    write: async (begin) => {
       // What the account had stays in its history (as this copy's does here: rebaseSaved), so the merge can be undone on either side.
       await saveCloudVersion(cloudId).catch(() => {});
+      if (begin && !begin()) return false;
       return rebaseSaved(info.id, { seenUpdatedAt: info.updatedAt, bytes: merged, base: theirs, cloudUpdatedAt: cloud.updatedAt });
     },
   });
@@ -222,7 +224,7 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
       throw error;
     }
   }
-  await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, blank: !!info.blank, ...(manifest && { syncedHashes: manifest.chunks.map((c) => c.h) }), ...(bytes && { base: bytes }) });
+  await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, sentName: info.name, blank: !!info.blank, ...(manifest && { syncedHashes: manifest.chunks.map((c) => c.h) }), ...(bytes && { base: bytes }) });
   // Sent from this app: seen by the person, unless it was the AI's or a script's change, or what it was based on hadn't been seen (docs/unread.md).
   uploaded(doc, conflictCopy ? undefined : info.cloudUpdatedAt, mine);
   if (!conflictCopy) doc = await placedAsHere(localId, info.folderId, doc);
@@ -291,7 +293,7 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
       for (const [i, result] of results.entries()) {
         if ('error' in result) continue;
         const { id, info } = sending[i]!;
-        await markSynced(id, { cloudId: result.id, syncedAt: info.updatedAt, cloudUpdatedAt: result.updatedAt, base: sending[i]!.bytes, blank: !!info.blank });
+        await markSynced(id, { cloudId: result.id, syncedAt: info.updatedAt, cloudUpdatedAt: result.updatedAt, sentName: info.name, base: sending[i]!.bytes, blank: !!info.blank });
         uploaded(result, undefined, takeOwnChange(id));
         made.set(id, await placedAsHere(id, info.folderId, result));
       }
@@ -403,11 +405,13 @@ export async function openFromCloud(cloud: { id: string; name: string; updatedAt
   // A sealed file (an encrypted folder's) is stored before it is opened: the early way hands over bytes before they are stored.
   if (options.early && !isSealed(new Uint8Array(bytes))) {
     const id = linked?.id ?? crypto.randomUUID();
+    // Renamed here with the account not told yet: that name stays (see `SavedInfo.nameUnsent`), as it does in the copy written below.
+    const name = linked?.nameUnsent ? linked.name : cloud.name;
     // The save gets its own bytes: opening hands the others to the worker, which empties them.
     const stored = saveFromCloud({ id, name: cloud.name, bytes: bytes.slice(0), owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt });
     stored.catch(() => {});
     const updatedAt = Date.now();
-    const info: SavedInfo = { id, name: cloud.name, size: bytes.byteLength, updatedAt, ...(owner !== undefined && { owner }), cloudId: cloud.id, cloudSyncedAt: updatedAt, ...(cloud.updatedAt !== undefined && { cloudUpdatedAt: cloud.updatedAt }) };
+    const info: SavedInfo = { id, name, size: bytes.byteLength, updatedAt, ...(owner !== undefined && { owner }), cloudId: cloud.id, cloudSyncedAt: updatedAt, ...(cloud.updatedAt !== undefined && { cloudUpdatedAt: cloud.updatedAt }) };
     return { info, bytes, usedBrowserCopy: false, stored };
   }
   const info = await saveFromCloud({ id: linked?.id, name: cloud.name, bytes, owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...(cloud.wrappedKey ? { wrappedKey: cloud.wrappedKey } : {}) });

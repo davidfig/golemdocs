@@ -29,8 +29,11 @@ export interface VectorSessionHost {
   page(): { x: number; y: number; width: number; height: number } | undefined;
   /** Something changed that needs the view drawn again. */
   changed(): void;
-  /** The drawing was changed: its file is to be opened in place of the open one and saved. */
-  reopen(bytes: Uint8Array): void;
+  /**
+   * The drawing was changed: what opens its file, once it is made, in place of the open one and saves it. Asked for at the change, as the
+   * pane, or the keyboard, may have gone to another document by the time the file is made.
+   */
+  reopener(): (bytes: Uint8Array) => void;
   /** Offered the drawing itself after each change: true if it was taken (a drawing edited together sends the change to the room). */
   sceneCommitted?(scene: Scene, base?: Scene): boolean;
   /** Undo and redo of a drawing edited together are the room's: true if the step was taken. */
@@ -42,10 +45,10 @@ export interface VectorSessionHost {
 
 export interface VectorSession {
   readonly editor: VectorEditor;
-  /** Starts editing the drawing in these file bytes (SVG, or compressed SVG). */
-  open(bytes: Uint8Array): Promise<void>;
-  /** Starts editing a drawing embedded in another document: dimmed all around, cut off at its edge. `changed` gets the SVG text after each edit; `leave` is asked for by a press outside it or Escape. */
-  openEmbedded(bytes: Uint8Array, hooks: { changed(svg: string): void; leave(): void }): Promise<void>;
+  /** Starts editing the drawing in these file bytes (SVG, or compressed SVG), if it is still `wanted` once they are read. */
+  open(bytes: Uint8Array, wanted: () => boolean): Promise<void>;
+  /** Starts editing a drawing embedded in another document: dimmed all around, cut off at its edge. `changed` gets the SVG text after each edit; `leave` is asked for by a press outside it or Escape. Not started when no longer `wanted` once the bytes are read. */
+  openEmbedded(bytes: Uint8Array, hooks: { changed(svg: string): void; leave(): void }, wanted: () => boolean): Promise<void>;
   /** The picture a document shows for the drawing in this SVG text, and the drawing's size. */
   picture(svg: string): Promise<{ png: Uint8Array; width: number; height: number }>;
   /** The drawing as it now stands after changes from others (or an undo) in a drawing edited together; the selection stays. */
@@ -88,7 +91,7 @@ export function createVectorSession(host: VectorSessionHost): VectorSession {
       if (!embedded && host.sceneCommitted?.(scene, base)) return;
       const text = writeSvg(scene);
       if (embedded) embedded.changed(text);
-      else reopening = svgBytes(text, compressed.value).then(host.reopen);
+      else reopening = svgBytes(text, compressed.value).then(host.reopener());
     },
     stateChanged: host.changed,
     notice: host.notice,
@@ -112,13 +115,15 @@ export function createVectorSession(host: VectorSessionHost): VectorSession {
 
   return {
     editor,
-    async open(bytes) {
+    async open(bytes, wanted) {
       const { scene, gzip } = await svgText(bytes);
+      if (!wanted()) return;
       compressed.value = gzip;
       if (!editor.active) editor.open(scene);
     },
-    async openEmbedded(bytes, hooks) {
+    async openEmbedded(bytes, hooks, wanted) {
       const { scene } = await svgText(bytes);
+      if (!wanted()) return;
       if (editor.active) editor.close();
       embedded = hooks;
       layer.focus = true;

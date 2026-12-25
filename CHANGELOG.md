@@ -20,6 +20,14 @@
 - An open encrypted document that was also changed on another device, and so becomes a “(conflicted copy)”, keeps its readable name instead of being renamed to scrambled text.
 - The title bar shows a text file’s own extension, such as `.txt`, instead of `.largetext`, and an HTML page’s instead of `.page`. In Chrome, the extension also lines up with the name.
 - Renaming an open text file or HTML page in the title bar keeps its extension (`main.py` renamed to “util” is `util.py`, not `util.txt`), unless you type a new one.
+- Renaming a text file in the Files sidebar uses the extension you type: `main.py` renamed to `util.js` is `util.js`.
+- A name you give a document while it is still opening is kept.
+- Clicking another pane, or opening another document, no longer loses changes or saves them over a different document. This includes leaving a presentation or an HTML page while it opens.
+- Changes to drawings and pictures shared with you reach the owner.
+- Changes from another device are no longer overwritten by a second pane, or by typing while they are being merged.
+- A file that can't be opened no longer leaves the loading screen up.
+- Edits to a shared document made while it is being created or uploaded are no longer lost.
+- Live block updates no longer go into another pane's document.
 
 ## 0.71.1 - 2026-12-24
 

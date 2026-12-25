@@ -1,7 +1,8 @@
 // The name of the open document: what a typed or suggested name becomes, and what the title shows.
 
-import { stem } from './formats/source.ts';
-import { hasExtension } from './formats/textFiles.ts';
+import type { DocumentSource } from './layout/protocol.ts';
+import { sourceFromFile, stem } from './formats/source.ts';
+import { hasExtension, isTextName, textFileName } from './formats/textFiles.ts';
 import { splitExtension } from './ui/fileIcons.ts';
 
 const MAX_LENGTH = 120;
@@ -37,20 +38,43 @@ export function shownExtension(name: string, extensions: readonly string[], fall
 }
 
 /**
- * An open file's name once `typed` in its title, which shows the name without its extension: the extension it had stays (it says what
- * the file is, "main.py"), unless a new one is typed ("main.js"). An ending with no letter in it ("Plan v1.2") is part of the name.
+ * The formats that read any text as theirs, so a text file given one of their extensions still opens (documentName.test.ts checks each
+ * against its reader). The others refuse a file that isn't already theirs: a ZIP or a picture, but also RTF, SVG, a notebook or an email.
+ */
+const READS_ANY_TEXT = new Set<DocumentSource['kind']>(['txt', 'md', 'html', 'csv', 'tsv', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst']);
+
+/** What a name says its file is, before its bytes are looked at; null for an extension the app doesn't know, or none. */
+const kindByName = (name: string): DocumentSource['kind'] | null => sourceFromFile(name, new ArrayBuffer(0))?.kind ?? null;
+
+/** An .xml file is a text file or a document (DocBook, JATS, FictionBook, OPML): only its bytes say which (`xmlDocumentKind`). */
+export const isXmlName = (name: string): boolean => /\.xml$/i.test(name);
+
+/** The name a text file is saved under: one that opens as text again (a file with no extension gets `.txt`). */
+export const textFileNameOf = (name: string): string => textFileName(name, kindByName(name) !== null);
+
+/**
+ * A text file's (or HTML page's) name once `typed` over its name shown without the extension: the extension it had stays (it says what
+ * the file is, "main.py"), unless a new one is typed ("main.js"). An ending with no letter in it ("Plan v1.2") is part of the name, and
+ * so is the extension of a format its text could not be opened as ("main.docx", "main.svg").
  */
 export function retitledFileName(old: string, typed: string): string {
   const name = cleanDocumentName(typed).replace(/\.+$/, '');
-  if (!name || /[a-z]/i.test(splitExtension(name)[1])) return name;
+  if (!name) return name;
+  const kind = kindByName(name);
+  if (/[a-z]/i.test(splitExtension(name)[1]) && (!kind || READS_ANY_TEXT.has(kind))) return name;
   return cleanDocumentName(name + splitExtension(old)[1]);
 }
 
 /**
  * A listed document's file name once it is renamed to `typed`: the name it shows (without its extension) is what is typed, and
- * the extension stays, since it decides how the document opens. Null when nothing is left of it, or nothing changes.
+ * the extension stays, since it decides how the document opens. Only a text file takes a new one, as from its title.
+ * Null when nothing is left of it, or nothing changes. `text`: whether it is a text file, for a name that doesn't say (see `isXmlName`).
  */
-export function renamedFileName(old: string, typed: string): string | null {
+export function renamedFileName(old: string, typed: string, text = isTextName(old)): string | null {
+  if (text) {
+    const retitled = retitledFileName(old, typed);
+    return !retitled || retitled === old ? null : textFileNameOf(retitled);
+  }
   const [, extension] = splitExtension(old);
   let name = typed.trim();
   // Typed with its extension ("Plan.docx"): not twice.

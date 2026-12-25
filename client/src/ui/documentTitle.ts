@@ -41,13 +41,14 @@ export class DocumentTitle {
    * @param menus the menu bar: the title sits to the right of its last visible child
    * @param controls the controls at the right: the title stops short of them
    * @param meta shown right after the name (the format and save indicator); kept when the name has no room
-   * @param rename asks for a new name (the app cleans it, and `show` is called with what was kept)
+   * @param renamer what gives the document shown now a new name (the app cleans it, and `show` is called with what was kept): taken when the
+   *   name starts being edited, as another document may be the one shown by the time it has been typed (a click in its pane ends the typing)
    */
   constructor(
     private readonly menus: HTMLElement,
     private readonly controls: HTMLElement,
     private readonly meta: HTMLElement,
-    private readonly rename: (name: string) => void,
+    private readonly renamer: () => (name: string) => void,
     private readonly focusEditor: () => void,
   ) {
     this.input = h('input', { class: 'wm-doctitle-input', attrs: { type: 'text', spellcheck: 'false', autocomplete: 'off', maxlength: '120', 'aria-label': t('chrome.title.label') } });
@@ -67,15 +68,19 @@ export class DocumentTitle {
       e.preventDefault();
       this.input.select();
     });
+    let was = '';
+    let rename = (_name: string): void => {};
     this.input.addEventListener('focus', () => {
       this.editing = true;
+      was = this.input.value;
+      rename = this.renamer();
       this.input.select();
       this.place();
     });
     this.input.addEventListener('blur', () => {
       this.editing = false;
       const value = this.input.value;
-      if (value.trim() && value !== this.shown) this.rename(value);
+      if (value.trim() && value !== was) rename(value);
       this.input.value = this.shown;
       this.place();
     });
@@ -86,7 +91,7 @@ export class DocumentTitle {
         this.focusEditor();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        this.input.value = this.shown;
+        this.input.value = was;
         this.input.blur();
         this.focusEditor();
       }

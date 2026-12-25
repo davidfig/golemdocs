@@ -2020,13 +2020,18 @@ class OpenDocument {
     }
   }
 
-  /** The room can't be reached and we were alone in it: the document is edited and saved as if it had no room, until the page joins again. */
-  lostRoom(): void {
+  /** Leaves the room and stays open without one: it may join again (see joinLate). */
+  leaveRoom(): void {
     this.net?.leave();
     this.net = null;
     this.roomTarget = null;
     this.people.clear();
     this.postPointers();
+  }
+
+  /** The room can't be reached and we were alone in it: the document is edited and saved as if it had no room, until the page joins again. */
+  lostRoom(): void {
+    this.leaveRoom();
     if (!this.closed) post({ type: 'roomGone', doc: this.doc });
   }
 
@@ -4105,6 +4110,9 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
     case 'leave':
       // Only the page going away asks this (main.ts, pagehide): it may be back in a moment, as a reloaded page.
       for (const entry of docsFor(message.doc)) entry.leave(true);
+      break;
+    case 'leaveRoom':
+      if (target) target.leaveRoom();
       break;
     case 'close':
       for (const entry of docsFor(message.doc)) drop(entry);

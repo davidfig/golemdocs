@@ -28,6 +28,7 @@
 - A file that can't be opened no longer leaves the loading screen up.
 - Edits to a shared document made while it is being created or uploaded are no longer lost.
 - Live block updates no longer go into another pane's document.
+- With two pictures or documents side by side, each pane, its Overview and its thumbnail show that document’s own pictures. After a reload, one could show a gray box or the other pane’s picture. Converting a document to a picture no longer puts the other pane’s pictures in it.
 
 ## 0.71.1 - 2026-12-24
 

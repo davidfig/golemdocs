@@ -1149,7 +1149,9 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   startWordHistory(options);
   // The session's picture textures, which the one renderer draws with: clear() drops the old document's and any loads still under way.
   session.images?.clear();
-  session.images ??= new ImageRenderer(gl!, { bytes: (part) => session.channel.media(part) }, assetLoaded, requestRender);
+  // It is kept for every document this pane shows, and asks for the pictures of that one, whichever pane is active by then.
+  const inPane = paneOf(session);
+  session.images ??= new ImageRenderer(gl!, { bytes: (part) => inPane().channel.media(part) }, assetLoaded, requestRender);
   session.view.focusBand = null; // the last document's paragraph, which would fade the whole of this one until the caret is known
   session.view.keepHeldAt = null;
   session.view.outlineJump = null;
@@ -3781,7 +3783,8 @@ async function makeThumbnail(info: SavedInfo, s: DocumentSession = session): Pro
   try {
     // A text file has no page: its first lines are drawn on one.
     if (!text) await s.shelf.bring(page!);
-    const blob = text ? await textThumbnail(textEditor.headLines()) : await capturePageThumbnail(gl!, renderer, page!, paintEdits);
+    if (!text) drawPicturesOf(s);
+    const blob = text ? await textThumbnail(textEditor.headLines()) : await capturePageThumbnail(gl!, renderer, page!, (ctx, width, height) => void paintEdits(ctx, width, height, s));
     if (blob) await saveThumbnail(info.id, blob, info.updatedAt);
   } catch {
     // no thumbnail this time
@@ -5427,6 +5430,7 @@ async function convertToPicture(to: 'png' | 'jpeg' | 'webp' | 'gif'): Promise<vo
   try {
     const layout = pictureLayout(session.pages.map((p) => ({ width: p.width, height: p.height })), { side: MAX_SIDE, pixels: MAX_PIXELS });
     await Promise.all(session.pages.slice(0, layout.count).map((page) => session.shelf.bring(page)));
+    drawPicturesOf(session);
     const canvas = drawPages(gl, renderer, session.pages, layout);
     if (!canvas) throw new Error(t('app.imageTooBig'));
     const name = stem(session.doc.name) + FORMATS[to].extensions[0];
@@ -7122,6 +7126,12 @@ function render(): void {
   updateDebug();
 }
 
+/** The one renderer draws `s`'s pictures from here on: those of the pane drawn before have the same names, but are other pictures. */
+function drawPicturesOf(s: DocumentSession): void {
+  renderer.images = s.images;
+  if (s.images) s.images.pixelGrid = isPicture(s);
+}
+
 /**
  * Draws a session's view of its document (the app's frame, `render`, calls it for the session shown): what tells the worker about
  * the view (Flow's width, focus mode), then the pages, or the editor that holds the document. Says what was drawn.
@@ -7138,9 +7148,8 @@ function drawView(session: DocumentSession): FrameStats {
   let stats: FrameStats;
   syncReflow(false, session);
   syncFocus(session);
-  // The renderer is the app's: what it draws with is the session's, given on each draw (each pane's, once there are several).
-  renderer.images = session.images;
-  if (session.images) session.images.pixelGrid = isPicture(session);
+  // The renderer is the app's: what it draws with is the session's, given on each draw.
+  drawPicturesOf(session);
   renderer.blanks = session.view.gridState.blanks;
   renderer.focusBand = session.view.focusBand;
   renderer.flat = reflowing(session);
@@ -11778,6 +11787,7 @@ function thumbnailPixels(page: GpuPage, width: number, height: number): Uint8Cla
     void session.shelf.bring(page);
     return undefined;
   }
+  drawPicturesOf(session);
   const pixels = gl ? traced('pagesPanelThumbnail', () => readPage(gl!, renderer, page, width, height, pagesDark(), forcedColors())) : null;
   if (page !== session.pages[0] || (!isPicture() && !isDrawing())) return pixels;
   const thumb = document.createElement('canvas');
@@ -11790,9 +11800,9 @@ function thumbnailPixels(page: GpuPage, width: number, height: number): Uint8Cla
 }
 
 /** Paints what is drawn over the first page while it is edited (a picture's shapes, the drawing being edited) into a picture of that page; false when nothing is. */
-function paintEdits(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {
-  if (isDrawing()) return !!vector?.paintThumbnail(ctx, width, height);
-  return isPicture() && drawLayer.paintOver(ctx, width, height);
+function paintEdits(ctx: CanvasRenderingContext2D, width: number, height: number, s: DocumentSession = session): boolean {
+  if (isDrawing(s)) return !!s.editors.vector?.paintThumbnail(ctx, width, height);
+  return isPicture(s) && !!s.editors.draw?.paintOver(ctx, width, height);
 }
 
 // The account's folders and documents as a tree, left of everything else (see ui/filesPanel.ts).

@@ -20,6 +20,8 @@ const KINDS: [string, FileKind][] = [
   ['Letter.docx', 'doc'],
   ['Letter.odt', 'doc'],
   ['Untitled', 'doc'],
+  ['paper.typ', 'doc'],
+  ['config.env', 'txt'],
   ['Budget.xlsx', 'sheet'],
   ['Recording.wav', 'audio'],
   ['tone.mp3', 'audio'],

@@ -100,6 +100,33 @@ test('a document kept in the account opens by its kind, not as Word (a shared te
   assert.equal(storedSource('Meals.csv', bytes('a,b').slice().buffer).kind, 'csv');
   assert.equal(storedSource('Budget.xlsx', empty()).kind, 'xlsx');
   assert.equal(storedSource('review.pptx', empty()).kind, 'pptx');
-  // A name that says nothing is read as Word, as before.
-  assert.equal(storedSource('Untitled', empty()).kind, 'docx');
+  // Bytes that aren't text, under a name that says nothing, are read as Word.
+  assert.equal(storedSource('Untitled', Uint8Array.from([0x50, 0x4b, 3, 4, 0, 0, 0, 8]).buffer).kind, 'docx');
+});
+
+test('a stored file under a name the app does not know is text unless its bytes can not be', () => {
+  const kind = (...b: number[]) => storedSource('config.env', Uint8Array.from(b).buffer).kind;
+  assert.equal(kind(1), 'txt');
+  assert.equal(kind(0x61, 1, 2, 0x62), 'txt', 'control characters left after an edit');
+  assert.equal(sourceFromFile('config.env', Uint8Array.from([0x61, 1, 2, 0x62]).buffer), null, 'a file never seen before is not taken for text');
+  assert.equal(kind(0x50, 0x4b, 3, 4, 20), 'docx', 'a ZIP');
+  assert.equal(kind(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1), 'docx', 'an old Word file');
+  assert.equal(kind(1, 2, 0, 7), 'docx', 'anything with a NUL byte');
+  assert.equal(kind(...bytes('{\\rtf1 Hello}')), 'rtf');
+  assert.equal(kind(...bytes('%PDF-1.7\n1 0 obj\n')), 'pdf');
+  assert.equal(kind(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52), 'image');
+  assert.equal(storedSource('notes.txt', bytes('{\\rtf1 Hello}').slice().buffer).kind, 'txt', 'the name still goes first');
+});
+
+test('a text file saved under a name the app does not know opens as text again, and a binary one does not', () => {
+  for (const name of ['config.env', '.env', 'data.xyz', 'Makefile']) {
+    assert.equal(sourceFromFile(name, bytes('KEY=one\n').slice().buffer)?.kind, 'txt', name);
+    assert.equal(storedSource(name, bytes('KEY=one\n').slice().buffer).kind, 'txt', name);
+    assert.equal(storedSource(name, new ArrayBuffer(0)).kind, 'txt', `${name} with everything deleted`);
+    assert.equal(sourceFromFile(name, Uint8Array.from([1, 2, 0, 0, 7, 9, 200, 0]).buffer), null, `${name}, binary`);
+    assert.equal(sourceFromFile(name, new ArrayBuffer(0)), null, `${name}, by its name alone`);
+  }
+  // What the name or the bytes say still goes first.
+  assert.equal(sourceFromFile('notes.md', bytes('# Hi').slice().buffer)?.kind, 'md');
+  assert.equal(sourceFromFile('scan.xyz', bytes('%PDF-1.7\n1 0 obj\n').slice().buffer)?.kind, 'pdf');
 });

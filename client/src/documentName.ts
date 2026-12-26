@@ -2,8 +2,11 @@
 
 import type { DocumentSource } from './layout/protocol.ts';
 import { sourceFromFile, stem } from './formats/source.ts';
-import { hasExtension, isTextName, textFileName } from './formats/textFiles.ts';
+import { hasExtension, isTextName } from './formats/textFiles.ts';
+import { isMediaName } from './media/mediaFiles.ts';
 import { splitExtension } from './ui/fileIcons.ts';
+import type { DocumentKind } from './ui/actions.ts';
+import { FORMATS } from './ui/formats.ts';
 
 const MAX_LENGTH = 120;
 
@@ -20,9 +23,24 @@ export function cleanDocumentName(input: string): string {
   return name.slice(0, MAX_LENGTH - extension.length).trim() + extension;
 }
 
-/** What the title shows: the name without its extension, except that a text file keeps the one it came with ("main.py"). */
+/**
+ * What the title shows: the name without its extension, which the format box beside it shows. In the text editor that is whatever the
+ * file ends in, known or not ("config" of "config.env"; see `shownExtension`). A text file shown as a document keeps the one it came with ("main.py").
+ */
 export function displayDocumentName(name: string, kind: string): string {
+  if (kind === 'largetext') return splitExtension(name)[0];
   return kind === 'txt' && hasExtension(name) ? name : stem(name);
+}
+
+/**
+ * The name a document is saved and downloaded under: its format's extension, except that a text file keeps the name it came with,
+ * whatever it ends in ("main.py", "config.env", "Makefile"), as do an HTML page, audio and video, and a workbook or deck of another variant.
+ */
+export function savedFileName(name: string, kind: DocumentKind): string {
+  if (kind === 'txt' || kind === 'page' || isMediaName(name)) return name;
+  if (kind === 'xlsx' && /\.(xlsx|xlsm|xltx|xltm)$/i.test(name)) return name;
+  if (kind === 'pptx' && /\.(pptx|pptm|potx|potm|ppsx|ppsm)$/i.test(name)) return name;
+  return stem(name) + FORMATS[kind].extensions[0];
 }
 
 /**
@@ -49,9 +67,6 @@ const kindByName = (name: string): DocumentSource['kind'] | null => sourceFromFi
 /** An .xml file is a text file or a document (DocBook, JATS, FictionBook, OPML): only its bytes say which (`xmlDocumentKind`). */
 export const isXmlName = (name: string): boolean => /\.xml$/i.test(name);
 
-/** The name a text file is saved under: one that opens as text again (a file with no extension gets `.txt`). */
-export const textFileNameOf = (name: string): string => textFileName(name, kindByName(name) !== null);
-
 /**
  * A text file's (or HTML page's) name once `typed` over its name shown without the extension: the extension it had stays (it says what
  * the file is, "main.py"), unless a new one is typed ("main.js"). An ending with no letter in it ("Plan v1.2") is part of the name, and
@@ -66,14 +81,21 @@ export function retitledFileName(old: string, typed: string): string {
 }
 
 /**
+ * Whether a listed document's name says it is a text file: by its extension, or by one the app doesn't know ("config.env"), as every
+ * other format is saved under its own (`savedFileName`). No extension says nothing.
+ */
+export const namesText = (name: string): boolean => isTextName(name) || (!!splitExtension(name)[1] && !kindByName(name) && !isMediaName(name));
+
+/**
  * A listed document's file name once it is renamed to `typed`: the name it shows (without its extension) is what is typed, and
  * the extension stays, since it decides how the document opens. Only a text file takes a new one, as from its title.
  * Null when nothing is left of it, or nothing changes. `text`: whether it is a text file, for a name that doesn't say (see `isXmlName`).
  */
-export function renamedFileName(old: string, typed: string, text = isTextName(old)): string | null {
+export function renamedFileName(old: string, typed: string, text = namesText(old)): string | null {
+  if (typed.trim() === splitExtension(old)[0]) return null; // the name as it was shown ("jquery.min" of "jquery.min.js"), whatever it ends in
   if (text) {
     const retitled = retitledFileName(old, typed);
-    return !retitled || retitled === old ? null : textFileNameOf(retitled);
+    return !retitled || retitled === old ? null : retitled;
   }
   const [, extension] = splitExtension(old);
   let name = typed.trim();

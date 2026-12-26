@@ -2,20 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  cloudPaths,
-  folderMoves,
-  foldersOf,
-  MASS_DELETE_MIN,
-  needsHash,
-  planVault,
-  safeName,
-  vanishedFolders,
-  type CloudFile,
-  type LocalFile,
-  type ManifestEntry,
-  type VaultAction,
-} from '../src/desktop/vaultPlan.ts';
+import { cloudPaths, folderMoves, foldersOf, MASS_DELETE_MIN, needsHash, planVault, safeName, vanishedFolders, type CloudFile, type LocalFile, type ManifestEntry, type VaultAction, orderMoves, pathKey } from '../src/desktop/vaultPlan.ts';
 
 const entry = (id: string, path = `${id}.md`, extra: Partial<ManifestEntry> = {}): ManifestEntry => ({
   id,
@@ -252,4 +239,41 @@ test('folderMoves: only a folder gone from the vault, to a place the account has
   assert.deepEqual(folderMoves([{ from: 'A/a.md', to: 'B/a.md' }, { from: 'A/b.md', to: 'B/renamed.md' }], new Set(['A']), new Set(['B'])), [], 'a file renamed on the way');
   assert.deepEqual(folderMoves([{ from: 'A/a.md', to: 'a:b/a.md' }], new Set(['A']), new Set(['a:b'])), [], 'a name the account spells differently');
   assert.deepEqual(folderMoves([{ from: 'a.md', to: 'B/a.md' }], new Set([]), new Set(['B'])), [], 'a file at the top is no folder');
+});
+
+test('a file changed here whose document was renamed in the account: what the document had is kept, as the change may be another\u2019s', () => {
+  const plan = planVault({
+    local: [{ path: 'a.txt', size: 9, mtimeMs: 2 }],
+    manifest: [{ id: 'one', path: 'a.txt', hash: 'old', size: 3, mtimeMs: 1, cloudUpdatedAt: 5 }],
+    cloud: [{ id: 'one', path: 'b.txt', updatedAt: 5 }],
+    hashes: new Map([['a.txt', 'new']]),
+  });
+  assert.deepEqual(plan.actions, [
+    { kind: 'upload', id: 'one', path: 'a.txt', keepCloudVersion: true },
+    { kind: 'moveLocal', id: 'one', from: 'a.txt', to: 'b.txt' },
+  ]);
+});
+
+test('files move out of a place before others move in, after what was deleted, and those that swap places go together', () => {
+  const move = (id: string, from: string, to: string) => ({ kind: 'moveLocal', id, from, to }) as const;
+  const down = { kind: 'download', id: 'd', path: 'a.txt' } as const;
+  const gone = { kind: 'deleteLocal', id: 'g', path: 'c.txt' } as const;
+  const [one, two] = [move('1', 'a.txt', 'b.txt'), move('2', 'B.txt', 'c.txt')];
+  const [x, y] = [move('x', 'x.txt', 'y.txt'), move('y', 'y.txt', 'X.txt')];
+  assert.deepEqual(orderMoves([down, one, two, x, y, gone], pathKey), { first: [gone], rings: [[x, y]], then: [two, one, down] });
+  assert.deepEqual(orderMoves([move('1', 'a.txt', 'A.txt')], pathKey), { first: [], rings: [], then: [move('1', 'a.txt', 'A.txt')] });
+});
+
+test('one of two alike files is deleted, and the other renamed in case only: that one keeps its document', () => {
+  const linked = (id: string, path: string): ManifestEntry => ({ id, path, hash: 'same', size: 3, mtimeMs: 1, cloudUpdatedAt: 5 });
+  const plan = planVault({
+    local: [{ path: 'B.txt', size: 3, mtimeMs: 1 }],
+    manifest: [linked('one', 'a.txt'), linked('two', 'b.txt')],
+    cloud: [{ id: 'one', path: 'a.txt', updatedAt: 5 }, { id: 'two', path: 'b.txt', updatedAt: 5 }],
+    hashes: new Map([['B.txt', 'same']]),
+  });
+  assert.deepEqual(plan.actions, [
+    { kind: 'renameCloud', id: 'two', from: 'b.txt', to: 'B.txt' },
+    { kind: 'deleteCloud', id: 'one', path: 'a.txt' },
+  ]);
 });

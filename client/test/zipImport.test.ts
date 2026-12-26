@@ -2,10 +2,11 @@
 // Run: node --test test/*.test.ts
 
 import assert from 'node:assert/strict';
+import { droppedFromFiles } from '../src/storage/droppedFiles.ts';
 import { test } from 'node:test';
 import { writeZip } from '@golemdocs/docx';
 import type { Folder } from '../src/folders.ts';
-import { importFiles, readZipFiles, sameBytes, type DuplicateChoice, type ImportTarget } from '../src/storage/zipImport.ts';
+import { importFiles, placeFile, readZipFiles, sameBytes, type DuplicateChoice, type ImportTarget } from '../src/storage/zipImport.ts';
 import { uniqueName } from '../src/storage/uniqueName.ts';
 
 const enc = new TextEncoder();
@@ -24,7 +25,7 @@ test('reads documents with their folders, leaving out system files and types tha
     { name: 'Work/Reports/q1.md', data: enc.encode('# q1') },
     { name: '__MACOSX/Work/._q1.md', data: enc.encode('x') },
     { name: 'Work/.DS_Store', data: enc.encode('x') },
-    { name: 'Work/tool.exe', data: enc.encode('x') },
+    { name: 'Work/tool.exe', data: Uint8Array.from([0x4d, 0x5a, 0x90, 0, 3, 0, 0, 0]) },
     { name: 'Work/', data: new Uint8Array() },
   ]);
   const { files, skipped, skippedNames } = await readZipFiles(zip);
@@ -270,4 +271,40 @@ test('duplicates in subfolders are asked about too', async () => {
   });
   await importFiles([file('Work/Reports/b.txt')], t);
   assert.deepEqual(asked, ['Work/Reports/b.txt']);
+});
+
+test('a text file whose name says nothing (config.env, Makefile) comes back from a ZIP, and dropped with others; a binary one does not', async () => {
+  const binary = Uint8Array.from([0x4d, 0x5a, 0x90, 0, 3, 0, 0, 0]);
+  const zip = await writeZip([
+    { name: 'app/config.env', data: enc.encode('KEY=one\n') },
+    { name: 'app/Makefile', data: enc.encode('all:\n') },
+    { name: 'app/data.xyz', data: binary },
+  ]);
+  const { files, skippedNames } = await readZipFiles(zip);
+  assert.deepEqual(files, [
+    { folders: ['app'], name: 'config.env', bytes: enc.encode('KEY=one\n') },
+    { folders: ['app'], name: 'Makefile', bytes: enc.encode('all:\n') },
+  ]);
+  assert.deepEqual(skippedNames, ['data.xyz']);
+
+  const dropped = droppedFromFiles([new File(['KEY=one\n'], 'config.env'), new File([binary], 'data.xyz')]);
+  assert.ok(dropped?.kind === 'import');
+  const read = await dropped.read();
+  assert.deepEqual(read.files.map((f) => f.name), ['config.env']);
+  assert.deepEqual(read.skippedNames, ['data.xyz']);
+});
+
+test('the file macOS keeps a folder’s icon in is left out, and an empty file with an ordinary name is not', () => {
+  assert.equal(placeFile('Work/Icon\r'), 'junk');
+  assert.deepEqual(placeFile('Work/Icon'), { folders: ['Work'], name: 'Icon', unknown: true });
+  assert.deepEqual(placeFile('Work/Makefile'), { folders: ['Work'], name: 'Makefile', unknown: true });
+});
+
+test('a ZIP with a folder icon and an empty Makefile brings only the Makefile', async () => {
+  const zip = await writeZip([
+    { name: 'Work/Icon\r', data: new Uint8Array() },
+    { name: 'Work/Makefile', data: new Uint8Array() },
+  ]);
+  const { files, skippedNames } = await readZipFiles(zip);
+  assert.deepEqual([files.map((f) => f.name), skippedNames ?? []], [['Makefile'], []]);
 });

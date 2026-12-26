@@ -4,7 +4,7 @@ import { importDocument, isFormat } from '../src/formats/convert.ts';
 import { sourceFromFile } from '../src/formats/source.ts';
 import { splitExtension } from '../src/ui/fileIcons.ts';
 import { FORMATS } from '../src/ui/formats.ts';
-import { cleanDocumentName, displayDocumentName, renamedFileName, retitledFileName, shownExtension, textFileNameOf } from '../src/documentName.ts';
+import { cleanDocumentName, displayDocumentName, renamedFileName, retitledFileName, savedFileName, shownExtension } from '../src/documentName.ts';
 
 test('cleanDocumentName removes characters a file name cannot hold and tidies spaces', () => {
   assert.equal(cleanDocumentName('  Q3 / budget:  "final"?  '), 'Q3 budget final');
@@ -35,6 +35,22 @@ test('displayDocumentName hides the extension, except for a text file', () => {
   assert.equal(displayDocumentName('notes', 'txt'), 'notes');
 });
 
+test('in the text editor, the title and the format box beside it make up the file\'s name, whatever its extension', () => {
+  for (const [name, title, box] of [
+    ['config.env', 'config', '.env'],
+    ['main.py', 'main', '.py'],
+    ['Notes.txt', 'Notes', '.txt'],
+    ['notes.xyz', 'notes', '.xyz'],
+  ] as const) {
+    assert.equal(displayDocumentName(name, 'largetext'), title);
+    assert.equal(shownExtension(name, [], '.txt'), box);
+    assert.equal(retitledFileName(name, `new ${title}`), `new ${title}${box}`); // renamed there, it keeps its extension
+  }
+  assert.equal(displayDocumentName('docker-compose.prod.env', 'largetext'), 'docker-compose.prod');
+  assert.equal(displayDocumentName('Makefile', 'largetext'), 'Makefile');
+  assert.equal(displayDocumentName('.gitignore', 'largetext'), '.gitignore');
+});
+
 test('renamedFileName keeps the extension of the name it replaces', () => {
   assert.equal(renamedFileName('Report.docx', 'Budget'), 'Budget.docx');
   assert.equal(renamedFileName('main.py', ' util '), 'util.py');
@@ -55,8 +71,23 @@ test('renamedFileName gives a text file the extension typed, as its title does, 
   assert.equal(renamedFileName('main.py', 'a.test.js'), 'a.test.js');
   assert.equal(renamedFileName('Makefile.txt', 'Build'), 'Build.txt');
   assert.equal(renamedFileName('main.py', 'main'), null);
-  // An extension the app doesn't know: called what saving it would call it.
-  assert.equal(renamedFileName('main.py', 'config.env'), textFileNameOf('config.env'));
+  // An extension the app doesn't know is a text file's too.
+  assert.equal(renamedFileName('main.py', 'config.env'), 'config.env');
+});
+
+test('renamedFileName takes a file with an extension the app does not know for text, as its title does', () => {
+  for (const old of ['config.env', 'my.unknown']) for (const typed of ['config.json', 'other', 'notes.md', 'x.docx', 'b.env']) assert.equal(renamedFileName(old, typed), retitledFileName(old, typed), `${old} to ${typed}`);
+  assert.equal(renamedFileName('config.env', 'config.json'), 'config.json');
+  assert.equal(renamedFileName('config.env', 'x.docx'), 'x.docx.env');
+  // Any extension a document that isn't text is saved under stays.
+  for (const { extensions } of Object.values(FORMATS)) for (const extension of extensions) {
+    const old = `Plan${extension}`;
+    if (!['txt', 'page'].includes(sourceFromFile(old, new ArrayBuffer(0))?.kind ?? '')) assert.equal(renamedFileName(old, 'Plan.json'), `Plan.json${extension}`, old);
+  }
+});
+
+test('renamedFileName changes nothing when the name shown is kept', () => {
+  for (const old of ['jquery.min.js', 'main.test.py', 'Plan.v2.docx', '.env', 'Makefile', 'archive.tar.txt']) assert.equal(renamedFileName(old, splitExtension(old)[0]), null, old);
 });
 
 test('renamedFileName never makes a document that is not text into another kind of file', () => {
@@ -128,4 +159,19 @@ test('an .xml whose bytes are not known to be plain text keeps its extension', (
   assert.equal(renamedFileName('Book.xml', 'Book.md', false), 'Book.md.xml');
   assert.equal(renamedFileName('Book.xml', 'Novel', false), 'Novel.xml');
   assert.equal(renamedFileName('data.xml', 'data.md'), 'data.md');
+});
+
+test('a text file is saved under the name it came with, whatever its extension', () => {
+  for (const name of ['config.env', '.env', 'data.xyz', 'Makefile', 'notes.v2.conf', 'server.log', 'main.py', 'Notes.txt']) assert.equal(savedFileName(name, 'txt'), name);
+});
+
+test('other documents are saved with their format\u2019s extension', () => {
+  assert.equal(savedFileName('Report', 'docx'), 'Report.docx');
+  assert.equal(savedFileName('Report.md', 'docx'), 'Report.docx');
+  assert.equal(savedFileName('notes.markdown', 'md'), 'notes.md');
+  assert.equal(savedFileName('config.env', 'docx'), 'config.env.docx');
+  assert.equal(savedFileName('Budget.xlsm', 'xlsx'), 'Budget.xlsm');
+  assert.equal(savedFileName('Deck.potx', 'pptx'), 'Deck.potx');
+  assert.equal(savedFileName('Plan.htm', 'page'), 'Plan.htm');
+  assert.equal(savedFileName('clip.mov', 'video'), 'clip.mov');
 });

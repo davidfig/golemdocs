@@ -30,6 +30,8 @@ export interface ManifestEntry {
   cloudUpdatedAt: number;
   /** The file has been given the account's creation date (`VaultDisk.setTimes`). Missing for a file linked before files were dated, or by a shell that can't date them: the next sync does it. */
   dated?: boolean;
+  /** The document's own name, when the vault doesn't know it and the file is called that plus ".txt" (vaultMapped.ts). */
+  name?: string;
 }
 
 /** A document in the account, placed where it would be in the vault (see `cloudPaths`). */
@@ -70,6 +72,8 @@ export type VaultAction =
   | { kind: 'deleteLocal'; id: string; path: string }
   /** Deleted in the vault: move the cloud document to the account's trash. */
   | { kind: 'deleteCloud'; id: string; path: string }
+  /** The file of a mapped document (`ManifestEntry.name`) is gone, which may be an older page's doing: the document stays, out of the folder (vaultMapped.ts). */
+  | { kind: 'leave'; id: string; path: string }
   /** Gone from both: drop the link. */
   | { kind: 'forget'; id: string }
   /** The folder was removed from the vault and holds nothing in the account: remove it there too (see `vanishedFolders`). */
@@ -95,7 +99,10 @@ export interface VaultPlan {
 /** This many deletes on one side, and at least half of all that are linked, is treated as an accident rather than a clean-up. */
 export const MASS_DELETE_MIN = 10;
 
-const unchanged = (file: LocalFile, entry: ManifestEntry): boolean => file.size === entry.size && file.mtimeMs === entry.mtimeMs;
+/** A link's `cloudUpdatedAt` that no document has: the plan takes the document for changed, and keeps its text as a version before a file replaces it. */
+export const KEEP_VERSION = -1;
+
+export const unchanged = (file: LocalFile, entry: ManifestEntry): boolean => file.size === entry.size && file.mtimeMs === entry.mtimeMs;
 
 /**
  * The files whose bytes must be hashed before planning: linked files whose size or time moved (a touch is not an
@@ -113,6 +120,69 @@ export function needsHash(local: readonly LocalFile[], manifest: readonly Manife
   }
   for (const file of local) if (!linked.has(file.path) && goneSizes.has(file.size)) need.push(file.path);
   return need;
+}
+
+/** More files to hash, if they can be read: those that may be a linked file which made way for another, or one renamed in case only and changed. */
+export function mayBeRenamed(local: readonly LocalFile[], manifest: readonly ManifestEntry[]): string[] {
+  const byPath = new Map(local.map((f) => [f.path, f]));
+  const linked = new Set(manifest.map((m) => m.path));
+  const displaced = manifest.filter((m) => !byPath.has(m.path) || !unchanged(byPath.get(m.path)!, m));
+  const sizes = new Set(displaced.map((m) => m.size));
+  const places = new Set(displaced.map((m) => pathKey(m.path)));
+  return local.filter((f) => !linked.has(f.path) && (sizes.has(f.size) || places.has(pathKey(f.path)))).map((f) => f.path);
+}
+
+/**
+ * Where linked files are now that were renamed on disk, by document: a file with the same bytes that no document is linked to, or one at the
+ * place of another document whose own file was renamed too (`notes.txt` to `old notes.txt`, then `plan.txt` to `notes.txt`; or two that swapped
+ * names). A file that only took another's place, whose own is nowhere, is a change to that one: that is how many programs save.
+ */
+function findRenamed(local: readonly LocalFile[], manifest: readonly ManifestEntry[], hashes: ReadonlyMap<string, string>): Map<string, string> {
+  const byPath = new Map(local.map((f) => [f.path, f]));
+  const isAt = (entry: ManifestEntry) => {
+    const file = byPath.get(entry.path);
+    return !!file && (unchanged(file, entry) || hashes.get(entry.path) === entry.hash);
+  };
+  const holders = new Map<string, ManifestEntry[]>();
+  for (const entry of manifest) holders.set(entry.path, [...(holders.get(entry.path) ?? []), entry]);
+  const away = manifest.filter((e) => !isAt(e));
+  const intact = new Set(manifest.filter(isAt).map((e) => e.path));
+  const byHash = new Map<string, LocalFile[]>();
+  for (const file of local) {
+    const hash = hashes.get(file.path);
+    // (An empty file at another document's place says nothing about whose it is.)
+    if (hash !== undefined && !intact.has(file.path) && (file.size > 0 || !holders.has(file.path))) byHash.set(hash, [...(byHash.get(hash) ?? []), file]);
+  }
+  const found = new Map<string, string>();
+  const taken = new Set<string>();
+  const give = (entry: ManifestEntry, file: LocalFile | undefined) => {
+    if (!file || taken.has(file.path)) return;
+    taken.add(file.path);
+    found.set(entry.id, file.path);
+  };
+  const matches = (entry: ManifestEntry) => (byHash.get(entry.hash) ?? []).filter((f) => !taken.has(f.path) && f.path !== entry.path);
+  for (const entry of away) give(entry, matches(entry).find((f) => pathKey(f.path) === pathKey(entry.path)));
+  for (const entry of away) {
+    if (found.has(entry.id)) continue;
+    // Several files with the same bytes (a font copied into each of several folders, all moved at once): the one whose path ends
+    // the most like the old one's (the same name, in a folder of the same name...) is that file, if only one does.
+    const all = matches(entry);
+    give(entry, all.length > 1 ? closest(entry.path, all) : all[0]);
+  }
+  // A place is given up only by a document found elsewhere, and only to a file found to be another's.
+  for (let again = true; again; ) {
+    again = false;
+    for (const [id, path] of found) {
+      const own = away.find((e) => e.id === id)!;
+      const givenUp = (holders.get(path) ?? []).every((e) => found.has(e.id));
+      const madeWay = !byPath.has(own.path) || intact.has(own.path) || taken.has(own.path);
+      if (givenUp && madeWay) continue;
+      found.delete(id);
+      taken.delete(path);
+      again = true;
+    }
+  }
+  return found;
 }
 
 /** How many names, from the end, two paths share: `a/x/f.md` and `b/x/f.md` share 2. */
@@ -141,23 +211,23 @@ export function planVault(input: PlanInput): VaultPlan {
 
   // Files with no link: candidates for a rename of a vanished linked file (same bytes), else new documents.
   const untracked = local.filter((f) => !linkedPaths.has(f.path));
-  const taken = new Set<string>();
-  const renamedTo = new Map<string, string>(); // manifest id -> new path
-
+  const renamedTo = findRenamed(local, manifest, hashes); // manifest id -> new path
+  const taken = new Set(renamedTo.values());
+  // Renamed in case only, and changed as well; or deleted and another made there, so what it said is kept. Not a file at another document's place: that is that one's.
+  const places = new Set(cloud.map((c) => c.path));
+  const changedToo = new Set<string>();
   for (const entry of manifest) {
-    if (localByPath.has(entry.path)) continue;
-    const matches = untracked.filter((f) => !taken.has(f.path) && hashes.get(f.path) === entry.hash);
-    // Several files with the same bytes (a font copied into each of several folders, all moved at once): the one whose path ends
-    // the most like the old one's (the same name, in a folder of the same name...) is that file, if only one does.
-    const best = matches.length > 1 ? closest(entry.path, matches) : matches[0];
-    if (best) {
-      taken.add(best.path);
-      renamedTo.set(entry.id, best.path);
-    }
+    if (localByPath.has(entry.path) || renamedTo.has(entry.id)) continue;
+    const same = untracked.find((f) => !taken.has(f.path) && pathKey(f.path) === pathKey(entry.path));
+    if (!same || (places.has(same.path) && cloudById.get(entry.id)?.path !== same.path)) continue;
+    taken.add(same.path);
+    renamedTo.set(entry.id, same.path);
+    changedToo.add(entry.id);
   }
+  const linkedHashes = new Set(manifest.map((m) => m.hash));
 
   for (const entry of manifest) {
-    const file = localByPath.get(entry.path);
+    const file = renamedTo.has(entry.id) ? undefined : localByPath.get(entry.path);
     const remote = cloudById.get(entry.id);
     const cloudChanged = remote !== undefined && remote.updatedAt !== entry.cloudUpdatedAt;
 
@@ -165,7 +235,10 @@ export function planVault(input: PlanInput): VaultPlan {
       const edited = !unchanged(file, entry) && hashes.get(entry.path) !== entry.hash;
       if (edited) {
         if (remote) {
-          actions.push({ kind: 'upload', id: entry.id, path: entry.path, keepCloudVersion: cloudChanged });
+          // Renamed or moved in the account, and the file at its old place changed: another computer that shares the folder may have followed
+          // the rename, and written another document there. So what this document had is kept then too, and when the file is just what another
+          // document's was.
+          actions.push({ kind: 'upload', id: entry.id, path: entry.path, keepCloudVersion: cloudChanged || remote.path !== entry.path || linkedHashes.has(hashes.get(entry.path) ?? '') });
           if (remote.path !== entry.path) actions.push({ kind: 'moveLocal', id: entry.id, from: entry.path, to: remote.path });
         } else {
           // Deleted in the account but edited here: the edit is kept, as a new document.
@@ -185,9 +258,22 @@ export function planVault(input: PlanInput): VaultPlan {
     // The file is gone from where it was.
     const moved = renamedTo.get(entry.id);
     if (moved !== undefined) {
-      if (remote) actions.push({ kind: 'renameCloud', id: entry.id, from: entry.path, to: moved });
+      if (remote && remote.path !== entry.path && localByPath.has(entry.path)) {
+        // Another file has its old place, and it was renamed in the account too: it goes where the account has it.
+        if (remote.path !== moved) actions.push({ kind: 'moveLocal', id: entry.id, from: moved, to: remote.path });
+        else actions.push({ kind: 'renameCloud', id: entry.id, from: entry.path, to: moved });
+        if (cloudChanged) actions.push({ kind: 'download', id: entry.id, path: remote.path });
+      } else if (remote) {
+        actions.push({ kind: 'renameCloud', id: entry.id, from: entry.path, to: moved });
+        if (changedToo.has(entry.id)) actions.push({ kind: 'upload', id: entry.id, path: moved, keepCloudVersion: true });
+      }
       else actions.push({ kind: 'create', path: moved }, { kind: 'forget', id: entry.id });
-    } else if (remote) deletes.push({ kind: 'deleteCloud', id: entry.id, path: entry.path });
+    } else if (remote && (remote.path !== entry.path || (cloudChanged && entry.name === undefined))) {
+      // Renamed, moved or changed in the account since: another computer that shares the folder may have moved the file, and moved it again,
+      // and a document is not deleted with text in it that was never here. So it is written at its place.
+      actions.push({ kind: 'download', id: entry.id, path: remote.path });
+    } else if (remote && entry.name !== undefined) actions.push({ kind: 'leave', id: entry.id, path: entry.path });
+    else if (remote) deletes.push({ kind: 'deleteCloud', id: entry.id, path: entry.path });
     else actions.push({ kind: 'forget', id: entry.id });
   }
 
@@ -195,6 +281,8 @@ export function planVault(input: PlanInput): VaultPlan {
   const linkedIds = new Set(manifest.map((m) => m.id));
   for (const remote of cloud) {
     if (linkedIds.has(remote.id)) continue;
+    // Another document's file was renamed to this name here, as this one was made: it is placed once the account has both, beside that one.
+    if (taken.has(remote.path)) continue;
     if (localByPath.has(remote.path) && !linkedPaths.has(remote.path)) {
       // A file is already there (a vault that was filled before it was linked): the local file wins.
       actions.push({ kind: 'upload', id: remote.id, path: remote.path, keepCloudVersion: true, unlinked: true });
@@ -214,6 +302,43 @@ export function planVault(input: PlanInput): VaultPlan {
   if (!allowMassDelete && many(missing)) return { actions, blocked: { reason: 'mass-delete', count: missing } };
   if (!allowMassDelete && many(here)) return { actions, blocked: { reason: 'mass-delete-here', count: here } };
   return { actions: [...actions, ...deletes] };
+}
+
+type Move = Extract<VaultAction, { kind: 'moveLocal' }>;
+
+/**
+ * The actions in an order that has each place free by the time a file is to go there: a file moves out before another moves in, and what is
+ * downloaded comes after the moves; what was deleted goes first of all. Moves in a ring (two documents that swapped names) can't be ordered: they are in `rings`, to be done as one.
+ * `key` is what makes two paths one place.
+ */
+export function orderMoves(actions: readonly VaultAction[], key: (path: string) => string): { first: VaultAction[]; rings: Move[][]; then: VaultAction[] } {
+  let moves = actions.filter((a): a is Move => a.kind === 'moveLocal');
+  const ordered: Move[] = [];
+  const rings: Move[][] = [];
+  while (moves.length) {
+    const from = new Map(moves.map((m) => [key(m.from), m]));
+    const next = (m: Move) => (from.get(key(m.to)) === m ? undefined : from.get(key(m.to))); // (one that changes only its case is in nobody's way)
+    const free = moves.filter((m) => !next(m));
+    if (free.length) {
+      ordered.push(...free);
+      moves = moves.filter((m) => !free.includes(m));
+      continue;
+    }
+    // Every one waits for another: following them from any leads into a ring.
+    const seen: Move[] = [];
+    let at = moves[0]!;
+    while (!seen.includes(at)) {
+      seen.push(at);
+      at = next(at)!;
+    }
+    const ring = seen.slice(seen.indexOf(at));
+    rings.push(ring);
+    moves = moves.filter((m) => !ring.includes(m));
+  }
+  // A move that waited for one in a ring only has the ring before it.
+  const late = (a: VaultAction) => a.kind === 'download' || a.kind === 'deleteCloud';
+  const gone = actions.filter((a) => a.kind === 'deleteLocal');
+  return { first: [...gone, ...actions.filter((a) => a.kind !== 'moveLocal' && a.kind !== 'deleteLocal' && !late(a))], rings, then: [...ordered, ...actions.filter(late)] };
 }
 
 // ---- Where documents go in the vault ----
@@ -261,6 +386,9 @@ export function folderPaths(folders: readonly CloudFolder[]): Map<string, string
   return new Map(folders.map((f) => [f.id, names(f.id).join('/')]));
 }
 
+/** What makes two paths one place: most disks ignore case, and which way an accent is written. */
+export const pathKey = (path: string): string => path.normalize('NFC').toLowerCase();
+
 /**
  * Where each document lives in the vault: its folders' names, then its own. Two that would share a path (the
  * account allows it; most disks, case-insensitive ones included, do not) keep the older one's name and the
@@ -277,8 +405,8 @@ export function cloudPaths(docs: readonly CloudDoc[], folders: readonly CloudFol
     const dot = name.lastIndexOf('.');
     const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
     let candidate = [...dir, name].join('/');
-    for (let n = 2; used.has(candidate.toLowerCase()); n++) candidate = [...dir, `${stem} (${n})${extension}`].join('/');
-    used.add(candidate.toLowerCase());
+    for (let n = 2; used.has(pathKey(candidate)); n++) candidate = [...dir, `${stem} (${n})${extension}`].join('/');
+    used.add(pathKey(candidate));
     // No creation time is 0 (documents saved in this browser keep none): the file is not dated from it.
     out.push({ id: doc.id, path: candidate, updatedAt: doc.updatedAt, ...(doc.createdAt > 0 ? { createdAt: doc.createdAt } : {}) });
   }

@@ -36,8 +36,8 @@ Windows-1252 (it is saved as UTF-8, which keeps every character).
   lines is the matches, which would shift under the caret). Edits wait until the line index is built.
 - **Encoding.** The text is UTF-8 inside; on save it is written back as it came: UTF-8 (with its byte order mark if it had
   one) or UTF-16 (`encoding.ts`). A file that was not edited is saved and downloaded as the exact bytes it came as.
-- **Saving.** The first edit gives the file a place in this browser (an ordinary stored `.txt`, `.csv` or `.tsv`, named so
-  that it reopens as large text; a name with no such extension gets `.txt`) and autosave works as for any document. An
+- **Saving.** The first edit gives the file a place in this browser (an ordinary stored file under the
+  name it came with, whatever its extension: one the app doesn't know, `config.env`, or none, `Makefile`, reopens as text by its bytes, see `sourceFromFile`) and autosave works as for any document. An
   unedited file is never stored. A file that is edited down below 8 MB reopens as an ordinary document. The account keeps
   files up to the server's 50 MiB; a bigger one stays in this browser, with a message.
 

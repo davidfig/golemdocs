@@ -87,8 +87,8 @@ test('the files in a ZIP that cannot be opened are named, not only counted', asy
     mimeType: 'application/zip',
     buffer: buildZip([
       { name: `kept-${stamp}.txt`, data: 'fine' },
-      { name: 'noext', data: 'no extension' },
-      { name: 'Tools/setup.exe', data: 'MZ' },
+      { name: 'noext', data: 'no\0extension' },
+      { name: 'Tools/setup.exe', data: 'MZ\0\0' },
     ]),
   };
   await importZip(app, zip, 'Imported documents: 1. Skipped files that cannot be opened: “noext”, “setup.exe”');

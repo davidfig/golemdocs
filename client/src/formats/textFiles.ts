@@ -69,6 +69,17 @@ export function toUtf8(bytes: Uint8Array): Uint8Array {
   return bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
 }
 
+/**
+ * Whether bytes that were text once still may be, however many control characters are in them (`looksLikeText` is for a file never seen
+ * before): not a ZIP, nor an old Office file, nor anything with a NUL byte (outside UTF-16 text).
+ */
+export function maybeText(bytes: Uint8Array): boolean {
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return true;
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] <= 8 && bytes[3] <= 8) return false;
+  if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) return false;
+  return !bytes.includes(0);
+}
+
 /** Whether bytes are text a person could read and edit: no NUL bytes (outside UTF-16 text) and almost no control characters. */
 export function looksLikeText(bytes: Uint8Array): boolean {
   if (!bytes.length) return true;
@@ -116,10 +127,5 @@ export function toUtf8WithEncoding(bytes: Uint8Array): { bytes: Uint8Array; enco
   return { bytes: bom ? bytes.subarray(3) : bytes, encoding: 'utf-8', bom };
 }
 
-/** The name a big text file is kept under: its own, unless its extension is not one that opens as text again (then `.txt` is added). */
 /** Whether a text file holds sentences (so spelling is checked in it), not code, data or logs. */
 export const isProseName = (name: string): boolean => /\.(txt|text|nfo)$/i.test(name);
-
-export function textFileName(name: string, opensAsText: boolean): string {
-  return opensAsText ? name : `${name}.txt`;
-}

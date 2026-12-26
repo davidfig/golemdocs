@@ -138,6 +138,7 @@ export function sharedCloud(api: SharedApi, share: VaultShare, tree: ShareTree, 
   }
 
   return {
+    viewOnly: !editor,
     async list() {
       current = await api.tree(share);
       const top = root();
@@ -351,7 +352,8 @@ export async function syncShared(options: SharedOptions): Promise<SharedSyncRepo
 
       const noMemory = !(await entriesOf(copy)).length;
       // A viewer's own files (not the account's, not remembered) are left alone, and counted.
-      const ours = new Set([...relativePaths(tree).map((c) => c.path), ...(await entriesOf(copy)).map((e) => e.path)]);
+      // A document whose name the vault doesn't know is there under that plus ".txt" (vaultMapped.ts).
+      const ours = new Set([...relativePaths(tree).flatMap((c) => (options.codec.mapped?.(c.path.slice(c.path.lastIndexOf('/') + 1)) ? [c.path, `${c.path}.txt`] : [c.path])), ...(await entriesOf(copy)).map((e) => e.path)]);
       // One that may be a remembered file moved (the size of one that is missing) is let through, so the move is seen and put back.
       const remembered = await entriesOf(copy);
       const present = new Set((await disk.scan()).filter((f) => f.path.startsWith(under(prefix))).map((f) => f.path.slice(prefix.length + 1)));

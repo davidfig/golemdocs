@@ -7,6 +7,7 @@ import { cleanDocumentName } from '../documentName.ts';
 import { keptPictureName } from '../formats/images.ts';
 import { sourceFromFile } from '../formats/source.ts';
 import type { Folder } from '../folders.ts';
+import { looksLikeText } from '../formats/textFiles.ts';
 import { uniqueName } from './uniqueName.ts';
 
 export interface ZipFile {
@@ -27,21 +28,21 @@ export interface ZipContents {
 /** A file's own name, from its path in a ZIP or a dropped folder. */
 export const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-/** Folder names the system adds to a ZIP, or a name that is hidden: not the user's documents. */
-const isJunk = (segments: readonly string[]): boolean => segments[0] === '__MACOSX' || segments.some((s) => s.startsWith('.'));
+/** Folder names the system adds to a ZIP, the file macOS keeps a folder's own icon in, or a name that is hidden: not the user's documents. */
+const isJunk = (segments: readonly string[]): boolean => segments[0] === '__MACOSX' || segments.at(-1) === 'Icon\r' || segments.some((s) => s.startsWith('.'));
 
 /**
  * Where a file at `path` (in a ZIP, or a folder dropped from the computer) goes: its folders and the
  * name it is kept under. 'junk' for what the system adds or hides (left out, unmentioned), 'skip' for
- * a type that doesn't open here (counted).
+ * one with no name left (counted). `unknown`: the name says nothing ("config.env"), so it opens here only if it is text (`looksLikeText`).
  */
-export function placeFile(path: string): { folders: string[]; name: string } | 'junk' | 'skip' {
+export function placeFile(path: string): { folders: string[]; name: string; unknown: boolean } | 'junk' | 'skip' {
   const segments = path.split(/[\\/]/).filter((s) => s !== '' && s !== '.' && s !== '..');
   if (!segments.length || isJunk(segments)) return 'junk';
   // Under the name it is kept as (a BMP as a PNG), so " (2)" is added where that one is taken.
   const name = keptPictureName(cleanDocumentName(segments.pop()!));
-  if (!name || sourceFromFile(name, new ArrayBuffer(0)) === null) return 'skip';
-  return { folders: segments.map(cleanDocumentName).filter(Boolean), name };
+  if (!name) return 'skip';
+  return { folders: segments.map(cleanDocumentName).filter(Boolean), name, unknown: sourceFromFile(name, new ArrayBuffer(0)) === null };
 }
 
 /** The documents in a ZIP, with the folders they were in. Hidden files, and files of types that don't open here, are left out. */
@@ -62,7 +63,10 @@ export async function readZipFiles(bytes: Uint8Array, progress: { signal?: Abort
       continue;
     }
     try {
-      files.push({ ...place, bytes: await entry.read() });
+      const { unknown, ...at } = place;
+      const bytes = await entry.read();
+      if (unknown && !looksLikeText(bytes)) skippedNames.push(baseName(path));
+      else files.push({ ...at, bytes });
     } catch {
       skippedNames.push(baseName(path)); // damaged
     }

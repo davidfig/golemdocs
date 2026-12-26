@@ -3,9 +3,10 @@
 //
 // Every file the app opens is kept. A few it reads but cannot write (legacy Word `.doc`, BMP, HEIC): the app edits
 // them as another format (Word, PNG, JPEG), and that is what the vault writes once the app has saved one (see vaultCodec.ts).
+// A text document whose name says nothing ("config.env") is kept as that name plus ".txt" (vaultMapped.ts).
 
 import { isFormat, type Format } from '../formats/convert.ts';
-import { sourceFromFile } from '../formats/source.ts';
+import { isZipName, sourceFromFile, storedSource } from '../formats/source.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
 
 /** The format a picture file is edited, and so written, as. */
@@ -33,4 +34,9 @@ export function vaultKind(name: string): string | null {
 /** Whether the vault keeps files with this name: those in a format the app writes, and audio and video, which go as they are (never converted). */
 export function vaultKeeps(name: string): boolean {
   return vaultFormat(name) !== null || isMediaName(name);
+}
+
+/** Whether a name says nothing about what a document is ("config.env", "Makefile"): one that is text (`bytes`, when given, are) is in the vault as that name plus ".txt". */
+export function vaultMaps(name: string, bytes?: Uint8Array): boolean {
+  return vaultKind(name) === null && !isZipName(name) && (!bytes || storedSource(name, bytes.slice().buffer).kind === 'txt');
 }

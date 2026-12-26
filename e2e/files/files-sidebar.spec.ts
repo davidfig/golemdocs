@@ -258,7 +258,7 @@ test('several files dropped on a folder together are imported into it, without o
   const folder = panel(page).locator('.wm-files-folder', { hasText: 'Inbox' });
   await expect(folder).toHaveCount(1);
 
-  await dropFilesOn(folder, [text('one.txt', '1'), text('two.md', '# 2'), text('tool.exe', 'x')]);
+  await dropFilesOn(folder, [text('one.txt', '1'), text('two.md', '# 2'), text('tool.exe', 'MZ\0\0')]);
   await expect.poll(() => status(page)).toContain('Imported documents: 2');
   await expect(folder).toHaveAttribute('aria-expanded', 'true');
   await expect(row(page, 'one')).toHaveAttribute('aria-level', '2');

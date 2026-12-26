@@ -8,7 +8,13 @@
 // is still different from the manifest, so the next sync tries it again.
 
 import { playsInPlace } from '../media/mediaFiles.ts';
-import { cloudPaths, folderMoves, folderPaths, foldersOf, needsHash, planVault, safeName, vanishedFolders, type CloudDoc, type CloudFile, type CloudFolder, type LocalFile, type ManifestEntry, type VaultAction, type VaultPlan } from './vaultPlan.ts';
+import { asOnDisk, diskIgnoresCase } from './vaultFolderCase.ts';
+import { CACHE_BYTES, knownMapped, nameFromFile, placeMapped, type MappedMemory } from './vaultMapped.ts';
+import { followChanges, followMoves, MOST_NEW } from './vaultFollow.ts';
+import { cloudPaths, folderMoves, folderPaths, foldersOf, mayBeRenamed, needsHash, orderMoves, pathKey, planVault, safeName, vanishedFolders, type CloudDoc, type CloudFile, type CloudFolder, type LocalFile, type ManifestEntry, type VaultAction, type VaultPlan } from './vaultPlan.ts';
+
+/** Files that are taken out and written again under one save of the memory (`letGo`). */
+const REWRITE_AT_ONCE = 100;
 
 /** Failures in a row after which a sync stops: a bad file is skipped, but every file failing is a problem to show now. */
 const GIVE_UP_AFTER = 5;
@@ -70,6 +76,8 @@ export interface VaultCloud {
    * an encrypted folder): then the sync moves its documents one by one. Missing where folders are never moved (another's shared folder).
    */
   moveFolder?(from: string[], to: string[]): Promise<boolean>;
+  /** Set when nothing of this person's is sent (a folder shared with them to view only): what they change on disk is put back. */
+  viewOnly?: boolean;
 }
 
 export interface VaultCodec {
@@ -81,6 +89,8 @@ export interface VaultCodec {
   keepsLayout?(name: string): boolean;
   /** Whether the vault keeps files with this name. */
   kept(name: string): boolean;
+  /** Whether a name says nothing about what a document is, so that one that is text (with `bytes`: that these are) is in the vault as that name plus ".txt" (vaultMapped.ts). Missing: no such document is. */
+  mapped?(name: string, bytes?: Uint8Array): boolean;
 }
 
 /** Where this computer keeps its memory of the vault between syncs, as text (vaultMemory.ts). */
@@ -119,6 +129,8 @@ interface State {
    * (files the vault doesn't sync) is removed, here or at the first sync after a quit or a crash.
    */
   decrypted?: string[];
+  /** What is remembered about documents whose names the vault doesn't know (vaultMapped.ts). */
+  mapped?: MappedMemory;
 }
 
 /** Where a running sync is, for the dialog: the step, and for the last one how many of the changes are done and which file is being worked on. */
@@ -180,6 +192,9 @@ export interface SyncReport {
   inPlace?: LocalFile[];
 }
 
+type MoveLocal = Extract<VaultAction, { kind: 'moveLocal' }>;
+
+
 const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const directoryOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')).split('/') : []);
 
@@ -213,7 +228,7 @@ function adoptable(entries: ManifestEntry[], account: string, listed: ReadonlySe
 
 export async function syncVault(host: VaultHost, options: { allowMassDelete?: boolean; progress?: (progress: SyncProgress) => void } = {}): Promise<SyncReport> {
   const report: SyncReport = { accountDocs: 0, folderFiles: 0, downloaded: 0, uploaded: 0, linked: 0, created: 0, renamed: 0, movedHere: 0, deletedHere: 0, trashed: 0, foldersRemoved: 0, foldersMade: 0, foldersMoved: 0, skipped: 0, errors: [], touched: [], missing: [] };
-  const { disk, cloud, codec } = host;
+  const { disk, codec } = host;
 
   const remembered = parseState(await host.memory.load());
   const folderState = await readFolderState(host);
@@ -227,20 +242,26 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   const saved = remembered ?? folderState;
   const state: State = saved && saved.account === host.account ? { ...saved } : { version: 1, account: host.account, entries: [] };
 
+  const before: State = { ...state };
+
   const tell = options.progress ?? (() => {});
   tell({ phase: 'account' });
+  let scanned: LocalFile[] = [];
+  let diskFolders: string[] | null = null;
+  const cloud = asOnDisk(host.cloud, async () => {
+    tell({ phase: 'folder', accountDocs: report.accountDocs });
+    scanned = await disk.scan();
+    // Taken with the files, before the sync changes anything: a folder missing from this was removed by the person, not by this sync.
+    diskFolders = disk.folders && disk.makeFolder && disk.removeFolder ? await disk.folders() : null;
+    return { had: [...foldersOf(state.entries.map((e) => e.path)), ...(state.folders ?? [])], here: [...foldersOf(scanned.map((f) => f.path)), ...(diskFolders ?? [])], ignoresCase: () => diskIgnoresCase((path) => disk.read(path), scanned, STATE_PATH) };
+  });
   const listing = await cloud.list();
   report.accountDocs = listing.docs.length;
   // Encrypted documents count as listed: their entries are this side's, and are taken out below rather than dropped here.
   state.entries = adoptable(state.entries, host.account, new Set([...listing.docs.map((d) => d.id), ...(listing.encrypted ?? [])]));
-  tell({ phase: 'folder', accountDocs: report.accountDocs });
   const all = cloudPaths(listing.docs, listing.folders);
   const nameOf = new Map(listing.docs.map((d) => [d.id, d.name]));
   const kept: CloudFile[] = all.filter((c) => codec.kept(nameOf.get(c.id) ?? ''));
-  report.skipped = all.length - kept.length;
-  const scanned = await disk.scan();
-  // Taken with the files, before the sync changes anything: a folder missing from this was removed by the person, not by this sync.
-  const diskFolders = disk.folders && disk.makeFolder && disk.removeFolder ? await disk.folders() : null;
   report.folderFiles = scanned.length;
   // Audio and video too big for the account stay in the vault only: never read, uploaded, or taken for deleted (`report.inPlace`).
   const inPlace = scanned.filter((f) => playsInPlace(baseName(f.path), f.size));
@@ -261,7 +282,10 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
       if (local.some((f) => f.path === entry.path)) {
         const bytes = await disk.read(entry.path);
         if ((await host.hash(bytes)) !== entry.hash) {
-          await cloud.replace(entry.id, await codec.fromFile(bytes, baseName(entry.path)));
+          // One whose file is no longer text (vaultMapped.ts) becomes that file, as nothing readable may stay here; its text is kept as a version.
+          const other = entry.name !== undefined && !!codec.mapped && !codec.mapped(entry.name, bytes);
+          if (other) await cloud.keepVersion(entry.id);
+          await cloud.replace(entry.id, other ? bytes : await codec.fromFile(bytes, entry.name ?? baseName(entry.path)));
           report.uploaded++;
         }
         await disk.remove(entry.path);
@@ -313,37 +337,197 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   local = local.filter((f) => !outOfPlan.has(f.path));
   // Not listed from inside an encrypted folder that isn't decrypted into the vault: what it holds is not shown while it is locked.
   report.inPlace = inPlace.filter((f) => !under(f.path, encryptedPaths));
+
+  const hashes = new Map<string, string>();
+  const hashAt = async (path: string): Promise<string> => {
+    if (!hashes.has(path)) hashes.set(path, await host.hash(await disk.read(path)));
+    return hashes.get(path)!;
+  };
+  /** What documents looked at are on disk, so writing them needs no second download; not without end. */
+  const accountFiles = new Map<string, Uint8Array>();
+  let accountBytes = 0;
+  const accountHashes = new Map<string, string | null>();
+  const accountHash = async (id: string): Promise<string | null> => {
+    if (!accountHashes.has(id)) {
+      try {
+        const file = await codec.toFile(await cloud.download(id), nameOf.get(id)!);
+        accountHashes.set(id, file && (await host.hash(file)));
+        if (file && (accountBytes += file.byteLength) <= CACHE_BYTES) accountFiles.set(id, file);
+      } catch (error) {
+        if (error instanceof Error && error.name === 'SyncAbandoned') throw error;
+        accountHashes.set(id, null); // the plan goes by what is known
+      }
+    }
+    return accountHashes.get(id)!;
+  };
+  const writtenHashes = new Map<string, string | null>();
+  const writtenHash = async (path: string): Promise<string | null> => {
+    if (!writtenHashes.has(path)) {
+      const name = baseName(path);
+      const written = await disk
+        .read(path)
+        .then((bytes) => codec.fromFile(bytes, name))
+        .then((stored) => codec.toFile(stored, name))
+        .catch(() => null); // not one the app can read
+      writtenHashes.set(path, written && (await host.hash(written)));
+    }
+    return writtenHashes.get(path)!;
+  };
+  /** Files that stay as they are, out of the plan: nothing may be written over them. */
+  const leftAlone = new Set([...inPlacePaths, ...held.map((e) => e.path).filter((path) => scanned.some((f) => f.path === path))]);
+  const removedHere = new Set<string>(); // files this sync deleted or moved away
+  /** Links the documents that another computer has moved already to their files where they are now (vaultFollow.ts). */
+  const readable = (path: string) => hashAt(path).catch(() => null); // (reported by the plan's own work on it, if it has any)
+  const relink = async (docs: readonly CloudFile[]): Promise<void> => {
+    const inPlan = (id: string) => !heldBack.has(id);
+    const had = state.entries;
+    const followed = await followMoves({ entries: had.filter((e) => inPlan(e.id)), cloud: docs.filter((c) => inPlan(c.id)), local, hashAt: readable, accountHash, writtenHash });
+    state.entries = [...had.filter((e) => !inPlan(e.id)), ...followed.entries];
+    const gone = new Set<string>();
+    for (const { path, id } of followed.stale) {
+      gone.add(path);
+      try {
+        await disk.remove(path);
+        removedHere.add(path);
+        report.deletedHere++;
+      } catch (error) {
+        // It can't go now (locked, say): both of its files stay as they are, and the link with them, until the next sync.
+        report.errors.push({ action: { kind: 'deleteLocal', id, path }, message: error instanceof Error ? error.message : String(error) });
+        const now = state.entries.find((e) => e.id === id)!;
+        state.entries = state.entries.map((e) => (e.id === id ? had.find((h) => h.id === id)! : e));
+        heldBack.add(id);
+        for (const p of [path, now.path]) gone.add(p), leftAlone.add(p);
+      }
+    }
+    if (gone.size) local = local.filter((f) => !gone.has(f.path));
+  };
+
+  // Text documents whose names the vault doesn't know, at their places on disk. Those known to be text are looked for there first, as the
+  // rest goes by which file is whose; then all are, with the ones just found.
+  if (codec.mapped) await relink([...kept, ...knownMapped(all, nameOf, kept, state.entries, state.mapped, codec)]);
+  const mapped = codec.mapped
+    ? await placeMapped({
+        host: { ...host, cloud },
+        all,
+        nameOf,
+        known: kept,
+        entries: state.entries,
+        local,
+        scanned,
+        memory: state.mapped ?? { kinds: {}, away: {} },
+        step: (path) => tell({ phase: 'compare', accountDocs: report.accountDocs, folderFiles: report.folderFiles, path }),
+        // With the rest of the memory as it was: this sync has not got to it.
+        keep: (memory) => host.memory.save(JSON.stringify({ ...before, mapped: memory } satisfies State)),
+      })
+    : null;
+  if (mapped) {
+    kept.push(...mapped.placed);
+    state.entries = mapped.entries;
+    local = mapped.local;
+    for (const id of mapped.held) heldBack.add(id);
+    report.linked += mapped.linked;
+    report.created += mapped.created;
+    report.uploaded += mapped.uploaded.length;
+    report.touched.push(...mapped.uploaded);
+    report.deletedHere += mapped.removed.length;
+    for (const { id, path, message } of mapped.errors) report.errors.push({ action: { kind: 'download', id, path }, message });
+  }
+  /** The name in the account of the document at `path`. */
+  const nameAt = (id: string, path: string): string => mapped?.names.get(id) ?? baseName(path);
+  report.skipped = all.length - kept.length;
   const localByPath = new Map(local.map((f) => [f.path, f]));
 
   tell({ phase: 'compare', accountDocs: report.accountDocs, folderFiles: report.folderFiles });
-  const hashes = new Map<string, string>();
-  for (const path of needsHash(local, state.entries)) hashes.set(path, await host.hash(await disk.read(path)));
+  state.entries = await followChanges({ entries: state.entries, cloud: kept.filter((c) => !heldBack.has(c.id)), local, hashAt: readable, accountHash, writtenHash });
+  await relink(kept);
+  const planned = () => state.entries.filter((e) => !heldBack.has(e.id));
+  const sizes = new Map(local.map((f) => [f.path, f.size]));
+  for (const path of new Set([...needsHash(local, planned()), ...mayBeRenamed(local, planned())])) {
+    try {
+      await hashAt(path);
+    } catch {
+      // It can't be read now, so whose it is can't be told: a document whose file is gone may be this one, renamed, and is not taken for deleted.
+      // (The file itself is reported when its turn comes.)
+      if (!state.entries.some((e) => e.path === path)) for (const e of planned()) if (!sizes.has(e.path) && e.size === sizes.get(path)) heldBack.add(e.id);
+    }
+  }
 
-  const plan = planVault({ local, manifest: state.entries.filter((e) => !heldBack.has(e.id)), cloud: kept.filter((c) => !heldBack.has(c.id)), hashes, allowMassDelete: options.allowMassDelete });
+  const plan = planVault({ local, manifest: planned(), cloud: kept.filter((c) => !heldBack.has(c.id)), hashes, allowMassDelete: options.allowMassDelete });
   if (plan.blocked) report.blocked = plan.blocked;
 
   const entries = new Map(state.entries.map((e) => [e.id, e]));
   const remoteById = new Map(kept.map((c) => [c.id, c]));
+  /**
+   * Whether a changed file may hold another document's text by now, not an edit of its own: another computer that shares the folder may have put
+   * that document's file there. So it is if what the file said is in a file nobody has, or a document new here or changed in the account
+   * says what it does. Then what the account has is kept as a version before the file is saved over it.
+   */
+  const mayBeAnothers = async (id: string, path: string, hash: string): Promise<boolean> => {
+    const was = state.entries.find((e) => e.id === id);
+    const linked = new Map(state.entries.map((e) => [e.path, e.id]));
+    for (const f of local) if (was && f.path !== path && f.size === was.size && !linked.has(f.path) && (await readable(f.path)) === was.hash) return true;
+    const seen = new Map(state.entries.map((e) => [e.id, e.cloudUpdatedAt]));
+    const extension = (p: string) => p.slice(p.lastIndexOf('.')).toLowerCase();
+    const fresh = kept.filter((c) => c.id !== id && seen.get(c.id) !== c.updatedAt && extension(c.path) === extension(path));
+    if (fresh.length > MOST_NEW) return true; // (too many to read)
+    const says = fresh.length ? [hash, await writtenHash(path)] : [];
+    for (const doc of fresh) {
+      const theirs = await accountHash(doc.id); // (null, one that can't be read, is no reason: it would be one at every sync)
+      if (theirs !== null && says.includes(theirs)) return true;
+    }
+    return false;
+  };
+  // A file found elsewhere than where it was left is its document's there, and what is at its old place now is not.
+  for (const action of plan.actions) {
+    if (action.kind !== 'moveLocal') continue;
+    const entry = entries.get(action.id)!;
+    if (entry.path !== action.from) entries.set(entry.id, { ...entry, path: action.from, mtimeMs: localByPath.get(action.from)!.mtimeMs });
+  }
   const touched = new Set<string>(); // documents whose metadata changed in the account without their bytes
-  const taken = new Set(local.map((f) => f.path)); // paths in use, so a move or download never writes over a different file
-  const removedHere = new Set<string>(); // files this sync deleted or moved away
+  // Paths in use, so a move or download never writes over a different file. Two that differ only in case are one place on most disks.
+  const taken = new Map<string, Set<string>>();
+  const take = (path: string) => void taken.set(pathKey(path), (taken.get(pathKey(path)) ?? new Set()).add(path));
+  for (const path of [...local.map((f) => f.path), ...(mapped?.heldPaths ?? []), ...leftAlone]) take(path);
+  /** Whether a different file than its own is where a document would be written. */
+  const occupied = (path: string, own?: string) => [...(taken.get(pathKey(path)) ?? [])].some((p) => p !== own);
+  for (const path of mapped?.removed ?? []) removedHere.add(path);
   const madeThere: { id: string; hash: string; version: number }[] = []; // documents this sync made in the account, and deleted there
   const trashedThere: { id: string; hash: string; version: number }[] = [];
 
   const record = (id: string, path: string, bytes: Uint8Array, mtimeMs: number, cloudUpdatedAt: number, hash: string, dated = entries.get(id)?.dated) =>
     entries.set(id, { id, path, hash, size: bytes.byteLength, mtimeMs, cloudUpdatedAt, ...(dated ? { dated } : {}) });
+  /** Who had each place at the last sync, or was moved there by another computer (`pathKey`: two names for one place are one). */
+  const former = new Map<string, Set<string>>();
+  for (const [path, id] of [...before.entries, ...state.entries].map((e) => [e.path, e.id] as const)) former.set(pathKey(path), (former.get(pathKey(path)) ?? new Set()).add(id));
+  /**
+   * A document gets a place that another one had: another computer sharing the folder may still take what is written there for a change to that
+   * one, so its text is kept as a version first. That computer can't tell, once the document is renamed back; one changed since, it can. If it
+   * can't be kept now (the account has no room for versions), that is no reason to hold up the rest.
+   */
+  async function keepFormer(id: string, path: string): Promise<void> {
+    for (const other of former.get(pathKey(path)) ?? []) {
+      if (other === id || !nameOf.has(other)) continue;
+      try {
+        await cloud.keepVersion(other);
+      } catch (error) {
+        if (error instanceof Error && error.name === 'SyncAbandoned') throw error;
+        if ((error as { status?: number }).status !== 404) continue; // (one with no file in the account has no text to keep)
+      }
+      former.get(pathKey(path))!.delete(other);
+    }
+  }
   /** Dates a file the sync just wrote. Null when it can't be: the file keeps the date the disk gave it, and is not `dated`. */
   const date = async (path: string, times: { created?: number; modified?: number }): Promise<number | null> => (disk.setTimes ? disk.setTimes(path, times).catch(() => null) : null);
 
   async function run(action: VaultAction): Promise<void> {
     switch (action.kind) {
       case 'download': {
-        const name = baseName(action.path);
+        const name = nameAt(action.id, action.path);
         const existing = entries.get(action.id);
-        if (taken.has(action.path) && existing?.path !== action.path) throw new Error(`a different file is already at ${action.path}`);
-        let stored: Uint8Array;
+        if (occupied(action.path, existing?.path)) throw new Error(`a different file is already at ${action.path}`);
+        let file = mapped?.files.get(action.id) ?? accountFiles.get(action.id) ?? null;
         try {
-          stored = await cloud.download(action.id);
+          file ??= await codec.toFile(await cloud.download(action.id), name);
         } catch (error) {
           // The account lists the document but has no file for it: nothing to copy, and no reason to stop the others.
           if ((error as { status?: number }).status === 404) {
@@ -352,7 +536,6 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
           }
           throw error;
         }
-        const file = await codec.toFile(stored, name);
         if (!file) {
           report.skipped++;
           return;
@@ -361,6 +544,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         const hash = await host.hash(file);
         const same = existing?.path === action.path && existing.hash === hash && localByPath.has(action.path);
         const remote = remoteById.get(action.id);
+        if (!same) await keepFormer(action.id, action.path);
         let mtime = same ? existing.mtimeMs : await disk.write(action.path, file);
         let dated = same ? existing.dated : undefined;
         if (!same) {
@@ -369,7 +553,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
           const after = await date(action.path, { created: remote?.createdAt, modified: existing?.hash === hash ? existing.mtimeMs : remote?.updatedAt });
           if (after !== null) [mtime, dated] = [after, remote?.createdAt !== undefined];
         }
-        taken.add(action.path);
+        take(action.path);
         record(action.id, action.path, file, mtime, remote?.updatedAt ?? 0, hash, dated);
         report.downloaded++;
         return;
@@ -392,19 +576,22 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
             return;
           }
         }
-        const previous = codec.keepsLayout?.(baseName(action.path)) ? await cloud.download(action.id).catch(() => undefined) : undefined;
-        const stored = await codec.fromFile(file, baseName(action.path), previous);
-        if (action.keepCloudVersion) await cloud.keepVersion(action.id);
+        const name = nameAt(action.id, action.path);
+        const previous = codec.keepsLayout?.(name) ? await cloud.download(action.id).catch(() => undefined) : undefined;
+        const stored = await codec.fromFile(file, name, previous);
+        if (action.keepCloudVersion || (await mayBeAnothers(action.id, action.path, await host.hash(file)))) await cloud.keepVersion(action.id);
         const { updatedAt } = await cloud.replace(action.id, stored);
         record(action.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, updatedAt, await host.hash(file));
+        touched.delete(action.id); // (its time is known: the one it was saved at)
         report.uploaded++;
         report.touched.push(action.id);
         return;
       }
       case 'create': {
         const file = await disk.read(action.path);
-        const stored = await codec.fromFile(file, baseName(action.path));
-        const made = await cloud.create(directoryOf(action.path), baseName(action.path), stored);
+        // The file of a mapped document deleted in the account, but changed here, is made again under that document's own name.
+        const name = state.entries.find((e) => e.path === action.path)?.name ?? baseName(action.path);
+        const made = await cloud.create(directoryOf(action.path), name, await codec.fromFile(file, name));
         const hash = await host.hash(file);
         record(made.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, made.updatedAt, hash);
         madeThere.push({ id: made.id, hash, version: made.updatedAt });
@@ -413,39 +600,39 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
       }
       case 'renameCloud': {
         // Already there if its folder was moved whole (`folderMoves`): only the memory of it follows.
-        if (follow(action.from) !== action.to) await cloud.place(action.id, directoryOf(action.to), baseName(action.to));
         const entry = entries.get(action.id)!;
-        entries.set(action.id, { ...entry, path: action.to, mtimeMs: localByPath.get(action.to)?.mtimeMs ?? entry.mtimeMs });
-        touched.add(action.id);
+        const own = mapped?.names.get(action.id);
+        const name = entry.name === undefined ? baseName(action.to) : nameFromFile(baseName(action.to), own === undefined ? [entry.name] : [own, entry.name], codec);
+        // (A mapped document that another computer sharing the folder has renamed already is where it goes.)
+        if (follow(action.from) !== action.to && !(own === name && remoteById.get(action.id)?.path === action.to)) await cloud.place(action.id, directoryOf(action.to), name);
+        if (codec.mapped?.(name)) mapped?.names.set(action.id, name);
+        else mapped?.names.delete(action.id);
+        // Changed as well, it is still to be saved: should that fail, the next sync has to see it.
+        entries.set(action.id, { ...entry, path: action.to, mtimeMs: hashes.get(action.to) === entry.hash ? (localByPath.get(action.to)?.mtimeMs ?? entry.mtimeMs) : -1 });
+        // (Edited in the account too: that is still to come here.)
+        if (remoteById.get(action.id)?.updatedAt === entry.cloudUpdatedAt) touched.add(action.id);
         report.renamed++;
         report.touched.push(action.id);
         // A new extension is a new format: the account's copy has to be written in it, or it would keep the old one's extras.
-        const to = codec.kept(baseName(action.to)) ? baseName(action.to) : null;
-        if (to && to.slice(to.lastIndexOf('.')) !== baseName(action.from).slice(baseName(action.from).lastIndexOf('.'))) {
-          await run({ kind: 'upload', id: action.id, path: action.to, keepCloudVersion: false });
+        const extension = (n: string) => n.slice(n.lastIndexOf('.'));
+        if (codec.kept(name) && extension(name) !== extension(entry.name ?? baseName(action.from))) {
+          await run({ kind: 'upload', id: action.id, path: action.to, keepCloudVersion: true });
         }
         return;
       }
       case 'moveLocal': {
-        if (taken.has(action.to)) throw new Error(`a different file is already at ${action.to}`);
-        const file = await disk.read(action.from);
-        const entry = entries.get(action.id)!;
-        const remote = remoteById.get(action.id);
-        let mtime = await disk.write(action.to, file);
-        // Moving a file changes neither when it was made nor when it was last changed.
-        const after = await date(action.to, { created: remote?.createdAt, modified: entry.mtimeMs });
-        if (after !== null) mtime = after;
-        const dated = after !== null ? remote?.createdAt !== undefined : entry.dated;
+        if (occupied(action.to, action.from)) throw new Error(`a different file is already at ${action.to}`);
+        await keepFormer(action.id, action.to);
+        // Only its case (or how an accent is written) changes: where that is one file, the old name goes first, or removing it would remove what was just written.
+        if (await sameFile(action)) return rewrite([action]);
+        const mtime = await disk.write(action.to, await disk.read(action.from));
         await disk.remove(action.from);
-        removedHere.add(action.from);
-        taken.delete(action.from);
-        taken.add(action.to);
-        entries.set(action.id, { ...entry, path: action.to, mtimeMs: mtime, cloudUpdatedAt: remote?.updatedAt ?? entry.cloudUpdatedAt, ...(dated ? { dated } : {}) });
-        report.movedHere++;
+        await movedTo(action, mtime);
         return;
       }
       case 'deleteLocal':
         await disk.remove(action.path);
+        taken.get(pathKey(action.path))?.delete(action.path);
         removedHere.add(action.path);
         entries.delete(action.id);
         report.deletedHere++;
@@ -457,6 +644,13 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         entries.delete(action.id);
         report.trashed++;
         report.touched.push(action.id);
+        return;
+      }
+      case 'leave': {
+        const entry = entries.get(action.id)!;
+        entries.delete(action.id);
+        // One the vault knows by now (renamed in the app since) has no reason to stay out: the next sync writes it again.
+        if (mapped?.names.has(action.id)) mapped.memory.away[action.id] = { at: remoteById.get(action.id)!.updatedAt, place: remoteById.get(action.id)!.path, entry };
         return;
       }
       case 'forget':
@@ -481,6 +675,58 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         report.foldersMoved++;
         return;
     }
+  }
+  /** A document's file is where it goes now: its link follows, and it keeps its dates (moving a file changes neither when it was made nor when it was last changed). */
+  async function movedTo({ id, from, to }: MoveLocal, written: number): Promise<void> {
+    const entry = entries.get(id)!;
+    const remote = remoteById.get(id);
+    const after = await date(to, { created: remote?.createdAt, modified: entry.mtimeMs });
+    const dated = after !== null ? remote?.createdAt !== undefined : entry.dated;
+    removedHere.add(from);
+    taken.get(pathKey(from))?.delete(from);
+    take(to);
+    // (Changed in the account too, that is still to come: should it fail, the next sync has to see it.)
+    entries.set(id, { ...entry, path: to, mtimeMs: after ?? written, ...(dated ? { dated } : {}) });
+    report.movedHere++;
+  }
+  /**
+   * Moves files whose old and new places are the same ones (documents that swapped names, or one whose name changed only in case): read,
+   * taken out and written again. Their links are let go of first (`letGo`), so were the app to end in between, a document would be compared
+   * with what is there, or written again, and not taken for changed or deleted.
+   */
+  async function rewrite(moves: readonly MoveLocal[]): Promise<void> {
+    const files: Uint8Array[] = [];
+    for (const { from } of moves) files.push(await disk.read(from));
+    await letGo(moves);
+    const written: number[] = [];
+    try {
+      for (const { from } of moves) await disk.remove(from);
+      for (const [i, { to }] of moves.entries()) written.push(await disk.write(to, files[i]!));
+    } catch (error) {
+      // Put back as they were. One that can't be has no file here, and so no link: it is written again, not taken for deleted.
+      for (const [i, { id, from }] of moves.entries()) await disk.write(from, files[i]!).catch(() => entries.delete(id));
+      throw error;
+    }
+    for (const [i, move] of moves.entries()) await movedTo(move, written[i]!);
+  }
+  /** Whether a move's two names are one file on this disk: with no other file at the new name (`occupied`), it is read under both. */
+  async function sameFile({ from, to }: MoveLocal): Promise<boolean> {
+    if (pathKey(from) !== pathKey(to)) return false;
+    return disk.read(to).then(
+      () => true,
+      () => false,
+    );
+  }
+  /** Moves that will be rewritten, in turn. */
+  const toRewrite: MoveLocal[] = [];
+  const unlinked = new Set<string>();
+  /** Saves the memory without the links of these, and of the next ones to be rewritten: each save is of the whole memory. */
+  async function letGo(moves: readonly MoveLocal[]): Promise<void> {
+    if (moves.every((m) => unlinked.has(m.id))) return;
+    const from = toRewrite.indexOf(moves[0]!);
+    for (const { id } of [...moves, ...(from < 0 ? [] : toRewrite.slice(from, from + REWRITE_AT_ONCE))]) unlinked.add(id);
+    // (Those rewritten already are where they belong, so they need no link to be found again.)
+    await host.memory.save(JSON.stringify({ ...before, entries: before.entries.filter((e) => !unlinked.has(e.id)) } satisfies State));
   }
   /** Folders removed from the account that still hold something in the vault, so they stay here (see `mirrorFolders`). */
   const leftHere = new Set<string>();
@@ -512,25 +758,37 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     return move ? move.to + path.slice(move.from.length) : path;
   }
   // What the plan placed by the account's old paths (a document new there, one moved there) goes where its folder is now.
-  const actions = plan.actions.map((a): VaultAction => (a.kind === 'download' ? { ...a, path: follow(a.path) } : a.kind === 'moveLocal' ? { ...a, to: follow(a.to) } : a));
+  const placed = plan.actions.map((a): VaultAction => (a.kind === 'download' ? { ...a, path: follow(a.path) } : a.kind === 'moveLocal' ? { ...a, to: follow(a.to) } : a));
+
+  const { first, rings, then } = orderMoves(placed, pathKey);
+  const jobs: { action: VaultAction; ring?: MoveLocal[] }[] = [...first.map((action) => ({ action })), ...rings.map((ring) => ({ action: ring[0]!, ring })), ...then.map((action) => ({ action }))];
+  for (const { action, ring } of jobs) if (ring) toRewrite.push(...ring);
+    else if (action.kind === 'moveLocal' && pathKey(action.from) === pathKey(action.to)) toRewrite.push(action);
+  /** Documents whose changed file could not be saved: it stays where it is, as a move would make it look saved. */
+  const unsaved = new Set<string>();
 
   let done = 0;
   let inARow = 0;
-  for (const action of actions) {
+  for (const { action, ring } of jobs) {
     if (inARow >= GIVE_UP_AFTER) {
       report.gaveUp = inARow;
       break;
     }
     const path = 'path' in action ? action.path : 'to' in action ? action.to : undefined;
-    tell({ phase: 'apply', accountDocs: report.accountDocs, folderFiles: report.folderFiles, done, total: actions.length, path, failed: report.errors.length, lastError: report.errors.at(-1)?.message });
+    tell({ phase: 'apply', accountDocs: report.accountDocs, folderFiles: report.folderFiles, done, total: jobs.length, path, failed: report.errors.length, lastError: report.errors.at(-1)?.message });
+    done++;
+    if (action.kind === 'moveLocal' && (ring ?? [action]).some((m) => unsaved.has(m.id))) continue;
     try {
-      await run(action);
+      if (ring) {
+        for (const { id, to } of ring) await keepFormer(id, to);
+        await rewrite(ring);
+      } else await run(action);
       inARow = 0;
     } catch (error) {
       inARow++;
+      if (action.kind === 'upload') unsaved.add(action.id);
       report.errors.push({ action, message: error instanceof Error ? error.message : String(error) });
     }
-    done++;
   }
 
   const replaced = pairReplaced(trashedThere, madeThere);
@@ -631,6 +889,22 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     return [...inAccount].filter((p) => listed.has(p));
   }
 
+  if (mapped) {
+    // A document that was to take a mapped one's place but could not be written: the file there is still the mapped one's.
+    const paths = new Set([...entries.values()].map((e) => e.path));
+    for (const entry of mapped.givenUp) {
+      if (paths.has(entry.path)) continue;
+      entries.set(entry.id, entry); // (even one linked to a file at a new place since: that is found again next time)
+      delete mapped.memory.away[entry.id];
+    }
+    for (const [id, { name: _, ...entry }] of entries) {
+      if (heldBack.has(id)) continue;
+      const name = mapped.names.get(id);
+      entries.set(id, name === undefined ? entry : { ...entry, name });
+    }
+    for (const id of Object.keys(mapped.memory.away)) if (entries.has(id)) delete mapped.memory.away[id];
+    state.mapped = mapped.memory;
+  }
   state.entries = [...entries.values(), ...held];
   const filesNow = [...scanned.map((f) => f.path).filter((path) => !removedHere.has(path)), ...state.entries.map((e) => e.path)];
   if (mirrored) state.mirrored = true;

@@ -1,7 +1,7 @@
 // Which document source a file becomes, by its extension (or, for a .wdoc, its bytes).
 
 import type { DocumentSource } from '../layout/protocol.ts';
-import { isTextName } from './textFiles.ts';
+import { isTextName, looksLikeText, maybeText } from './textFiles.ts';
 import { ZipArchive } from '@golemdocs/docx';
 import { isWdoc } from './wdoc.ts';
 import { sniffImage } from './images.ts';
@@ -39,6 +39,9 @@ const WDOC_FILE = /\.wdoc$/i;
 const XLSX_FILE = /\.(xlsx|xlsm|xltx|xltm)$/i;
 const PPTX_FILE = /\.(pptx|pptm|potx|potm|ppsx|ppsm)$/i;
 
+const RTF_START = new TextEncoder().encode('{\\rtf');
+const startsWith = (bytes: Uint8Array, start: Uint8Array): boolean => start.every((b, i) => bytes[i] === b);
+
 /** Whether bytes are a Word document (a ZIP with `word/document.xml`), whatever the file is called. */
 function isPlainDocx(input: ArrayBuffer): boolean {
   const bytes = new Uint8Array(input);
@@ -51,9 +54,11 @@ function isPlainDocx(input: ArrayBuffer): boolean {
 }
 
 /**
- * The source for a file's bytes, or null when the extension isn't one we open. A .wdoc is
+ * The source for a file's bytes, or null when it isn't one we open. A .wdoc is
  * recognised by its bytes whatever its name: saved documents keep the name of the format they
- * are edited as ("Report.md") while their bytes hold the whole document.
+ * are edited as ("Report.md") while their bytes hold the whole document. Under a name that says
+ * nothing ("config.env", "Makefile"), text is text and anything else is not opened; asked by the
+ * name alone (no bytes), such a name is null.
  */
 export function sourceFromFile(name: string, bytes: ArrayBuffer): DocumentSource | null {
   if (WDOC_FILE.test(name) || isWdoc(bytes)) return { kind: 'wdoc', name, bytes };
@@ -100,15 +105,19 @@ export function sourceFromFile(name: string, bytes: ArrayBuffer): DocumentSource
   if (media) return { kind: media, name, bytes };
   if (MARKDOWN_FILE.test(name)) return { kind: 'md', name, bytes };
   if (TEXT_FILE.test(name) || isTextName(name)) return { kind: 'txt', name, bytes };
+  // Rich Text is text by its bytes, but not to be read or edited as such.
+  if (startsWith(new Uint8Array(bytes), RTF_START)) return { kind: 'rtf', name, bytes };
+  if (bytes.byteLength && looksLikeText(new Uint8Array(bytes))) return { kind: 'txt', name, bytes };
   return null;
 }
 
 /**
  * The source for a document kept in the account or this browser: opened by the kind its name and bytes say (a workbook in the
- * spreadsheet editor, a text file in the text editor...), and as Word when neither says.
+ * spreadsheet editor, a text file in the text editor...). When neither says, it is a text file that was edited, perhaps down to nothing or to
+ * little but control characters, unless its bytes can't be text (a ZIP, an old .doc, anything with NUL bytes): then it is read as Word.
  */
 export function storedSource(name: string, bytes: ArrayBuffer): DocumentSource {
-  return sourceFromFile(name, bytes) ?? { kind: 'docx', name, bytes };
+  return sourceFromFile(name, bytes) ?? { kind: maybeText(new Uint8Array(bytes)) ? 'txt' : 'docx', name, bytes };
 }
 
 /** A PDF or a picture, told by its first bytes whatever it is called; null for anything else. */

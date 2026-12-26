@@ -6,6 +6,7 @@
 import { isTouchDevice } from '../desktop/bridge.ts';
 import { t } from '../i18n/index.ts';
 import { h } from './dom.ts';
+import { splitExtension } from './fileIcons.ts';
 import { showConfirm } from './popup.ts';
 
 type ShareNavigator = Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> & {
@@ -77,7 +78,8 @@ export async function saveFile(name: string, bytes: Uint8Array, type: string): P
       // Any other failure: fall through to a download.
     }
   }
-  const url = URL.createObjectURL(file);
+  // A browser adds ".txt" to a text file whose name has no extension ("Makefile"): sent as plain bytes, it keeps its name.
+  const url = URL.createObjectURL(splitExtension(name)[1] ? file : new Blob([file], { type: 'application/octet-stream' }));
   Object.assign(document.createElement('a'), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return true;

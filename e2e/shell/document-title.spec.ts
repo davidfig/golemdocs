@@ -169,6 +169,25 @@ test.describe('Document name on a phone', () => {
     await expect(drawer.locator('.wm-drawer-doc-name')).toHaveText('Written on a phone');
   });
 
+  test('Rename left as it is changes nothing, whatever dots the name has', async ({ app, page }) => {
+    await app.goto('?doc=welcome');
+    for (const [name, shown] of [
+      ['docker-compose.prod.env', 'docker-compose.prod'],
+      ['jquery.min.js', 'jquery.min'],
+    ] as const) {
+      await page.evaluate(async (n) => window.golem.doc.open(`local:${await window.golem.vault.store(n, 'a=1')}`), name);
+      await expect.poll(() => page.title()).toContain(name);
+      await page.getByRole('button', { name: 'Menu' }).click();
+      await page.getByRole('dialog', { name: 'Menu' }).locator('button.wm-drawer-doc').click();
+      const dialog = page.locator('dialog.wm-dialog', { hasText: 'Rename Document' });
+      await expect(dialog.getByLabel('Document name')).toHaveValue(shown);
+      await dialog.getByRole('button', { name: 'Rename', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      await app.settle();
+      expect(await page.title()).toContain(name);
+    }
+  });
+
   test('File › Rename is in the menu and asks in a dialog', async ({ app, page }) => {
     await app.goto('?doc=welcome');
     await page.getByRole('button', { name: 'Menu' }).click();

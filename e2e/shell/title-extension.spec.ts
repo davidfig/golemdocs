@@ -19,6 +19,22 @@ test('the title shows a text file’s and an HTML page’s own extension', async
   }
 });
 
+test('a text file with an extension the app doesn’t know shows it once, beside the name, and keeps it when the name is changed there', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  await page.evaluate(async () => window.golem.doc.open(`local:${await window.golem.vault.store('config.env', 'A=1')}`));
+  const chip = page.locator('.wm-format-chip:visible');
+  const title = page.getByLabel('Document name');
+  await expect(title).toHaveValue('config');
+  await expect.poll(() => chip.evaluate((el) => (el as HTMLElement).innerText.trim())).toBe('.env');
+  await expect.poll(() => page.title()).toContain('config.env');
+  await title.click();
+  await title.fill('settings');
+  await page.keyboard.press('Enter');
+  await expect(title).toHaveValue('settings');
+  await expect.poll(() => chip.evaluate((el) => (el as HTMLElement).innerText.trim())).toBe('.env');
+  await expect.poll(() => page.title()).toContain('settings.env');
+});
+
 /** The lowest row with ink (dark pixels) in a part of the page, in page pixels. */
 async function inkBottom(page: Page, x: number, width: number, y: number, height: number): Promise<number> {
   const shot = await page.screenshot({ clip: { x, y, width, height } });

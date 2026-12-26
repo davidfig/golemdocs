@@ -29,6 +29,18 @@
 - Edits to a shared document made while it is being created or uploaded are no longer lost.
 - Live block updates no longer go into another pane's document.
 - With two pictures or documents side by side, each pane, its Overview and its thumbnail show that document’s own pictures. After a reload, one could show a gray box or the other pane’s picture. Converting a document to a picture no longer puts the other pane’s pictures in it.
+- Text files keep their own name when saved, whatever the extension: `config.env` no longer becomes `config.env.txt`.
+- In the desktop folder, a text file whose extension Golem Docs doesn't know has `.txt` added (`config.env.txt`) and keeps its own name in the app.
+- Importing a ZIP or a folder includes text files with any extension.
+- The title shows a text file's extension once, beside the name, for every extension: `config.env` reads “config” and “.env”.
+- Pressing Rename without changing the name keeps a text file's extension, in the title bar, the Files sidebar and on the Open screen: `jquery.min.js` no longer becomes `jquery.min`.
+- When two computers share a desktop folder, a document renamed in the app, and another given its old name, no longer swap their texts, and neither goes to Trash. A new document renamed before the other computer synced no longer becomes two, or more at each sync.
+- Changing only the capitals in the name of a document or folder (`Notes.txt` to `notes.txt`) no longer sends it to Trash at the next sync of the desktop folder.
+- Files that take each other’s names in the desktop folder (`notes.txt` to `old notes.txt`, then `plan.txt` to `notes.txt`) stay the same documents, with their history and shares. The texts used to change places, and one document went to Trash.
+- Deleting several documents and giving others their names no longer stops the desktop folder from syncing.
+- A document edited and renamed in the app now reaches the desktop folder even if the connection drops while it is synced. The folder could keep the old text, and your next edit there replaced the new one.
+- A document that arrives in the desktop folder no longer replaces an unsaved change to a locked encrypted document of the same name, or a large video that is only on your computer.
+- Before the desktop folder puts one document's text in place of another's, or replaces an edit made in the app, the text that was there is kept in the document's version history.
 
 ## 0.71.1 - 2026-12-24
 

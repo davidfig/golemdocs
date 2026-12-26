@@ -2,6 +2,7 @@
 // files sidebar). Saved documents keep the extension of the format they are edited as ("Report.md"),
 // so the kind comes from the name. Drawn like the toolbar icons (icons.ts): ink outlines, flat fills.
 
+import { sourceFromFile } from '../formats/source.ts';
 import { isTextName } from '../formats/textFiles.ts';
 
 export type FileKind = 'chat' | 'doc' | 'md' | 'txt' | 'code' | 'pdf' | 'html' | 'epub' | 'sheet' | 'tex' | 'markup' | 'eml' | 'notebook' | 'image' | 'vector' | 'slides' | 'audio' | 'video';
@@ -24,11 +25,11 @@ const BY_EXTENSION: Record<string, FileKind> = {
   pptx: 'slides', pptm: 'slides', potx: 'slides', potm: 'slides', ppsx: 'slides', ppsm: 'slides',
 };
 
-/** Which kind of file a name is. Word-processor formats, and names with no extension, are plain documents. */
+/** Which kind of file a name is. Word-processor formats, and names with no extension, are plain documents; an extension the app doesn't know is a text file's, the only kind kept under one. */
 export function fileKind(name: string): FileKind {
   const ext = /\.([A-Za-z0-9_+-]{1,12})$/.exec(name)?.[1]?.toLowerCase();
   if (!ext) return 'doc';
-  return BY_EXTENSION[ext] ?? (isTextName(name) ? 'code' : 'doc');
+  return BY_EXTENSION[ext] ?? (isTextName(name) ? 'code' : sourceFromFile(name, new ArrayBuffer(0)) ? 'doc' : 'txt');
 }
 
 const INK = '#2e3148';

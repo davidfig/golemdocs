@@ -3,6 +3,7 @@
 // them in a folder named after it.
 
 import { isZipName, stem } from '../formats/source.ts';
+import { looksLikeText } from '../formats/textFiles.ts';
 import { baseName, placeFile, readZipFiles, type ZipContents, type ZipFile } from './zipImport.ts';
 
 /** What was dropped: one file to open, or documents to import (null: nothing that is a file). */
@@ -98,7 +99,11 @@ async function readFiles(files: { path: string; file(): Promise<File> }[]): Prom
       continue;
     }
     try {
-      out.push({ ...place, bytes: new Uint8Array(await (await file()).arrayBuffer()) });
+      const { unknown, ...at } = place;
+      const found = await file();
+      // Told by its start, so a big file that isn't text is never read whole.
+      if (unknown && !looksLikeText(new Uint8Array(await found.slice(0, 16384).arrayBuffer()))) skippedNames.push(baseName(path));
+      else out.push({ ...at, bytes: new Uint8Array(await found.arrayBuffer()) });
     } catch {
       skippedNames.push(baseName(path)); // moved or deleted since it was dropped
     }

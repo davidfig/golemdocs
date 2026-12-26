@@ -2331,13 +2331,15 @@ export class Chrome {
     // After the menu has closed and handed the keyboard back to the document.
     if (this.docTitle.visible && !matchMedia('(hover: none)').matches) return void setTimeout(() => this.docTitle.focus(), 0);
     const input = h('input', { attrs: { type: 'text', maxlength: '120', 'aria-label': t('chrome.title.label') }, class: 'wm-rename-input' });
-    input.value = displayDocumentName(this.state.documentName, this.state.kind);
+    const shown = displayDocumentName(this.state.documentName, this.state.kind);
+    input.value = shown;
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter') input.closest('dialog')?.querySelector<HTMLElement>('.wm-dialog-buttons button:last-child')?.click();
     });
     void showConfirm(t('chrome.rename.title'), input, t('chrome.rename.action')).then((ok) => {
-      if (ok && input.value.trim()) this.options.host.renameDocument(input.value);
+      // Left as it was, it is no new name: "docker-compose.prod" would be taken for one with an extension of its own.
+      if (ok && input.value.trim() && input.value !== shown) this.options.host.renameDocument(input.value);
       this.options.host.focusEditor();
     });
     input.focus();

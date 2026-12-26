@@ -208,6 +208,48 @@ test('a viewer’s changes are put back, and their own files are left alone and 
   assert.deepEqual(t.calls, []);
 });
 
+test('a viewer deletes a file and makes one of the same size under its name in other capitals: the owner’s text comes back', async () => {
+  const t = setup('viewer');
+  await t.sync();
+  t.calls.length = 0;
+  t.files.delete('Shared/Alice/Project/Plan.md');
+  t.put('Shared/Alice/Project/plan.md', 'THE PLAN');
+  for (let i = 0; i < 3; i++) await t.sync();
+  assert.equal(t.content('Shared/Alice/Project/Plan.md'), 'the plan');
+  assert.equal(read(t.docs.get(t.plan)!.bytes), 'the plan');
+  assert.deepEqual(t.calls, []);
+});
+
+test('a text document whose name the vault does not know is in the copy as that name plus .txt, and a viewer’s edit of it is put back', async () => {
+  const t = setup('viewer');
+  const id = t.add('config.env', 'project', 'KEY=1');
+  const known: VaultCodec = { ...codec, kept: (name) => /\.(md|txt)$/.test(name), mapped: (name) => !/\.(md|txt)$/.test(name) };
+  const sync = (memory: MemoryFor) => syncShared({ disk: t.disk, memory, api: t.api, codec: known, hash, account: 'me', wanted: () => true });
+  await sync(t.memory);
+  const path = 'Shared/Alice/Project/config.env.txt';
+  assert.equal(t.content(path), 'KEY=1');
+  t.put(path, 'KEY=mine');
+  await sync(t.memory);
+  assert.equal(t.content(path), 'KEY=1');
+  // A computer with no memory of the copy knows the file for the document's.
+  t.calls.length = 0;
+  const report = await sync(fakeMemory());
+  assert.deepEqual([report.kept, report.copies[0]!.report.errors, t.calls, t.content(path), read(t.docs.get(id)!.bytes)], [0, [], [], 'KEY=1', 'KEY=1']);
+});
+
+test('the owner adds a file where a viewer changed theirs: it arrives, and the change is put back, as any of a viewer’s', async () => {
+  const t = setup('viewer');
+  t.add('config.env', 'project', 'KEY=1');
+  const known: VaultCodec = { ...codec, kept: (name) => /\.(md|txt)$/.test(name), mapped: (name) => !/\.(md|txt)$/.test(name) };
+  const sync = () => syncShared({ disk: t.disk, memory: t.memory, api: t.api, codec: known, hash, account: 'me', wanted: () => true });
+  await sync();
+  t.put('Shared/Alice/Project/config.env.txt', 'KEY=mine');
+  t.add('config.env.txt', 'project', 'the owner’s');
+  for (let i = 0; i < 3; i++) assert.deepEqual((await sync()).copies.flatMap((c) => c.report.errors), []);
+  assert.equal(t.content('Shared/Alice/Project/config.env.txt')?.trim(), 'the owner’s');
+  assert.deepEqual(t.calls.filter((c) => !c.startsWith('label')), []);
+});
+
 test('an editor’s edits and new files go up as the owner’s; they rename and delete only what they added', async () => {
   const t = setup('editor');
   await t.sync();

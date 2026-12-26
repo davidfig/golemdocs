@@ -3,7 +3,7 @@
 // being watched holds no converters in memory.
 
 import { t } from '../i18n/index.ts';
-import { vaultFormat, vaultKeeps } from './vaultFormats.ts';
+import { vaultFormat, vaultKeeps, vaultMaps } from './vaultFormats.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
 import type { ConvertReply, ConvertRequest } from './convertWorker.ts';
 import type { VaultCodec } from './vaultSync.ts';
@@ -41,6 +41,10 @@ export class ConvertWorker implements VaultCodec {
 
   kept(name: string): boolean {
     return vaultKeeps(name);
+  }
+
+  mapped(name: string, bytes?: Uint8Array): boolean {
+    return vaultMaps(name, bytes);
   }
 
   toFile(stored: Uint8Array, name: string): Promise<Uint8Array | null> {

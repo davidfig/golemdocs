@@ -154,7 +154,7 @@ import { showPasteSpecialDialog } from './ui/pasteSpecialDialog.ts';
 import { TypeAhead } from './ui/typeAhead.ts';
 import { matches } from './ui/shortcuts.ts';
 import { attachTextInput, editKey, focusTextInput, isDocumentField, type EditKey } from './ui/textInput.ts';
-import { cleanDocumentName, isXmlName, renamedFileName, retitledFileName, textFileNameOf } from './documentName.ts';
+import { cleanDocumentName, isXmlName, renamedFileName, retitledFileName, savedFileName } from './documentName.ts';
 import { splitExtension } from './ui/fileIcons.ts';
 import { PropertiesDialog } from './ui/propertiesDialog.ts';
 import { TrashActions } from './ui/trashActions.ts';
@@ -227,7 +227,7 @@ import { isZipName, mayBeEncrypted, sourceFromFile, stem, storedSource } from '.
 import { pdfPasswordFor } from './ui/pdfPassword.ts';
 import type { SheetLayout } from './formats/wdoc.ts';
 import { pictureFileName, sniffImage } from './formats/images.ts';
-import { LARGE_TEXT_BYTES, hasExtension, isProseName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
+import { LARGE_TEXT_BYTES, isProseName, usesTextEngine, toUtf8WithEncoding } from './formats/textFiles.ts';
 import { isVectorFormat } from './formats/roomDoc.ts';
 import { ensureUids } from './vector/nodes.ts';
 import { docAddress, findByTitle, parseDocAddress, splitLink, type LinkPlaces } from './formats/wikiLinks.ts';
@@ -1541,7 +1541,7 @@ async function refreshWatched(doc: OpenDocument, updatedAt?: number): Promise<vo
       const { info, bytes } = await openFromCloud({ id: cloudId, name: doc.name, updatedAt }, account?.id);
       if (left()) return;
       wait();
-      const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
+      const source = storedSource(info.name, bytes);
       open(source, { localId: info.id, cloudId, keepRoom: true, version: updatedAt, ask });
     }
   } catch (e) {
@@ -2485,7 +2485,7 @@ async function keepKeptEdits(info: SavedInfo, plan: RecoveryPlan): Promise<void>
     // Read again: what was opened has gone to the worker.
     const stored = await getSaved(info.id);
     if (!stored) return;
-    const source = sourceFromFile(stored.info.name, stored.bytes) ?? { kind: 'docx' as const, name: stored.info.name, bytes: stored.bytes };
+    const source = storedSource(stored.info.name, stored.bytes);
     const bytes = await worker.journalCopy(source, plan.conflict);
     // Beside the original, wherever it is now (not at the top level).
     const copy = await saveSaved({ name: conflictCopyName(info.name), bytes, owner: account?.id, folderId: stored.info.folderId ?? undefined });
@@ -3517,7 +3517,6 @@ function renameDocument(input: string, s: DocumentSession = session): string | n
   return s.doc.name;
 }
 
-/** The name a download or save gets: the format's extension, except that a text file keeps the one it came with ("config.json", "main.py"). */
 /** Edit › Copy as Live Link in a document (docs/live-blocks.md §9): the part at the caret, pasted anywhere as a live block of it. */
 async function copyDocumentLiveLink(): Promise<void> {
   // A PDF: the form field being filled in, else the page in view, as a picture (live/pdfLive.ts).
@@ -3536,10 +3535,10 @@ async function copyDocumentLiveLink(): Promise<void> {
   await writeClipboardRich(`![[${source}]]`, `<div data-golem-live="${attr}"><p></p></div>`);
 }
 
+/** The name a download or save of the document gets (`savedFileName`; the text editor has a text file's own). */
 const fileName = (s: DocumentSession = session): string => {
   const text = editorsOf(s).text;
-  const { kind, name } = s.doc;
-  return text.active ? textFileNameOf(text.fileName) : kind === 'txt' && hasExtension(name) ? name : kind === 'xlsx' && /\.(xlsx|xlsm|xltx|xltm)$/i.test(name) ? name : kind === 'pptx' && /\.(pptx|pptm|potx|potm|ppsx|ppsm)$/i.test(name) ? name : isMediaName(name) || kind === 'page' ? name : stem(name) + FORMATS[kind].extensions[0];
+  return text.active ? text.fileName : savedFileName(s.doc.name, s.doc.kind);
 };
 const returnTo = (params: Record<string, string>) => `${location.pathname}?${new URLSearchParams(params)}`;
 
@@ -4299,7 +4298,7 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
   // Shown at once. Whether it joins its room depends on who is signed in, so if that isn't known
   // yet the room is joined once it is (the room's own copy replaces this one only if untouched).
   const cloudId = saved.info.cloudId;
-  const source = sourceFromFile(saved.info.name, saved.bytes) ?? { kind: 'docx', name: saved.info.name, bytes: saved.bytes };
+  const source = storedSource(saved.info.name, saved.bytes);
   // A huge text file (imported in a ZIP, say) opens in the viewer, as it does from the computer.
   if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask: { ...ask, blank: !!saved.info.blank } });
   open(source, { localId: id, cloudId, ask: { ...ask, blank: !!saved.info.blank } });
@@ -4635,7 +4634,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
       const changes = roomSnapshots.get(entry.key);
       roomSnapshots.delete(entry.key);
       if (changes === undefined || !open.room.liveUpdater || open.shared) return false;
-      const source = sourceFromFile(entry.name, bytes.slice().buffer) ?? { kind: 'docx' as const, name: entry.name, bytes: bytes.slice().buffer };
+      const source = storedSource(entry.name, bytes.slice().buffer);
       // Its own pane, whichever has the keyboard by now; none, and the update isn't made.
       const shown = sessionShowing(open);
       if (!shown) return false;
@@ -5235,7 +5234,7 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
       return;
     }
     if (!stored && mergesStored !== before) return openCloud(id, ask); // it may have been read before a merge
-    const source = sourceFromFile(info.name, bytes) ?? { kind: 'docx', name: info.name, bytes };
+    const source = storedSource(info.name, bytes);
     if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id, ask });
     else {
       open(source, { localId: info.id, cloudId: info.cloudId, ask });
@@ -8996,7 +8995,7 @@ async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boole
   const saved = await getSaved(doc.localId).catch(() => null);
   // Renamed too: opened again, so everything that shows its name has the new one.
   if (!saved || sessionShowing(doc) !== s || saved.info.name !== doc.name) return false;
-  const source = sourceFromFile(saved.info.name, saved.bytes) ?? { kind: 'docx', name: saved.info.name, bytes: saved.bytes };
+  const source = storedSource(saved.info.name, saved.bytes);
   if (usesTextEngine(source.kind, saved.bytes.byteLength)) return false;
   const put = await refreshWith(source, undefined, quiet, s);
   // In, and the document is the saved copy now: its journal follows that copy, and holds nothing (the outside change put in included).

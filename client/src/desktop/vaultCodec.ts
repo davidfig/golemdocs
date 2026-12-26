@@ -30,7 +30,7 @@ import { withDrawingText } from '../formats/drawingText.ts';
 import { reflow, storedPdfFile } from '../formats/pdfFile.ts';
 import { sourceFromFile } from '../formats/source.ts';
 import { delimitedWdoc, isWdoc, readWdoc, writeWdoc, WDOC_VERSION, type Extensions } from '../formats/wdoc.ts';
-import { vaultFormat, vaultKind } from './vaultFormats.ts';
+import { vaultFormat, vaultKind, vaultMaps } from './vaultFormats.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
 import { isConversation } from '../chat/conversation.ts';
 
@@ -72,7 +72,13 @@ export async function toVaultFile(stored: Uint8Array, name: string, fonts: Vault
   // Audio and video are kept as the files themselves.
   if (isMediaName(name)) return stored;
   const format = vaultFormat(name);
-  if (!format) return null;
+  if (!format) {
+    // A name that says nothing (vaultMapped.ts): text goes as it is, and a text document kept in the container as its text.
+    if (vaultMaps(name, stored)) return stored;
+    if (!vaultMaps(name) || !isWdoc(stored)) return null;
+    const { manifest, document, extensions } = await readWdoc(stored);
+    return manifest.lens === 'txt' && document ? write(await WordDocument.read(document), extensions, 'txt', fonts) : null;
+  }
   const kind = sourceFromFile(name, stored.slice().buffer)?.kind;
   if (kind === 'docx') {
     // Plain Word bytes (also what a room that ended leaves under another name).
@@ -112,7 +118,10 @@ export async function toVaultFile(stored: Uint8Array, name: string, fonts: Vault
 export async function fromVaultFile(file: Uint8Array, name: string, previous?: Uint8Array): Promise<Uint8Array> {
   if (isMediaName(name)) return file;
   const format = vaultFormat(name);
-  if (!format) throw new Error(`not a file the vault keeps: ${name}`);
+  if (!format) {
+    if (vaultMaps(name, file)) return file;
+    throw new Error(`not a file the vault keeps: ${name}`);
+  }
   const kind = vaultKind(name);
   // Word, and what the app reads but cannot write (`.doc`, BMP, HEIC), go in as they are, as an upload of them would: the app
   // opens them so and saves them as what it edits them as.

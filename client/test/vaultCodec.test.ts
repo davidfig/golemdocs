@@ -326,3 +326,16 @@ test('a legacy .doc, a BMP and a HEIC go out as uploaded, and as what the app ed
   assert.deepEqual(await toVaultFile(picture, 'a.bmp', UNUSED_FONTS), PNG, 'saved: a PNG');
   assert.equal(read(await toVaultFile(picture, 'a.heic', UNUSED_FONTS)), 'encoded:image/jpeg', 'saved: a JPEG, as a .jpg is');
 });
+
+test('a text file whose name says nothing goes out and comes back byte for byte; anything else under such a name does not', async () => {
+  const mixed = text('KEY=one\r\nTWO=2\n');
+  assert.deepEqual(await toVaultFile(mixed, 'config.env'), mixed);
+  assert.deepEqual(await fromVaultFile(mixed, 'config.env'), mixed);
+  // What the vault stored under its old name, config.env.txt: the document's container, gives its text.
+  const container = await fromVaultFile(text('KEY=one\n'), 'config.env.txt');
+  assert.deepEqual(await toVaultFile(container, 'config.env'), text('KEY=one\n'));
+  const binary = Uint8Array.from([1, 2, 0, 0, 7, 9, 200, 0]);
+  assert.equal(await toVaultFile(binary, 'data.xyz'), null);
+  await assert.rejects(fromVaultFile(binary, 'data.xyz'), /not a file the vault keeps/);
+  assert.equal(await toVaultFile(await fromVaultFile(text('# Hi'), 'a.md'), 'a.xyz'), null, 'another format’s container');
+});

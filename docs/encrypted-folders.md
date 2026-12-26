@@ -137,6 +137,7 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 - **Converting** a folder is `PUT /api/folders/:id { encrypted }`; the browser then converts what is in it, from the page's listing. A
   document in that listing that is gone by then (deleted on another device or through the account before the listing caught up: no copy
   here and a 404 from the account) is left out (`DocumentGone` in `encryption/convert.ts`); any other failure stops the conversion.
+- **The connector for AI apps** ([mcp-server.md](mcp-server.md)) leaves encrypted documents and folders out, and encrypting one deletes the text it keeps for searching.
 - **It refuses** for encrypted documents and folders: shares, public links, folder shares, rooms, the search index, thumbnails.
 - **Sizes:** a whole file, or a file sent in chunks (where only the first chunk shows the envelope), must be the size of a sealed file
   (`isSealedSize`, ops): the header and tag around a padded file, so readable bytes added after a sealed start are refused.

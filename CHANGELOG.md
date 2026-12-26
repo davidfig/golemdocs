@@ -29,6 +29,7 @@
 - Edits to a shared document made while it is being created or uploaded are no longer lost.
 - Live block updates no longer go into another pane's document.
 - With two pictures or documents side by side, each pane, its Overview and its thumbnail show that document’s own pictures. After a reload, one could show a gray box or the other pane’s picture. Converting a document to a picture no longer puts the other pane’s pictures in it.
+- A document restored from the trash just as its 30 days ran out comes back whole. Its file could be deleted while it was being restored.
 
 ## 0.71.1 - 2026-12-24
 

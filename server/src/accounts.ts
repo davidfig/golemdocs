@@ -73,12 +73,17 @@ export interface Me {
 
 /** Whether the user has a verified email listed in ADMIN_EMAILS (or is the local DEV_USER listed there). */
 export async function isAdmin(env: Env, userId: string): Promise<boolean> {
-  const admins = entries(env.ADMIN_EMAILS);
-  if (!admins.length) return false;
+  return hasVerifiedEmail(env, userId, env.ADMIN_EMAILS);
+}
+
+/** Whether the user has a verified email in a comma-separated list of them (or is the local DEV_USER listed there). */
+export async function hasVerifiedEmail(env: Env, userId: string, list: string | undefined): Promise<boolean> {
+  const listed = entries(list);
+  if (!listed.length) return false;
   const { results } = await env.DIRECTORY.prepare('SELECT email FROM identities WHERE user_id = ? AND email_verified = 1').bind(userId).all<{ email: string | null }>();
-  if (results.some((r) => r.email && admins.includes(r.email.toLowerCase()))) return true;
+  if (results.some((r) => r.email && listed.includes(r.email.toLowerCase()))) return true;
   const dev = env.ENVIRONMENT === 'production' ? undefined : env.DEV_USER?.trim();
-  return !!dev && admins.includes(dev.toLowerCase()) && (await userIdFor(dev)) === userId;
+  return !!dev && listed.includes(dev.toLowerCase()) && (await userIdFor(dev)) === userId;
 }
 
 /** The most recent profile picture any of the user's sign-ins gave. */

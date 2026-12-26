@@ -310,6 +310,60 @@ test('a purge cut short is finished by the next one, and what it started on can 
   assert.equal(w.userDatabase(ownerId).prepare('SELECT COUNT(*) AS n FROM trash').get()!.n, 0);
 });
 
+test('a document restored while a purge is starting on it is left whole, and one a purge has started on isn’t restored', async () => {
+  for (const first of ['restore', 'purge']) {
+    const doc = await create(bytes(1, 2));
+    await call(OWNER, 'DELETE', `/api/documents/${doc.id}`);
+    await Promise.all(w.background);
+    clock += TRASH_MS + 1000;
+    const real = globalThis.fetch;
+    let status = 0;
+    let done = false;
+    // Between the purge's list of what has expired and its marking them, or right after the marking.
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (done || typeof init?.body !== 'string' || !init.body.includes('UPDATE trash SET deleted_at')) return real(url, init);
+      done = true;
+      const marked = first === 'purge' ? await real(url, init) : null;
+      status = (await call(OWNER, 'POST', `/api/trash/${doc.id}/restore`)).status;
+      return marked ?? real(url, init);
+    }) as typeof fetch;
+    await call(OWNER, 'GET', '/api/trash');
+    globalThis.fetch = real;
+    assert.ok(done);
+    assert.equal(status, first === 'restore' ? 200 : 404);
+    const file = await call(OWNER, 'GET', `/api/documents/${doc.id}`);
+    assert.equal(file.status, first === 'restore' ? 200 : 404);
+    if (first === 'restore') assert.deepEqual(await bytesOf(file), [1, 1]);
+  }
+});
+
+test('a restore that a purge overtakes brings nothing back half deleted', async () => {
+  const doc = await create();
+  await call(OWNER, 'DELETE', `/api/documents/${doc.id}`);
+  await Promise.all(w.background);
+  clock += TRASH_MS + 1000;
+  const real = globalThis.fetch;
+  const remove = w.env.FILES.delete;
+  let done = false;
+  globalThis.fetch = (async (url: any, init: any) => {
+    if (!done && typeof init?.body === 'string' && init.body.includes('FROM trash WHERE id = ? AND')) {
+      done = true;
+      // The purge marks it, and is cut short.
+      w.env.FILES.delete = async () => {
+        throw new Error('503');
+      };
+      await call(OWNER, 'GET', '/api/trash');
+      w.env.FILES.delete = remove;
+    }
+    return real(url, init);
+  }) as typeof fetch;
+  const status = (await call(OWNER, 'POST', `/api/trash/${doc.id}/restore`)).status;
+  globalThis.fetch = real;
+  assert.ok(done);
+  assert.equal(status, 404);
+  assert.equal(((await (await call(OWNER, 'GET', '/api/documents')).json()) as unknown[]).length, 0);
+});
+
 test('only the owner has a trash', async () => {
   const doc = await create();
   await share(doc.id, EDITOR, 'editor');

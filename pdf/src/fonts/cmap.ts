@@ -3,6 +3,7 @@
 // maps. Parsed from the PostScript-like CMap syntax; of the predefined CMaps only Identity
 // and the Unicode-based (Uni*-UCS2/UTF16) ones are understood without an embedded CMap.
 
+import { spendTokens } from '../budget.ts';
 import { PdfName, PdfString } from '../core/objects.ts';
 import { Keyword, Parser } from '../core/parser.ts';
 
@@ -104,7 +105,7 @@ export class CMap {
             if (!(lo instanceof PdfString) || !(hi instanceof PdfString)) continue;
             const n = lo.bytes.length;
             const start = value(lo.bytes), end = value(hi.bytes);
-            if (end < start || end - start > 0xffff) continue;
+            if (end < start || end - start > 0xffff || !spendTokens(end - start)) continue;
             for (let code = start; code <= end; code++) {
               const k = code + n * 2 ** 32;
               if (Array.isArray(dst)) {

@@ -65,7 +65,7 @@ Start with the [architecture overview](architecture.md): the goals, the packages
 | Doc | What it tracks |
 | --- | --- |
 | [actions-status.md](actions-status.md) | Which menu and toolbar actions work, and what is still disabled |
-| [mcp-server.md](mcp-server.md) | A remote MCP server for ai apps without a vault folder: the design, and why it was built and then not shipped (a record, not a plan) |
+| [mcp-server.md](mcp-server.md) | The connector Claude uses to search and read documents, and change notes, where there is no vault folder (off unless `MCP_EMAILS` is set), and the larger version that was not pursued |
 | [open-source-readiness.md](open-source-readiness.md) | The open-source audit and the licensing decision (AGPL app, MIT libraries, CLA) |
 | [../CHANGELOG.md](../CHANGELOG.md) | Released and unreleased user-visible changes; the `Unreleased` heading is the current work log |
 

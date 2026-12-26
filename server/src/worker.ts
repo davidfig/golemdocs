@@ -23,6 +23,8 @@ import { Room } from './room.ts';
 import { Relay, joinRelay } from './relay.ts';
 import { handleSite } from './site.ts';
 import { sharePreview } from './sharePreview.ts';
+import { handleMcp } from './mcp/endpoint.ts';
+import { MCP_PATH, handleOAuth, wellKnown } from './mcp/oauth.ts';
 import { joinRoom, roomHeaders } from './roomGate.ts';
 import { withRenewedSession } from './session.ts';
 import { handlePolarWebhook, hasSync, startCheckout, startPortal, subscriptionFor, subscriptionRequired } from './subscriptions.ts';
@@ -65,6 +67,13 @@ const routes: ExportedHandler = {
       // The shared-document page, with a public link's name and picture for link previews (sharePreview.ts).
       // Only production serves pages (env.ASSETS); in development Vite does.
       if (env.ASSETS && path === '/view') return await sharePreview(request, env, url);
+
+      // The connector for AI apps (mcp/, docs/mcp-server.md): where to sign in, the sign-in, and the endpoint. It is off unless MCP_EMAILS is
+      // set. Its bearer tokens work at MCP_PATH and nowhere else, and the session cookie never works there.
+      const discovery = wellKnown(request, env, url);
+      if (discovery) return discovery;
+      if (path === MCP_PATH) return await handleMcp(request, env, url, ctx && ((work) => ctx.waitUntil(work)));
+      if (path.startsWith('/api/oauth/')) return await handleOAuth(request, env, url);
 
       // Dev only: this port serves just /api (see assets in wrangler.jsonc); the page is Vite's.
       if (env.ENVIRONMENT !== 'production' && !path.startsWith('/api/')) {

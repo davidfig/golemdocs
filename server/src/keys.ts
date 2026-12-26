@@ -16,6 +16,9 @@ export const pageKey = (ownerId: string, docId: string): string => `${ownerId}/$
 /** Its full-text search index (see docIndex.ts). */
 export const indexKey = (ownerId: string, docId: string): string => `${ownerId}/${docId}.idx`;
 
+/** The text of an owner's documents that the connector for AI apps searches (mcp/search.ts). One object per owner. */
+export const mcpSearchKey = (ownerId: string): string => `${ownerId}/mcp-search.json`;
+
 /** A picture people editing a document together added, kept by the hash of its bytes (see room.ts, roomMedia.ts). */
 export const mediaKey = (ownerId: string, docId: string, hash: string): string => `${ownerId}/${docId}.media/${hash}`;
 

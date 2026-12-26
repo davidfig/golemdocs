@@ -2,6 +2,7 @@
 // Text extraction: interprets a page's content (§9.4) to find every piece of shown text,
 // where it is, and how large, then joins the pieces into lines and words.
 
+import { spendTokens } from '../budget.ts';
 import { PdfDict, PdfName, PdfStream, PdfString, type PdfObject } from '../core/objects.ts';
 import { parseContent, type Operation } from '../content/content.ts';
 import type { PdfDocument } from '../document.ts';
@@ -161,7 +162,7 @@ function run(
 ): void {
   const { items, fonts } = state;
   state.opsLeft -= ops.length;
-  if (state.opsLeft < 0) return;
+  if (state.opsLeft < 0 || !spendTokens(ops.length)) return;
   let gs: GraphicsState = { ctm: base, charSpace: 0, wordSpace: 0, scale: 1, leading: 0, rise: 0, fontSize: 0, render: 0, fillCS: DEVICE_GRAY, fill: 0 };
   const stack: GraphicsState[] = [];
   let tm: Matrix = IDENTITY;
@@ -209,6 +210,8 @@ function run(
         continue;
       }
       if (!(part instanceof PdfString)) continue;
+      // A string is one token to read however long it is, and a form can show it again and again.
+      if (!spendTokens(part.bytes.length)) return;
       for (const g of font.decode(part.bytes)) {
         if (!startTrm) startTrm = multiply([fs * th, 0, 0, fs, 0, gs.rise], multiply(tm, gs.ctm));
         text += g.text;

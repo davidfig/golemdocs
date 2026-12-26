@@ -58,6 +58,15 @@ async function recordDevIdentity(env: Env, email: string): Promise<void> {
     .run();
 }
 
+/** The ways to sign in that this server offers. */
+export function offeredProviders(env: Env): { id: string; name: string }[] {
+  const providers: { id: string; name: string }[] = Object.values(PROVIDERS).filter((p) => p.enabled(env)).map((p) => ({ id: p.id, name: p.name }));
+  // Never in production, even if DEV_USER were set there by mistake.
+  const devUser = env.ENVIRONMENT === 'production' ? undefined : env.DEV_USER?.trim();
+  if (devUser) providers.push({ id: 'dev', name: `Dev User (${devUser})` });
+  return providers;
+}
+
 export async function handleAuth(request: Request, env: Env, url: URL): Promise<Response> {
   const parts = url.pathname.split('/').slice(3); // after /api/auth/
   const [action, providerId] = parts;
@@ -66,9 +75,7 @@ export async function handleAuth(request: Request, env: Env, url: URL): Promise<
   const devUser = env.ENVIRONMENT === 'production' ? undefined : env.DEV_USER?.trim();
 
   if (action === 'providers' && request.method === 'GET') {
-    const providers: { id: string; name: string }[] = Object.values(PROVIDERS).filter((p) => p.enabled(env)).map((p) => ({ id: p.id, name: p.name }));
-    if (devUser) providers.push({ id: 'dev', name: `Dev User (${devUser})` });
-    return json(providers);
+    return json(offeredProviders(env));
   }
 
   // Signing in as DEV_USER lifts the sign-out. `?as=<email>` signs in as anyone instead (for

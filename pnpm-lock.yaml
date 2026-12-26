@@ -219,6 +219,9 @@ importers:
       '@golemdocs/ops':
         specifier: workspace:*
         version: link:../ops
+      '@golemdocs/pdf':
+        specifier: workspace:*
+        version: link:../pdf
     devDependencies:
       '@types/node':
         specifier: ^22.0.0

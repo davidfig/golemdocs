@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
+    "try:connector": "tsx scripts/try-connector.ts",
     "dev": "tsx scripts/dev.ts",
     "dev:client": "pnpm --filter @golemdocs/client dev",
     "dev:server": "pnpm --filter @golemdocs/server dev",

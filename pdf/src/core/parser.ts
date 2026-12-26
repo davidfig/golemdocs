@@ -3,6 +3,7 @@
 // content stream parser. Lenient where real files are sloppy (bad stream lengths, stray
 // tokens, malformed numbers), strict only where guessing would silently corrupt data.
 
+import { spendTokens } from '../budget.ts';
 import { PdfDict, PdfName, PdfRef, PdfStream, PdfString, type PdfObject } from './objects.ts';
 
 export class PdfSyntaxError extends Error {
@@ -95,6 +96,7 @@ export class Parser {
 
   /** Reads the next token: an object other than array/dict, a keyword, or punctuation. */
   readToken(): Token {
+    if (!spendTokens(1)) this.error('too much to read');
     // A loop rather than recursion: a run of stray bytes can be as long as the file.
     for (;;) {
       const t = this.readTokenOnce();

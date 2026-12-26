@@ -5,6 +5,8 @@
 // Huffman codes decode through a 10-bit lookup table, falling back to canonical decoding
 // for the rare longer codes.
 
+import { bytesLeft, spendBytes } from '../budget.ts';
+
 export class InflateError extends Error {}
 
 const LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
@@ -72,12 +74,14 @@ class Inflater {
   bitCount = 0;
   out: Uint8Array;
   outLen = 0;
+  /** Most bytes this may inflate to. */
+  readonly most = bytesLeft(MAX_OUTPUT);
 
   constructor(
     readonly input: Uint8Array,
     sizeHint: number,
   ) {
-    this.out = new Uint8Array(Math.min(MAX_OUTPUT, Math.max(1024, sizeHint)));
+    this.out = new Uint8Array(Math.min(this.most, Math.max(1024, sizeHint)));
   }
 
   private need(n: number): void {
@@ -136,10 +140,10 @@ class Inflater {
 
   private grow(extra: number): void {
     if (this.outLen + extra <= this.out.length) return;
-    if (this.outLen + extra > MAX_OUTPUT) throw new InflateError('output too large');
+    if (this.outLen + extra > this.most) throw new InflateError('output too large');
     let size = this.out.length * 2;
     while (size < this.outLen + extra) size *= 2;
-    const next = new Uint8Array(Math.min(size, MAX_OUTPUT));
+    const next = new Uint8Array(Math.min(size, this.most));
     next.set(this.out.subarray(0, this.outLen));
     this.out = next;
   }
@@ -249,5 +253,6 @@ export function inflate(input: Uint8Array, sizeHint = input.length * 4): Inflate
     if (!(e instanceof InflateError)) throw e;
     error = e.message;
   }
+  spendBytes(inf.outLen);
   return { data: inf.out.subarray(0, inf.outLen), error };
 }

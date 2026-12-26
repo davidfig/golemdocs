@@ -12,7 +12,7 @@
 			"custom_domain": true
 		}
 	],
-	// The client is a static SPA. Only /api/* runs the Worker; everything else is served from assets.
+	// The client is a static SPA. Only /api/*, /view and the connector's sign-in discovery (src/mcp/oauth.ts) run the Worker; everything else is served from assets.
 	"assets": {
 		"directory": "../client/dist",
 		// The Worker serves /view through this, to name a public link's document for link previews (src/sharePreview.ts).
@@ -24,7 +24,8 @@
 		"not_found_handling": "single-page-application",
 		"run_worker_first": [
 			"/api/*",
-			"/view"
+			"/view",
+			"/.well-known/oauth-*"
 		]
 	},
 	// The actual .docx files, keyed `<userId>/<documentId>.docx`.
@@ -211,6 +212,7 @@
 	//   CF_API_TOKEN, a token with "D1 Edit" and "Billing Read" permission (not needed with SINGLE_DATABASE)
 	//   ADMIN_EMAILS, comma-separated emails of admins (who see the Cloudflare billing panel)
 	//   ALLOWED_EMAILS, comma-separated emails or @domains allowed to sign in (unset: anyone)
+	//   MCP_EMAILS, comma-separated emails whose accounts may connect Claude to their documents (unset: the connector is off; docs/mcp-server.md)
 	//   SINGLE_DATABASE, "true" to keep every catalogue in the directory database (a self-hosted server)
 	//   LINK_WEBSITE LINK_PRICING LINK_SUPPORT LINK_PRIVACY LINK_TERMS, where the app's links go (src/site.ts)
 	//   POLAR_WEBHOOK_SECRET, from the Polar webhook endpoint (https://<host>/api/webhooks/polar)

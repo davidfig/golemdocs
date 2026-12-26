@@ -6,12 +6,12 @@
 import { documentIndex } from './docIndex.ts';
 import { DELTA, applyDelta, deleteChunkList, deleteChunks, deltaSize, documentResponse, isChunked, previousManifest, readDocument } from './fileStore.ts';
 import { isSealed } from '@golemdocs/ops';
-import { DOCX, docxKey, historyKey, indexKey, pageKey, thumbKey } from './keys.ts';
+import { DOCX, docxKey, historyKey, indexKey, mcpSearchKey, pageKey, thumbKey } from './keys.ts';
 import type { Env } from './cf.ts';
 import { cleanName, failure, HttpError, idList, IDS_PER_QUERY, json, MAX_BATCH, perChunk, type Failure } from './http.ts';
 import { checkMove, type FolderRow } from './folders.ts';
 import { folderEncrypts, refuseEncrypted, requireOpen, requireSealedWith, sealedName, wrappedKey } from './sealed.ts';
-import { describeTrashed, purge, purgeExpired, PURGING, trashStatements, type TrashRow } from './trash.ts';
+import { describeTrashed, purge, purgeExpired, PURGING, trashStatements, untrash, type TrashRow } from './trash.ts';
 import { handleWordCounts, versionWords } from './wordCounts.ts';
 import { checkpoint, chunksToDelete, describeVersion, prune, removeVersions, replaceVersion, retainedChunks, storedSize, versionsOf, type VersionRow } from './versions.ts';
 import { editableFolder, forgetFolders } from './folderShares.ts';
@@ -272,6 +272,8 @@ export interface DocumentRoute {
    * /api/documents/:id/versions/:version/words.
    */
   action?: 'restore' | 'file' | 'words';
+  /** Set only by the server's own callers (mcp/write.ts), with a base: the etag of the file the save was made from. Any other file there is a change elsewhere. */
+  madeFrom?: string;
 }
 
 /** The user's own storage: whether they sync, and their database if they have one (or get one now). */
@@ -467,10 +469,7 @@ export async function handleDocuments(request: Request, env: Env, userId: string
       // encrypted since (an encrypted folder takes only encrypted documents).
       const kept = trashed.folder_id !== null && (await ownDb.first('SELECT 1 FROM folders WHERE id = ?', [trashed.folder_id])) ? trashed.folder_id : null;
       const folderId = kept !== null && !trashed.encrypted && (await folderEncrypts(ownDb, kept)) ? null : kept;
-      await ownDb.runAll([
-        { sql: 'INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, thumb_at, folder_id, encrypted, wrapped_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', params: [trashed.id, trashed.name, trashed.size, trashed.r2_key, trashed.created_at, trashed.updated_at, trashed.thumb_at, folderId, trashed.encrypted ? 1 : 0, trashed.wrapped_key ?? null] },
-        { sql: 'DELETE FROM trash WHERE id = ?', params: [id] },
-      ]);
+      if (!(await untrash(ownDb, id, folderId))) throw new HttpError(404, 'not found');
       await registerOwner(env, id, userId);
       return json(describe({ ...trashed, folder_id: folderId }));
     }
@@ -954,6 +953,7 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     // from the same base both pass the check above, and without this the later one's bytes would
     // replace the earlier one's while the row still described the earlier one.
     const current = base === null ? null : row.r2_key === savedKey ? (fileBefore ?? null) : await env.FILES.head(row.r2_key);
+    if (route.madeFrom !== undefined && current?.etag !== route.madeFrom) throw new HttpError(409, 'changed elsewhere');
     // Was the file kept as chunks? Those are removed once a whole file replaces it (and a delta drops the ones it no longer names).
     const before = current ?? (await env.FILES.head(row.r2_key));
     let size = body.byteLength;
@@ -1000,10 +1000,10 @@ export async function handleDocuments(request: Request, env: Env, userId: string
       throw new HttpError(404, 'not found');
     }
     // Encrypted now (docs/encrypted-folders.md): nothing readable made from it stays, and nobody else keeps a way in. Its thumbnail and
-    // search index (its text) go; its shares and public link end, so decrypting it later gives no access back; a room it had is ended,
+    // search index (its text) go, and the text the connector for AI apps searches; its shares and public link end, so decrypting it later gives no access back; a room it had is ended,
     // which forgets the edits it kept.
     if (encrypting !== null) {
-      await env.FILES.delete([thumbKey(ownerId, id), indexKey(ownerId, id), pageKey(ownerId, id)]);
+      await env.FILES.delete([thumbKey(ownerId, id), indexKey(ownerId, id), pageKey(ownerId, id), mcpSearchKey(ownerId)]);
       await dropSharing(env, id);
       await endRooms(env, [id]);
     }

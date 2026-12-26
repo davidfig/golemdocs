@@ -39,7 +39,7 @@ export interface R2Bucket {
     key: string,
     value: ArrayBuffer | ArrayBufferView | ReadableStream | string,
     options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string>; onlyIf?: { etagMatches?: string } },
-  ): Promise<unknown>;
+  ): Promise<{ etag: string } | null>;
   delete(keys: string | string[]): Promise<void>;
   /** The keys that start with `prefix`, up to 1000 at a time (`cursor` continues a truncated listing). */
   list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
@@ -103,6 +103,11 @@ export interface Env {
    * against verified emails; admins always may. Unset: anyone may. For a server only some people use.
    */
   ALLOWED_EMAILS?: string;
+  /**
+   * Comma-separated emails whose accounts may connect Claude to their documents (docs/mcp-server.md), checked against verified
+   * emails on every request. Unset: the connector is off and its addresses answer 404.
+   */
+  MCP_EMAILS?: string;
   /**
    * `true` keeps every user's catalogue in the DIRECTORY database instead of a database each, so
    * the server needs no Cloudflare API token (a self-hosted server; see docs/self-hosting.md).

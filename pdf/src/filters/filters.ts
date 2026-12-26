@@ -4,6 +4,7 @@
 // Compression Streams API for Flate, and is only needed when saving.
 
 import { PdfDict, PdfName, PdfStream, type PdfObject } from '../core/objects.ts';
+import { bytesLeft, spendBytes } from '../budget.ts';
 import { MAX_OUTPUT, inflate } from './inflate.ts';
 
 export class FilterError extends Error {}
@@ -248,7 +249,8 @@ export function ascii85Decode(data: Uint8Array): Uint8Array {
 
 export function runLengthDecode(data: Uint8Array): Uint8Array {
   const out: number[] = [];
-  for (let i = 0; i < data.length; ) {
+  const most = bytesLeft(MAX_OUTPUT);
+  for (let i = 0; i < data.length && out.length < most; ) {
     const len = data[i++];
     if (len === 128) break;
     if (len < 128) {
@@ -258,11 +260,13 @@ export function runLengthDecode(data: Uint8Array): Uint8Array {
       for (let k = 0; k < 257 - len; k++) out.push(b);
     }
   }
+  spendBytes(out.length);
   return Uint8Array.from(out);
 }
 
 export function lzwDecode(data: Uint8Array, earlyChange = 1): Uint8Array {
-  let out = new Uint8Array(Math.min(MAX_OUTPUT, Math.max(1024, data.length * 4)));
+  const most = bytesLeft(MAX_OUTPUT);
+  let out = new Uint8Array(Math.min(most, Math.max(1024, data.length * 4)));
   let n = 0;
   // Dictionary entries as (prefix code, last byte); first byte cached for speed.
   const prefix = new Int32Array(4096);
@@ -308,8 +312,8 @@ export function lzwDecode(data: Uint8Array, earlyChange = 1): Uint8Array {
     let sp = 0;
     for (let e = code; e >= 0; e = prefix[e]) stack[sp++] = suffix[e];
     if (n + sp > out.length) {
-      if (n + sp > MAX_OUTPUT) break; // a decompression bomb: keep what decoded so far
-      const grown = new Uint8Array(Math.min(MAX_OUTPUT, Math.max(out.length * 2, n + sp)));
+      if (n + sp > most) break; // a decompression bomb: keep what decoded so far
+      const grown = new Uint8Array(Math.min(most, Math.max(out.length * 2, n + sp)));
       grown.set(out.subarray(0, n));
       out = grown;
     }
@@ -317,6 +321,7 @@ export function lzwDecode(data: Uint8Array, earlyChange = 1): Uint8Array {
     prev = code;
     if (next + earlyChange >= 1 << codeLen && codeLen < 12) codeLen++;
   }
+  spendBytes(n);
   return out.slice(0, n);
 }
 

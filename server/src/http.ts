@@ -54,3 +54,23 @@ export const perChunk = (ids: readonly string[], sql: (marks: string) => string,
     const chunk = ids.slice(n * IDS_PER_QUERY, (n + 1) * IDS_PER_QUERY);
     return { sql: sql(chunk.map(() => '?').join(',')), params: [...before, ...chunk] };
   });
+
+/** A request's body as text, refused (413) as soon as it is longer than `most` bytes, so a caller who isn't signed in can't fill the memory. */
+export async function smallText(request: Request, most: number): Promise<string> {
+  const tooLarge = () => new HttpError(413, 'too large');
+  if (Number(request.headers.get('content-length') ?? 0) > most) throw tooLarge();
+  const reader = request.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let text = '';
+  for (let size = 0; ; ) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.length;
+    if (size > most) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}

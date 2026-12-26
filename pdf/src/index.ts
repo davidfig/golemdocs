@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 export { PdfDocument, PdfError, deepEqual, formatDate, parseDate, relock, type LoadOptions, type SaveOptions } from './document.ts';
+export { withinBudget, type Budget } from './budget.ts';
 export { PdfPage, INHERITABLE, type Box } from './page.ts';
 export {
   N,

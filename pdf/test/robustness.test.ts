@@ -20,6 +20,8 @@ import {
   serializeContent,
   standardFont,
   readAnnotations,
+  extractText,
+  withinBudget,
 } from '../src/index.ts';
 import { applyPredictor, ascii85Decode, filterChain } from '../src/filters/filters.ts';
 import { formatNumber } from '../src/core/serialize.ts';
@@ -259,4 +261,26 @@ test('font and annotation types are not looked up on Object.prototype', () => {
 test('a truncated font file is a FontFormatError', () => {
   assert.throws(() => TrueTypeFont.parse(ascii('true\0')), FontFormatError);
   assert.throws(() => TrueTypeFont.parse(new Uint8Array(0)), FontFormatError);
+});
+
+test('within a budget, a small file can take only so much; without one, nothing changes', () => {
+  const page = (content: string) =>
+    ascii(`%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length ${content.length}>>stream\n${content}\nendstream endobj\n5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF`);
+  const read = (bytes: Uint8Array) => extractText(PdfDocument.load(bytes).pages[0]).text;
+  const file = page(`BT /F 9 Tf (before) Tj ET ${'q Q '.repeat(50_000)} BT /F 9 Tf (after) Tj ET`);
+  assert.match(read(file), /before[^]*after/);
+  const budget = { bytes: 1e6, tokens: 20_000 };
+  const cut = withinBudget(budget, () => read(file));
+  assert.ok(cut.includes('before') === false || !cut.includes('after'));
+  assert.ok(budget.tokens < 0, 'used up');
+  assert.match(read(file), /after/, 'the budget is over with the call');
+  // Streams: what is left of the budget is the most one gives, and it is shared by all of them.
+  const runs = new PdfStream(new PdfDict([['Filter', N('RunLengthDecode')]]), new Uint8Array(20_000).fill(129));
+  const shared = { bytes: 100_000, tokens: 1000 };
+  withinBudget(shared, () => {
+    assert.ok(decodeStream(runs).data.length <= 100_200);
+    assert.equal(decodeStream(runs).data.length, 0);
+  });
+  assert.throws(() => withinBudget({ bytes: 1, tokens: 1 }, () => { throw new Error('x'); }));
+  assert.ok(decodeStream(runs).data.length > 1_000_000);
 });

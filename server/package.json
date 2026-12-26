@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@golemdocs/docx": "workspace:*",
-    "@golemdocs/ops": "workspace:*"
+    "@golemdocs/ops": "workspace:*",
+    "@golemdocs/pdf": "workspace:*"
   }
 }

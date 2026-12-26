@@ -6,7 +6,7 @@
 // for good (emptying the trash) purges at once.
 
 import { CHUNKED_FROM, deleteChunks } from './fileStore.ts';
-import { indexKey, pageKey, thumbKey } from './keys.ts';
+import { indexKey, mcpSearchKey, pageKey, thumbKey } from './keys.ts';
 import { perChunk } from './http.ts';
 import type { Env } from './cf.ts';
 import { deleteMedia } from './roomMedia.ts';
@@ -53,16 +53,38 @@ export function trashStatements(ids: readonly string[], now: number): { sql: str
 }
 
 /**
+ * Takes a document out of the trash and back among the documents, in `folderId`, in one transaction. False if a purge has it (or it isn't
+ * in the trash): each takes only a row the other hasn't, so a document is restored whole or not at all.
+ */
+export async function untrash(db: UserDb, id: string, folderId: string | null): Promise<boolean> {
+  await db.runAll([
+    {
+      sql: `INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, thumb_at, folder_id, encrypted, wrapped_key) SELECT id, name, size, r2_key, created_at, updated_at, thumb_at, ?, COALESCE(encrypted, 0), wrapped_key FROM trash WHERE id = ? AND deleted_at <> ${PURGING}`,
+      params: [folderId, id],
+    },
+    { sql: `DELETE FROM trash WHERE id = ? AND deleted_at <> ${PURGING}`, params: [id] },
+  ]);
+  return (await db.first('SELECT 1 FROM documents WHERE id = ?', [id])) !== null;
+}
+
+/**
  * Deletes trashed documents for good: their files, history and chunks, then their trash rows. The rows go last because they are what
  * a later purge finds: if anything before fails, the next purge finishes the job. Meanwhile they are marked as going (`deleted_at` 0,
  * see `PURGING`), which makes them expired for that purge and keeps them out of the trash listing and from being restored half-deleted.
+ * Only what could be marked is deleted: one restored a moment ago is no longer in the trash (or was put there after `before`).
  */
-export async function purge(env: Env, ownerId: string, db: UserDb, rows: readonly Pick<TrashRow, 'id' | 'r2_key' | 'size'>[]): Promise<void> {
+export async function purge(env: Env, ownerId: string, db: UserDb, asked: readonly Pick<TrashRow, 'id' | 'r2_key' | 'size'>[], before = Number.MAX_SAFE_INTEGER): Promise<void> {
+  const marked = new Set<string>();
+  for (const { sql, params } of perChunk(asked.map((r) => r.id), (marks) => `UPDATE trash SET deleted_at = ${PURGING} WHERE deleted_at < ? AND id IN (${marks}) RETURNING id`, [before])) {
+    for (const r of await db.run<{ id: string }>(sql, params)) marked.add(r.id);
+  }
+  const rows = asked.filter((r) => marked.has(r.id));
   if (!rows.length) return;
   const ids = rows.map((r) => r.id);
-  await db.runAll(perChunk(ids, (marks) => `UPDATE trash SET deleted_at = ${PURGING} WHERE id IN (${marks})`));
   // R2 refuses an empty list and more than 1000 keys at once.
   const keys = rows.flatMap((row) => [row.r2_key, thumbKey(ownerId, row.id), indexKey(ownerId, row.id), pageKey(ownerId, row.id)]);
+  // The connector for AI apps keeps the text it searches in one object, which is made again when next needed (mcp/search.ts).
+  keys.push(mcpSearchKey(ownerId));
   for (let i = 0; i < keys.length; i += 1000) await env.FILES.delete(keys.slice(i, i + 1000));
   for (const row of rows) await deleteMedia(env, ownerId, row.id);
   // Chunks: a document kept as chunks has some, and a checkpoint may still name some of a document that is whole now.
@@ -82,7 +104,7 @@ export async function purge(env: Env, ownerId: string, db: UserDb, rows: readonl
 export async function purgeExpired(env: Env, ownerId: string, db: UserDb, now = Date.now()): Promise<void> {
   try {
     const old = await db.all<TrashRow>('SELECT * FROM trash WHERE deleted_at < ?', [now - TRASH_MS]);
-    await purge(env, ownerId, db, old);
+    await purge(env, ownerId, db, old, now - TRASH_MS);
   } catch (error) {
     console.error('purging the trash failed', error);
   }

@@ -41,6 +41,7 @@
 - A document edited and renamed in the app now reaches the desktop folder even if the connection drops while it is synced. The folder could keep the old text, and your next edit there replaced the new one.
 - A document that arrives in the desktop folder no longer replaces an unsaved change to a locked encrypted document of the same name, or a large video that is only on your computer.
 - Before the desktop folder puts one document's text in place of another's, or replaces an edit made in the app, the text that was there is kept in the document's version history.
+- The desktop app no longer freezes now and then when you move or resize its window.
 
 ## 0.71.1 - 2026-12-24
 

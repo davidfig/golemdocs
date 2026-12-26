@@ -205,7 +205,9 @@ export async function docx(app: App): Promise<{ xml: string; files: Map<string, 
 /** Switches the open document to another format (Convert To, by the start of its menu label, e.g. 'Markdown') and downloads it as text. */
 export async function convertedText(app: App, label: string): Promise<string> {
   await app.menu('File', 'Convert To', label);
-  await expect(app.page.getByRole('combobox', { name: /Format/ }).or(app.page.locator('body'))).toBeVisible();
+  // Until then a download is still the document in the format it had.
+  await expect.poll(() => app.page.evaluate(() => (window as unknown as { status: string }).status), { timeout: 30_000 }).toMatch(/^Now editing as /);
+  await app.idle();
   return (await app.download(() => app.menu('File', 'Download'))).text;
 }
 

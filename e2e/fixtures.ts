@@ -146,7 +146,9 @@ export class App {
     if (await this.inTextEditor()) return this.page.evaluate(() => (window as unknown as { textEditor: { text(): string } }).textEditor.text());
     await this.focus();
     await this.page.keyboard.press(`${MOD}+a`);
-    await this.settle();
+    // The selection's text comes from the layout worker: two frames are not always enough for its answer on a busy machine.
+    if (await this.page.evaluate(() => 'golem' in window)) await this.idle();
+    else await this.settle();
     const text = await this.selectedText();
     await this.page.keyboard.press(`${MOD}+End`);
     return text;

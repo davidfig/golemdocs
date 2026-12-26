@@ -1,5 +1,6 @@
 // Window › Files Sidebar: the documents as a tree beside the editor.
 
+import { boxOf } from '../fixtures';
 import { expect, test } from './fixtures';
 import { menuRow, openMenu } from '../shell/helpers';
 import { dropFileOn, dropFilesOn, formatLabel, importFile, moveTo, openFilesTreeMenu, status, text, waitForOpen, waitForSaved } from './helpers';
@@ -349,7 +350,7 @@ test('a long press with a finger opens a row\'s menu, and lifting the finger doe
   }
   await app.menu('Window', 'Files Sidebar');
   await expect(row(page, 'beta')).toHaveClass(/wm-files-current/);
-  const box = (await row(page, 'alpha').boundingBox())!;
+  const box = await boxOf(row(page, 'alpha')); // the list is redrawn as the documents are read
   const at = { clientX: box.x + 20, clientY: box.y + box.height / 2, pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, composed: true };
   await row(page, 'alpha').dispatchEvent('pointerdown', at);
   await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();

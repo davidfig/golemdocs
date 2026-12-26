@@ -222,7 +222,8 @@ test('the blank document tile starts a new document', async ({ app, page }) => {
   await expect(dashboard(page)).toBeHidden();
   await waitForOpen(app, 'Document1');
   // New makes the kind of document used last (the third one saved was a CSV).
-  expect(await formatLabel(page)).toBe('CSV (Comma-Separated)');
+  // (made from a blank document, which then becomes it).
+  await expect.poll(() => formatLabel(page)).toBe('CSV (Comma-Separated)');
   expect(await app.text()).toBe('');
 });
 

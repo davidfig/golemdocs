@@ -168,6 +168,7 @@ async function failsInOtherPane(app: App, page: Page, [before, id]: string[], he
   await click(1);
   // Something is open there first, so that it is covered while the next one comes.
   await startOpening(page, before!);
+  await expect(title(page)).toHaveValue('Other'); // until then it is the document before it that is idle
   await app.idle();
   await held.hold();
   await startOpening(page, id!);

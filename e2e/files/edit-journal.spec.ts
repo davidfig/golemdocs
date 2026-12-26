@@ -12,8 +12,10 @@ const journalKeys = (page: Page): Promise<string[]> => page.evaluate(() => Objec
 
 // Typing here is at 20 ms a key, faster than anyone types. With no delay at all a burst queues up on its way through the layout worker for a moment (docs/edit-journal.md).
 
-/** Reloads as soon as the edit has been kept, well inside the autosave's delay. */
+/** Reloads as soon as every edit made has been kept, well inside the autosave's delay. */
 async function reloadBeforeAutosave(app: App): Promise<void> {
+  // An earlier edit may be kept already: the last one is once the layout worker has answered it.
+  await app.idle();
   await expect.poll(() => journalKeys(app.page), { intervals: [10] }).not.toEqual([]);
   await app.page.reload();
   await app.ready();

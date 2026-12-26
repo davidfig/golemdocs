@@ -217,7 +217,8 @@ edited alone, with a message).
 Since 0.9.1 every `.txt` (and any text file the app opens as text) uses this engine, not a document: `open()` in `main.ts` sends a `txt`
 source to `openLarge` (`usesTextEngine` in `formats/textFiles.ts`; tables of 8 MB or more join it). What follows from that:
 - A `.wdoc` saved by an older version as plain text is migrated when the layout worker reports format `txt` (`migrateText`): its text is
-  exported and the editor takes it. Switching a Word document to Plain Text goes the same way, so it is final.
+  exported and the editor takes it. Switching a Word document to Plain Text writes its text at once (`convertTo` in `main.ts`) and opens
+  that, so it is final: nothing of the document is kept in what is saved.
 - Print and Convert To call `openAsDocument()` first: the file's text is opened as a document (up to 5 MB, `textEditor.fileTooBig`), in
   place of the file in the library, and the existing document code runs. Open Selection as Document uses the same `asDocument` option.
 - Stored text files are indexed by line (`textSegments` and `isPlainText` in `docx/src/edit/segments.ts`), in the page's index job and on

@@ -5356,9 +5356,10 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const latest = openTicket();
   // A book is kept as it is: what is made from it to edit is a new document, next to it in its folder. One just added is kept first.
   const keepBook = from === 'epub';
-  if (keepBook && (!session.doc.localId || session.doc.unsavedSince)) {
+  // One converted to plain text loses the rest: saved as it is now first, so that is the version kept of it.
+  if ((keepBook && (!session.doc.localId || session.doc.unsavedSince)) || (to === 'txt' && session.doc.unsavedSince)) {
     await saveNow();
-    // Another document opened while the book was saved: it is not the one to convert.
+    // Another document opened while this one was saved: it is not the one to convert.
     if (!latest()) return;
   }
   // Saved now, as the format to edit it as, in place of the document's last save.
@@ -5372,7 +5373,8 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const name = stem(session.doc.name) + FORMATS[to].extensions[0];
   // A document becomes a workbook proper (its first table, a sheet), to edit in the grid; other formats keep the document in the app's own file.
   const toWorkbook = !inGrid && (to === 'xlsx' || to === 'pptx');
-  const bytes = inGrid ?? (toWorkbook ? session.channel.convert(to) : session.channel.save(to));
+  // Plain text is the words alone from here on: kept whole, what was dropped would still be in it, and would come back when it is converted again.
+  const bytes = inGrid ?? (toWorkbook || to === 'txt' ? session.channel.convert(to) : session.channel.save(to));
   bytes.catch(() => {});
   const done = saving.then(async () => {
     const kept = keepBook && doc.localId ? ((await getSavedManifest(doc.localId).catch(() => null)) ?? (await getSaved(doc.localId).catch(() => null))) : null;
@@ -5398,7 +5400,9 @@ async function convertTo(to: DocumentKind): Promise<void> {
   // Another document opened meanwhile: the converted one is saved, in the library, but not opened over it.
   const was = session.id;
   if (!latest() || !backInto(pane)) return blankStays(doc);
-  const source = sourceFromFile(name, (await bytes).slice().buffer);
+  const file = (await bytes).slice().buffer;
+  // Plain text is text whatever it begins with.
+  const source = to === 'txt' ? ({ kind: 'txt', name, bytes: file } as const) : sourceFromFile(name, file);
   if (!source) throw new Error(t('app.cannotOpenFormat', { label: FORMATS[to].label }));
   address(new URLSearchParams());
   // So it opens without the password; only a PDF still is one (converted back from a document kept beside its locked original).

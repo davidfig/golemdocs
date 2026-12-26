@@ -2,7 +2,7 @@
 
 import { MOD, expect, test } from './fixtures';
 import { decodePdf } from '../pdf/helpers';
-import { blankWith, buildDocx, convertTo, importFile, readZip, sheetRows, status, text, waitForOpen, waitForSaved } from './helpers';
+import { blankWith, buildDocx, convertTo, formatLabel, importFile, readZip, sheetRows, status, stored, text, waitForOpen, waitForSaved } from './helpers';
 
 test('Download gives a new document the .docx name and says so', async ({ app }) => {
   await blankWith(app, 'Hello');
@@ -66,6 +66,34 @@ test('bold text downloads as ** in Markdown, and is dropped in plain text for go
   const xml = readZip(docx.bytes).find((f) => f.name === 'word/document.xml')!.bytes.toString();
   expect(xml).toContain('strong plain');
   expect(xml).not.toMatch(/<w:b\b/);
+});
+
+test('converted to Plain Text, a document is saved as the words alone, with nothing kept that converting again could bring back', async ({ app, page }) => {
+  await app.blank();
+  await app.press(`${MOD}+b`);
+  await app.type('strong');
+  await waitForSaved(page);
+  await convertTo(app, 'Plain Text (.txt)', 'Plain Text');
+  await expect.poll(() => page.url()).toContain('doc=local%3A');
+  const id = new URL(page.url()).searchParams.get('doc')!.replace(/^local:/, '');
+  const kept = await stored(page, id);
+  expect(kept.name).toBe('Document1.txt');
+  expect(kept.bytes.toString('utf8').trim()).toBe('strong');
+});
+
+test('what was typed just before converting to Plain Text is in the version kept of the document', async ({ app, page }) => {
+  await app.blank();
+  await app.type('saved');
+  await waitForSaved(page);
+  await app.press('Enter');
+  await app.type('%PDF-1.7 not saved yet');
+  await convertTo(app, 'Plain Text (.txt)', 'Plain Text'); // text, whatever it begins with
+  await expect.poll(() => app.inTextEditor()).toBe(true);
+  await app.menu('File', 'Version History');
+  const versions = page.locator('.wm-history-row');
+  await versions.first().getByRole('button', { name: 'Open as New Document' }).click();
+  await expect.poll(() => formatLabel(page)).toBe('Word Document');
+  await expect.poll(() => app.text()).toContain('not saved yet');
 });
 
 test('a text file keeps its own name and extension on download', async ({ app }) => {

@@ -262,6 +262,7 @@ test.describe('Flow options', () => {
     expect(await zoom(page)).toBeCloseTo(1.25, 2);
     await app.type('hello');
     expect(await app.text()).toContain('hello');
+    await app.idle(); // the caret comes back at the end of the text
     expect((await caretOnCanvas(page)).y).toBeGreaterThan(0);
   });
 });

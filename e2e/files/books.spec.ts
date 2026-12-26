@@ -65,6 +65,9 @@ test('a book’s place is the same text in Flow view, whatever the window’s wi
   await app.goto('?doc=welcome');
   await importFile(app, buildEpub());
   await app.run('view.print'); // a book starts in Flow, which has no pages to turn
+  // Page Down in Flow is a screen, not a page: the first press waits for the pages.
+  await app.idle();
+  await expect.poll(() => pageInView(page)).toBe(1);
   await app.press('PageDown', 6);
   await expect.poll(() => keptPages(page), { timeout: 10_000 }).toEqual([7]);
   const place = [await keptParagraph(page)];

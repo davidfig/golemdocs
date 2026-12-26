@@ -214,6 +214,7 @@ test.describe('editing table structure', () => {
   });
 
   test('right-clicking a cell moves the caret there and offers Insert and Delete for rows and columns', async ({ app }) => {
+    await app.idle(); // the caret is where the last key put it
     const last = (await caretOf(app.page))!;
     await inCell(app, 5); // a1, selected
     await app.press('ArrowLeft'); // a caret at its start

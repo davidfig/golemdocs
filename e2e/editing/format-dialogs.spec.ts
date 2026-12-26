@@ -166,6 +166,7 @@ test('a box on several paragraphs is one box', async ({ app, page }) => {
   await page.keyboard.press('Enter');
   await app.type('Third paragraph in the box');
   await page.keyboard.press(`${MOD}+a`);
+  await expect.poll(() => app.selectedText()).toContain('First'); // the dialog is about what is selected when it opens
   await app.menu('Format', 'Borders and Shading');
   const box = dialog(app, 'Borders and Shading');
   await box.getByRole('radiogroup', { name: 'Setting' }).getByRole('radio', { name: 'Box' }).click();
@@ -174,6 +175,7 @@ test('a box on several paragraphs is one box', async ({ app, page }) => {
   await page.locator('.wm-swatch[title="#FFFF99"]').click();
   await box.getByRole('button', { name: 'OK' }).click();
   await expect(box).toBeHidden();
+  await app.idle(); // the choice is put in a frame after the dialog closes: before the caret leaves the selection
   await app.focus();
   await page.keyboard.press(`${MOD}+End`);
   if (shots) {

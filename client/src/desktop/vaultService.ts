@@ -10,6 +10,7 @@ import { desktopBridge, type DesktopBridge } from './bridge.ts';
 import { ConvertWorker, startConvertWorker } from './convertClient.ts';
 import { realHost, sharedApi } from './vaultHost.ts';
 import { vaultMemory } from './vaultMemory.ts';
+import { watched, type Listing } from './vaultSeen.ts';
 import { excludedFolders, keepsCopy, outsideDisk, setExcludedFolders, sharedRoot, syncShared, type MemoryFor, type SharedSyncReport } from './vaultShared.ts';
 import { syncVault, type SyncProgress, type SyncReport, type VaultCodec, type VaultHost } from './vaultSync.ts';
 import type { LocalFile } from './vaultPlan.ts';
@@ -122,7 +123,8 @@ export class VaultService {
   /** Counts syncs; a sync whose number is no longer the latest was let go of as stuck, and touches nothing more. */
   private generation = 0;
   private wanted = false;
-  private signature = '';
+  /** The folder as the last sync left it; null when something in it changed that the sync did not see, so the next look syncs. */
+  private signature: string | null = null;
   private lastAccountLook = 0;
   private lastLook = 0;
   /** The folder the agent guide was last written to this session (agentGuide.ts): it is written once per folder. */
@@ -225,7 +227,7 @@ export class VaultService {
   async choose(): Promise<boolean> {
     const root = await this.bridge.choose();
     if (!root) return false;
-    this.signature = '';
+    this.signature = null;
     this.wanted = true;
     this.set({ root, state: 'waiting', report: null, message: undefined });
     void this.syncNow();
@@ -237,7 +239,7 @@ export class VaultService {
     const root = await this.bridge.useDefault();
     if (!root) return false;
     if (root === this.status.root) return true;
-    this.signature = '';
+    this.signature = null;
     this.wanted = true;
     this.set({ root, state: 'waiting', report: null, message: undefined });
     void this.syncNow();
@@ -304,10 +306,15 @@ export class VaultService {
     this.set({ state: 'syncing', progress: { ...progress, since: same ? previous.since : Date.now() } });
   }
 
-  /** What the folder holds, as text that changes when anything in it does: its files, and its folders (an empty one made or removed is a change too). */
-  private async fingerprint(): Promise<string> {
+  /** What the folder holds: its files, and its folders (an empty one made or removed is a change too). */
+  private async listing(): Promise<Listing> {
     const [files, folders] = await Promise.all([this.bridge.scan(), this.bridge.folders()]);
-    return [...files.map((f) => `${f.path}|${f.size}|${f.mtimeMs}`), ...(folders ?? []).map((f) => `${f}/`)].join('\n');
+    return { files, folders: folders ?? [] };
+  }
+
+  /** A listing as text, which changes when anything in it does. */
+  private fingerprint({ files, folders }: Listing): string {
+    return [...files.map((f) => `${f.path}|${f.size}|${f.mtimeMs}`), ...folders.map((f) => `${f}/`)].join('\n');
   }
 
   private async look(): Promise<void> {
@@ -325,7 +332,7 @@ export class VaultService {
     if (!this.wanted || this.running || !this.status.root || this.status.state === 'access') return;
     if (this.status.state === 'waiting' && this.status.message === ICLOUD_DOWNLOADING) return void (await this.syncNow());
     try {
-      const local = await this.fingerprint();
+      const local = this.fingerprint(await this.listing());
       const due = Date.now() - this.lastAccountLook >= ACCOUNT_MS;
       if (local !== this.signature || due || this.status.state === 'offline') await this.syncNow();
     } catch {
@@ -382,7 +389,8 @@ export class VaultService {
       if (!current()) return;
       const account = this.account(); // signing out can happen while waiting
       const gone = () => !current();
-      const real = realHost(root, this.bridge, this.codec, account, () => this.hooks.openLocalIds?.() ?? []);
+      const seen = watched(this.bridge);
+      const real = realHost(root, seen.disk, this.codec, account, () => this.hooks.openLocalIds?.() ?? []);
       // Copies of folders shared with this account are kept apart (vaultShared.ts): the vault's own sync never sees them.
       const memoryFor: MemoryFor = (name) => vaultMemory(`${root}\n${name}`);
       const copies = account ? await sharedRoot(memoryFor).catch(() => null) : null;
@@ -394,7 +402,7 @@ export class VaultService {
       let shared: SharedSyncReport | null = null;
       if (account && !report.wrongAccount && !report.blocked) {
         try {
-          shared = await syncShared({ disk: abandonable(this.bridge, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders });
+          shared = await syncShared({ disk: abandonable(seen.disk, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders });
           for (const { label, report: copy } of shared.copies) {
             report.errors.push(...copy.errors.map((e) => ({ ...e, message: `${shared!.root}/${label}: ${e.message}` })));
             for (const key of ['downloaded', 'uploaded', 'created', 'renamed', 'movedHere', 'deletedHere', 'trashed', 'foldersRemoved', 'foldersMade', 'foldersMoved'] as const) report[key] += copy[key];
@@ -405,10 +413,10 @@ export class VaultService {
         }
         if (!current()) return;
       }
-      // What the sync itself wrote is not a change to sync again.
-      const signature = await this.fingerprint();
+      // What the sync itself wrote is not a change to sync again; what came while it ran is (vaultSeen.ts).
+      const listing = await this.listing();
       if (!current()) return;
-      this.signature = signature;
+      this.signature = seen.unseen(listing) ? null : this.fingerprint(listing);
       // The guide for ai apps, once the folder is known to be this account's. A phone keeps `.golemdocs/` outside the shared folder, where no agent would see it.
       if (!report.wrongAccount && !this.bridge.fixed && this.guideRoot !== root) {
         this.guideRoot = root;

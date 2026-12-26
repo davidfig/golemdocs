@@ -38,6 +38,8 @@
 - Changing only the capitals in the name of a document or folder (`Notes.txt` to `notes.txt`) no longer sends it to Trash at the next sync of the desktop folder.
 - Files that take each other’s names in the desktop folder (`notes.txt` to `old notes.txt`, then `plan.txt` to `notes.txt`) stay the same documents, with their history and shares. The texts used to change places, and one document went to Trash.
 - Deleting several documents and giving others their names no longer stops the desktop folder from syncing.
+- Converting a document to Plain Text keeps only its words, as it says. Converting it to Word straight afterwards could bring the formatting back.
+- A file added to the desktop folder while it is syncing shows up within a few seconds. It could take a minute.
 - A document edited and renamed in the app now reaches the desktop folder even if the connection drops while it is synced. The folder could keep the old text, and your next edit there replaced the new one.
 - A document that arrives in the desktop folder no longer replaces an unsaved change to a locked encrypted document of the same name, or a large video that is only on your computer.
 - Before the desktop folder puts one document's text in place of another's, or replaces an edit made in the app, the text that was there is kept in the document's version history.

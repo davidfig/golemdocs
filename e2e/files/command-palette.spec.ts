@@ -92,6 +92,9 @@ test('a document in a folder says which, so two of the same name can be told apa
   await card.getByRole('button', { name: 'Move…' }).click();
   await moveTo(page, 'Reports');
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The dialog closes a moment (under 20 ms) before the move is stored; the library's list is read again after it is.
+  const folderOfPlan = () => page.evaluate(() => (window as unknown as { library: { entries: { name: string; folderId: string | null }[] } }).library.entries.find((e) => e.name === 'quarterly plan.txt')?.folderId ?? null);
+  await expect.poll(folderOfPlan).not.toBeNull();
 
   await app.goto('?doc=welcome'); // the palette's button is covered by the dashboard
   await openPalette(app);

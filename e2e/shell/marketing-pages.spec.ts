@@ -87,6 +87,7 @@ test('the menus work from the keyboard, as the app\'s do', async ({ page }) => {
   await page.keyboard.press('Alt+KeyF');
   await page.keyboard.press('l');
   await expect(page).toHaveURL(/\/home\/live-blocks$/);
+  await page.waitForLoadState(); // the address changes before the new page can hear a key
   await page.keyboard.press('Alt+KeyY');
   await page.keyboard.press('p');
   await expect(page).toHaveURL(/\/home\/ai-philosophy$/);

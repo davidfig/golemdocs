@@ -130,7 +130,7 @@ test.describe('Page Setup dialog', () => {
     await expect(dlg.getByRole('alert')).toHaveText('');
     await dlg.getByRole('button', { name: 'OK' }).click();
     await dlg.waitFor({ state: 'detached' });
-    expect(await pageBoxes(app.page)).toEqual([{ width: 792, height: 612 }]);
+    await expect.poll(() => pageBoxes(app.page)).toEqual([{ width: 792, height: 612 }]);
   });
 
   test('the change is one undo step', async ({ app }) => {

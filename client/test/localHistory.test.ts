@@ -135,3 +135,15 @@ test('chunks two versions share are freed only when both are gone', async () => 
   // The version just after A (kept by the pause) holds nothing of A's bytes, so none of A's chunks remain.
   assert.equal((await local.getChunks(hashes)).size, 0);
 });
+
+test('a named version of a big document stays when what replaces it is tiny, whatever is kept after it', async () => {
+  // As a document with pictures converted to plain text: the space for versions shrinks with the document (`byteBudget`).
+  const first = await save(undefined, random(6 * 1024 * 1024, 3));
+  const kept = (await local.keepVersion(first.id))!;
+  await local.nameVersion(first.id, kept.version, 'Before converting to plain text');
+  await save(first.id, filled(1, 100), 1000);
+  for (let i = 2; i < 6; i++) await save(first.id, filled(i, 100), 11 * MIN);
+  const named = (await local.listVersions(first.id)).find((v) => v.name === 'Before converting to plain text');
+  assert.equal(named?.version, kept.version);
+  assert.equal((await local.getVersion(first.id, kept.version))?.byteLength, 6 * 1024 * 1024);
+});

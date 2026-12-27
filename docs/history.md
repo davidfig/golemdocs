@@ -15,6 +15,8 @@ A **checkpoint** is the file as it was before a save replaced it. Nothing runs o
 
 Autosave saves every second or two, so a burst of editing costs one checkpoint, not hundreds. `versionsToDrop` thins what is kept: everything for the last hour, one per hour for a day, one per day for a month, one per week for three months, nothing older. The newest three unnamed versions are kept whatever their age (the state before the latest edits matters most after a long silence), and a **named** version (File › Version History › Save Version) is exempt from age and bytes. Caps: 50 unnamed and 100 named per document on the server (`CLOUD_LIMITS`), 20 and 50 in the browser (`LOCAL_LIMITS`); and a byte budget per document (`byteBudget`: eight times the document's size, at least 5 MiB). A document kept as chunks counts a tenth of its size per version, because most of it is shared with its neighbours.
 
+Converting to plain text loses content for good, so `convertTo` (`main.ts`) first saves the document and keeps that save as a version whatever the rules say (`keepAsVersion`), named, as a named version is not let go of when the text that replaces it is so small that `byteBudget` shrinks. It is kept in this browser; the account keeps versions of what was uploaded, by its own rules.
+
 One more kind is exempt: the version the owner **last saw** (`pinned`, user migration 16). A save from outside the app over a version they had seen keeps it whatever the gap, and it stays until they see a newer one, so the app can show what changed since ([unread.md](unread.md), "What changed"). When the account needs room, pinned versions go last.
 
 ## In the account (`server/src/versions.ts`, `trash.ts`)

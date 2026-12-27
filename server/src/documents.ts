@@ -5,7 +5,7 @@
 
 import { documentIndex } from './docIndex.ts';
 import { DELTA, applyDelta, deleteChunkList, deleteChunks, deltaSize, documentResponse, isChunked, previousManifest, readDocument } from './fileStore.ts';
-import { isSealed } from '@golemdocs/ops';
+import { isSealed, isSealedName } from '@golemdocs/ops';
 import { DOCX, docxKey, historyKey, indexKey, mcpSearchKey, pageKey, thumbKey } from './keys.ts';
 import type { Env } from './cf.ts';
 import { cleanName, failure, HttpError, idList, IDS_PER_QUERY, json, MAX_BATCH, perChunk, type Failure } from './http.ts';
@@ -938,7 +938,8 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     const key = encrypting !== null ? wrappedKey(encrypting) : encrypted ? (row.wrapped_key ?? null) : null;
     // Someone editing a shared folder renames only what they added (docs/folder-sharing.md); their saves keep the name.
     const given = url.searchParams.get('name');
-    const renaming = encrypted ? (given !== null || encrypting !== null ? sealedName(given) : null) : decrypting ? cleanName(given) : cleanName(given);
+    // (A sealed name for an ordinary document is from a page that has not heard it was decrypted: the save goes in, the name stays.)
+    const renaming = encrypted ? (given !== null || encrypting !== null ? sealedName(given) : null) : given !== null && isSealedName(given) ? null : cleanName(given);
     if (decrypting && renaming === null) throw new HttpError(400, 'expected the readable name');
     if (renaming !== null && renaming !== row.name && access.folder && row.created_by !== userId) throw new HttpError(403, 'only the owner can rename this document');
     const delta = isDelta(request);
@@ -1036,6 +1037,8 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     if (body?.name !== undefined) {
       const name = typeof body.name === 'string' ? (row.encrypted ? sealedName(body.name) : cleanName(body.name)) : null;
       if (!name) throw new HttpError(400, 'expected a name');
+      // Sealed by a page that has not heard it was decrypted: refused, and sent again readable (`renameCloudDocument`).
+      if (!row.encrypted && isSealedName(name)) throw new HttpError(409, 'a document that is not encrypted has a readable name', 'sealed');
       await db.run('UPDATE documents SET name = ? WHERE id = ?', [name, id]);
       next = { ...next, name };
     }

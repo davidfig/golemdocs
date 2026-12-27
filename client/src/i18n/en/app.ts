@@ -161,6 +161,7 @@ export const app = {
   'app.convertTxtTitle': 'Convert to Plain Text?',
   'app.convertTxtBody': 'Plain text holds only words. Formatting, headings, lists, tables, pictures and links are removed from the document, and converting it back won’t bring them back.',
   'app.convertTxtButton': 'Convert',
+  'app.versionBeforeTxt': 'Before converting to plain text',
   'app.unsupportedFormat': '{label} isn’t supported yet',
   'app.cannotOpenFormat': 'Can’t open {label}',
   'app.unsupportedOpen': 'Opening {kind} files isn’t supported yet ({name})',

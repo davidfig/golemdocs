@@ -40,6 +40,9 @@
 - Files that take each other’s names in the desktop folder (`notes.txt` to `old notes.txt`, then `plan.txt` to `notes.txt`) stay the same documents, with their history and shares. The texts used to change places, and one document went to Trash.
 - Deleting several documents and giving others their names no longer stops the desktop folder from syncing.
 - Converting a document to Plain Text keeps only its words, as it says. Converting it to Word straight afterwards could bring the formatting back.
+- Converting a document to Plain Text first keeps it in Version History exactly as it is, named “Before converting to plain text”. In a longer document, the kept version could be missing your latest changes.
+- The first sync of a large folder on a new computer no longer starts over every ten minutes without finishing.
+- An encrypted document you rename or change while offline keeps its new name, readable, and your changes when it has been decrypted on another device meanwhile. The name could turn into scrambled text on every device, or a second, encrypted copy could appear.
 - A file added to the desktop folder while it is syncing shows up within a few seconds. It could take a minute.
 - A document edited and renamed in the app now reaches the desktop folder even if the connection drops while it is synced. The folder could keep the old text, and your next edit there replaced the new one.
 - A document that arrives in the desktop folder no longer replaces an unsaved change to a locked encrypted document of the same name, or a large video that is only on your computer.

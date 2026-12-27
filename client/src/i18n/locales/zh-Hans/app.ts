@@ -155,6 +155,7 @@ export const app: Partial<Messages> = {
   'app.convertTxtTitle': '转换为纯文本？',
   'app.convertTxtBody': '纯文本只保留文字。格式、标题、列表、表格、图片和链接会从文档中移除，转换回去也无法恢复。',
   'app.convertTxtButton': '转换',
+  'app.versionBeforeTxt': '转换为纯文本之前',
   'app.unsupportedFormat': '尚不支持 {label}',
   'app.cannotOpenFormat': '无法打开 {label}',
   'app.unsupportedOpen': '尚不支持打开 {kind} 文件（{name}）',

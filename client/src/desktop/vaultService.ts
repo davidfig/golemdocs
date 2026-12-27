@@ -402,7 +402,7 @@ export class VaultService {
       let shared: SharedSyncReport | null = null;
       if (account && !report.wrongAccount && !report.blocked) {
         try {
-          shared = await syncShared({ disk: abandonable(seen.disk, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders });
+          shared = await syncShared({ disk: abandonable(seen.disk, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders, progress: (p) => current() && this.progress(p) });
           for (const { label, report: copy } of shared.copies) {
             report.errors.push(...copy.errors.map((e) => ({ ...e, message: `${shared!.root}/${label}: ${e.message}` })));
             for (const key of ['downloaded', 'uploaded', 'created', 'renamed', 'movedHere', 'deletedHere', 'trashed', 'foldersRemoved', 'foldersMade', 'foldersMoved'] as const) report[key] += copy[key];

@@ -155,6 +155,7 @@ export const app: Partial<Messages> = {
   'app.convertTxtTitle': '일반 텍스트로 변환할까요?',
   'app.convertTxtBody': '일반 텍스트에는 글자만 남습니다. 서식, 제목, 목록, 표, 그림, 링크가 문서에서 제거되며 다시 변환해도 돌아오지 않습니다.',
   'app.convertTxtButton': '변환',
+  'app.versionBeforeTxt': '일반 텍스트로 변환하기 전',
   'app.unsupportedFormat': '{label}은(는) 아직 지원되지 않습니다',
   'app.cannotOpenFormat': '{label}을(를) 열 수 없습니다',
   'app.unsupportedOpen': '{kind} 파일 열기는 아직 지원되지 않습니다({name})',

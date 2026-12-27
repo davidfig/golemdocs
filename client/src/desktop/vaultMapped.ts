@@ -37,7 +37,7 @@ export interface MappedInput {
   /** Every file in the folder. */
   scanned: readonly LocalFile[];
   memory: MappedMemory;
-  /** Called before each document that has to be read, with its place: a long first look is not a sync that is stuck. */
+  /** Called before each document or file that has to be read, with its place: a long first look is not a sync that is stuck. */
   step?(path: string): void;
   /** Called now and then with what is known so far, so a sync that is let go of is not begun again from nothing. */
   keep?(memory: MappedMemory): Promise<void>;
@@ -114,10 +114,12 @@ export async function placeMapped(input: MappedInput): Promise<MappedResult> {
   const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
   let cached = 0;
+  const placeOf = new Map(input.all.map((doc) => [doc.id, inFolderOf(doc.path, mappedName(nameOf.get(doc.id) ?? ''))]));
   /** What a document is on disk (null: nothing the vault keeps), downloaded once. */
   async function fileOf(id: string): Promise<Uint8Array | null> {
     const had = files.get(id);
     if (had) return had;
+    input.step?.(placeOf.get(id)!);
     const file = await codec.toFile(await cloud.download(id), nameOf.get(id)!);
     // Kept for the plan's download; not without end, when there are very many.
     if (file && (cached += file.byteLength) <= CACHE_BYTES) files.set(id, file);
@@ -125,7 +127,10 @@ export async function placeMapped(input: MappedInput): Promise<MappedResult> {
   }
   const localHashes = new Map<string, string>();
   async function hashAt(path: string): Promise<string> {
-    if (!localHashes.has(path)) localHashes.set(path, await host.hash(await disk.read(path)));
+    if (!localHashes.has(path)) {
+      input.step?.(path);
+      localHashes.set(path, await host.hash(await disk.read(path)));
+    }
     return localHashes.get(path)!;
   }
   /** Leaves a document, and any file that is or may be its own, exactly as they are. */
@@ -150,7 +155,6 @@ export async function placeMapped(input: MappedInput): Promise<MappedResult> {
     const before = input.memory.kinds[doc.id];
     let text = before?.at === doc.updatedAt ? before.text : entry?.name !== undefined && entry.cloudUpdatedAt === doc.updatedAt ? true : null;
     if (text === null) {
-      input.step?.(place.path);
       looked++;
       try {
         text = (await fileOf(doc.id)) !== null;
@@ -356,6 +360,7 @@ export async function placeMapped(input: MappedInput): Promise<MappedResult> {
     }
     const left = { ...entry, hash: now, size: file.size, mtimeMs: file.mtimeMs };
     if (now !== entry.hash && theirs?.hash !== now) {
+      input.step?.(entry.path);
       const bytes = await disk.read(entry.path);
       if (there && cloud.viewOnly) {
         // Nothing changed here is sent: the file is put back as the account has it, as any other.

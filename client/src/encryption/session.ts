@@ -76,6 +76,9 @@ export function knowDocuments(list: readonly { id: string; encrypted?: boolean; 
   for (const key of documents.values()) knowKey(key);
 }
 
+/** A document of the account's turned out to be an ordinary one (decrypted on another device), before a listing said so: its name goes there readable from now on. */
+export const knowOrdinary = (id: string): void => void documents.delete(id);
+
 /** A known wrapped item key, by its id (null if it is not known). */
 export const wrappedFor = (keyId: string | null): string | null => (keyId ? (wrapped.get(keyId) ?? null) : null);
 

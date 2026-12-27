@@ -161,6 +161,7 @@ export const app: Partial<Messages> = {
   'app.convertTxtTitle': 'Convertire in testo semplice?',
   'app.convertTxtBody': 'Il testo semplice contiene solo parole. Formattazione, titoli, elenchi, tabelle, immagini e collegamenti vengono rimossi dal documento e riconvertirlo non li riporta indietro.',
   'app.convertTxtButton': 'Converti',
+  'app.versionBeforeTxt': 'Prima della conversione in testo semplice',
   'app.unsupportedFormat': '{label} non è ancora supportato',
   'app.cannotOpenFormat': 'Impossibile aprire {label}',
   'app.unsupportedOpen': 'L’apertura dei file {kind} non è ancora supportata ({name})',

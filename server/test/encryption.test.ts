@@ -130,6 +130,12 @@ test('converting a document: its file and name, then each kept version in place,
   const back = await call('PUT', `/api/documents/${doc.id}?decrypt=1&name=Plan.docx&base=${saved.updatedAt}`, { body: plain(9) as BodyInit, type: DOCX });
   assert.equal(back.status, 200);
   assert.equal(((await back.json()) as any).encrypted, undefined);
+  // A page that has not heard it was decrypted sends a sealed name: refused, or it would be the document's name everywhere.
+  const stale = await call('PATCH', `/api/documents/${doc.id}`, json({ name: sealedName() }));
+  assert.deepEqual([stale.status, ((await stale.json()) as any).code], [409, 'sealed']);
+  assert.equal((await docs()).find((d) => d.id === doc.id).name, 'Plan.docx');
+  assert.equal((await call('PUT', `/api/documents/${doc.id}?name=${sealedName()}`, { body: plain(9) as BodyInit, type: DOCX })).status, 200);
+  assert.equal((await docs()).find((d) => d.id === doc.id).name, 'Plan.docx', 'nor with a save');
   assert.equal((await call('PUT', `/api/documents/${doc.id}/versions/${first.version}`, { body: sealed() as BodyInit, type: DOCX })).status, 400, 'readable versions only now');
   assert.equal((await call('PUT', `/api/documents/${doc.id}/versions/${first.version}`, { body: plain(1) as BodyInit, type: DOCX })).status, 200);
 });

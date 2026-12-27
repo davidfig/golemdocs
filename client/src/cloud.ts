@@ -3,7 +3,7 @@
 import { decodeIndex, type DocIndex } from '@golemdocs/docx';
 import { ACCOUNT_STORAGE_GB } from '@golemdocs/ops';
 import type { Folder } from './folders.ts';
-import { encryptedDocumentKey, folderInfo, isEncryptedFolder, sealNameWith } from './encryption/session.ts';
+import { encryptedDocumentKey, folderInfo, isEncryptedFolder, knowOrdinary, openSealedName, sealNameWith } from './encryption/session.ts';
 import { t } from './i18n/index.ts';
 import type { Manifest } from './storage/chunker.ts';
 
@@ -356,8 +356,15 @@ export async function replaceCloudVersion(id: string, version: number, bytes: Ui
 
 /** Renames a document in the account on its own: unlike a save, it works while several people are editing it. */
 export async function renameCloudDocument(id: string, given: string): Promise<CloudDocument> {
-  const name = await nameToSend(given, { id });
-  return (await check(await send(`/api/documents/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }))).json();
+  const rename = async (name: string): Promise<CloudDocument> => (await check(await send(`/api/documents/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }))).json();
+  try {
+    return await rename(await nameToSend(given, { id }));
+  } catch (error) {
+    // Decrypted on another device since it was last listed here: its name is readable now.
+    if (!(error instanceof CloudError && error.code === 'sealed')) throw error;
+    knowOrdinary(id);
+    return rename(await openSealedName(given));
+  }
 }
 
 /** What a request on several things did: the ones it did, and each that it could not with why (`status` 404 is "already gone"). */

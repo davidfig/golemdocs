@@ -161,6 +161,7 @@ export const app: Partial<Messages> = {
   'app.convertTxtTitle': 'In Nur-Text umwandeln?',
   'app.convertTxtBody': 'Nur-Text enthält nur Wörter. Formatierungen, Überschriften, Listen, Tabellen, Bilder und Links werden aus dem Dokument entfernt und kommen auch beim Zurückwandeln nicht wieder.',
   'app.convertTxtButton': 'Umwandeln',
+  'app.versionBeforeTxt': 'Vor dem Umwandeln in Nur-Text',
   'app.unsupportedFormat': '{label} wird noch nicht unterstützt',
   'app.cannotOpenFormat': '{label} kann nicht geöffnet werden',
   'app.unsupportedOpen': 'Das Öffnen von {kind}-Dateien wird noch nicht unterstützt ({name})',

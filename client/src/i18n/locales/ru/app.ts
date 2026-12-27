@@ -173,6 +173,7 @@ export const app: Catalog = {
   'app.convertTxtTitle': 'Преобразовать в простой текст?',
   'app.convertTxtBody': 'В простом тексте остаются только слова. Оформление, заголовки, списки, таблицы, изображения и ссылки будут удалены из документа, и обратное преобразование их не вернёт.',
   'app.convertTxtButton': 'Преобразовать',
+  'app.versionBeforeTxt': 'До преобразования в простой текст',
   'app.unsupportedFormat': 'Формат «{label}» пока не поддерживается',
   'app.cannotOpenFormat': 'Не удаётся открыть {label}',
   'app.unsupportedOpen': 'Открытие файлов {kind} пока не поддерживается ({name})',

@@ -244,7 +244,12 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
 
   const before: State = { ...state };
 
-  const tell = options.progress ?? (() => {});
+  let at: SyncProgress = { phase: 'account' };
+  const tell = (progress: SyncProgress): void => options.progress?.((at = progress));
+  /** Says which file or document is being read, in the step the sync is at: a long run of them must not look like a sync that is stuck (`STUCK_MS`). */
+  const reading = (path: string): void => {
+    if (at.path !== path) tell({ ...at, path });
+  };
   tell({ phase: 'account' });
   let scanned: LocalFile[] = [];
   let diskFolders: string[] | null = null;
@@ -278,6 +283,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   const held: ManifestEntry[] = [];
   const outOfPlan = new Set<string>();
   for (const entry of state.entries.filter((e) => sealedIds.has(e.id))) {
+    reading(entry.path);
     try {
       if (local.some((f) => f.path === entry.path)) {
         const bytes = await disk.read(entry.path);
@@ -340,15 +346,20 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
 
   const hashes = new Map<string, string>();
   const hashAt = async (path: string): Promise<string> => {
-    if (!hashes.has(path)) hashes.set(path, await host.hash(await disk.read(path)));
+    if (!hashes.has(path)) {
+      reading(path);
+      hashes.set(path, await host.hash(await disk.read(path)));
+    }
     return hashes.get(path)!;
   };
   /** What documents looked at are on disk, so writing them needs no second download; not without end. */
   const accountFiles = new Map<string, Uint8Array>();
   let accountBytes = 0;
   const accountHashes = new Map<string, string | null>();
+  const placeOf = new Map(all.map((c) => [c.id, c.path]));
   const accountHash = async (id: string): Promise<string | null> => {
     if (!accountHashes.has(id)) {
+      reading(placeOf.get(id)!);
       try {
         const file = await codec.toFile(await cloud.download(id), nameOf.get(id)!);
         accountHashes.set(id, file && (await host.hash(file)));
@@ -363,6 +374,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   const writtenHashes = new Map<string, string | null>();
   const writtenHash = async (path: string): Promise<string | null> => {
     if (!writtenHashes.has(path)) {
+      reading(path);
       const name = baseName(path);
       const written = await disk
         .read(path)
@@ -801,6 +813,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     const created = remoteById.get(entry.id)?.createdAt;
     if (entry.dated || created === undefined || !disk.setTimes) continue;
     let after: number | null;
+    reading(entry.path);
     try {
       after = await disk.setTimes(entry.path, { created });
     } catch {

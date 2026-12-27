@@ -152,8 +152,8 @@ function setup(role: 'editor' | 'viewer' = 'viewer') {
   const memory = fakeMemory();
   const wantedOff = new Set<string>();
   const choices = new Map<string, string[]>();
-  const sync = () =>
-    syncShared({ disk: disk.disk, memory, api: account.api, codec, hash, account: 'me', wanted: (s) => !wantedOff.has(s.folderId), excluded: (s) => choices.get(s.folderId) ?? null, setExcluded: (s, ids) => void choices.set(s.folderId, ids) });
+  const sync = (extra: Partial<Parameters<typeof syncShared>[0]> = {}) =>
+    syncShared({ ...extra, disk: disk.disk, memory, api: account.api, codec, hash, account: 'me', wanted: (s) => !wantedOff.has(s.folderId), excluded: (s) => choices.get(s.folderId) ?? null, setExcluded: (s, ids) => void choices.set(s.folderId, ids) });
   return { ...disk, ...account, memory, sync, wantedOff, choices };
 }
 
@@ -403,6 +403,13 @@ test('a changed file in a folder left out stays and is never sent, nor is a file
   t.wantedOff.add('project');
   await t.sync();
   assert.deepEqual(t.paths(), ['Shared/Alice/Project/Notes/Idea.md', 'Shared/Alice/Project/Notes/New.md']);
+});
+
+test('the first copy of a shared folder says where it is, as the vault\u2019s own sync does', async () => {
+  const t = setup('viewer');
+  const steps: string[] = [];
+  await t.sync({ progress: (p) => void steps.push(`${p.phase} ${p.path}`) });
+  assert.ok(steps.includes('apply Shared/Alice/Project/Plan.md'), steps.join('\n'));
 });
 
 test('a large shared folder keeps only its top level to start with, and the choice is kept', async () => {

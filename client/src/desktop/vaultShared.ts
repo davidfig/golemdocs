@@ -15,7 +15,7 @@
 
 import { t } from '../i18n/index.ts';
 import { cloudPaths, folderPaths, safeName, type CloudDoc, type CloudFolder, type LocalFile } from './vaultPlan.ts';
-import { STATE_PATH, syncVault, type SyncReport, type VaultCodec, type VaultDisk, type VaultHost, type VaultMemory } from './vaultSync.ts';
+import { STATE_PATH, syncVault, type SyncProgress, type SyncReport, type VaultCodec, type VaultDisk, type VaultHost, type VaultMemory } from './vaultSync.ts';
 
 /** Where shared folders are kept in the vault, unless the account has a folder of its own by that name (then `SHARED_ROOTS[1]`). */
 export const SHARED_ROOTS = ['Shared', 'Shared with me'] as const;
@@ -243,6 +243,8 @@ export interface SharedOptions {
   excluded?(share: VaultShare): string[] | null;
   /** Keeps the choice, made by the default for a share seen the first time (`defaultExcluded`). */
   setExcluded?(share: VaultShare, ids: string[]): void;
+  /** Hears where each copy's sync is, with paths as they are in the vault. */
+  progress?(progress: SyncProgress): void;
 }
 
 /** Where the shared copies are, once known (null before the first copy): the vault's own sync leaves it out. */
@@ -365,7 +367,7 @@ export async function syncShared(options: SharedOptions): Promise<SharedSyncRepo
         const refused: Refusals = { count: 0 };
         strays = 0;
         const host: VaultHost = { disk: scopedDisk(disk, prefix, keepFile, hidden), memory: copy, cloud: sharedCloud(api, share, tree, refused, noMemory && pass === 0, out.folders), codec: options.codec, hash: options.hash, account: options.account };
-        result = await syncVault(host);
+        result = await syncVault(host, { progress: (p) => options.progress?.({ ...p, path: p.path === undefined ? prefix : `${prefix}/${p.path}` }) });
         if (!refused.count) break;
       }
       report.kept += strays;

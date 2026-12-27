@@ -161,6 +161,7 @@ export const app: Partial<Messages> = {
   'app.convertTxtTitle': 'Convertir en texte brut ?',
   'app.convertTxtBody': 'Le texte brut ne contient que des mots. La mise en forme, les titres, les listes, les tableaux, les images et les liens sont retirés du document, et le reconvertir ne les fera pas revenir.',
   'app.convertTxtButton': 'Convertir',
+  'app.versionBeforeTxt': 'Avant la conversion en texte brut',
   'app.unsupportedFormat': '{label} n’est pas encore pris en charge',
   'app.cannotOpenFormat': 'Impossible d’ouvrir {label}',
   'app.unsupportedOpen': 'L’ouverture des fichiers {kind} n’est pas encore prise en charge ({name})',

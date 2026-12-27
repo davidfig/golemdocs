@@ -161,6 +161,7 @@ export const app: Partial<Messages> = {
   'app.convertTxtTitle': '¿Convertir a texto sin formato?',
   'app.convertTxtBody': 'El texto sin formato solo contiene palabras. El formato, los títulos, las listas, las tablas, las imágenes y los vínculos se quitan del documento, y volver a convertirlo no los recupera.',
   'app.convertTxtButton': 'Convertir',
+  'app.versionBeforeTxt': 'Antes de convertir a texto sin formato',
   'app.unsupportedFormat': '{label} aún no es compatible',
   'app.cannotOpenFormat': 'No se puede abrir {label}',
   'app.unsupportedOpen': 'Abrir archivos {kind} aún no es compatible ({name})',

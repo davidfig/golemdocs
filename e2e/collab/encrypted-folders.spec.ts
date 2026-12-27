@@ -2,8 +2,9 @@
 // reaches the account sealed, versions included, and it stays locked until the key is entered; a single document can be encrypted too, and
 // both decrypted again.
 
-import { expect, test } from '../fixtures';
-import { cloudDocs, newPerson } from './helpers';
+import type { Page } from '@playwright/test';
+import { App, expect, test } from '../fixtures';
+import { cloudDocs, newPerson, signInAs } from './helpers';
 import { moveTo } from '../files/helpers';
 import { CLIENT_ORIGIN } from '../ports.ts';
 
@@ -318,3 +319,78 @@ test('an open encrypted document that becomes a conflicted copy shows its readab
   await page.screenshot({ path: test.info().outputPath('conflict-2.png') });
   await person.context.close();
 });
+
+/** Enters the key where it is asked for. */
+async function unlockWith(page: Page, key: string): Promise<void> {
+  const dialog = page.getByRole('dialog', { name: 'Unlock Encrypted Documents' });
+  await dialog.getByLabel('Encryption key').fill(key, { timeout: 15_000 });
+  await dialog.getByRole('button', { name: 'Unlock' }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+for (const locked of [false, true])
+  test(`an encrypted document renamed while offline keeps that name, readable, when it was decrypted on another device${locked ? ', and this one was locked' : ''}`, { tag: '@heavy' }, async ({ browser }) => {
+    const person = await newPerson(browser, 'encrypted-renamed' + (locked ? '-locked' : ''));
+    const { page, app, context } = person;
+    await app.blank();
+    await app.type('mine');
+    await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(1);
+    await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+    await app.menu('File', 'Encryption', 'Encrypt document…');
+    await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
+    const setup = page.getByRole('dialog', { name: 'Your Encryption Key' });
+    const key = (await setup.locator('.wm-encryption-key').textContent())!;
+    await setup.getByLabel('Paste the key again to confirm you saved it').fill(key);
+    await setup.getByRole('button', { name: 'I saved it' }).click();
+    await expect.poll(async () => (await cloudDocs(page))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('mine');
+    await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+    const [doc] = await cloudDocs(page);
+
+    // This device goes offline, and the document is renamed on it.
+    await context.setOffline(true);
+    const title = page.getByRole('textbox', { name: 'Document name' });
+    await title.fill('Taxes 2026');
+    await title.press('Enter');
+    await page.waitForTimeout(2000); // kept in this browser, not sent
+    if (locked) await app.menu('File', 'Encryption', 'Lock encrypted documents');
+
+    // Another device decrypts it.
+    const other = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+    await signInAs(other, person.email);
+    const second = await other.newPage();
+    await second.goto('?doc=welcome');
+    const b = new App(second);
+    await b.ready();
+    await b.menu('File', 'Encryption', 'Unlock encrypted documents…');
+    await unlockWith(second, key);
+    await second.locator('.wm-files-file', { hasText: 'Document1' }).click();
+    await expect.poll(() => b.text().catch(() => ''), { timeout: 30_000 }).toContain('mine');
+    await b.menu('File', 'Encryption', 'Decrypt document…');
+    await second.getByRole('dialog', { name: /^Decrypt “/ }).getByRole('button', { name: 'Decrypt' }).click();
+    await expect.poll(async () => (await cloudDocs(second))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(false);
+
+    // Back online, and changed: the new name and the change reach the account readable, and stay so on both devices.
+    await context.setOffline(false);
+    const names = async () => (await cloudDocs(second)).map((d) => d.name);
+    if (!locked) await expect.poll(names, { timeout: 40_000 }).toEqual(['Taxes 2026.docx']);
+    else {
+      await page.goto(`${CLIENT_ORIGIN}/?doc=cloud:${doc!.id}`);
+      await unlockWith(page, key);
+    }
+    await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('mine');
+    await app.focus();
+    await app.type('more ');
+    await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+    await expect.poll(async () => Buffer.from(await (await second.request.get(`/api/documents/${doc!.id}`)).body()).subarray(0, 4).toString(), { timeout: 30_000 }).not.toBe('GDE1');
+    await expect.poll(names, { timeout: 30_000 }).toEqual(['Taxes 2026.docx']);
+    await expect(page).toHaveTitle(/^Taxes 2026/, { timeout: 30_000 });
+    await second.reload(); // it has been idle: listed afresh
+    for (const p of [page, second]) {
+      await expect(p.locator('.wm-files-file', { hasText: 'Taxes 2026' })).toHaveCount(1, { timeout: 30_000 });
+      await expect(p.locator('.wm-files-file')).toHaveCount(1);
+      await expect(p.locator('body')).not.toContainText('gde1.');
+    }
+    await other.close();
+    await context.close();
+  });

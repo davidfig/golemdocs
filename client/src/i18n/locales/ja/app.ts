@@ -155,6 +155,7 @@ export const app: Partial<Messages> = {
   'app.convertTxtTitle': 'プレーンテキストに変換しますか?',
   'app.convertTxtBody': 'プレーンテキストには文字だけが残ります。書式、見出し、リスト、表、画像、リンクは文書から取り除かれ、元の形式に戻しても復元されません。',
   'app.convertTxtButton': '変換',
+  'app.versionBeforeTxt': 'プレーンテキストに変換する前',
   'app.unsupportedFormat': '{label} にはまだ対応していません',
   'app.cannotOpenFormat': '{label} を開けません',
   'app.unsupportedOpen': '{kind} ファイルを開くことにはまだ対応していません({name})',

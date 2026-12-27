@@ -250,6 +250,8 @@ interface WriteInput {
   undo?: string;
   /** Only over a copy of the same cloud document with nothing unsent (see `keepSyncedCopy` in ../library.ts): otherwise nothing is written. */
   onlyIfSent?: boolean;
+  /** Only over the copy as it was saved then (its `updatedAt`): otherwise nothing is written. */
+  onlyOver?: number;
   /** An encrypted document's wrapped item key: from the account, or a conversion's new one. */
   wrappedKey?: string;
   /** A conversion to an ordinary document: the bytes and name are readable, and the copy stops being encrypted. */
@@ -304,7 +306,7 @@ async function write(input: WriteInput, cloud?: { id: string; updatedAt?: number
   return info;
 }
 
-/** `write`, except that with `onlyIfSent` it writes nothing (and is null) over a copy that has changes the cloud hasn't got. */
+/** `write`, except that with `onlyIfSent` it writes nothing (and is null) over a copy that has changes the cloud hasn't got, and with `onlyOver` over one saved since. */
 async function writeUnlessUnsent(given: WriteInput, cloud?: { id: string; updatedAt?: number }): Promise<SavedInfo | null> {
   const db = await openDb();
   const { input, view } = await sealed(db, given, given.bytes instanceof Uint8Array ? given.bytes : new Uint8Array(given.bytes));
@@ -318,15 +320,32 @@ async function writeUnlessUnsent(given: WriteInput, cloud?: { id: string; update
   // Does this save replace a version worth keeping? Decided before, while it can still be read (see "History").
   const previous = input.id && !input.noVersion ? await versionDue(db, input.id, view.length) : null;
   for (;;) {
-    const info = await commit(db, id, input, view, plan, cloud, previous);
+    const unsent = cloud && input.id ? await unsentName(db, input, cloud.id) : null;
+    const info = await commit(db, id, input, view, plan, cloud, previous, unsent);
     if (info === 'unsent') return null;
     if (info) {
       if (previous?.whole) await keepWhole(db, id, previous.info, previous.whole);
       return info;
     }
     // What was stored changed while this was being made ready (another tab saved it): everything is sent again, nothing assumed.
-    plan = await traced('chunkBytes', () => chunkBytes(view, new Set()));
+    if (plan) plan = await traced('chunkBytes', () => chunkBytes(view, new Set()));
   }
+}
+
+/**
+ * The name given to the copy here that the account hasn't got yet, as the copy is to keep it once the account's version (`input`) is in it:
+ * sealed for an encrypted one, readable for an ordinary one, whichever it was here (it may have been encrypted or decrypted on another
+ * device meanwhile). `name` is null when that can't be told while locked: the copy takes the account's. Null when there is no such name.
+ */
+async function unsentName(db: IDBDatabase, input: WriteInput, cloudId: string): Promise<{ was: string; name: string | null } | null> {
+  const existing = (await done(db.transaction(META).objectStore(META).get(input.id!))) as SavedInfo | undefined;
+  if (!existing?.nameUnsent || existing.cloudId !== cloudId) return null;
+  const was = existing.name;
+  const encrypted = input.encrypted ?? !!existing.encrypted;
+  // (Encrypted again elsewhere, it has another key.)
+  if (encrypted === !!existing.encrypted && (!encrypted || input.wrappedKey === existing.wrappedKey)) return { was, name: was };
+  const turned = encrypted ? openSealedName(was).then((name) => sealNameWith(input.wrappedKey!, name)) : openSealedName(was);
+  return { was, name: await turned.catch(() => null) };
 }
 
 async function readManifest(db: IDBDatabase, id: string): Promise<StoredManifest | undefined> {
@@ -356,8 +375,8 @@ async function letGo(tx: IDBTransaction, hashes: Iterable<string>): Promise<void
   });
 }
 
-/** Writes a document in one transaction: null (having written nothing) if a chunk the plan counted on is not there. */
-async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint8Array, plan: Chunked | null, cloud?: { id: string; updatedAt?: number }, previous?: DueVersion | null): Promise<SavedInfo | null | 'unsent'> {
+/** Writes a document in one transaction: null (having written nothing) if a chunk the plan counted on is not there, or its name changed meanwhile. */
+async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint8Array, plan: Chunked | null, cloud?: { id: string; updatedAt?: number }, previous?: DueVersion | null, unsent?: { was: string; name: string | null } | null): Promise<SavedInfo | null | 'unsent'> {
   const tx = db.transaction([META, BYTES, MANIFESTS, CHUNKS, CHUNK_REFS, HISTORY, HISTORY_DATA, BASES, UNDO, UNDO_DATA, THUMBS, SEARCH, IMAGES], 'readwrite');
   const meta = tx.objectStore(META);
   const manifests = tx.objectStore(MANIFESTS);
@@ -366,6 +385,15 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
   if (input.onlyIfSent && existing && (existing.cloudId !== cloud?.id || existing.updatedAt > (existing.cloudSyncedAt ?? 0))) {
     await finished(tx);
     return 'unsent';
+  }
+  if (input.onlyOver !== undefined && existing?.updatedAt !== input.onlyOver) {
+    await finished(tx);
+    return 'unsent';
+  }
+  // Renamed here since its name was looked at (`unsentName`): looked at again.
+  if (cloud && existing?.nameUnsent && existing.cloudId === cloud.id && existing.name !== unsent?.was) {
+    await finished(tx);
+    return null;
   }
   const old = input.id ? ((await done(manifests.get(input.id))) as StoredManifest | undefined) : undefined;
   let write: (() => void) | null = null;
@@ -421,7 +449,10 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
   // A name given here that the account hasn't got stays, whatever name the account's version comes with. One given with a save is as new.
   // (An encrypted copy's names are sealed, each differently, so they can't be told apart here: its name goes with its upload.)
   if (cloud) {
-    if (existing?.nameUnsent && existing.cloudId === cloud.id) info.name = existing.name;
+    if (existing?.nameUnsent && existing.cloudId === cloud.id) {
+      if (unsent?.name != null) info.name = unsent.name;
+      else delete info.nameUnsent;
+    }
   } else if (existing?.cloudId && existing.name !== input.name && !existing.encrypted && !input.encrypted) info.nameUnsent = true;
   if (input.journal) info.journal = input.journal;
   else delete info.journal;
@@ -433,11 +464,12 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
     if (input.wrappedKey) info.wrappedKey = input.wrappedKey;
     seen(info);
     // Nothing readable made from it is kept beside it (docs/encrypted-folders.md): its thumbnail, search index, memory image and the
-    // readable base a merge starts from (a copy that came from the account gets its sealed one back below).
+    // readable base a merge starts from (the sealed one stays, for a merge once it is decrypted elsewhere: `followDecrypted`, ../library.ts).
     tx.objectStore(THUMBS).delete(id);
     tx.objectStore(SEARCH).delete(id);
     tx.objectStore(IMAGES).delete(id);
-    tx.objectStore(BASES).delete(id);
+    const base = (await done(tx.objectStore(BASES).get(id))) as SyncedBase | undefined;
+    if (base && !isSealed(new Uint8Array(base.bytes))) tx.objectStore(BASES).delete(id);
   } else if (input.encrypted === false) {
     delete info.encrypted;
     delete info.wrappedKey;
@@ -473,6 +505,14 @@ export function saveFromCloud(input: WriteInput & { cloudId: string; cloudUpdate
 /** `saveFromCloud` over a copy with nothing unsent only: null, having written nothing, when the copy has changes the cloud hasn't got. */
 export function saveFromCloudIfSent(input: WriteInput & { cloudId: string; cloudUpdatedAt?: number }): Promise<SavedInfo | null> {
   return writeUnlessUnsent({ ...input, onlyIfSent: true }, { id: input.cloudId, updatedAt: input.cloudUpdatedAt });
+}
+
+/**
+ * Makes an encrypted copy, with its changes and still out of sync, an ordinary one: `bytes` and `name` are its own, opened. Null, having
+ * written nothing, if it was saved again since `seenUpdatedAt`.
+ */
+export function decryptSaved(id: string, seenUpdatedAt: number, copy: Pick<WriteInput, 'name' | 'bytes' | 'journal'>): Promise<SavedInfo | null> {
+  return writeUnlessUnsent({ ...copy, id, decrypt: true, noVersion: true, onlyOver: seenUpdatedAt });
 }
 
 /**

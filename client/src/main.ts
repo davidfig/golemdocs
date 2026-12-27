@@ -23,7 +23,7 @@ import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
 import { navGo, navTargets } from './navHistory.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
-import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, onBeforeLock, onSessionChange, onVaultChange, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
+import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
 import { isSealed, isSealedName } from '@golemdocs/ops';
 import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
@@ -58,6 +58,8 @@ import {
   putSearchIndex,
   setSavedConversation,
   type SavedInfo,
+  keepVersion,
+  nameVersion,
 } from './storage/local.ts';
 import { folderContents, folderOf, folderPath, resolveFolder, type Folder } from './folders.ts';
 import { isBuiltin } from './live/builtinAddress.ts';
@@ -5246,7 +5248,11 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
   } catch (e) {
     if (latest()) uncover(pane);
     if (e instanceof CloudError && e.status === 401) showSignInDialog(returnTo({ doc: `cloud:${id}` }));
-    else void reportOpenFailure((e as Error).message);
+    else if (e instanceof LockedError && !isUnlocked() && latest()) {
+      // The copy here is encrypted, and locked: it opens once unlocked, as from the list.
+      openSource('none', 'replace', { pane });
+      if ((await showUnlock()) && new URLSearchParams(location.search).get('doc') === 'none') openSource(`cloud:${id}`, 'replace', ask);
+    } else void reportOpenFailure((e as Error).message);
   }
 }
 
@@ -5338,7 +5344,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
     focusInput();
     if (yes !== true || session.doc !== asked) return;
   }
-  if (!inGrid && !(await openAsDocument())) return;
+  if (!inGrid && !(await openAsDocument({ saved: convertLosesContent(session.doc.kind, to) }))) return;
   const from = session.doc.kind;
   if (to === from) return;
   // A drawing's pictures are made from the drawing itself (at full resolution), as a document's pages are drawn into one.
@@ -5346,21 +5352,30 @@ async function convertTo(to: DocumentKind): Promise<void> {
   if (VECTOR_KINDS.includes(to) && !VECTOR_KINDS.includes(from)) return convertToDrawing(to as 'svg' | 'svgz');
   if (!isFormat(to) || !isFormat(from)) throw new Error(t('app.unsupportedFormat', { label: FORMATS[isFormat(to) ? from : to].label }));
   // What a room's people edit the document as is the room's, so it stays while others are in it.
-  if (session.doc.room && session.doc.room.mode !== 'solo') {
+  const othersIn = (): boolean => {
+    if (!session.doc.room || session.doc.room.mode === 'solo') return false;
     blankStays(session.doc);
     reportError(t('app.leaveRoomToSwitch'));
-    return;
-  }
+    return true;
+  };
+  if (othersIn()) return;
   setStatus(t('app.switching', { label: FORMATS[to].label }));
   const pane = session.id;
   const latest = openTicket();
   // A book is kept as it is: what is made from it to edit is a new document, next to it in its folder. One just added is kept first.
   const keepBook = from === 'epub';
-  // One converted to plain text loses the rest: saved as it is now first, so that is the version kept of it.
-  if ((keepBook && (!session.doc.localId || session.doc.unsavedSince)) || (to === 'txt' && session.doc.unsavedSince)) {
+  if (keepBook && (!session.doc.localId || session.doc.unsavedSince)) {
     await saveNow();
     // Another document opened while this one was saved: it is not the one to convert.
     if (!latest()) return;
+  }
+  // One converted to plain text loses the rest: not before it is kept, as it is now. (What someone shared stays theirs, as it was.)
+  if (!keepBook && convertLosesContent(from, to) && !session.doc.shared) {
+    const losing = session.doc;
+    const kept = await keepAsVersion(losing, t('app.versionBeforeTxt'), latest);
+    if (!latest()) return;
+    if (!kept) return blankStays(losing);
+    if (othersIn()) return; // someone came in meanwhile
   }
   // Saved now, as the format to edit it as, in place of the document's last save.
   clearTimeout(session.autosaveTimer);
@@ -5410,6 +5425,26 @@ async function convertTo(to: DocumentKind): Promise<void> {
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: session.doc.name, kind: session.doc.kind });
   giveBack(was);
+}
+
+/**
+ * Keeps the open document as it is now as a version, called `name`: before something that can't be undone. The usual rules (`shouldCheckpoint`)
+ * would leave out a document whose last version is minutes old, and its name keeps it when what replaces it is so much smaller that the space
+ * for versions shrinks (`byteBudget`). False when it could not be saved first (the person has been told), or isn't the one open any more.
+ */
+async function keepAsVersion(doc: OpenDocument, name: string, latest: () => boolean): Promise<boolean> {
+  let id: string | null;
+  // Again while it is typed in meanwhile.
+  do {
+    id = await saveNow();
+    if (!latest()) return false;
+  } while (id !== null && doc.unsavedSince);
+  if (id === null) return !doc.unsavedSince; // nothing of theirs in it (a sample not changed), or the save failed
+  if (doc.blank) return true;
+  const kept = await keepVersion(id);
+  if (!kept) throw new Error(t('app.noLongerSaved'));
+  if (!kept.name) await nameVersion(id, kept.version, name);
+  return true;
 }
 
 /** A New's conversion didn't happen: the blank it started from stays, and is the new document. */
@@ -6087,8 +6122,11 @@ const MAX_SELECTION_BYTES = 5 * 1024 * 1024;
 /**
  * What only a document does (printing, converting to another format): a text file in the text editor is opened as a document first, in place
  * of the file (it is the same file: the editor shows it again when it is opened next). True when there is a document to go on with.
+ * `saved`: only once its latest changes are saved (what comes next can't be undone).
  */
-async function openAsDocument(): Promise<boolean> {
+async function openAsDocument({ saved: mustSave = false } = {}): Promise<boolean> {
+  /** Saves the file as it is. False when it is not to go on: it could not be saved, and has to be. */
+  const save = async (doc: OpenDocument): Promise<boolean> => (await saveNow()) !== null || !mustSave || !doc.unsavedSince || !!doc.shared;
   const pane = session.id;
   if (session.markdownSource) {
     await leaveMarkdownSource();
@@ -6098,8 +6136,7 @@ async function openAsDocument(): Promise<boolean> {
     const before = session.doc;
     const saved = await slidesView.save();
     if (!saved || session.doc !== before) return false;
-    await saveNow();
-    if (session.doc !== before) return false; // another pane gone to, or another document opened
+    if (!(await save(before)) || session.doc !== before) return false; // another pane gone to, or another document opened
     const ready = nextDocumentReady();
     open({ kind: 'pptx', name: before.name, bytes: saved.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
     await ready;
@@ -6109,8 +6146,7 @@ async function openAsDocument(): Promise<boolean> {
     const before = session.doc;
     const saved = await sheetView.save();
     if (!saved || session.doc !== before) return false;
-    await saveNow();
-    if (session.doc !== before) return false; // another pane gone to, or another document opened
+    if (!(await save(before)) || session.doc !== before) return false; // another pane gone to, or another document opened
     const ready = nextDocumentReady();
     const kind = before.kind === 'csv' || before.kind === 'tsv' ? before.kind : 'xlsx';
     open({ kind, name: before.name, bytes: saved.file.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
@@ -6124,8 +6160,7 @@ async function openAsDocument(): Promise<boolean> {
     return false;
   }
   const before = session.doc;
-  await saveNow();
-  if (session.doc !== before) return false;
+  if (!(await save(before)) || session.doc !== before) return false;
   const ready = nextDocumentReady();
   open({ kind: 'txt', name: textView.fileName, bytes: bytes.slice().buffer }, { asDocument: true, localId: before.localId ?? undefined, ask: { key: null, blank: before.blank } });
   await ready;

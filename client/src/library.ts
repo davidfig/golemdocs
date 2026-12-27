@@ -9,9 +9,9 @@ import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, c
 import { CHUNK_ALGO } from './storage/chunker.ts';
 import type { Manifest } from './storage/chunker.ts';
 import { inTurn } from './moveTurns.ts';
-import { getChunks, getSaved, getSavedManifest, getSyncedBase, getThumbnail, listSaved, markSynced, openInfo, rebaseSaved, saveFromCloud, saveFromCloudIfSent, saveSaved, setSavedFolder, type SavedInfo } from './storage/local.ts';
-import { isSealed } from '@golemdocs/ops';
-import { encryptedDocumentKey, isEncryptedFolder, isUnlocked, newKey, openSealedFile, openSealedName, sealNameWith } from './encryption/session.ts';
+import { decryptSaved, getSavedInfo, convertLocalVersions, getChunks, getSaved, getSavedManifest, getSyncedBase, getThumbnail, listSaved, markSynced, openInfo, rebaseSaved, saveFromCloud, saveFromCloudIfSent, saveSaved, setSavedFolder, type SavedInfo } from './storage/local.ts';
+import { isSealed, sealedKeyId } from '@golemdocs/ops';
+import { encryptedDocumentKey, isEncryptedFolder, isUnlocked, knowOrdinary, LockedError, newKey, opens, openSealedFile, openSealedName, sealFileWith, sealNameWith, wrappedFor } from './encryption/session.ts';
 import { madeInAccount, makingInAccount } from './sync.ts';
 import { t } from './i18n/index.ts';
 
@@ -55,9 +55,13 @@ async function mergeWithCloud(info: SavedInfo, bytes: Uint8Array, host: MergeHos
   const cloud = (await listDocuments()).find((d) => d.id === cloudId);
   if (!cloud) return false;
   const theirs = new Uint8Array(await downloadDocument(cloudId));
+  // Sealed: the last version both had is from before the document was decrypted elsewhere.
+  const wasSealed = isSealed(new Uint8Array(base.bytes));
+  const from = wasSealed ? await openSealedFile(new Uint8Array(base.bytes)) : new Uint8Array(base.bytes);
+  // Only decrypted there, not changed: this copy has everything, whatever kind of file it is.
+  const onlyOpened = wasSealed && from.byteLength === theirs.byteLength && from.every((b, i) => b === theirs[i]);
   // Only ever needed after a conflict, so it is a chunk of its own (formats/merge.ts with the operations it uses).
-  const { mergeStored } = await import('./formats/merge.ts');
-  const merged = await mergeStored(new Uint8Array(base.bytes), bytes, theirs);
+  const merged = onlyOpened ? bytes : await (await import('./formats/merge.ts')).mergeStored(from, bytes, theirs);
   if (!merged) return false;
   return host.replace({
     localId: info.id,
@@ -186,6 +190,9 @@ export async function uploadToCloud(localId: string, retry = true, host: MergeHo
 
 async function sendToCloud(localId: string, retry: boolean, host: MergeHost, merges: number, mine: boolean): Promise<Uploaded> {
   const { info, bytes, manifest, source, known, create } = await sendable(localId);
+  // Listed as an ordinary document now: a sealed file would go in over it, for a copy that has its latest version, and no other device
+  // could open it.
+  if (info.encrypted && info.cloudId && merges > 0 && !encryptedDocumentKey(info.cloudId) && (await followDecrypted(localId, info.cloudId))) return sendToCloud(localId, retry, host, merges, mine);
   // An ordinary document left in an encrypted folder (its folder's encryption cut short) is never sent readable, which the account refuses
   // anyway: it waits here until it is encrypted (convert.ts `finishEncrypting`, while unlocked). docs/encrypted-folders.md
   if (!info.encrypted && isEncryptedFolder(info.folderId)) throw new Error(t('encryption.finishPending'));
@@ -208,6 +215,9 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
     } else if (error.status === 409 && !info.encrypted && (await encryptedInAccount(info.cloudId))) {
       // Encrypted on another device meanwhile (docs/encrypted-folders.md): this copy's changes are kept, never sent readable.
       return keepEncrypted(localId, host);
+    } else if (error.status === 409 && merges > 0 && info.encrypted && (await followDecrypted(localId, info.cloudId))) {
+      // Decrypted on another device meanwhile: this copy's changes go into the ordinary document, as any other's would.
+      return sendToCloud(localId, true, host, merges, mine);
     } else if (error.status === 409 && merges > 0 && bytes && (await mergeWithCloud(info, bytes, host).catch(() => false))) {
       // Changed elsewhere too, in other paragraphs: this copy has both now, on top of the cloud's version. Sent as any other save.
       return { ...(await sendToCloud(localId, true, host, merges - 1, mine)), merged: true };
@@ -360,7 +370,53 @@ export interface OpenedFromCloud {
 export async function keepSyncedCopy(cloud: { id: string; name: string; updatedAt: number }, bytes: Uint8Array, owner: string, open: readonly string[] = []): Promise<void> {
   const linked = (await listSaved()).find((d) => d.cloudId === cloud.id && (d.owner === undefined || d.owner === owner));
   if (linked && (open.includes(linked.id) || linked.cloudUpdatedAt === cloud.updatedAt || linked.updatedAt > (linked.cloudSyncedAt ?? 0))) return;
-  await saveFromCloudIfSent({ id: linked?.id, name: cloud.name, bytes, owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt });
+  // (The vault keeps no copy here of what is encrypted in the account, so these are an ordinary document's.)
+  const turned = await turnedThere(linked, bytes);
+  if (turned === 'locked') return;
+  const name = turned.decrypt ? await openSealedName(cloud.name).catch(() => cloud.name) : cloud.name; // listed before it was decrypted, maybe
+  const kept = await saveFromCloudIfSent({ id: linked?.id, name, bytes, owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...turned });
+  if (kept) await versionsFollow(linked, kept);
+}
+
+/**
+ * What taking the account's version (`bytes`, as it stores them; `wrappedKey` its key, where it was listed) makes of the copy here, as
+ * the account's document may have been encrypted, decrypted or both on another device: the copy follows, or what is changed in it next would
+ * go to the account in the wrong form, name and all. 'locked' while the keys that takes aren't open: the copy has to stay as it is then,
+ * as its versions and a name given here can't be turned, and nothing would keep an old key they need. (Unlocked, and the copy's own key
+ * still not open: it was made with a personal key that is no longer used. The account's version is taken, rather than nothing opening.)
+ */
+async function turnedThere(linked: SavedInfo | undefined, bytes: Uint8Array, wrappedKey?: string): Promise<{ decrypt?: true; wrappedKey?: string } | 'locked'> {
+  if (!isSealed(bytes)) {
+    if (!linked?.encrypted) return {};
+    if (linked.cloudId) knowOrdinary(linked.cloudId);
+    if (!(await opens(linked.wrappedKey)) && !isUnlocked()) return 'locked';
+    // Before the key they need goes with the copy's own (and again after: the version the save itself keeps).
+    await turnVersions(linked.id);
+    return { decrypt: true };
+  }
+  // The key the file names, first: the list may be from before it was encrypted again.
+  const key = wrappedFor(sealedKeyId(bytes)) ?? wrappedKey;
+  if (!key) return {};
+  if (linked && linked.wrappedKey !== key && (!(await opens(key)) || (linked.encrypted && !(await opens(linked.wrappedKey)) && !isUnlocked()))) return 'locked';
+  return { wrappedKey: key };
+}
+
+/** Seals every version the copy here keeps with `key`, or opens them (convert.ts). One that can't be turned stays as it is, and keeps none of the others back. */
+async function turnVersions(id: string, key?: string): Promise<void> {
+  const turn = async (old: Uint8Array, name: string | null) => {
+    const bytes = isSealed(old) ? await openSealedFile(old) : old;
+    const opened = name === null ? null : await openSealedName(name);
+    return key ? { bytes: await sealFileWith(key, bytes), name: opened === null ? null : await sealNameWith(key, opened) } : { bytes, name: opened };
+  };
+  await convertLocalVersions(id, (old, name) => turn(old, name).catch(() => ({ bytes: old, name }))).catch(() => undefined);
+}
+
+/** Once the copy here (it was `linked`) has become an encrypted or an ordinary one, or has another key: the versions it keeps go the same way. */
+async function versionsFollow(linked: SavedInfo | undefined, now: SavedInfo): Promise<void> {
+  if (!linked || (!!linked.encrypted === !!now.encrypted && linked.wrappedKey === now.wrappedKey)) return;
+  await turnVersions(now.id, now.encrypted ? now.wrappedKey : undefined);
+  // An ordinary document is in no encrypted folder: it was moved out first, and the account says to where.
+  if (!now.encrypted && isEncryptedFolder(now.folderId)) await setSavedFolder(now.id, null);
 }
 
 /** A document in the account, as `openFromCloud` takes it. */
@@ -402,19 +458,27 @@ export async function openFromCloud(cloud: { id: string; name: string; updatedAt
     if (saved) return { ...saved, usedBrowserCopy: false };
     throw error;
   }
+  const turned = await turnedThere(linked, new Uint8Array(bytes), cloud.wrappedKey);
+  if (turned === 'locked') throw new LockedError();
+  const cloudName = turned.decrypt ? await openSealedName(cloud.name).catch(() => cloud.name) : cloud.name; // listed before it was decrypted, maybe
   // A sealed file (an encrypted folder's) is stored before it is opened: the early way hands over bytes before they are stored.
   if (options.early && !isSealed(new Uint8Array(bytes))) {
     const id = linked?.id ?? crypto.randomUUID();
     // Renamed here with the account not told yet: that name stays (see `SavedInfo.nameUnsent`), as it does in the copy written below.
-    const name = linked?.nameUnsent ? linked.name : cloud.name;
+    // (Of a copy that was encrypted, opened: see `turnedThere`.)
+    const name = linked?.nameUnsent ? await openSealedName(linked.name).catch(() => cloudName) : cloudName;
     // The save gets its own bytes: opening hands the others to the worker, which empties them.
-    const stored = saveFromCloud({ id, name: cloud.name, bytes: bytes.slice(0), owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt });
+    const stored = saveFromCloud({ id, name: cloudName, bytes: bytes.slice(0), owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...turned }).then(async (saved) => {
+      await versionsFollow(linked, saved);
+      return saved;
+    });
     stored.catch(() => {});
     const updatedAt = Date.now();
     const info: SavedInfo = { id, name, size: bytes.byteLength, updatedAt, ...(owner !== undefined && { owner }), cloudId: cloud.id, cloudSyncedAt: updatedAt, ...(cloud.updatedAt !== undefined && { cloudUpdatedAt: cloud.updatedAt }) };
     return { info, bytes, usedBrowserCopy: false, stored };
   }
-  const info = await saveFromCloud({ id: linked?.id, name: cloud.name, bytes, owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...(cloud.wrappedKey ? { wrappedKey: cloud.wrappedKey } : {}) });
+  const info = await saveFromCloud({ id: linked?.id, name: cloudName, bytes, owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...turned });
+  await versionsFollow(linked, info);
   // Stored as it came; opened for whoever is opening it (an encrypted document's, while its folder is unlocked).
   if (info.encrypted) return { info: await openInfo(info), bytes: (await openSealedFile(new Uint8Array(bytes))).slice().buffer as ArrayBuffer, usedBrowserCopy: false };
   return { info, bytes, usedBrowserCopy: false };
@@ -435,9 +499,35 @@ async function keepEncrypted(localId: string, host: MergeHost): Promise<Uploaded
   if (!isUnlocked()) throw new Error(t('encryption.conflictLocked'));
   const saved = await getSaved(localId);
   if (!saved) throw new Error(t('app.noLongerSaved'));
-  await saveSaved({ id: localId, name: saved.info.name, bytes: new Uint8Array(saved.bytes), wrappedKey: await newKey() });
+  const now = await saveSaved({ id: localId, name: saved.info.name, bytes: new Uint8Array(saved.bytes), wrappedKey: await newKey() });
+  await versionsFollow(saved.info, now);
   // Sent again, now sealed: the account's copy has moved on, so it goes as a conflicted copy (no merge: one of them is sealed).
   return uploadToCloud(localId, false, host, 0);
+}
+
+/**
+ * An encrypted copy with changes of its own, whose document was decrypted elsewhere since it was last synced: it becomes an ordinary one too,
+ * changes, name and versions, to be merged and sent like any other. Sent sealed, it would be a second document nobody asked for. False,
+ * having changed nothing, when the account's is still encrypted (or can't be asked).
+ */
+async function followDecrypted(localId: string, cloudId: string): Promise<boolean> {
+  const cloud = (await listDocuments().catch(() => [])).find((d) => d.id === cloudId);
+  if (!cloud || cloud.encrypted) return false;
+  // Again if it is saved meanwhile (it may be open, and typed in).
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const linked = await getSavedInfo(localId);
+    if (!linked?.encrypted) return !!linked;
+    if (!(await opens(linked.wrappedKey))) throw new LockedError(); // it waits here, unsent, until it is unlocked
+    const saved = await getSaved(localId);
+    if (!saved) return false;
+    await turnVersions(localId); // while the copy still has their key
+    const now = await decryptSaved(localId, saved.info.updatedAt, { name: saved.info.name, bytes: new Uint8Array(saved.bytes), ...(saved.info.journal && { journal: saved.info.journal }) });
+    if (!now) continue;
+    knowOrdinary(cloudId);
+    await versionsFollow(linked, now);
+    return true;
+  }
+  return false;
 }
 
 /** The name of a conflicted copy: an encrypted document's is opened, marked and sealed again. */

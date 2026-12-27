@@ -238,6 +238,58 @@ test('a sync reports what it found and each step as it goes', async () => {
   assert.deepEqual(steps, ['account', 'folder', 'compare', 'apply 0/2 Notes/one.md', 'apply 1/2 two.txt']);
 });
 
+test('a first sync says which file or document it reads all the way, so a long one is never taken for stuck', async () => {
+  const s = setup();
+  for (let i = 0; i < 40; i++) s.add(`Notes/n${i}.md`, `text ${i}`);
+  // Files of this computer's own, which each new document may belong to.
+  for (let i = 0; i < 40; i++) s.folder.put(`mine ${i}.md`, `my own ${i}`);
+  // Each download and each read takes 20 seconds; a sync is stuck when it says the same for ten minutes (`syncStuck`).
+  let now = 0;
+  let since = 0;
+  let step = '';
+  let longest = 0;
+  const slow = <A extends unknown[], R>(run: (...args: A) => Promise<R>) => (...args: A): Promise<R> => {
+    now += 20;
+    longest = Math.max(longest, now - since);
+    return run(...args);
+  };
+  s.cloud.download = slow(s.cloud.download);
+  s.folder.disk.read = slow(s.folder.disk.read);
+  const report = await syncVault(s.host, {
+    progress: (p) => {
+      if (`${p.phase} ${p.path}` !== step) [step, since] = [`${p.phase} ${p.path}`, now];
+    },
+  });
+  assert.deepEqual([report.downloaded, report.created, report.errors.length], [40, 40, 0]);
+  assert.ok(now > 1200, 'longer in all than a stuck sync is given');
+  assert.ok(longest <= 60, `${longest} s without a word`);
+});
+
+test('a sync begun again says so for documents under names it doesn\u2019t know too, whose files are there already', async () => {
+  const s = setup();
+  s.host.codec = { ...codec, kept: (name) => name.endsWith('.md') || name.endsWith('.txt'), mapped: (name) => name.endsWith('.env') };
+  const kinds: Record<string, { at: number; text: boolean }> = {};
+  for (let i = 0; i < 40; i++) {
+    const id = s.add(`c${i}.env`, `KEY=${i}`);
+    kinds[id] = { at: s.docs.get(id)!.updatedAt, text: true };
+    s.folder.put(`c${i}.env.txt`, `KEY=${i}`);
+  }
+  // As a first sync that was let go of leaves it: it knows which are text, and has no links.
+  await s.host.memory.save(JSON.stringify({ version: 1, account: 'u1', entries: [], mapped: { kinds, away: {} } }));
+  let quietFor = 0;
+  let longest = 0;
+  let step = '';
+  const { download } = s.cloud;
+  s.cloud.download = (id) => ((longest = Math.max(longest, ++quietFor)), download(id));
+  const report = await syncVault(s.host, {
+    progress: (p) => {
+      if (`${p.phase} ${p.path}` !== step) [step, quietFor] = [`${p.phase} ${p.path}`, 0];
+    },
+  });
+  assert.deepEqual([report.linked, report.errors.length], [40, 0]);
+  assert.equal(longest, 1, 'each download is told of');
+});
+
 test('a sync that fails five files in a row gives up and says so', async () => {
   const s = setup();
   for (let i = 0; i < 12; i++) s.add(`f${i}.txt`, 'x');

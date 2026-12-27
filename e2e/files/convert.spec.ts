@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MOD, expect, test } from './fixtures';
+import { setClipboard } from '../editing/helpers';
 import { blankWith, buildPng, convertTo, dropFile, formatLabel, hasItem, importFile, menuContents, status, text, waitForOpen, waitForSaved } from './helpers';
 
 test('Convert To lists every format in groups, with the current one disabled', async ({ app }) => {
@@ -83,6 +84,45 @@ test('Plain Text asks first, and Cancel keeps the document as it was', async ({ 
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toBeHidden();
   expect(await formatLabel(page)).toBe('Word Document');
+});
+
+test('Plain Text keeps the document as it was in Version History, with what was changed last, in a long one saved a moment ago too', async ({ app, page, context }) => {
+  test.setTimeout(120_000);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await app.blank();
+  // Over 8,000 characters of words that don't compress to almost nothing: the plain text is then not much smaller than the document.
+  let seed = 7;
+  let long = '';
+  while (long.length < 9000) long += `${(seed = (seed * 48271) % 2147483647).toString(36)} `;
+  await setClipboard(page, { text: long });
+  await app.press(`${MOD}+v`);
+  await expect.poll(async () => (await app.text()).length).toBeGreaterThan(8900);
+  await waitForSaved(page);
+  // Saved again: this keeps the first save as a version, so the rules would keep no other for ten minutes.
+  await app.press('Enter');
+  await app.type('Second');
+  await expect.poll(() => app.text()).toContain('Second');
+  await waitForSaved(page);
+  await page.waitForTimeout(2500);
+  // The latest changes: bold, a table and a picture, and no pause for a save.
+  await app.press('Enter');
+  const picture = `data:image/png;base64,${buildPng(8, 8).toString('base64')}`;
+  await setClipboard(page, { text: 'LATEST', html: `<p><b>LATEST</b></p><table><tr><td>one</td><td>two</td></tr></table><p><img src="${picture}" width="8" height="8"></p>` });
+  await app.press(`${MOD}+v`);
+  await expect.poll(() => app.text()).toContain('LATEST');
+  await convertTo(app, 'Plain Text (.txt)', 'Plain Text');
+
+  await app.menu('File', 'Version History');
+  const row = page.locator('.wm-history-row').first();
+  await expect(row).toContainText('Before converting to plain text');
+  await row.getByRole('button', { name: 'Open as New Document' }).click();
+  await expect.poll(() => formatLabel(page), { timeout: 20_000 }).toBe('Word Document');
+  await app.ready();
+  const markdown = await page.evaluate(() => (window as unknown as { golem: { doc: { markdown(): Promise<string> } } }).golem.doc.markdown());
+  expect(markdown).toContain('Second');
+  expect(markdown).toContain('**LATEST**');
+  expect(markdown).toMatch(/\|\s*one\s*\|\s*two\s*\|/);
+  expect(markdown).toMatch(/!\[|<img/);
 });
 
 test('Cancel on the Plain Text question leaves a workbook in the spreadsheet editor', async ({ app, page }) => {

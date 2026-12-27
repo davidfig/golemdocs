@@ -31,6 +31,8 @@ export interface PaneView {
   title?(): string;
   /** Its title without what the window bar's chip beside it shows (a document's name without its extension, see WindowBar.chip). */
   shortTitle?(): string;
+  /** It shows nothing now (a document pane whose document was closed), so there is nothing to name. */
+  empty?(): boolean;
   /** Entries of its own at the top of its tab's menu (a document's Convert To). */
   menu?(): PopupItem[];
   /** Whether its title can be renamed in place, from its tab (double-click, or F2): a document's name. */

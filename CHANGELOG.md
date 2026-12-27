@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.71.3 - Unreleased
+
+### Fixed
+
+- In the Mac app with the title bar hidden, the bar above the page no longer says “Document .docx” when no document is open.
+
 ## 0.71.2 - 2026-12-27
 
 ### Changed

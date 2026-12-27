@@ -445,6 +445,11 @@ export class DocumentSession implements PaneSession {
     return this.doc.none || !this.doc.name ? t('panes.kind.document') : this.doc.name;
   }
 
+  /** Nothing is open in it (File › Close). */
+  empty(): boolean {
+    return !!this.doc.none;
+  }
+
   /** Its name without the extension, as the title row shows it beside the format chip, which shows a text file's own (".py") too. */
   shortTitle(): string {
     return this.doc.none || !this.doc.name ? this.title() : stem(this.doc.name);

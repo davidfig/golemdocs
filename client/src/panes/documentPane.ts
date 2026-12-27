@@ -18,6 +18,8 @@ export interface DocumentSession {
   title(): string;
   /** Its name without the extension, as the title row shows it beside the format chip. */
   shortTitle(): string;
+  /** Nothing is open in it (File › Close). */
+  empty(): boolean;
   /** Gives the document the keyboard. */
   focus(): boolean;
   /** Its F6 stops (a workbook's formula bar, cells and sheet tabs; a page's bar and frame; the text). */
@@ -81,6 +83,7 @@ export function registerDocumentPane(sessions: DocumentSessions): void {
           return name;
         },
         shortTitle: () => session().shortTitle(),
+        empty: () => session().empty(),
         menu: () => sessions.menu?.(session().id) ?? [],
         renamable: () => sessions.renamable(session().id),
         rename: (name) => sessions.rename(session().id, name),

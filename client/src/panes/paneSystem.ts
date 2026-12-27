@@ -662,6 +662,10 @@ export class PaneSystem {
         this.dragsWindow(chrome.header, atTop);
         this.dragsWindow(chrome.tabs, atTop);
         this.drawHeader(group, chrome, shown);
+        // The only document pane, with nothing open: its header stays (it holds the account), naming nothing, as the title row does. Beside
+        // another document, or with other tabs, the name tells it from them.
+        const own = group.panes.filter((p) => this.isAvailable(p));
+        chrome.tabs.hidden = own.length === 1 && titled(own[0]) && titledShown.length < 2 && !!this.frames.get(own[0].id)?.view?.empty?.();
       }
       for (const pane of group.panes) {
         const frame = this.frames.get(pane.id)!;

@@ -466,6 +466,7 @@ export class Chrome {
     this.nativeMenu?.schedule();
     this.syncFormatBox();
     this.syncButton.update(this.state.sync);
+    this.syncButton.el.hidden = this.state.nothingOpen;
     this.accountButton.update(this.state.sync, this.state.subscription);
     const name = this.state.documentName;
     this.docTitle.show(displayDocumentName(name, this.state.kind), this.state.renamable);
@@ -2308,6 +2309,8 @@ export class Chrome {
         const kind = documentKind(s);
         chip.set(kind);
         chip.el.disabled = this.converting || s.nothingOpen;
+        // With nothing open there is no format (nor save state) to show, wherever it is: beside the name, or in a pane's header.
+        chip.el.hidden = s.nothingOpen;
         const tip = FORMATS[kind].editable ? t('chrome.formatBox.editableTip') : t('chrome.formatBox.readOnlyTip');
         chip.el.title = `${FORMATS[kind].label}\n${tip}`;
       },

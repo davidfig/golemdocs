@@ -26,6 +26,9 @@
 .wm-pane-divider[hidden],
 .wm-pane-drop[hidden],
 .wm-pane-actions[hidden],
+.wm-pane-tabs[hidden],
+.wm-pane-header > .wm-format-chip[hidden],
+.wm-pane-window > .wm-sync[hidden],
 .wm-pane-switcher[hidden] {
   display: none;
 }

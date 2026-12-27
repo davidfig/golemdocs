@@ -209,3 +209,22 @@ test("hidden, a document tab's menu has Convert To", async ({ app, page }) => {
   await page.getByRole('menuitem', { name: /^Markdown/ }).click();
   await expect.poll(() => page.evaluate(() => window.golem.state().kind)).toBe('md');
 });
+
+test('hidden, with nothing open: the header names no document and shows no format or save state, only the account; a new document has them again', async ({ app, page }) => {
+  await macShell(page, true);
+  await newDocument(app);
+  const headers = page.locator('.wm-pane-header:not([hidden])');
+  await expect(headers.locator('.wm-format-chip')).toBeVisible();
+  await app.run('file.close');
+  await expect(page.locator('.wm-nothing-open')).toBeVisible();
+  await app.idle();
+  await expect(headers.locator('.wm-format-chip:visible')).toHaveCount(0);
+  await expect(headers.locator('.wm-sync:visible')).toHaveCount(0);
+  await expect(headers.locator('.wm-pane-tab:visible', { hasText: 'Document' })).toHaveCount(0);
+  await expect(headers.locator('.wm-account')).toHaveCount(1);
+  await app.run('file.new');
+  await expect(page.locator('.wm-nothing-open')).toBeHidden();
+  await expect(headers.locator('.wm-format-chip')).toBeVisible();
+  await expect(headers.locator('.wm-sync')).toBeVisible();
+  await expect(headers.locator('.wm-pane-tab:visible', { hasText: 'Document' })).toHaveCount(1);
+});

@@ -532,12 +532,21 @@ for (const early of [true, false]) {
 for (const [what, kept] of [['a newer version', false], ['the encrypted one', true]] as const)
   test(`already on screen when ${what} lands in the copy: the copy is what is on screen, so the next save meets the newer one in the account`, async () => {
     const copy = await local.saveFromCloud({ name: 'Tax.docx', bytes: new Uint8Array([4]), owner: 'u', cloudId: 'c1', cloudUpdatedAt: 4 });
-    file = new Uint8Array(3 << 20).fill(7); // big: stored in chunks, which takes long enough for the other to be written first
-    const opened = await openFromCloud({ id: 'c1', name: 'Tax.docx', updatedAt: 5 }, 'u', { early: true });
-    assert.equal(opened.bytes.byteLength, file.length);
-    if (kept) await justEncrypted(copy.id);
-    else await local.saveFromCloud({ id: copy.id, name: 'Tax.docx', bytes: new Uint8Array([6]), owner: 'u', cloudId: 'c1', cloudUpdatedAt: 6 });
-    await opened.stored;
+    file = new Uint8Array(3 << 20).fill(7); // big: stored in pieces, which are hashed first: held there until the other is written
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let written!: () => void;
+    const other = new Promise<void>((resolve) => (written = resolve));
+    crypto.subtle.digest = (algorithm, data) => other.then(() => digest(algorithm, data));
+    try {
+      const opened = await openFromCloud({ id: 'c1', name: 'Tax.docx', updatedAt: 5 }, 'u', { early: true });
+      assert.equal(opened.bytes.byteLength, file.length);
+      if (kept) await justEncrypted(copy.id);
+      else await local.saveFromCloud({ id: copy.id, name: 'Tax.docx', bytes: new Uint8Array([6]), owner: 'u', cloudId: 'c1', cloudUpdatedAt: 6 });
+      written();
+      await opened.stored;
+    } finally {
+      crypto.subtle.digest = digest;
+    }
     const saved = (await local.getSaved(copy.id))!;
     assert.deepEqual([saved.info.cloudUpdatedAt, saved.bytes.byteLength, new Uint8Array(saved.bytes)[0]], [5, file.length, 7]);
     assert.equal(!!saved.info.encrypted, kept);

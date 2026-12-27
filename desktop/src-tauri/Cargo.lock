@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "golemdocs-desktop"
-version = "0.68.1"
+version = "0.71.2"
 dependencies = [
  "objc2-app-kit",
  "reqwest",

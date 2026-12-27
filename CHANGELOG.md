@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Opening an “On this device” version of an encrypted document from File › Version History makes an encrypted document. It used to make one that wasn’t encrypted, and send it to your account that way.
 - In the Mac app with the title bar hidden, the bar above the page no longer says “Document .docx” when no document is open.
 - File › Version History shows the names you gave the versions of an encrypted document, instead of scrambled text. A name whose key you haven’t entered shows as “Encrypted name”.
 

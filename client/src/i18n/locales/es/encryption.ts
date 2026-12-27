@@ -17,6 +17,7 @@ export const encryption: Partial<Messages> = {
   'encryption.unlockIntro': 'Tienes una sola clave de cifrado, que desbloquea todo lo que has cifrado. Tu gestor de contraseñas puede rellenarla.',
   'encryption.versionIntro': 'Esta versión está cifrada. Introduce la clave de cifrado que usabas cuando se guardó.',
   'encryption.versionLocked': 'necesita la clave de cifrado que usabas cuando se guardó.',
+  'encryption.copyLocked': 'el documento está cifrado. Desbloquea primero tus documentos cifrados.',
   'encryption.existingTitle': 'Introduce tu clave de cifrado',
   'encryption.existingIntro': 'Ya tienes una clave de cifrado. Es una sola clave para todo lo que cifras, no una por cada documento o carpeta. Introdúcela para continuar. Tu gestor de contraseñas puede rellenarla.',
   'encryption.keyLabel': 'Clave de cifrado',

@@ -17,6 +17,7 @@ export const encryption = {
   'encryption.unlockIntro': 'You have one encryption key, and it unlocks everything you’ve encrypted. Your password manager can fill it in.',
   'encryption.versionIntro': 'This version is encrypted. Enter the encryption key you were using when it was saved.',
   'encryption.versionLocked': 'it needs the encryption key you were using when it was saved.',
+  'encryption.copyLocked': 'the document is encrypted. Unlock your encrypted documents first.',
   'encryption.existingTitle': 'Enter Your Encryption Key',
   'encryption.existingIntro': 'You already have an encryption key. It’s one key for everything you encrypt, not one for each document or folder. Enter it to continue. Your password manager can fill it in.',
   'encryption.keyLabel': 'Encryption key',

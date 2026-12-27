@@ -23,9 +23,9 @@ import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
 import { navGo, navTargets } from './navHistory.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
-import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
+import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, opens, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
 import { isSealed, isSealedName } from '@golemdocs/ops';
-import { crossesEncryption, setEncryptionHost, showUnlock, showUnlockVersion } from './encryption/ui.ts';
+import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
 import { cloudAtLeast, conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
 import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
@@ -8844,6 +8844,28 @@ function historyTarget(): HistoryTarget | null {
   return { localId: session.doc.localId, cloudId: account ? (local?.cloudId ?? null) : null };
 }
 
+/**
+ * Where a document made from a version kept here goes, and its key, when the version's document is encrypted, or in an encrypted folder: encrypted
+ * too and beside it, as the account does (`restoreCloudVersion`), or a readable copy would be kept here and sent to the account
+ * (docs/encrypted-folders.md). Nothing for an ordinary document. Asks for the key if it is locked, and throws if it stays so.
+ */
+async function besideEncrypted(target: HistoryTarget): Promise<{ wrappedKey?: string; folderId?: string }> {
+  const before = await getSavedInfo(target.localId!);
+  if (!before) throw new Error(t('history.gone')); // deleted meanwhile
+  // It may have been encrypted, or moved, on another device since the last look. With no answer soon (offline, a poor connection), what is known here
+  // decides. Deleted there, its copy here goes with the look: the version, read already, still opens.
+  if (target.cloudId) await Promise.race([refreshLibrary().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5000))]);
+  const from = (await getSavedInfo(target.localId!)) ?? before;
+  const entry = library.entries.find((e) => e.local?.id === from.id);
+  const folderId = (entry ? folderOf(entry, library.folders) : from.folderId) ?? undefined;
+  const wrappedKey = (target.cloudId ? encryptedDocumentKey(target.cloudId) : null) ?? (from.encrypted ? from.wrappedKey : undefined);
+  if (!wrappedKey && !isEncryptedFolder(folderId)) return {};
+  // In an encrypted folder without a key of its own (not converted yet), the new document gets one as it is saved (storage/local.ts).
+  const open = wrappedKey ? (await opens(wrappedKey)) || ((await showUnlock()) && (await opens(wrappedKey))) : await ensureKey();
+  if (!open) throw new Error(t('encryption.copyLocked'));
+  return { ...(wrappedKey ? { wrappedKey } : {}), ...(folderId ? { folderId } : {}) };
+}
+
 /** Makes a new document from a kept version and opens it; the document the version is of stays as it is. */
 async function openVersion(entry: HistoryEntry): Promise<string> {
   const target = historyTarget();
@@ -8853,7 +8875,7 @@ async function openVersion(entry: HistoryEntry): Promise<string> {
     const made = await restoreFromAccount(target, entry, name);
     await refreshLibrary();
     void openCloud(made.id);
-    return made.name;
+    return name; // `made.name` is as the account keeps it: sealed, for an encrypted document
   }
   const read = () => deviceVersionBytes(target.localId!, entry.version);
   const bytes = await read().catch(async (error: unknown) => {
@@ -8865,11 +8887,11 @@ async function openVersion(entry: HistoryEntry): Promise<string> {
     });
   });
   if (!bytes) throw new Error(t('history.gone'));
-  const info = await saveSaved({ name, bytes, owner: account?.id });
+  const info = await saveSaved({ name, bytes, owner: account?.id, ...(await besideEncrypted(target)) });
   library.putLocal(info);
   if (account) scheduleUpload(info.id);
   openSource(`local:${info.id}`);
-  return info.name;
+  return name;
 }
 
 const versionHistoryDialog = new VersionHistoryDialog({

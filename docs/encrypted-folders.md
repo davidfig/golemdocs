@@ -164,6 +164,9 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   opens with it (while locked, if it names the key); a readable file starting `GDE1`, or a name starting `gde1.`, is sealed like any other.
 - **A readable copy of a document encrypted elsewhere** that has changes of its own (another device, offline) is encrypted here with a key
   of its own and sent as an encrypted conflicted copy (`keepEncrypted`, `library.ts`); while locked it stays here, unsent.
+- **A document made from a version** of an encrypted one is encrypted too, with the same item key and in the same folder, whether the account
+  makes it (`restore`, `documents.ts`) or this browser does (`openVersion` and `besideEncrypted`, `main.ts`, which looks at the account's list first; one
+  encrypted on another device is not known to be while the account can't be reached).
 - **An older version never replaces a newer copy** (`notOlder`, `local.ts`, checked in the transaction that writes): a download that was on its
   way while the document was encrypted here would put a readable copy back over the sealed one.
 - **An encrypted copy of a document decrypted elsewhere** becomes an ordinary one when the account's version comes in (`turnedThere`,

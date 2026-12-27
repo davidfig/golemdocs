@@ -399,6 +399,11 @@ for (const locked of [false, true])
 async function encryptOpenDocument(page: Page, app: App): Promise<string> {
   await app.menu('File', 'Encryption', 'Encrypt document…');
   await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
+  return saveNewKey(page);
+}
+
+/** The first key: shown, saved and pasted back. Its text. */
+async function saveNewKey(page: Page): Promise<string> {
   const setup = page.getByRole('dialog', { name: 'Your Encryption Key' });
   const key = (await setup.locator('.wm-encryption-key').textContent())!;
   await setup.getByLabel('Paste the key again to confirm you saved it').fill(key);
@@ -478,5 +483,149 @@ test('a version kept here under an earlier encryption key opens from Version His
   await expect(page).toHaveTitle(/^Document1 \(.+\)/, { timeout: 15_000 });
   await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('written under the first key');
   await other.close();
+  await context.close();
+});
+
+test('a version of an encrypted document opened as a new document is encrypted too, here and in the account', async ({ browser }) => {
+  const { page, app, context } = await newPerson(browser, 'encrypted-version-copy');
+  await app.blank();
+  await app.type('kept private');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(1);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  const key = await encryptOpenDocument(page, app);
+  await expect.poll(async () => (await cloudDocs(page))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('kept private');
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  const [original] = await cloudDocs(page);
+  await app.menu('File', 'Version History…');
+  const history = page.getByRole('dialog', { name: 'Version History' });
+  await history.getByRole('textbox', { name: 'Name this version' }).fill('First');
+  await history.getByRole('button', { name: 'Save Version' }).click();
+  await history.locator('.wm-history-row', { hasText: 'On this device' }).last().getByRole('button', { name: /^Open as New Document/ }).click();
+  await expect(history).toHaveCount(0, { timeout: 15_000 });
+  await expect(page).toHaveTitle(/^Document1 \(.+\)/, { timeout: 15_000 });
+  await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('kept private');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(2);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  // What the account got: its name and its file sealed.
+  const made = (await cloudDocs(page)).find((d) => d.id !== original!.id)!;
+  const file = await (await page.request.get(`/api/documents/${made.id}`)).body();
+  expect({ name: made.name.slice(0, 5), file: file.subarray(0, 4).toString('latin1') }).toEqual({ name: 'gde1.', file: 'GDE1' });
+  // Said by its readable name, and locked like any other encrypted document after a reload.
+  await expect(page.locator('body')).not.toContainText('gde1.');
+  await page.reload();
+  await expect(page.getByRole('dialog', { name: 'Unlock Encrypted Documents' })).toBeVisible({ timeout: 30_000 });
+  await unlockWith(page, key);
+  await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('kept private');
+  // The account's own version of the first document does the same.
+  await page.goto(`?doc=cloud:${original!.id}`);
+  await expect(page.getByRole('dialog', { name: 'Unlock Encrypted Documents' })).toBeVisible({ timeout: 30_000 });
+  await unlockWith(page, key);
+  await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('kept private');
+  await app.menu('File', 'Version History…');
+  await history.locator('.wm-history-row', { hasText: 'In your account' }).first().getByRole('button', { name: /^Open as New Document/ }).click();
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(3);
+  expect((await cloudDocs(page)).every((d) => d.name.startsWith('gde1.'))).toBe(true);
+  await expect(history).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator('body')).not.toContainText('gde1.');
+  await context.close();
+});
+
+test('a version of a document in an encrypted folder opens as a new document beside it, encrypted', async ({ browser }) => {
+  const { page, app, context } = await newPerson(browser, 'encrypted-version-folder');
+  const dashboard = page.locator('.wm-dashboard');
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'Open…');
+  await dashboard.getByRole('button', { name: 'New folder', exact: true }).click();
+  const field = dashboard.getByRole('textbox', { name: 'Folder name' });
+  await field.fill('Taxes');
+  await field.press('Enter');
+  await dashboard.locator('article.wm-folder').filter({ hasText: 'Taxes' }).getByRole('button', { name: /Taxes/ }).click();
+  await dashboard.getByRole('button', { name: 'New document', exact: true }).first().click();
+  await app.type('kept private');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(1);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  await page.locator('.wm-files-folder', { hasText: 'Taxes' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Encrypt folder…' }).click();
+  await page.getByRole('dialog', { name: 'Encrypt “Taxes”?' }).getByRole('button', { name: 'Encrypt' }).click();
+  await saveNewKey(page);
+  await expect.poll(async () => (await cloudDocs(page))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => app.text().catch(() => ''), { timeout: 15_000 }).toContain('kept private');
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  await app.menu('File', 'Version History…');
+  const history = page.getByRole('dialog', { name: 'Version History' });
+  await history.getByRole('textbox', { name: 'Name this version' }).fill('First');
+  await history.getByRole('button', { name: 'Save Version' }).click();
+  await history.locator('.wm-history-row', { hasText: 'On this device' }).last().getByRole('button', { name: /^Open as New Document/ }).click();
+  await expect(history).toHaveCount(0, { timeout: 15_000 });
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(2);
+  const docs = (await (await page.request.get('/api/documents')).json()) as { name: string; folderId: string | null }[];
+  expect(docs.every((d) => d.name.startsWith('gde1.'))).toBe(true);
+  expect(docs[0]!.folderId).toBeTruthy();
+  expect(docs[1]!.folderId).toBe(docs[0]!.folderId);
+  await context.close();
+});
+
+test('a version kept here of a document encrypted on another device meanwhile opens as an encrypted document, beside it', async ({ browser }) => {
+  const person = await newPerson(browser, 'encrypted-version-elsewhere');
+  const { page, app, context } = person;
+  await app.blank();
+  await app.type('kept private');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(1);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  const [doc] = await cloudDocs(page);
+  await app.menu('File', 'Version History…');
+  const history = page.getByRole('dialog', { name: 'Version History' });
+  await history.getByRole('textbox', { name: 'Name this version' }).fill('First');
+  await history.getByRole('button', { name: 'Save Version' }).click();
+  await expect(history.locator('.wm-history-row', { hasText: 'On this device' }).first()).toBeVisible();
+
+  // Another device encrypts it, and moves it into a folder, while this one is offline (it is refused while the document is open here online).
+  await context.setOffline(true);
+  const other = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  await signInAs(other, person.email);
+  const second = await other.newPage();
+  await second.goto(`?doc=cloud:${doc!.id}`);
+  const b = new App(second);
+  await expect.poll(() => b.text().catch(() => ''), { timeout: 30_000 }).toContain('kept private');
+  const key = await encryptOpenDocument(second, b);
+  await expect.poll(async () => (await cloudDocs(second))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(true);
+  const headers = { origin: CLIENT_ORIGIN };
+  const folder = { id: crypto.randomUUID() as string, name: 'Papers', parentId: null, createdAt: Date.now(), updatedAt: Date.now() };
+  const made = await second.request.put('/api/folders', { headers, data: { folders: [folder] } });
+  expect(made.ok(), await made.text()).toBe(true);
+  const moved = await second.request.patch(`/api/documents/${doc!.id}`, { headers, data: { folderId: folder.id } });
+  expect(moved.ok(), await moved.text()).toBe(true);
+
+  await context.setOffline(false);
+  await history.locator('.wm-history-row', { hasText: 'On this device' }).first().getByRole('button', { name: /^Open as New Document/ }).click();
+  await unlockWith(page, key);
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBeGreaterThan(1);
+  await page.waitForTimeout(3000); // anything else on its way
+  const docs = (await (await page.request.get('/api/documents')).json()) as { name: string; folderId: string | null }[];
+  expect(docs.map((d) => d.name.slice(0, 5))).toEqual(docs.map(() => 'gde1.'));
+  expect(docs.map((d) => d.folderId)).toEqual(docs.map(() => folder.id));
+  await other.close();
+  await context.close();
+});
+
+test('a version kept here opens as a new document although its document was deleted on another device meanwhile', async ({ browser }) => {
+  const { page, app, context } = await newPerson(browser, 'version-of-deleted');
+  await app.blank();
+  await app.type('worth keeping');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(1);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  const [doc] = await cloudDocs(page);
+  await app.menu('File', 'Version History…');
+  const history = page.getByRole('dialog', { name: 'Version History' });
+  await history.getByRole('textbox', { name: 'Name this version' }).fill('First');
+  await history.getByRole('button', { name: 'Save Version' }).click();
+  await expect(history.locator('.wm-history-row', { hasText: 'On this device' }).first()).toBeVisible();
+  const deleted = await page.request.delete(`/api/documents/${doc!.id}`, { headers: { origin: CLIENT_ORIGIN } });
+  expect(deleted.ok(), await deleted.text()).toBe(true);
+  await history.locator('.wm-history-row', { hasText: 'On this device' }).first().getByRole('button', { name: /^Open as New Document/ }).click();
+  await expect(history).toHaveCount(0, { timeout: 15_000 });
+  await expect(page).toHaveTitle(/^Document1 \(.+\)/, { timeout: 15_000 });
+  await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('worth keeping');
   await context.close();
 });

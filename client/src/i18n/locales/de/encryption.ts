@@ -17,6 +17,7 @@ export const encryption: Partial<Messages> = {
   'encryption.unlockIntro': 'Du hast einen einzigen Verschlüsselungsschlüssel, und er entsperrt alles, was du verschlüsselt hast. Dein Passwortmanager kann ihn ausfüllen.',
   'encryption.versionIntro': 'Diese Version ist verschlüsselt. Gib den Verschlüsselungsschlüssel ein, den du beim Speichern dieser Version verwendet hast.',
   'encryption.versionLocked': 'Dafür ist der Verschlüsselungsschlüssel nötig, den du beim Speichern dieser Version verwendet hast.',
+  'encryption.copyLocked': 'Das Dokument ist verschlüsselt. Entsperre zuerst deine verschlüsselten Dokumente.',
   'encryption.existingTitle': 'Gib deinen Verschlüsselungsschlüssel ein',
   'encryption.existingIntro': 'Du hast bereits einen Verschlüsselungsschlüssel. Es ist ein Schlüssel für alles, was du verschlüsselst, nicht einer pro Dokument oder Ordner. Gib ihn ein, um fortzufahren. Dein Passwortmanager kann ihn ausfüllen.',
   'encryption.keyLabel': 'Verschlüsselungsschlüssel',

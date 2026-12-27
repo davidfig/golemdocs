@@ -17,6 +17,7 @@ export const encryption: Partial<Messages> = {
   'encryption.unlockIntro': '你只有一个加密密钥，它可以解锁你加密的一切。密码管理器可以为你填写。',
   'encryption.versionIntro': '此版本已加密。请输入保存它时你使用的加密密钥。',
   'encryption.versionLocked': '需要保存它时你使用的加密密钥。',
+  'encryption.copyLocked': '此文档已加密。请先解锁你的加密文档。',
   'encryption.existingTitle': '输入你的加密密钥',
   'encryption.existingIntro': '你已经有一个加密密钥。你加密的一切都使用这一个密钥，而不是每个文档或文件夹各有一个。输入它以继续。密码管理器可以为你填写。',
   'encryption.keyLabel': '加密密钥',

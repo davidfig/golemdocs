@@ -1117,7 +1117,7 @@ const editorLook = (page: Page) =>
     return { width: r.width, height: r.height, right: r.right, family: s.fontFamily, size: parseFloat(s.fontSize), weight: s.fontWeight, scrollHeight: el.scrollHeight };
   });
 
-test('the cell editor is in the cell\'s font, the size of the cell, and grows with what is typed', async ({ app, page }) => {
+test('the cell editor is in the cell\'s font, the size of the cell, and grows with what is typed', { tag: '@heavy' }, async ({ app, page }) => {
   await open(app, page);
   await clickCell(page, 3, 4);
   await expect.poll(async () => (await state(page)).active).toEqual({ row: 3, col: 4 });

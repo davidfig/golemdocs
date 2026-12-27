@@ -5,6 +5,8 @@
 ### Fixed
 
 - Opening an “On this device” version of an encrypted document from File › Version History makes an encrypted document. It used to make one that wasn’t encrypted, and send it to your account that way.
+- What you make from an encrypted document is encrypted too: a live PDF copy, a book converted to a document, pages converted to a picture or drawing, audio saved as a FLAC, the captions of a sound, and a picture or drawing put in a Markdown note. These used to be saved, and sent to your account, without encryption. A live PDF copy made before you encrypted its document stays as it was and is no longer updated.
+- The message that a version was opened as a new document is no longer red, as if something had gone wrong.
 - In the Mac app with the title bar hidden, the bar above the page no longer says “Document .docx” when no document is open.
 - File › Version History shows the names you gave the versions of an encrypted document, instead of scrambled text. A name whose key you haven’t entered shows as “Encrypted name”.
 

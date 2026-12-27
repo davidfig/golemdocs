@@ -1017,7 +1017,7 @@ function uncover(pane: string): void {
 }
 
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
-type OpenOptions = { ask?: OpenAsk; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean; /** The password of a PDF locked with one (asked for, or known from the document it opens in place of). */ pdfPassword?: string };
+type OpenOptions = { ask?: OpenAsk; /** A new document made from an encrypted one: the item key to save it with (`besideOpen`). */ wrappedKey?: string; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean; /** The password of a PDF locked with one (asked for, or known from the document it opens in place of). */ pdfPassword?: string };
 
 /** Documents renamed in a list while not open, by what each is opened as: one that was read before the rename still has an old name (`from`). */
 const renamedUnopened = new Map<string, { from: string[]; name: string; saved: boolean }>();
@@ -1074,7 +1074,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   }
   // A picture that was changed comes back as the same document, so its undo history goes on; any other opening starts afresh.
   if (!options.pictureEdit) session.pictureHistory = { undo: [], redo: [] };
-  const encrypted = isEncryptedFolder(options.localId ? null : newDocumentFolder) || (!!options.localId && isSealedCopy(options.localId));
+  const encrypted = isEncryptedFolder(options.localId ? null : newDocumentFolder) || !!options.wrappedKey || (!!options.localId && isSealedCopy(options.localId));
   // A new session for it, taking over what goes on from the one before (see `DocumentSession.next`), which is let go of. A changed
   // drawing keeps showing its old page until the new one is laid out, so nothing flashes in between.
   const keepPages = !!options.pictureEdit && source.kind === 'svg' && session.pages.length > 0;
@@ -1097,6 +1097,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     // (The same object: uploads of it go on, and one still being made in a shared folder gets its id once it is, `newInSharedFolder`.)
     shared: again ?? (from?.role === 'editor' || from?.role === 'viewer' ? { id: from.id, role: from.role, dirty: false, uploading: 0, error: null } : null),
     newFolder: options.localId ? null : newDocumentFolder,
+    ...(options.wrappedKey && { newKey: options.wrappedKey }),
     asked: ask,
     ...(ask.notice && { notice: ask.notice }),
     ...(ask.making && { making: ask.making }),
@@ -3881,7 +3882,7 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
       const journal = doc.journal && marked ? { session: doc.journal.session, seq, ...(absorbed && { absorbed }) } : undefined;
       // The undo steps go with the bytes they fit, so Undo still works when the document is next opened here (docs/undo-history.md).
       const undo = marked ? (await marked).undo : undefined;
-      const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: await bytes, owner, folderId, journal, undo, blank: doc.sharedOnce ? undefined : blank });
+      const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: await bytes, owner, folderId, ...(created && doc.newKey && { wrappedKey: doc.newKey }), journal, undo, blank: doc.sharedOnce ? undefined : blank });
       if (journal) {
         doc.journal!.saved(info.id, info.updatedAt, seq);
         for (const journalSession of absorbed ?? []) removeJournal(localStorage, info.id, journalSession);
@@ -4624,7 +4625,9 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
   button: (path) => scriptsApp.button(path),
   scriptReads: (path) => scriptsApp.reads(path),
   // A live export's document, laid out and written as Download writes its PDF (the open document is left alone).
-  async exportPdf(entry, bytes) {
+  async exportPdf(entry, bytes, into) {
+    // Made before the document was encrypted, the PDF is readable: it stays as it was then.
+    if (keptEncrypted(entry) && !keptEncrypted(into)) return null;
     const source = sourceFromFile(entry.name, bytes.slice().buffer);
     return source ? worker.exportCopy(source, 'pdf') : null;
   },
@@ -4818,15 +4821,17 @@ function sharedOwner(id: string): string {
  * the document changes. Asked again, it brings the copy that is already there up to date.
  */
 async function makeLivePdf(): Promise<void> {
+  const doc = session.doc;
   await saveNow();
+  if (session.doc !== doc) return; // another was opened meanwhile
   const entry = session.doc.localId ? library.entries.find((e) => e.local?.id === session.doc.localId) : undefined;
   if (!entry) return;
   const folderId = folderOf(entry, library.folders);
   const here = library.entries.filter((e) => e.local && folderOf(e, library.folders) === folderId);
   const [{ newLiveExport }, { isWdoc, readWdoc }] = await Promise.all([import('./live/stored.ts'), import('./formats/wdoc.ts')]);
-  // The copy made before, found by its source: made again now.
+  // The copy made before, found by its source: made again now. (A readable one of a document encrypted since is left as it is: see `exportPdf`.)
   const base = stem(entry.name);
-  for (const other of here.filter((e) => /\.pdf$/i.test(e.name))) {
+  for (const other of here.filter((e) => /\.pdf$/i.test(e.name) && (keptEncrypted(e) || !keptEncrypted(entry)))) {
     const bytes = await storedBytes(other).catch(() => null);
     if (!bytes || !isWdoc(new Uint8Array(bytes))) continue;
     const tag = (await readWdoc(new Uint8Array(bytes)).catch(() => null))?.extensions.pdf?.export;
@@ -4837,14 +4842,15 @@ async function makeLivePdf(): Promise<void> {
     return;
   }
   setStatus(t('live.export.making', { name: `${base}.pdf` }));
+  const beside = await besideOpen(doc);
   const stored = await storedBytes(entry);
-  if (!stored) return;
+  if (!stored || session.doc !== doc) return;
   const taken = new Set(here.map((e) => e.name.toLowerCase()));
   let name = `${base}.pdf`;
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n}).pdf`;
   // The source is named as a link in the same folder names it: by its name.
   const bytes = await newLiveExport(entry.name, await session.channel.convert('pdf'), new Uint8Array(stored), await newBlockBy());
-  const info = await saveSaved({ name, bytes, owner: account?.id, folderId: entry.local?.folderId ?? undefined });
+  const info = await saveSaved({ name, bytes, owner: account?.id, folderId: entry.local?.folderId ?? undefined, ...beside });
   library.putLocal(info);
   void refreshLibrary();
   if (account) scheduleUpload(info.id);
@@ -5369,6 +5375,9 @@ async function convertTo(to: DocumentKind): Promise<void> {
     // Another document opened while this one was saved: it is not the one to convert.
     if (!latest()) return;
   }
+  // What is made from an encrypted one is encrypted too.
+  const beside = keepBook ? await besideOpen(session.doc) : {};
+  if (!latest()) return;
   // One converted to plain text loses the rest: not before it is kept, as it is now. (What someone shared stays theirs, as it was.)
   if (!keepBook && convertLosesContent(from, to) && !session.doc.shared) {
     const losing = session.doc;
@@ -5394,7 +5403,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   const done = saving.then(async () => {
     const kept = keepBook && doc.localId ? ((await getSavedManifest(doc.localId).catch(() => null)) ?? (await getSaved(doc.localId).catch(() => null))) : null;
     const folderId = kept?.info.folderId;
-    return saveSaved({ id: keepBook ? undefined : (doc.localId ?? undefined), name, bytes: await bytes, owner: account?.id, folderId, blank: doc.sharedOnce ? undefined : blank });
+    return saveSaved({ id: keepBook ? undefined : (doc.localId ?? undefined), name, bytes: await bytes, owner: account?.id, folderId, ...beside, blank: doc.sharedOnce ? undefined : blank });
   });
   saving = done.catch(() => null);
   let info: SavedInfo;
@@ -5474,11 +5483,12 @@ async function convertToPicture(to: 'png' | 'jpeg' | 'webp' | 'gif'): Promise<vo
     const name = stem(session.doc.name) + FORMATS[to].extensions[0];
     const latest = openTicket();
     const bytes = await encodeCanvas(canvas, to);
+    const { wrappedKey } = await besideOpen(doc);
     const was = session.id;
     if (!latest() || !backInto(pane)) return blankStays(doc);
     const notice = layout.count < session.pages.length ? t('app.pictureShortened', { name, count: layout.count }) : t('app.convertedToPicture', { name });
     newDocumentFolder = folderOfDocument(session.doc);
-    open({ kind: 'image', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice, making: doc.making, blank: doc.blank } });
+    open({ kind: 'image', name, bytes: bytes.slice().buffer }, { wrappedKey, ask: { key: null, notice, making: doc.making, blank: doc.blank } });
     keepOpened(); // saved, so it is there in the library next to the document it was made from
     giveBack(was);
   } catch (e) {
@@ -5502,10 +5512,11 @@ async function convertToDrawing(to: 'svg' | 'svgz'): Promise<void> {
     const name = stem(session.doc.name) + FORMATS[to].extensions[0];
     const latest = openTicket();
     const bytes = await session.channel.convert(to);
+    const { wrappedKey } = await besideOpen(doc);
     const was = session.id;
     if (!latest() || !backInto(pane)) return blankStays(doc);
     newDocumentFolder = folderOfDocument(session.doc);
-    open({ kind: 'svg', name, bytes: bytes.slice().buffer }, { ask: { key: null, notice: t('app.convertedToDrawing', { name }), making: doc.making, blank: doc.blank } });
+    open({ kind: 'svg', name, bytes: bytes.slice().buffer }, { wrappedKey, ask: { key: null, notice: t('app.convertedToDrawing', { name }), making: doc.making, blank: doc.blank } });
     keepOpened();
     giveBack(was);
   } catch (e) {
@@ -5621,9 +5632,17 @@ async function loadPictureBase(): Promise<void> {
 /** The open picture as a file, of the type it is edited as. */
 const pictureBytes = (): Promise<Uint8Array> => session.channel.convert(session.doc.kind as Format);
 
+/** For a document changed by opening it again before its first save: it still goes where it was to go, encrypted if it was to be. */
+function notSavedYet(doc: OpenDocument): OpenOptions {
+  if (doc.localId) return {};
+  newDocumentFolder = doc.newFolder;
+  return doc.newKey ? { wrappedKey: doc.newKey } : {};
+}
+
 /** Opens a picture in place of the open one, with the shapes over it and the person's steps over those, and saves it soon. */
 function showPicture(state: PictureState): void {
-  open({ kind: 'image', name: session.doc.name, bytes: state.bytes.slice().buffer, ...(state.shapes.length && { shapes: state.shapes }) }, { grid: session.view.grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
+  const again = notSavedYet(session.doc);
+  open({ kind: 'image', name: session.doc.name, bytes: state.bytes.slice().buffer, ...(state.shapes.length && { shapes: state.shapes }) }, { ...again, grid: session.view.grid, localId: session.doc.localId ?? undefined, pictureEdit: true, detour: session.doc.detour });
   if (state.history) session.channel.restoreLayerHistory(state.history);
   documentEdited();
 }
@@ -6456,7 +6475,7 @@ async function insertStoredDrawing(size: { width?: number; height?: number } = {
     const taken = new Set(library.entries.map((e) => e.name.toLowerCase()));
     let name = 'Drawing.svg';
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `Drawing ${n}.svg`;
-    const info = await saveSaved({ name, bytes: await newStoredDrawing(vectorSession.blank(size.width ?? 480, size.height ?? 320)), owner: account?.id });
+    const info = await saveSaved({ name, bytes: await newStoredDrawing(vectorSession.blank(size.width ?? 480, size.height ?? 320)), owner: account?.id, ...(await besideOpen(session.doc)) });
     library.putLocal(info);
     if (account) scheduleUpload(info.id);
     await embedInNote(name);
@@ -6499,7 +6518,7 @@ async function embedPicture(bytes: Uint8Array, fileName: string, at?: { x: numbe
   const extension = dot > 0 ? fileName.slice(dot) : '';
   let name = fileName;
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${stemName} ${n}${extension}`;
-  const info = await saveSaved({ name, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, owner: account?.id });
+  const info = await saveSaved({ name, bytes: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, owner: account?.id, ...(await besideOpen(session.doc)) });
   library.putLocal(info);
   if (account) scheduleUpload(info.id);
   await embedInNote(name, at);
@@ -8831,9 +8850,9 @@ const propertiesDialog = new PropertiesDialog({ send, focusEditor: focusInput })
 
 // File ▸ Version History: the versions this browser and (for a document in the account) the account kept of the open document.
 /** Tells the person something short, in the status bar and a toast. */
-function say(text: string): void {
+function say(text: string, kind: ToastKind = 'error'): void {
   setStatus(text);
-  showToast(text);
+  showToast(text, kind);
 }
 
 /** The open document as history knows it, or null if it has never been saved (the welcome document, say). */
@@ -8855,10 +8874,30 @@ async function besideEncrypted(target: HistoryTarget): Promise<{ wrappedKey?: st
   // It may have been encrypted, or moved, on another device since the last look. With no answer soon (offline, a poor connection), what is known here
   // decides. Deleted there, its copy here goes with the look: the version, read already, still opens.
   if (target.cloudId) await Promise.race([refreshLibrary().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5000))]);
-  const from = (await getSavedInfo(target.localId!)) ?? before;
+  return besideCopy((await getSavedInfo(target.localId!)) ?? before, target.cloudId);
+}
+
+/**
+ * The same for what is made from an open document as a file of its own (its PDF copy, a picture of it, a picture put in it): what is known here
+ * decides, without asking the account (which doesn't let another device encrypt a document that is open here online).
+ */
+async function besideOpen(doc: OpenDocument): Promise<{ wrappedKey?: string; folderId?: string }> {
+  const from = doc.localId ? await getSavedInfo(doc.localId) : null;
+  if (from) return besideCopy(from, from.cloudId ?? null);
+  // Not saved yet: encrypted by the key it is to have, or the folder it is to go in.
+  const folderId = isEncryptedFolder(doc.newFolder) ? doc.newFolder! : undefined;
+  if (doc.encrypted && !doc.newKey && !folderId) throw new Error(t('encryption.copyLocked'));
+  return { ...(doc.newKey && { wrappedKey: doc.newKey }), ...(folderId && { folderId }) };
+}
+
+/** Whether an entry is encrypted, or will be with its folder. */
+const keptEncrypted = (entry: LibraryEntry): boolean => !!(entry.encrypted || entry.local?.encrypted || entry.cloud?.encrypted) || isEncryptedFolder(folderOf(entry, library.folders));
+
+/** Where what is made from the saved document `from` goes, and its key (see `besideEncrypted`). */
+async function besideCopy(from: SavedInfo, cloudId: string | null): Promise<{ wrappedKey?: string; folderId?: string }> {
   const entry = library.entries.find((e) => e.local?.id === from.id);
   const folderId = (entry ? folderOf(entry, library.folders) : from.folderId) ?? undefined;
-  const wrappedKey = (target.cloudId ? encryptedDocumentKey(target.cloudId) : null) ?? (from.encrypted ? from.wrappedKey : undefined);
+  const wrappedKey = (cloudId ? encryptedDocumentKey(cloudId) : null) ?? (from.encrypted ? from.wrappedKey : undefined);
   if (!wrappedKey && !isEncryptedFolder(folderId)) return {};
   // In an encrypted folder without a key of its own (not converted yet), the new document gets one as it is saved (storage/local.ts).
   const open = wrappedKey ? (await opens(wrappedKey)) || ((await showUnlock()) && (await opens(wrappedKey))) : await ensureKey();
@@ -10340,7 +10379,7 @@ async function saveLossyAudio(): Promise<boolean> {
     // A name of its own when there are labels: a `.vtt` goes by its file's name, and the original's must stay as it is.
     const labels = editor.labelText;
     if (labels !== null) taken.add(`${stem}.flac`.toLowerCase()).add(`${stem}.vtt`.toLowerCase());
-    const info = await saveSaved({ name: uniqueName(`${stem}.flac`, taken), bytes, owner: account?.id, ...(folderId && { folderId }) });
+    const info = await saveSaved({ name: uniqueName(`${stem}.flac`, taken), bytes, owner: account?.id, ...(folderId && { folderId }), ...(await besideOpen(doc)) });
     library.putLocal(info);
     if (account) scheduleUpload(info.id);
     editor.discardDraft();
@@ -10362,11 +10401,17 @@ function labelEntry(doc: OpenDocument, name: string): { name: string; entry: Lib
   return { name: vtt, folderId, entry: library.entries.find((e) => !e.vault && e.name.toLowerCase() === vtt.toLowerCase() && folderOf(e, library.folders) === folderId) };
 }
 
+/** A file's bytes, readable: an encrypted one that is only in the account comes sealed. Null when it can't be read (locked, say). */
+async function openedBytes(entry: LibraryEntry): Promise<ArrayBuffer | Uint8Array | null> {
+  const stored = await storedBytes(entry).catch(() => null);
+  return stored && isSealed(new Uint8Array(stored)) ? openSealedFile(new Uint8Array(stored)).catch(() => null) : stored;
+}
+
 async function readLabelFile(doc: OpenDocument, name: string): Promise<string | null> {
   if (doc.shared) return null;
   const { entry } = labelEntry(doc, name);
   if (!entry) return null;
-  const stored = await storedBytes(entry).catch(() => null);
+  const stored = await openedBytes(entry);
   if (!stored) return null;
   const converter = new ConvertWorker(startConvertWorker);
   try {
@@ -10394,11 +10439,13 @@ function writeLabelFile(doc: OpenDocument, name: string, text: string): void {
     const converter = new ConvertWorker(startConvertWorker);
     try {
       const { entry, name: vtt, folderId } = labelEntry(doc, name);
-      const previous = entry && (await storedBytes(entry).catch(() => null));
+      const previous = entry && (await openedBytes(entry));
+      // (Written as new ones, they would lose the labels there.)
+      if (entry && !previous && keptEncrypted(entry)) throw new Error(t('encryption.copyLocked'));
       const bytes = await converter.fromFile(new TextEncoder().encode(latest), vtt, previous ? new Uint8Array(previous) : undefined);
       const owner = account?.id;
-      if (entry?.cloud && !entry.local) await saveFromCloud({ id: entry.cloud.id, cloudId: entry.cloud.id, cloudUpdatedAt: entry.cloud.updatedAt, name: entry.name, owner, bytes, ...(folderId && { folderId }) });
-      const info = await saveSaved({ id: entry?.local?.id ?? entry?.cloud?.id, name: entry?.name ?? vtt, bytes, owner, ...(!entry && folderId && { folderId }) });
+      if (entry?.cloud && !entry.local) await saveFromCloud({ id: entry.cloud.id, cloudId: entry.cloud.id, cloudUpdatedAt: entry.cloud.updatedAt, name: entry.name, owner, bytes, ...(folderId && { folderId }), wrappedKey: encryptedDocumentKey(entry.cloud.id) ?? undefined });
+      const info = await saveSaved({ id: entry?.local?.id ?? entry?.cloud?.id, name: entry?.name ?? vtt, bytes, owner, ...(!entry && folderId && { folderId }), ...(!entry && (await besideOpen(doc))) });
       library.putLocal(info);
       if (owner) scheduleUpload(info.id);
     } catch (e) {
@@ -11187,7 +11234,7 @@ function reopenDrawing(pane: string, doc: OpenDocument, bytes: Uint8Array): void
   for (let next = drawingReopened.get(doc); next; next = drawingReopened.get(doc)) doc = next;
   const was = session.id;
   if (paneSessions.get(pane)?.doc !== doc || !backInto(pane)) return void keepDrawing(doc, bytes);
-  open({ kind: 'svg', name: doc.name, bytes: bytes.slice().buffer }, { grid: session.view.grid, localId: doc.localId ?? undefined, pictureEdit: true });
+  open({ kind: 'svg', name: doc.name, bytes: bytes.slice().buffer }, { ...notSavedYet(doc), grid: session.view.grid, localId: doc.localId ?? undefined, pictureEdit: true });
   drawingReopened.set(doc, session.doc);
   documentEdited();
   giveBack(was);
@@ -11203,7 +11250,7 @@ async function keepDrawing(doc: OpenDocument, bytes: Uint8Array): Promise<void> 
     const saved = doc.localId ? await getSaved(doc.localId) : null;
     if (doc.localId && !saved) return null; // deleted meanwhile
     const file = saved ? ((await rewriteStoredDrawing(new Uint8Array(saved.bytes), text)) ?? bytes) : await newStoredDrawing(text);
-    const info = await saveSaved({ id: saved?.info.id, name: saved?.info.name ?? doc.name, bytes: file, owner: account?.id });
+    const info = await saveSaved({ id: saved?.info.id, name: saved?.info.name ?? doc.name, bytes: file, owner: account?.id, ...(!saved && (await besideOpen(doc))) });
     doc.localId = info.id;
     library.putLocal(info);
     if (account) scheduleUpload(info.id);

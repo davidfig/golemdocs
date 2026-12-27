@@ -9,6 +9,7 @@ import { formatSize } from './dashboardFormat.ts';
 import { confirmDelete } from './deleteDialog.ts';
 import { h } from './dom.ts';
 import { dialogTitleBar } from './popup.ts';
+import type { ToastKind } from './toast.ts';
 
 export interface VersionHistoryHost {
   /** The open document as history knows it, or null if it has never been saved (the welcome document, say). */
@@ -17,8 +18,8 @@ export interface VersionHistoryHost {
   canEdit(): boolean;
   /** Makes a new document from a version and opens it. Resolves with its name; throws (with a message for the person) if it could not. */
   openVersion(entry: HistoryEntry): Promise<string>;
-  /** Says something short to the person (the status bar and a toast). */
-  tell(text: string): void;
+  /** Says something short to the person (the status bar and a toast): that something went wrong, unless it is `info`. */
+  tell(text: string, kind?: ToastKind): void;
   focusEditor(): void;
 }
 
@@ -121,7 +122,7 @@ export class VersionHistoryDialog {
         open.disabled = true;
         this.host.openVersion(entry).then(
           (name) => {
-            this.host.tell(t('history.opened', { name }));
+            this.host.tell(t('history.opened', { name }), 'info');
             this.dialog?.close();
           },
           (error: unknown) => {

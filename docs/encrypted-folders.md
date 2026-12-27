@@ -24,7 +24,8 @@ many versions history keeps, and the shape of the folder tree.
 **Read, not write.** Someone who can also write to the storage can't read or forge an encrypted document, but can put back an older file
 of the same document (a version, or the file as it was), or swap its versions: AES-GCM shows a file was made with the document's key, not
 that it is the newest. Telling would need a record of the newest that the server can't change, which the browser doesn't have across
-devices. Each document has its own key, so a file can't be passed off as another document's.
+devices. Each document has its own key, so a file can't be passed off as another document's (except what
+was made from a document, which has that document's key: below).
 
 **Copies outside the app.** A vault folder in "Desktop & Documents" in iCloud (macOS) is uploaded under an unchanged path, so the check
 before decrypting into it can't refuse it (`syncedService`); its question names that setting instead.
@@ -167,6 +168,10 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 - **A document made from a version** of an encrypted one is encrypted too, with the same item key and in the same folder, whether the account
   makes it (`restore`, `documents.ts`) or this browser does (`openVersion` and `besideEncrypted`, `main.ts`, which looks at the account's list first; one
   encrypted on another device is not known to be while the account can't be reached).
+- **A file made from an open encrypted document** is encrypted the same way, beside it (`besideOpen`, `main.ts`): its live PDF copy, the document
+  made from a book, the picture or drawing made from its pages (`OpenDocument.newKey` until its first save), a sound saved as a FLAC and its
+  captions, a picture or drawing put in a note. Anything new that saves a file made from the open document must do so too. A live PDF copy made
+  while the document was still readable stays readable, and is no longer updated (`exportPdf`).
 - **An older version never replaces a newer copy** (`notOlder`, `local.ts`, checked in the transaction that writes): a download that was on its
   way while the document was encrypted here would put a readable copy back over the sealed one.
 - **An encrypted copy of a document decrypted elsewhere** becomes an ordinary one when the account's version comes in (`turnedThere`,

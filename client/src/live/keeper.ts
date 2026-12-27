@@ -61,8 +61,8 @@ export interface KeeperDeps<E extends KeeperEntry> {
   scriptReads?(path: string): readonly string[];
   /** A button block's label, from its action (docs/live-blocks.md §8). */
   button?(path: string): Promise<LiveResult>;
-  /** A document exported as a PDF (for a live export), from its stored bytes; null when that can't be done now. */
-  exportPdf?(entry: E, bytes: Uint8Array): Promise<Uint8Array | null>;
+  /** A document exported as a PDF for the live export `into`, from its stored bytes; null when that can't be done now. */
+  exportPdf?(entry: E, bytes: Uint8Array, into: E): Promise<Uint8Array | null>;
   /** Whether a document's blocks may be updated now (not while others edit it, say); yes when missing. Asked before it is read. */
   writable?(entry: E): boolean;
   /** Stores a document's new bytes (and shows them, if it is the open one); false when that can't be done now. */
@@ -266,7 +266,7 @@ export class LiveKeeper<E extends KeeperEntry> {
       // A whole document as a PDF, for a live export: from its stored bytes, as the document opens.
       exportPdf: async (key, stored) => {
         const found = handed.get(key);
-        return found && this.deps.exportPdf ? this.deps.exportPdf(found, stored) : null;
+        return found && this.deps.exportPdf ? this.deps.exportPdf(found, stored, from) : null;
       },
     };
     if (this.deps.script) lookup.script = (path) => this.deps.script!(from, path);

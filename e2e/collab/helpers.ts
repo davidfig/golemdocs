@@ -431,3 +431,28 @@ export async function sharedAlone(browser: Browser, name: string, bytes: Buffer)
   await expect.poll(async () => ((await roomOf(bob.page)) as { mode?: string } | null)?.mode, { timeout: 30_000 }).toBe('solo');
   return { owner, bob, id };
 }
+
+/** Encrypts the open document with a key set up here (docs/encrypted-folders.md); the key is returned. */
+export async function encryptOpenDocument(page: Page, app: App): Promise<string> {
+  await app.menu('File', 'Encryption', 'Encrypt document…');
+  await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
+  return saveNewKey(page);
+}
+
+/** The first key: shown, saved and pasted back. Its text. */
+export async function saveNewKey(page: Page): Promise<string> {
+  const setup = page.getByRole('dialog', { name: 'Your Encryption Key' });
+  const key = (await setup.locator('.wm-encryption-key').textContent())!;
+  await setup.getByLabel('Paste the key again to confirm you saved it').fill(key);
+  await setup.getByRole('button', { name: 'I saved it' }).click();
+  await expect(setup).toHaveCount(0);
+  return key;
+}
+
+/** Enters the key where it is asked for. */
+export async function unlockWith(page: Page, key: string): Promise<void> {
+  const dialog = page.getByRole('dialog', { name: 'Unlock Encrypted Documents' });
+  await dialog.getByLabel('Encryption key').fill(key, { timeout: 15_000 });
+  await dialog.getByRole('button', { name: 'Unlock' }).click();
+  await expect(dialog).toHaveCount(0);
+}

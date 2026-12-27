@@ -107,6 +107,8 @@ export interface OpenDocument {
   sharedOnce?: boolean;
   /** The folder a new document goes in when it is first saved (null: the top level). */
   newFolder: string | null;
+  /** The item key it is encrypted with when it is first saved: it is made from an encrypted document (docs/encrypted-folders.md). */
+  newKey?: string;
   /** Its name, as the title shows it and it is saved under. */
   name: string;
   /** While the layout worker, the slides editor or page view is still reading it: the name it began opening with, so one given meanwhile is told apart, and kept. */
@@ -137,7 +139,7 @@ export interface OpenDocument {
   /** The last save asked for while a merge is on its way (`merging`): the one to write if the document is left before it is in. */
   taken?: object;
   /**
-   * In an encrypted folder (docs/encrypted-folders.md): saved sealed, never in a room, with no edit journal (it would keep the edits
+   * Encrypted, or in an encrypted folder (docs/encrypted-folders.md): saved sealed, never in a room, with no edit journal (it would keep the edits
    * readable in this browser), and closed when the session locks.
    */
   encrypted?: boolean;

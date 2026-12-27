@@ -4,7 +4,7 @@
 
 import type { Page } from '@playwright/test';
 import { App, expect, test } from '../fixtures';
-import { cloudDocs, newPerson, signInAs } from './helpers';
+import { cloudDocs, encryptOpenDocument, newPerson, saveNewKey, signInAs, unlockWith } from './helpers';
 import { moveTo } from '../files/helpers';
 import { CLIENT_ORIGIN } from '../ports.ts';
 
@@ -320,14 +320,6 @@ test('an open encrypted document that becomes a conflicted copy shows its readab
   await person.context.close();
 });
 
-/** Enters the key where it is asked for. */
-async function unlockWith(page: Page, key: string): Promise<void> {
-  const dialog = page.getByRole('dialog', { name: 'Unlock Encrypted Documents' });
-  await dialog.getByLabel('Encryption key').fill(key, { timeout: 15_000 });
-  await dialog.getByRole('button', { name: 'Unlock' }).click();
-  await expect(dialog).toHaveCount(0);
-}
-
 for (const locked of [false, true])
   test(`an encrypted document renamed while offline keeps that name, readable, when it was decrypted on another device${locked ? ', and this one was locked' : ''}`, { tag: '@heavy' }, async ({ browser }) => {
     const person = await newPerson(browser, 'encrypted-renamed' + (locked ? '-locked' : ''));
@@ -394,23 +386,6 @@ for (const locked of [false, true])
     await other.close();
     await context.close();
   });
-
-/** A person with one document, encrypted with a key set up here (docs/encrypted-folders.md); the key is returned. */
-async function encryptOpenDocument(page: Page, app: App): Promise<string> {
-  await app.menu('File', 'Encryption', 'Encrypt document…');
-  await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
-  return saveNewKey(page);
-}
-
-/** The first key: shown, saved and pasted back. Its text. */
-async function saveNewKey(page: Page): Promise<string> {
-  const setup = page.getByRole('dialog', { name: 'Your Encryption Key' });
-  const key = (await setup.locator('.wm-encryption-key').textContent())!;
-  await setup.getByLabel('Paste the key again to confirm you saved it').fill(key);
-  await setup.getByRole('button', { name: 'I saved it' }).click();
-  await expect(setup).toHaveCount(0);
-  return key;
-}
 
 test('a version kept here under an earlier encryption key opens from Version History with that key, after a new one is set up', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'encrypted-earlier-key');
@@ -503,6 +478,8 @@ test('a version of an encrypted document opened as a new document is encrypted t
   await history.getByRole('button', { name: 'Save Version' }).click();
   await history.locator('.wm-history-row', { hasText: 'On this device' }).last().getByRole('button', { name: /^Open as New Document/ }).click();
   await expect(history).toHaveCount(0, { timeout: 15_000 });
+  // Said as something that went well, not in red.
+  await expect(page.locator('.wm-toast', { hasText: 'as a new document' })).toHaveClass(/\binfo\b/);
   await expect(page).toHaveTitle(/^Document1 \(.+\)/, { timeout: 15_000 });
   await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('kept private');
   await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(2);

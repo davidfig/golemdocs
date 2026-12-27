@@ -36,8 +36,8 @@ export function showUnlock(toEncrypt = false): Promise<boolean> {
 }
 
 /** Asks for the key a version kept here was sealed with, which may be an earlier one than the person has now: it opens such versions only. */
-export function showUnlockVersion(): Promise<boolean> {
-  return askForKey(t('encryption.unlockTitle'), t('encryption.versionIntro'), t('encryption.unlockButton'), unlockVersions);
+export function showUnlockVersion(wanted?: string): Promise<boolean> {
+  return askForKey(t('encryption.unlockTitle'), t('encryption.versionIntro'), t('encryption.unlockButton'), (text) => unlockVersions(text, wanted));
 }
 
 /** Asks for a key, and again until `open` answers that it opened something with it (or the person gives up). */

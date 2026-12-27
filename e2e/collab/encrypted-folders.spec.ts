@@ -424,7 +424,14 @@ test('a version kept here under an earlier encryption key opens from Version His
   const history = page.getByRole('dialog', { name: 'Version History' });
   await history.getByRole('textbox', { name: 'Name this version' }).fill('First');
   await history.getByRole('button', { name: 'Save Version' }).click();
-  await expect(history.locator('.wm-history-row').first()).toBeVisible();
+  await expect(history.locator('.wm-history-name-text')).toHaveText(['First', 'First']); // here and in the account, readable
+  // Locked while the dialog is open, and asking to delete one (the idle lock does it too): the names go.
+  await history.getByRole('button', { name: /^Delete/ }).first().click();
+  const asking = page.getByRole('alertdialog', { name: 'Delete this version?' });
+  await expect(asking).toContainText('First');
+  expect(await app.run('file.lockEncrypted')).toBe(true);
+  await expect(history.locator('.wm-history-name-text')).toHaveText(['Encrypted name', 'Encrypted name']);
+  await expect(asking).toHaveCount(0);
   await page.goto('about:blank'); // this device is put away
 
   // Another device decrypts it, so nothing is encrypted any more, and encrypts something else: that sets up a new key.
@@ -458,6 +465,8 @@ test('a version kept here under an earlier encryption key opens from Version His
   await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('written under');
   // The version kept here asks for the key it was kept with, and says when another is entered.
   await app.menu('File', 'Version History…');
+  await expect(history.locator('.wm-history-row', { hasText: 'On this device' }).last().locator('.wm-history-name-text')).toHaveText('Encrypted name');
+  await expect(history).not.toContainText('gde1.');
   await history.locator('.wm-history-row', { hasText: 'On this device' }).last().getByRole('button', { name: /^Open as New Document/ }).click();
   const ask = page.getByRole('dialog', { name: 'Unlock Encrypted Documents' });
   await expect(ask).toContainText('Enter the encryption key you were using when it was saved.');

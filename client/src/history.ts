@@ -2,6 +2,8 @@
 // account kept (cloud.ts), as one list. Restoring never overwrites anything: it makes a new document, so nothing is ever lost by looking back.
 
 import { CloudError, deleteCloudVersion, listCloudVersions, nameCloudVersion, restoreCloudVersion, saveCloudVersion, type CloudDocument } from './cloud.ts';
+import { knowVersionKey, openSealedName } from './encryption/session.ts';
+import { t } from './i18n/index.ts';
 import { deleteVersion, getVersion, keepVersion, listVersions, nameVersion } from './storage/local.ts';
 
 /** Where a kept version is: this browser's own history, or the account's. */
@@ -12,7 +14,12 @@ export interface HistoryEntry {
   /** The document's `updatedAt` as it was: its identity within its source, and the moment it was saved. */
   version: number;
   size: number;
+  /** As it shows: an encrypted document's is sealed where it is kept, and is opened here (or stands as "Encrypted name", when `locked`). */
   name: string | null;
+  /** Its name is encrypted, and the key it needs isn't entered. */
+  locked?: true;
+  /** The earlier item key it is kept with, when that is not its document's (`LocalVersion.wrappedKey`). */
+  wrappedKey?: string;
 }
 
 /** The open document, as history knows it. */
@@ -25,7 +32,7 @@ export interface HistoryTarget {
 
 /** What `loadHistory` needs; the app gives the real ones, a test gives fakes. */
 export interface HistoryDeps {
-  listLocal(id: string): Promise<{ version: number; size: number; name: string | null }[]>;
+  listLocal(id: string): Promise<{ version: number; size: number; name: string | null; wrappedKey?: string }[]>;
   listCloud(id: string): Promise<{ version: number; size: number; name: string | null }[]>;
 }
 
@@ -41,9 +48,23 @@ export async function loadHistory(target: HistoryTarget, deps: HistoryDeps = rea
     target.localId ? deps.listLocal(target.localId).catch(() => (unreachable.push('device'), [])) : [],
     target.cloudId ? deps.listCloud(target.cloudId).catch(() => (unreachable.push('account'), [])) : [],
   ]);
-  const entries: HistoryEntry[] = [...device.map((v) => ({ version: v.version, size: v.size, name: v.name, source: 'device' as const })), ...account.map((v) => ({ version: v.version, size: v.size, name: v.name, source: 'account' as const }))];
+  // A version kept with an earlier key than the document's says which: nothing else knows it.
+  for (const v of device) if (v.wrappedKey) knowVersionKey(v.wrappedKey);
+  const entries: HistoryEntry[] = await Promise.all([
+    ...device.map(async (v) => ({ version: v.version, size: v.size, ...(await shownVersionName(v.name)), source: 'device' as const, ...(v.wrappedKey ? { wrappedKey: v.wrappedKey } : {}) })),
+    ...account.map(async (v) => ({ version: v.version, size: v.size, ...(await shownVersionName(v.name)), source: 'account' as const })),
+  ]);
   entries.sort((a, b) => b.version - a.version || (a.source === 'account' ? -1 : 1));
   return { entries, unreachable };
+}
+
+/** A version's name as it shows: a sealed one opened, or "Encrypted name" while its key isn't entered (docs/encrypted-folders.md). */
+async function shownVersionName(name: string | null): Promise<{ name: string | null; locked?: true }> {
+  if (name === null) return { name };
+  return openSealedName(name).then(
+    (opened) => ({ name: opened }),
+    () => ({ name: t('encryption.lockedName'), locked: true as const }),
+  );
 }
 
 /** The name a restored document is given: the document's own, with when the version was saved. */

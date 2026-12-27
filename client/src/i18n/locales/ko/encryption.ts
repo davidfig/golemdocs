@@ -3,6 +3,7 @@ import type { Messages } from '../../index.ts';
 export const encryption: Partial<Messages> = {
   'encryption.lockedFolder': '암호화된 폴더',
   'encryption.lockedDocument': '암호화된 문서',
+  'encryption.lockedName': '암호화된 이름',
   'encryption.encrypt': '암호화…',
   'encryption.decrypt': '복호화…',
   'encryption.encryptFolder': '폴더 암호화…',

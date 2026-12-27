@@ -5,6 +5,7 @@
 ### Fixed
 
 - In the Mac app with the title bar hidden, the bar above the page no longer says “Document .docx” when no document is open.
+- File › Version History shows the names you gave the versions of an encrypted document, instead of scrambled text. A name whose key you haven’t entered shows as “Encrypted name”.
 
 ## 0.71.2 - 2026-12-27
 

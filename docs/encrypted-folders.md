@@ -188,7 +188,7 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   `e2e/collab/encrypted-folders.spec.ts`, `e2e/accessibility/encrypted-folders.spec.ts`.
 
 **Not done yet:** large documents are sealed whole and then chunked, so every save sends every chunk (deterministic encrypted chunks
-fix this); Version History and Trash show an encrypted document's sealed name and do not open its versions; the idle time is not in Options;
+fix this); the idle time is not in Options;
 the faster autosave; search of unlocked documents in memory; changing the personal key; an interrupted decryption leaves sealed versions on
 the account's copy until it is decrypted again (an interrupted encryption is finished when the document is next opened unlocked); links
 between documents and live blocks are not rewritten inside encrypted documents. Whether a password manager offers to save the key from the

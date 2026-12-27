@@ -2,8 +2,13 @@
 // restored document is given. The storage underneath is tested in localHistory.test.ts and the server's side in server/test/history.test.ts.
 
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
+import { isSealedName } from '@golemdocs/ops';
+import { createKey, lock, newKey, sealNameWith, unlock } from '../src/encryption/session.ts';
 import { loadHistory, restoredName, type HistoryDeps } from '../src/history.ts';
+
+// An open key starts the idle lock's timer, which would keep the run going after a failed test.
+afterEach(() => lock());
 
 const deps = (device: { version: number; size: number; name: string | null }[] | Error, account: { version: number; size: number; name: string | null }[] | Error): HistoryDeps => ({
   listLocal: async () => {
@@ -50,4 +55,45 @@ test('a restored document is named like the original, with when the version was 
   assert.match(name, /^Report \(.*2026.*\)\.docx$/);
   assert.match(restoredName('Notes', Date.UTC(2026, 0, 2), 'en'), /^Notes \(.*\)$/);
   assert.match(restoredName('.hidden', Date.UTC(2026, 0, 2), 'en'), /^\.hidden \(.*\)$/);
+});
+
+test('an encrypted document’s version names show opened while its key is entered, and as “Encrypted name” while it is not', async () => {
+  const { text: first } = await createKey();
+  const key = await newKey();
+  const here = await sealNameWith(key, 'First');
+  const inAccount = await sealNameWith(key, 'Sent');
+  assert.ok(isSealedName(here) && isSealedName(inAccount));
+  const target = { localId: 'a', cloudId: 'b' };
+  const sealed = deps([{ version: 300, size: 3, name: here }, { version: 100, size: 1, name: null }], [{ version: 200, size: 2, name: inAccount }]);
+  const shown = async (d: HistoryDeps) => (await loadHistory(target, d)).entries.map((e) => [e.name, !!e.locked]);
+  assert.deepEqual(await shown(sealed), [['First', false], ['Sent', false], [null, false]]);
+  lock();
+  assert.deepEqual(await shown(sealed), [['Encrypted name', true], ['Encrypted name', true], [null, false]]);
+  await unlock(first);
+  assert.deepEqual(await shown(sealed), [['First', false], ['Sent', false], [null, false]]);
+  lock();
+});
+
+test('a version kept here under an earlier key shows its name only once that key is entered', async () => {
+  // The document has another key by now (or none): only the version itself says which one it was kept with (`LocalVersion.wrappedKey`).
+  const { newPersonalKey, newItemKey, sealName } = await import('../src/encryption/crypto.ts');
+  const { unlockVersions } = await import('../src/encryption/session.ts');
+  const earlier = await newPersonalKey();
+  const item = await newItemKey(earlier);
+  const name = await sealName(item.keys, 'First');
+  const kept = deps([{ version: 1, size: 1, name, wrappedKey: item.wrapped } as { version: number; size: number; name: string }], []);
+  const { text: now } = await createKey();
+  assert.ok(now);
+  const only = async () => (await loadHistory({ localId: 'a', cloudId: null }, kept)).entries[0]!;
+  assert.deepEqual([(await only()).name, (await only()).locked], ['Encrypted name', true]);
+  // Another earlier key, though it opens another version kept here, is not taken for this one.
+  const another = await newPersonalKey();
+  const otherItem = await newItemKey(another);
+  const both: HistoryDeps = { listLocal: async () => [...(await kept.listLocal('a')), { version: 2, size: 1, name: null, wrappedKey: otherItem.wrapped }], listCloud: async () => [] };
+  const listed = (await loadHistory({ localId: 'a', cloudId: null }, both)).entries;
+  assert.deepEqual(listed.map((e) => e.wrappedKey), [otherItem.wrapped, item.wrapped]);
+  assert.equal(await unlockVersions(another.text, item.wrapped), 0);
+  assert.equal(await unlockVersions(earlier.text, item.wrapped), 1);
+  assert.deepEqual([(await only()).name, (await only()).locked], ['First', undefined]);
+  lock();
 });

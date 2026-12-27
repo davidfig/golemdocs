@@ -3,6 +3,7 @@
 export const encryption = {
   'encryption.lockedFolder': 'Encrypted folder',
   'encryption.lockedDocument': 'Encrypted document',
+  'encryption.lockedName': 'Encrypted name',
   'encryption.encrypt': 'Encrypt…',
   'encryption.decrypt': 'Decrypt…',
   'encryption.encryptFolder': 'Encrypt folder…',

@@ -3,6 +3,7 @@ import type { Messages } from '../../index.ts';
 export const encryption: Partial<Messages> = {
   'encryption.lockedFolder': 'Cartella crittografata',
   'encryption.lockedDocument': 'Documento crittografato',
+  'encryption.lockedName': 'Nome crittografato',
   'encryption.encrypt': 'Crittografa…',
   'encryption.decrypt': 'Decrittografa…',
   'encryption.encryptFolder': 'Crittografa cartella…',

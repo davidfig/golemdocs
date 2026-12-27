@@ -265,10 +265,12 @@ export async function unlock(text: string): Promise<number> {
 
 /**
  * Opens the versions kept here that are sealed with an earlier key (`versionKeys`) with a pasted personal key, and nothing else: it is not one of
- * the session's keys after, which stays as locked, or as unlocked, as it was. Answers how many of their keys it opened.
+ * the session's keys after, which stays as locked, or as unlocked, as it was. Answers how many of their keys it opened. With `wanted` (the wrapped
+ * key of the version being opened), a key that doesn't open that one opens nothing: another version's earlier key is not the right one for it.
  */
-export async function unlockVersions(text: string): Promise<number> {
+export async function unlockVersions(text: string, wanted?: string): Promise<number> {
   const key = await openPersonalKey(text);
+  if (wanted && !(await unwrapItemKey(key, wanted))) return 0;
   let opened = 0;
   for (const [id, item] of versionKeys) {
     const keys = await unwrapItemKey(key, item);

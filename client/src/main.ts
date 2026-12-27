@@ -8859,7 +8859,7 @@ async function openVersion(entry: HistoryEntry): Promise<string> {
   const bytes = await read().catch(async (error: unknown) => {
     if (!(error instanceof LockedError)) throw error;
     // Kept from before the person set up the key they have now, say: it opens with the one they had then (`LocalVersion.wrappedKey`).
-    if (!(await showUnlockVersion())) throw new Error(t('encryption.versionLocked'));
+    if (!(await showUnlockVersion(entry.wrappedKey))) throw new Error(t('encryption.versionLocked'));
     return read().catch((again: unknown) => {
       throw again instanceof LockedError ? new Error(t('encryption.versionLocked')) : again;
     });

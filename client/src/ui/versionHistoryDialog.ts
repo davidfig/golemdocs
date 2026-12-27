@@ -2,6 +2,7 @@
 // Opening one makes a new document and leaves this one as it is, so looking back can never lose anything. The rules for what is kept and for
 // how long are in history.ts and @golemdocs/ops (versionPolicy.ts); this only shows them.
 
+import { onSessionChange } from '../encryption/session.ts';
 import { getLocale, t } from '../i18n/index.ts';
 import { deleteEntry, loadHistory, renameEntry, saveNamedVersion, type HistoryEntry, type HistoryTarget } from '../history.ts';
 import { formatSize } from './dashboardFormat.ts';
@@ -41,11 +42,13 @@ export class VersionHistoryDialog {
     dialog.addEventListener('keydown', (e) => e.stopPropagation());
     close.addEventListener('click', () => dialog.close());
     dialog.addEventListener('close', () => {
+      stopWatching();
       dialog.remove();
       this.dialog = null;
       this.host.focusEditor();
     });
     this.dialog = dialog;
+    let stopWatching = () => {};
 
     if (!target) {
       body.append(h('p', { class: 'wm-history-empty', text: t('history.unsaved') }));
@@ -55,15 +58,19 @@ export class VersionHistoryDialog {
       else body.append(h('p', { class: 'wm-history-note', text: t('history.viewerNote') }));
       body.append(notes, list);
       let busy = false;
+      let latest = 0;
       const refresh = async () => {
+        const mine = ++latest;
         list.replaceChildren(h('li', { class: 'wm-history-empty', text: t('history.loading') }));
         notes.replaceChildren();
         const { entries, unreachable } = await loadHistory(target);
-        if (!this.dialog) return;
+        if (this.dialog !== dialog || mine !== latest) return;
         for (const source of unreachable) notes.append(h('p', { class: 'wm-history-note wm-history-warning', text: t(source === 'account' ? 'history.accountUnreachable' : 'history.deviceUnreachable') }));
         list.replaceChildren(...(entries.length ? entries.map((entry) => this.row(target, entry, canEdit, () => busy, (v) => (busy = v), () => void refresh())) : [h('li', { class: 'wm-history-empty', text: t('history.empty') })]));
       };
       void refresh();
+      // Encrypted names go as soon as their key does (the idle lock, say), and show when it is entered.
+      stopWatching = onSessionChange(() => void refresh());
     }
     document.body.append(dialog);
     dialog.showModal();
@@ -142,13 +149,15 @@ export class VersionHistoryDialog {
   /** Replaces the row's text with a field for the version's name. */
   private editName(target: HistoryTarget, entry: HistoryEntry, info: HTMLElement, refresh: () => void): void {
     const field = h('input', { class: 'wm-input', attrs: { type: 'text', 'aria-label': t('history.renameField'), maxlength: '120', autocomplete: 'off' } });
-    field.value = entry.name ?? '';
+    // A locked name can't be shown, so there is nothing to start from.
+    field.value = entry.locked ? '' : (entry.name ?? '');
     const ok = h('button', { class: 'wm-button', text: t('history.renameOk'), attrs: { type: 'button' } });
     const cancel = h('button', { class: 'wm-button', text: t('history.renameCancel'), attrs: { type: 'button' } });
     const done = h('div', { class: 'wm-history-name-row' }, field, ok, cancel);
     info.replaceChildren(done);
     field.focus();
     const commit = () => {
+      if (entry.locked && !field.value.trim()) return refresh(); // nothing typed: the name it has stays
       // Empty lets the version be thinned like the others again.
       renameEntry(target, entry, field.value.trim() || null).then(refresh, (error: unknown) => {
         this.host.tell((error as Error).message);

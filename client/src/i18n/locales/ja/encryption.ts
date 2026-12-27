@@ -14,6 +14,8 @@ export const encryption: Partial<Messages> = {
   'encryption.lock': '暗号化ドキュメントをロック',
   'encryption.unlockTitle': '暗号化ドキュメントのロック解除',
   'encryption.unlockIntro': '暗号化キーは 1 つだけで、暗号化したものすべてのロックを解除します。パスワード マネージャーで入力することもできます。',
+  'encryption.versionIntro': 'このバージョンは暗号化されています。保存したときに使っていた暗号化キーを入力してください。',
+  'encryption.versionLocked': '保存したときに使っていた暗号化キーが必要です。',
   'encryption.existingTitle': '暗号化キーの入力',
   'encryption.existingIntro': '暗号化キーはすでにあります。ドキュメントやフォルダーごとのキーではなく、暗号化するものすべてに共通の 1 つのキーです。続けるには入力してください。パスワード マネージャーで入力することもできます。',
   'encryption.keyLabel': '暗号化キー',

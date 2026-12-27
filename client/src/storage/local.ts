@@ -2,11 +2,11 @@
 // nothing leaves the device. Signed in, the account is where documents live and these are its
 // cache: each is marked with the account it belongs to and linked to its cloud copy (../library.ts).
 import type { DocIndex } from '@golemdocs/docx';
-import { HISTORY_SNAPSHOT_MAX, isSealed, LOCAL_LIMITS, sealedKeyId, TRASH_MS, byteBudget, sameFolderName, shouldCheckpoint, versionsToDrop, type VersionStamp } from '@golemdocs/ops';
+import { HISTORY_SNAPSHOT_MAX, isSealed, LOCAL_LIMITS, sealedKeyId, sealedNameKeyId, TRASH_MS, byteBudget, sameFolderName, shouldCheckpoint, versionsToDrop, wrappedKeyId, type VersionStamp } from '@golemdocs/ops';
 import type { Folder } from '../folders.ts';
 import { t } from '../i18n/index.ts';
 import { traced } from '../quietRunner.ts';
-import { isEncryptedFolder, knowKey, markSealedCopy, newKey, openSealedFile, openSealedName, sealFileWith, sealNameWith, wrappedFor } from '../encryption/session.ts';
+import { isEncryptedFolder, keyReplaced, knowKey, knowVersionKey, markSealedCopy, newKey, openSealedFile, openSealedName, sealFileWith, sealNameWith, wrappedFor } from '../encryption/session.ts';
 import { CHUNK_ALGO, CHUNK_MIN_FILE, assemble, chunkBytes } from './chunker.ts';
 import type { Chunked } from './chunker.ts';
 import type { JournalMarker } from './editJournal.ts';
@@ -250,8 +250,10 @@ interface WriteInput {
   undo?: string;
   /** Only over a copy of the same cloud document with nothing unsent (see `keepSyncedCopy` in ../library.ts): otherwise nothing is written. */
   onlyIfSent?: boolean;
-  /** Only over the copy as it was saved then (its `updatedAt`): otherwise nothing is written. */
-  onlyOver?: number;
+  /** Only over the copy as it was saved then (its `updatedAt`), and with the name it had (as stored), or only where there is `none`: otherwise nothing is written. */
+  onlyOver?: { updatedAt: number; name: string } | 'none';
+  /** The account's version is not written over a newer one of it (which may have been encrypted meanwhile), nor beside another copy of it: nothing is, then. */
+  notOlder?: boolean;
   /** An encrypted document's wrapped item key: from the account, or a conversion's new one. */
   wrappedKey?: string;
   /** A conversion to an ordinary document: the bytes and name are readable, and the copy stops being encrypted. */
@@ -306,7 +308,7 @@ async function write(input: WriteInput, cloud?: { id: string; updatedAt?: number
   return info;
 }
 
-/** `write`, except that with `onlyIfSent` it writes nothing (and is null) over a copy that has changes the cloud hasn't got, and with `onlyOver` over one saved since. */
+/** `write`, except that with `onlyIfSent` it writes nothing (and is null) over a copy that has changes the cloud hasn't got, with `onlyOver` over one saved or renamed since, and with `notOlder` over a newer version. */
 async function writeUnlessUnsent(given: WriteInput, cloud?: { id: string; updatedAt?: number }): Promise<SavedInfo | null> {
   const db = await openDb();
   const { input, view } = await sealed(db, given, given.bytes instanceof Uint8Array ? given.bytes : new Uint8Array(given.bytes));
@@ -386,9 +388,18 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
     await finished(tx);
     return 'unsent';
   }
-  if (input.onlyOver !== undefined && existing?.updatedAt !== input.onlyOver) {
+  if (input.onlyOver && (input.onlyOver === 'none' ? existing : existing?.updatedAt !== input.onlyOver.updatedAt || existing.name !== input.onlyOver.name)) {
     await finished(tx);
     return 'unsent';
+  }
+  if (input.notOlder && cloud) {
+    const newer = existing?.cloudId === cloud.id && cloud.updatedAt !== undefined && (existing.cloudUpdatedAt ?? 0) > cloud.updatedAt;
+    // None there was when it was looked for: another was made meanwhile (to be encrypted, say), and this would be a second one beside it.
+    const another = !existing && ((await done(meta.getAll())) as SavedInfo[]).some((d) => d.cloudId === cloud.id && (d.owner === undefined || d.owner === input.owner));
+    if (newer || another) {
+      await finished(tx);
+      return 'unsent';
+    }
   }
   // Renamed here since its name was looked at (`unsentName`): looked at again.
   if (cloud && existing?.nameUnsent && existing.cloudId === cloud.id && existing.name !== unsent?.was) {
@@ -483,6 +494,12 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
     if (cloud.updatedAt !== undefined) info.cloudUpdatedAt = cloud.updatedAt;
   }
   meta.put(info);
+  if (existing?.encrypted && existing.wrappedKey && existing.wrappedKey !== info.wrappedKey) {
+    const key = existing.wrappedKey;
+    await keepVersionKeys(tx, id, key);
+    knowVersionKey(key);
+    if (!((await done(meta.getAll())) as SavedInfo[]).some((d) => d.id !== id && d.wrappedKey === key)) keyReplaced(key, existing.cloudId);
+  }
   keepUndo(tx, id, input.undo, info.updatedAt);
   if (write) write();
   else tx.objectStore(BYTES).put(own(view), id);
@@ -502,17 +519,32 @@ export function saveFromCloud(input: WriteInput & { cloudId: string; cloudUpdate
   return write(input, { id: input.cloudId, updatedAt: input.cloudUpdatedAt });
 }
 
-/** `saveFromCloud` over a copy with nothing unsent only: null, having written nothing, when the copy has changes the cloud hasn't got. */
+/** `saveFromCloud` unless the copy here is of a newer version than this one, or was made since it was looked for: null then, having written nothing. */
+export function saveFromCloudIfNewer(input: WriteInput & { cloudId: string; cloudUpdatedAt?: number }): Promise<SavedInfo | null> {
+  return writeUnlessUnsent({ ...input, notOlder: true }, { id: input.cloudId, updatedAt: input.cloudUpdatedAt });
+}
+
+/** `saveFromCloudIfNewer` over a copy with nothing unsent only: null, having written nothing, when the copy has changes the cloud hasn't got too. */
 export function saveFromCloudIfSent(input: WriteInput & { cloudId: string; cloudUpdatedAt?: number }): Promise<SavedInfo | null> {
-  return writeUnlessUnsent({ ...input, onlyIfSent: true }, { id: input.cloudId, updatedAt: input.cloudUpdatedAt });
+  return writeUnlessUnsent({ ...input, onlyIfSent: true, notOlder: true }, { id: input.cloudId, updatedAt: input.cloudUpdatedAt });
+}
+
+/** `saveFromCloud` over the copy as it was `seen` (its `updatedAt`, and its name as stored; undefined for none): null, having written nothing, if it was saved or renamed since. */
+export function saveFromCloudOver(input: WriteInput & { cloudId: string; cloudUpdatedAt?: number }, seen: { updatedAt: number; name: string } | undefined): Promise<SavedInfo | null> {
+  return writeUnlessUnsent({ ...input, onlyOver: seen ?? 'none' }, { id: input.cloudId, updatedAt: input.cloudUpdatedAt });
+}
+
+/** `saveSaved` over the copy as it was `seen` (its `updatedAt`, and its name as stored): null, having written nothing, if it was saved or renamed since. */
+export function saveSavedOver(input: WriteInput & { id: string }, seen: { updatedAt: number; name: string }): Promise<SavedInfo | null> {
+  return writeUnlessUnsent({ ...input, onlyOver: seen });
 }
 
 /**
  * Makes an encrypted copy, with its changes and still out of sync, an ordinary one: `bytes` and `name` are its own, opened. Null, having
- * written nothing, if it was saved again since `seenUpdatedAt`.
+ * written nothing, if it was saved or renamed again since it was `seen` (its `updatedAt`, and its name as stored).
  */
-export function decryptSaved(id: string, seenUpdatedAt: number, copy: Pick<WriteInput, 'name' | 'bytes' | 'journal'>): Promise<SavedInfo | null> {
-  return writeUnlessUnsent({ ...copy, id, decrypt: true, noVersion: true, onlyOver: seenUpdatedAt });
+export function decryptSaved(id: string, seen: { updatedAt: number; name: string }, copy: Pick<WriteInput, 'name' | 'bytes' | 'journal'>): Promise<SavedInfo | null> {
+  return saveSavedOver({ ...copy, id, decrypt: true, noVersion: true }, seen);
 }
 
 /**
@@ -609,15 +641,20 @@ export async function nameSent(id: string, name: string): Promise<boolean> {
  */
 export async function setSavedName(id: string, name: string, { unsent = false } = {}): Promise<void> {
   const db = await openDb();
-  const before = (await done(db.transaction(META).objectStore(META).get(id))) as SavedInfo | undefined;
-  const stored = before?.encrypted && before.wrappedKey ? await sealNameWith(before.wrappedKey, name) : name;
-  const tx = db.transaction(META, 'readwrite');
-  const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
-  if (info) {
-    const { nameUnsent: _was, ...rest } = info;
-    tx.objectStore(META).put({ ...rest, name: stored, ...(unsent && info.cloudId && { nameUnsent: true as const }) });
+  for (;;) {
+    const before = (await done(db.transaction(META).objectStore(META).get(id))) as SavedInfo | undefined;
+    const stored = before?.encrypted && before.wrappedKey ? await sealNameWith(before.wrappedKey, name) : name;
+    const tx = db.transaction(META, 'readwrite');
+    const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
+    // Encrypted, decrypted or given another key while its name was being sealed: the name goes in the form it has now.
+    const turned = !!info && info.wrappedKey !== before?.wrappedKey;
+    if (info && !turned) {
+      const { nameUnsent: _was, ...rest } = info;
+      tx.objectStore(META).put({ ...rest, name: stored, ...(unsent && info.cloudId && { nameUnsent: true as const }) });
+    }
+    await finished(tx);
+    if (!turned) return;
   }
-  await finished(tx);
 }
 
 /** The folders kept in this browser: those of someone not signed in (an account's are in the cloud). */
@@ -947,6 +984,11 @@ export interface LocalVersion {
   name: string | null;
   /** Kept as a hold on the document's chunks rather than a copy. */
   chunked: boolean;
+  /**
+   * The wrapped item key it is sealed with, when the document no longer has that key: decrypted, or encrypted again, with that key not open here
+   * (or not turned yet). Nothing else keeps it, and it opens with the personal key it was made with.
+   */
+  wrappedKey?: string;
 }
 
 /** What a chunked version's data is: the manifest without the chunks. */
@@ -985,6 +1027,12 @@ async function versionDue(db: IDBDatabase, id: string, nextSize: number): Promis
     console.error('history: could not look at the saved copy', error);
     return null;
   }
+}
+
+/** The document's key is replaced, or goes: the versions sealed with it take it along, in the same step (`convertLocalVersions` lets go of it again). */
+async function keepVersionKeys(tx: IDBTransaction, id: string, wrappedKey: string): Promise<void> {
+  const list = (await done(tx.objectStore(HISTORY).get(id))) as LocalVersion[] | undefined;
+  if (list?.length) tx.objectStore(HISTORY).put(list.map((v) => (v.wrappedKey ? v : { ...v, wrappedKey })), id);
 }
 
 /** Adds `entry` to the document's list and lets go of the versions the rules no longer keep. */
@@ -1028,7 +1076,9 @@ async function keepWhole(db: IDBDatabase, id: string, info: SavedInfo, bytes: Ar
     const tx = db.transaction([META, HISTORY, HISTORY_DATA, CHUNK_REFS, CHUNKS], 'readwrite');
     const live = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
     if (!live) return; // deleted meanwhile
-    await recordVersion(tx, id, { version: info.updatedAt, size: info.size, name, chunked: false }, live.size, bytes);
+    // Of a copy sealed with a key the document no longer has: with that key (see `keepVersionKeys`).
+    const old = info.encrypted && info.wrappedKey !== live.wrappedKey ? info.wrappedKey : undefined;
+    await recordVersion(tx, id, { version: info.updatedAt, size: info.size, name, chunked: false, ...(old && { wrappedKey: old }) }, live.size, bytes);
     await finished(tx);
   } catch (error) {
     console.error('history: could not keep a version', error);
@@ -1052,6 +1102,8 @@ export async function listVersions(id: string): Promise<LocalVersion[]> {
 /** The bytes of a kept version (null if it is gone, or a chunk of it is); an encrypted document's, opened (`LockedError` while locked). */
 export async function getVersion(id: string, version: number): Promise<ArrayBuffer | null> {
   const bytes = await getStoredVersion(id, version);
+  const old = (await listVersions(id)).find((v) => v.version === version)?.wrappedKey;
+  if (old) knowVersionKey(old);
   return bytes && isSealed(new Uint8Array(bytes)) ? ((await openSealedFile(new Uint8Array(bytes))).slice().buffer as ArrayBuffer) : bytes;
 }
 
@@ -1116,23 +1168,42 @@ export async function nameVersion(id: string, version: number, given: string | n
 
 /**
  * Converts every version this browser keeps of a document (docs/encrypted-folders.md): `change` gets each one's bytes and name as stored and
- * gives them back the other way, sealed or opened. They are kept whole afterwards (a chunked one lets go of its chunks).
+ * gives them back the other way, sealed or opened. They are kept whole afterwards (a chunked one lets go of its chunks). One that it answers
+ * null for stays as it is. One sealed with an earlier key (`LocalVersion.wrappedKey`) gets there opened; while that key isn't open here only its name is
+ * converted, unless that is sealed with it too.
  */
-export async function convertLocalVersions(id: string, change: (bytes: Uint8Array, name: string | null) => Promise<{ bytes: Uint8Array; name: string | null }>): Promise<void> {
+export async function convertLocalVersions(id: string, change: (bytes: Uint8Array, name: string | null) => Promise<{ bytes: Uint8Array; name: string | null } | null>): Promise<void> {
   const db = await openDb();
   const list = ((await done(db.transaction(HISTORY).objectStore(HISTORY).get(id))) as LocalVersion[] | undefined) ?? [];
-  const next: { entry: LocalVersion; bytes: Uint8Array }[] = [];
+  const next: { entry: LocalVersion; bytes?: Uint8Array }[] = [];
   for (const v of list) {
-    const bytes = await getStoredVersion(id, v.version);
-    if (!bytes) continue;
-    const turned = await change(new Uint8Array(bytes), v.name);
-    next.push({ entry: { ...v, name: turned.name, size: turned.bytes.byteLength, chunked: false }, bytes: turned.bytes });
+    const stored = await getStoredVersion(id, v.version);
+    if (!stored) continue;
+    const { wrappedKey: old, ...rest } = v;
+    let bytes: Uint8Array = new Uint8Array(stored);
+    let name = v.name;
+    if (old && sealedKeyId(bytes) === wrappedKeyId(old)) {
+      knowVersionKey(old);
+      const file = await openSealedFile(bytes).catch(() => null);
+      if (!file) {
+        // Given since its document has another key, or none, the name is in the document's form.
+        if (name === null || sealedNameKeyId(name) === wrappedKeyId(old)) continue;
+        const named = await change(new Uint8Array(0), name);
+        if (named) next.push({ entry: { ...v, name: named.name } });
+        continue;
+      }
+      [bytes, name] = [file, name === null ? null : await openSealedName(name)];
+    }
+    const turned = await change(bytes, name);
+    if (!turned) continue;
+    next.push({ entry: { ...rest, name: turned.name, size: turned.bytes.byteLength, chunked: false }, bytes: turned.bytes });
   }
   const tx = db.transaction([HISTORY, HISTORY_DATA, CHUNK_REFS, CHUNKS], 'readwrite');
   const now = ((await done(tx.objectStore(HISTORY).get(id))) as LocalVersion[] | undefined) ?? [];
   for (const { entry, bytes } of next) {
     const old = now.find((v) => v.version === entry.version);
     if (!old) continue; // let go of meanwhile
+    if (!bytes) continue; // only its name
     await dropData(tx, id, old);
     tx.objectStore(HISTORY_DATA).put(own(bytes), dataKey(id, entry.version));
   }

@@ -25,7 +25,7 @@ import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLa
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
 import { isSealed, isSealedName } from '@golemdocs/ops';
-import { crossesEncryption, setEncryptionHost, showUnlock } from './encryption/ui.ts';
+import { crossesEncryption, setEncryptionHost, showUnlock, showUnlockVersion } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
 import { cloudAtLeast, conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
 import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
@@ -8855,7 +8855,15 @@ async function openVersion(entry: HistoryEntry): Promise<string> {
     void openCloud(made.id);
     return made.name;
   }
-  const bytes = await deviceVersionBytes(target.localId!, entry.version);
+  const read = () => deviceVersionBytes(target.localId!, entry.version);
+  const bytes = await read().catch(async (error: unknown) => {
+    if (!(error instanceof LockedError)) throw error;
+    // Kept from before the person set up the key they have now, say: it opens with the one they had then (`LocalVersion.wrappedKey`).
+    if (!(await showUnlockVersion())) throw new Error(t('encryption.versionLocked'));
+    return read().catch((again: unknown) => {
+      throw again instanceof LockedError ? new Error(t('encryption.versionLocked')) : again;
+    });
+  });
   if (!bytes) throw new Error(t('history.gone'));
   const info = await saveSaved({ name, bytes, owner: account?.id });
   library.putLocal(info);

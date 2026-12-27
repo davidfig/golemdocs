@@ -30,6 +30,12 @@ export class LockedError extends Error {
 let folders = new Map<string, SealedFolderInfo>();
 /** Every wrapped item key known, by its id: the folders', the account's documents', this browser's copies'. */
 const wrapped = new Map<string, string>();
+/**
+ * Wrapped item keys that only versions kept in this browser still need, by id: their document has another key by now, or none (`LocalVersion.wrappedKey`,
+ * ../storage/local.ts). The personal key they were made with may be one the person has replaced, so they don't count as something the person has
+ * encrypted: nobody is asked for a retired key to go on, and nothing new is sealed with one because it opens them (`unlockVersions`).
+ */
+const versionKeys = new Map<string, string>();
 /** The account's encrypted documents, by id: their wrapped keys. */
 let documents = new Map<string, string>();
 /** Keys pasted in this session. */
@@ -51,6 +57,24 @@ const listeners = new Set<(open: boolean) => void>();
 export function knowKey(key: string | undefined | null): void {
   const id = key ? wrappedKeyId(key) : null;
   if (id && key) wrapped.set(id, key);
+}
+
+/** Remembers the wrapped item key of a version kept here that is sealed with another key than its document's (see `versionKeys`). */
+export function knowVersionKey(key: string): void {
+  const id = wrappedKeyId(key);
+  if (id) versionKeys.set(id, key);
+}
+
+/**
+ * The account's document `cloudId`, or a document with none, no longer has this item key, and no other copy here does: it stops counting as something
+ * the person has encrypted, unless another document or a folder in the account has it (a document made from a version, or a conflicted copy,
+ * has the key of the one it came from).
+ */
+export function keyReplaced(key: string, cloudId: string | undefined): void {
+  const id = wrappedKeyId(key);
+  if (!id || [...documents].some(([doc, k]) => doc !== cloudId && k === key) || [...folders.values()].some((f) => f.wrappedKey === key)) return;
+  wrapped.delete(id);
+  foreign.delete(id);
 }
 
 /**
@@ -188,17 +212,18 @@ export async function keysOf(key: string): Promise<ItemKeys> {
   if (!id) throw new Error('not a wrapped item key');
   const known = unlocked.get(id);
   if (known) return known;
-  knowKey(key);
+  const versionsOnly = !wrapped.has(id) && versionKeys.has(id);
+  if (!versionsOnly) knowKey(key);
   for (const p of personal) {
     const keys = await unwrapItemKey(p, key);
     if (keys) {
       unlocked.set(id, keys);
       foreign.delete(id);
-      verified.add(p);
+      if (!versionsOnly) verified.add(p);
       return keys;
     }
   }
-  if (personal.length) foreign.add(id);
+  if (personal.length && !versionsOnly) foreign.add(id);
   throw new LockedError();
 }
 
@@ -220,8 +245,8 @@ export async function unlock(text: string): Promise<number> {
   const key = await openPersonalKey(text);
   if (personal.some((p) => p.id === key.id)) return Math.max(unlocked.size, 1);
   let opened = 0;
+  // Those open already too: what opened them may have been for versions only (`unlockVersions`).
   for (const [id, item] of wrapped) {
-    if (unlocked.has(id)) continue;
     const keys = await unwrapItemKey(key, item);
     if (keys) {
       unlocked.set(id, keys);
@@ -236,6 +261,23 @@ export async function unlock(text: string): Promise<number> {
   touch();
   emit();
   return Math.max(opened, 1);
+}
+
+/**
+ * Opens the versions kept here that are sealed with an earlier key (`versionKeys`) with a pasted personal key, and nothing else: it is not one of
+ * the session's keys after, which stays as locked, or as unlocked, as it was. Answers how many of their keys it opened.
+ */
+export async function unlockVersions(text: string): Promise<number> {
+  const key = await openPersonalKey(text);
+  let opened = 0;
+  for (const [id, item] of versionKeys) {
+    const keys = await unwrapItemKey(key, item);
+    if (!keys) continue;
+    unlocked.set(id, keys);
+    opened++;
+  }
+  if (opened) touch();
+  return opened;
 }
 
 /** A key made for the person (setup): unlocked at once, and its text returned to be shown and saved. Only the key is kept, not the text. */
@@ -291,7 +333,7 @@ export function onBeforeLock(work: () => Promise<void>): () => void {
 
 /** Locks after the work before locking is done (a failure there does not keep the session open). */
 export async function lockSession(): Promise<void> {
-  if (!isUnlocked()) return;
+  if (!isUnlocked()) return lock(); // only versions were open (`unlockVersions`)
   for (const work of [...beforeLock]) await work().catch((error) => console.error('before locking', error));
   lock();
 }
@@ -357,7 +399,7 @@ export async function sealNameWith(key: string, name: string): Promise<string> {
 async function keysFor(keyId: string | null): Promise<ItemKeys> {
   const known = keyId ? unlocked.get(keyId) : undefined;
   if (known) return known;
-  const item = keyId ? wrapped.get(keyId) : undefined;
+  const item = keyId ? (wrapped.get(keyId) ?? versionKeys.get(keyId)) : undefined;
   if (!item) throw new LockedError();
   return keysOf(item);
 }
@@ -396,6 +438,6 @@ export function setIdleMinutes(minutes: number): void {
 /** Something was done in the app: the idle lock starts counting again. */
 export function touch(): void {
   clearTimeout(idleTimer);
-  if (!isUnlocked() || idleMinutes <= 0) return;
+  if ((!isUnlocked() && !unlocked.size) || idleMinutes <= 0) return;
   idleTimer = setTimeout(() => void lockSession(), idleMinutes * 60_000);
 }

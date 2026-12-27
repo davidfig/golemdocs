@@ -164,10 +164,17 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   opens with it (while locked, if it names the key); a readable file starting `GDE1`, or a name starting `gde1.`, is sealed like any other.
 - **A readable copy of a document encrypted elsewhere** that has changes of its own (another device, offline) is encrypted here with a key
   of its own and sent as an encrypted conflicted copy (`keepEncrypted`, `library.ts`); while locked it stays here, unsent.
+- **An older version never replaces a newer copy** (`notOlder`, `local.ts`, checked in the transaction that writes): a download that was on its
+  way while the document was encrypted here would put a readable copy back over the sealed one.
 - **An encrypted copy of a document decrypted elsewhere** becomes an ordinary one when the account's version comes in (`turnedThere`,
   `library.ts`), with the versions kept here opened too (`versionsFollow`, which seals them the other way round), or its next save would go to the account sealed. A name given here that the account
   hasn't got (`nameUnsent`) stays, sealed or opened to go with the version (`unsentName`, `local.ts`), either way round. While
-  locked, the encrypted copy stays as it is until its key is open: its versions could not be opened later, with nothing keeping the key. A page that has not heard of the decryption and sends a sealed name is refused
+  locked, the encrypted copy stays as it is until its key is open: its versions could not be opened later, with nothing keeping the key. With only
+  a newer personal key open, the account's version is taken, and each version kept here that the copy's own key sealed keeps that key, wrapped
+  (`LocalVersion.wrappedKey`, written in the same transaction as the copy): Version History asks for the earlier key to open one. Such a key
+  doesn't count as something the person has encrypted (`versionKeys`, `session.ts`), so nobody is asked for a retired key to go on, and
+  entering it there opens those versions only (`unlockVersions`): the session is not unlocked by it, and nothing new is sealed with it. A name given
+  here under the earlier key is lost: the account's stays. A page that has not heard of the decryption and sends a sealed name is refused
   (409, `sealed`) and sends it readable (`renameCloudDocument`). Changes made here meanwhile go into the ordinary document: the refused
   upload makes the copy an ordinary one (`followDecrypted`) and merges from the last version both had, which an encrypted copy keeps sealed.
 

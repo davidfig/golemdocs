@@ -14,6 +14,8 @@ export const encryption: Partial<Messages> = {
   'encryption.lock': '鎖定加密文件',
   'encryption.unlockTitle': '解鎖加密文件',
   'encryption.unlockIntro': '你只有一個加密金鑰，它可以解鎖你加密的一切。密碼管理工具可以替你填入。',
+  'encryption.versionIntro': '此版本已加密。請輸入儲存它時你使用的加密金鑰。',
+  'encryption.versionLocked': '需要儲存它時你使用的加密金鑰。',
   'encryption.existingTitle': '輸入你的加密金鑰',
   'encryption.existingIntro': '你已經有一個加密金鑰。你加密的一切都使用這一個金鑰，而不是每個文件或資料夾各有一個。輸入它以繼續。密碼管理工具可以替你填入。',
   'encryption.keyLabel': '加密金鑰',

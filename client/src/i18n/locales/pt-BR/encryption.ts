@@ -14,6 +14,8 @@ export const encryption: Partial<Messages> = {
   'encryption.lock': 'Bloquear documentos criptografados',
   'encryption.unlockTitle': 'Desbloquear documentos criptografados',
   'encryption.unlockIntro': 'Você tem uma única chave de criptografia, que desbloqueia tudo o que você criptografou. Seu gerenciador de senhas pode preenchê-la.',
+  'encryption.versionIntro': 'Esta versão está criptografada. Digite a chave de criptografia que você usava quando ela foi salva.',
+  'encryption.versionLocked': 'ela precisa da chave de criptografia que você usava quando foi salva.',
   'encryption.existingTitle': 'Digite sua chave de criptografia',
   'encryption.existingIntro': 'Você já tem uma chave de criptografia. É uma única chave para tudo o que você criptografa, não uma para cada documento ou pasta. Digite-a para continuar. Seu gerenciador de senhas pode preenchê-la.',
   'encryption.keyLabel': 'Chave de criptografia',

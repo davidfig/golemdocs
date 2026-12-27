@@ -14,6 +14,8 @@ export const encryption: Partial<Messages> = {
   'encryption.lock': 'Verrouiller les documents chiffrés',
   'encryption.unlockTitle': 'Déverrouiller les documents chiffrés',
   'encryption.unlockIntro': 'Vous avez une seule clé de chiffrement, qui déverrouille tout ce que vous avez chiffré. Votre gestionnaire de mots de passe peut la remplir.',
+  'encryption.versionIntro': 'Cette version est chiffrée. Saisissez la clé de chiffrement que vous utilisiez quand elle a été enregistrée.',
+  'encryption.versionLocked': 'il faut la clé de chiffrement que vous utilisiez quand elle a été enregistrée.',
   'encryption.existingTitle': 'Saisissez votre clé de chiffrement',
   'encryption.existingIntro': 'Vous avez déjà une clé de chiffrement. C’est une seule clé pour tout ce que vous chiffrez, et non une par document ou par dossier. Saisissez-la pour continuer. Votre gestionnaire de mots de passe peut la remplir.',
   'encryption.keyLabel': 'Clé de chiffrement',

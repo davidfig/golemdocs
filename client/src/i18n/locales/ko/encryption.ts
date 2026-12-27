@@ -14,6 +14,8 @@ export const encryption: Partial<Messages> = {
   'encryption.lock': '암호화된 문서 잠그기',
   'encryption.unlockTitle': '암호화된 문서 잠금 해제',
   'encryption.unlockIntro': '암호화 키는 하나뿐이며, 암호화한 모든 것의 잠금을 해제합니다. 비밀번호 관리자가 채워 줄 수 있습니다.',
+  'encryption.versionIntro': '이 버전은 암호화되어 있습니다. 저장할 때 사용하던 암호화 키를 입력하세요.',
+  'encryption.versionLocked': '저장할 때 사용하던 암호화 키가 필요합니다.',
   'encryption.existingTitle': '암호화 키 입력',
   'encryption.existingIntro': '이미 암호화 키가 있습니다. 문서나 폴더마다 다른 키가 아니라, 암호화하는 모든 것에 쓰는 하나의 키입니다. 계속하려면 입력하세요. 비밀번호 관리자가 채워 줄 수 있습니다.',
   'encryption.keyLabel': '암호화 키',

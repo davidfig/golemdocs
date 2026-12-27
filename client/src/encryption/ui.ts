@@ -16,7 +16,7 @@ import { progressBar } from '../ui/progressToast.ts';
 import type { PopupItem } from '../ui/popupMenu.ts';
 import { decryptDocument, decryptFolder, encryptDocument, encryptFolder, entriesIn, exclusive, learnEncrypted, purgeReadableTrash, readableTrashIn, type ConvertHost } from './convert.ts';
 import { KeyError } from './crypto.ts';
-import { confirmKeys, createKey, currentKey, decryptedInVault, hasEncrypted, isEncryptedFolder, isUnlocked, lock, lockSession, setDecryptedInVault, unlock } from './session.ts';
+import { confirmKeys, createKey, currentKey, decryptedInVault, hasEncrypted, isEncryptedFolder, isUnlocked, lock, lockSession, setDecryptedInVault, unlock, unlockVersions } from './session.ts';
 import { syncedService } from '../desktop/vaultLocation.ts';
 
 /** The hidden username a password manager files the key under. */
@@ -31,15 +31,25 @@ const keyProblem = (error: unknown): string | null =>
  * Asks for the key and unlocks everything it opens. Resolves whether it did. `toEncrypt`: asked for on the way to encrypting something
  * else, where it says the person has a key already, one for everything, so it isn't taken for that document's or folder's own.
  */
-export async function showUnlock(toEncrypt = false): Promise<boolean> {
+export function showUnlock(toEncrypt = false): Promise<boolean> {
+  return askForKey(t(toEncrypt ? 'encryption.existingTitle' : 'encryption.unlockTitle'), t(toEncrypt ? 'encryption.existingIntro' : 'encryption.unlockIntro'), t(toEncrypt ? 'encryption.encryptButton' : 'encryption.unlockButton'), unlock);
+}
+
+/** Asks for the key a version kept here was sealed with, which may be an earlier one than the person has now: it opens such versions only. */
+export function showUnlockVersion(): Promise<boolean> {
+  return askForKey(t('encryption.unlockTitle'), t('encryption.versionIntro'), t('encryption.unlockButton'), unlockVersions);
+}
+
+/** Asks for a key, and again until `open` answers that it opened something with it (or the person gives up). */
+async function askForKey(title: string, intro: string, button: string, open: (text: string) => Promise<number>): Promise<boolean> {
   const { field, input } = keyField(t('encryption.keyLabel'), 'current-password');
   const done = await showForm(
-    t(toEncrypt ? 'encryption.existingTitle' : 'encryption.unlockTitle'),
-    [h('p', { text: t(toEncrypt ? 'encryption.existingIntro' : 'encryption.unlockIntro') }), keyUser(), field],
-    t(toEncrypt ? 'encryption.encryptButton' : 'encryption.unlockButton'),
+    title,
+    [h('p', { text: intro }), keyUser(), field],
+    button,
     async (show) => {
       try {
-        if ((await unlock(input.value)) === 0) {
+        if ((await open(input.value)) === 0) {
           show(t('encryption.wrongKey'));
           return null;
         }

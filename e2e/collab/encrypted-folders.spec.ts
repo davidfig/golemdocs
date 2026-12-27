@@ -394,3 +394,80 @@ for (const locked of [false, true])
     await other.close();
     await context.close();
   });
+
+/** A person with one document, encrypted with a key set up here (docs/encrypted-folders.md); the key is returned. */
+async function encryptOpenDocument(page: Page, app: App): Promise<string> {
+  await app.menu('File', 'Encryption', 'Encrypt document…');
+  await page.getByRole('dialog', { name: /^Encrypt “/ }).getByRole('button', { name: 'Encrypt' }).click();
+  const setup = page.getByRole('dialog', { name: 'Your Encryption Key' });
+  const key = (await setup.locator('.wm-encryption-key').textContent())!;
+  await setup.getByLabel('Paste the key again to confirm you saved it').fill(key);
+  await setup.getByRole('button', { name: 'I saved it' }).click();
+  await expect(setup).toHaveCount(0);
+  return key;
+}
+
+test('a version kept here under an earlier encryption key opens from Version History with that key, after a new one is set up', { tag: '@heavy' }, async ({ browser }) => {
+  const person = await newPerson(browser, 'encrypted-earlier-key');
+  const { page, app, context } = person;
+  await app.blank();
+  await app.type('written under the first key');
+  await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBe(1);
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  const firstKey = await encryptOpenDocument(page, app);
+  await expect.poll(async () => (await cloudDocs(page))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => app.text(), { timeout: 15_000 }).toContain('written under');
+  await expect(page.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  const [doc] = await cloudDocs(page);
+  // A version of it, kept on this device.
+  await app.menu('File', 'Version History…');
+  const history = page.getByRole('dialog', { name: 'Version History' });
+  await history.getByRole('textbox', { name: 'Name this version' }).fill('First');
+  await history.getByRole('button', { name: 'Save Version' }).click();
+  await expect(history.locator('.wm-history-row').first()).toBeVisible();
+  await page.goto('about:blank'); // this device is put away
+
+  // Another device decrypts it, so nothing is encrypted any more, and encrypts something else: that sets up a new key.
+  const other = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  await signInAs(other, person.email);
+  const second = await other.newPage();
+  await second.goto('?doc=welcome');
+  const b = new App(second);
+  await b.ready();
+  await b.menu('File', 'Encryption', 'Unlock encrypted documents…');
+  await unlockWith(second, firstKey);
+  await second.locator('.wm-files-file', { hasText: 'Document1' }).click();
+  await expect.poll(() => b.text().catch(() => ''), { timeout: 30_000 }).toContain('written under');
+  await b.menu('File', 'Encryption', 'Decrypt document…');
+  await second.getByRole('dialog', { name: /^Decrypt “/ }).getByRole('button', { name: 'Decrypt' }).click();
+  await expect.poll(async () => (await cloudDocs(second))[0]?.name.startsWith('gde1.'), { timeout: 30_000 }).toBe(false);
+  await second.goto('?doc=welcome'); // a new session, with no key
+  await b.ready();
+  await b.blank();
+  await b.type('something else');
+  await expect.poll(async () => (await cloudDocs(second)).length, { timeout: 30_000 }).toBe(2);
+  await expect(second.locator('.wm-sync')).toHaveAttribute('data-state', 'saved', { timeout: 30_000 });
+  const secondKey = await encryptOpenDocument(second, b);
+  expect(secondKey).not.toBe(firstKey);
+  await expect.poll(async () => (await cloudDocs(second)).filter((d) => d.name.startsWith('gde1.')).length, { timeout: 30_000 }).toBe(1);
+
+  // The first device again, unlocked with the new key only: the account's document opens.
+  await page.goto(`?doc=cloud:${doc!.id}`);
+  await expect(page.getByRole('dialog', { name: 'Unlock Encrypted Documents' })).toBeVisible({ timeout: 30_000 });
+  await unlockWith(page, secondKey);
+  await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('written under');
+  // The version kept here asks for the key it was kept with, and says when another is entered.
+  await app.menu('File', 'Version History…');
+  await history.locator('.wm-history-row', { hasText: 'On this device' }).last().getByRole('button', { name: /^Open as New Document/ }).click();
+  const ask = page.getByRole('dialog', { name: 'Unlock Encrypted Documents' });
+  await expect(ask).toContainText('Enter the encryption key you were using when it was saved.');
+  await ask.getByLabel('Encryption key').fill(secondKey);
+  await ask.getByRole('button', { name: 'Unlock' }).click();
+  await expect(ask).toContainText('That key doesn’t open');
+  await unlockWith(page, firstKey);
+  await expect(history).toHaveCount(0, { timeout: 15_000 });
+  await expect(page).toHaveTitle(/^Document1 \(.+\)/, { timeout: 15_000 });
+  await expect.poll(() => app.text().catch(() => ''), { timeout: 30_000 }).toContain('written under the first key');
+  await other.close();
+  await context.close();
+});

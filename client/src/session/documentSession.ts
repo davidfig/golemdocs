@@ -79,6 +79,8 @@ export type OpenAsk = {
   making?: Making;
   /** The document pane it opens in, by its session's id (Open to the Side, a pane brought back after a restart); none: the active one. */
   pane?: string;
+  /** The document open there is this one: the changes shown in it stay, with what is different if an outside change is why (`changed`). See the worker's `open`. */
+  again?: 'changed' | 'same';
 };
 
 export interface OpenDocument {
@@ -134,8 +136,9 @@ export interface OpenDocument {
   /**
    * What is stored of it has a merge that what is on screen doesn't, until it is opened again: a save meanwhile goes to the "(conflicted
    * copy)" that has what was typed (`copy`, or a new one), never over the merge.
+   * `changed`: that came from outside the app, so it is shown as a change once it is opened again.
    */
-  behind?: { copy?: SavedInfo };
+  behind?: { copy?: SavedInfo; changed?: boolean };
   /** The last save asked for while a merge is on its way (`merging`): the one to write if the document is left before it is in. */
   taken?: object;
   /**

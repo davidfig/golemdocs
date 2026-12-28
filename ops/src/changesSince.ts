@@ -80,6 +80,98 @@ export function changesFrom(old: readonly OldParagraph[], paragraphs: readonly P
   return out;
 }
 
+/** Changes being shown, by the place of their paragraphs in the document (`SinceChanges` holds the paragraphs themselves). */
+export interface PlacedChanges {
+  added: { paragraph: number; from: number; to: number }[];
+  removed: (Omit<SinceRemoved, 'paragraph'> & { paragraph: number })[];
+}
+
+/** An old paragraph still there: where, and the stretches of text kept in it, as [from in the old, from in the new, length]. */
+interface KeptParagraph {
+  at: number;
+  parts: [number, number, number][];
+}
+
+/**
+ * Changes already shown in the paragraphs `old`, where they are in `paragraphs`, what those became (an outside change put in, or the
+ * document opened again): the words kept from each. Words are matched exactly as `changesFrom` matches them, so between them the two
+ * leave out no word that came since the first change: each is either one kept, or new. (The edits that make an outside change can't
+ * tell this: they replace a paragraph from its first difference to its last, kept words between them included.) The text is compared once,
+ * however many `sets` there are: an agent's run of saves leaves one each.
+ */
+export function carryChanges(old: readonly OldParagraph[], sets: readonly PlacedChanges[], paragraphs: readonly Paragraph[]): SinceChanges[] {
+  if (!paragraphs.length || sets.every((set) => !set.added.length && !set.removed.length)) return sets.map(() => ({ added: [], removed: [] }));
+  const before = old.map((p) => p.text);
+  const after = paragraphs.map(paragraphText);
+  const kept = new Map<number, KeptParagraph>();
+  const budget = { cells: MAX_TOTAL_WORD_CELLS };
+  let i = 0;
+  let k = 0;
+  const same = (until: number) => {
+    for (; i < until; i++, k++) kept.set(i, { at: k, parts: [[0, 0, before[i]!.length]] });
+  };
+  for (const [a0, a1, b0, b1] of changedStretches(before, after)) {
+    same(a0);
+    walk(before.slice(a0, a1), after.slice(b0, b1), {
+      pair: (x, y) => void kept.set(a0 + x, { at: b0 + y, parts: keptWords(before[a0 + x]!, after[b0 + y]!, budget) }),
+      gone: () => {},
+      fresh: () => {},
+    });
+    i = a1;
+    k = b1;
+  }
+  same(before.length);
+  return sets.map((set) => carried(set, kept, before, after, paragraphs));
+}
+
+/** One set of `carryChanges`: `kept` says where each old paragraph (`before`) is among the new ones (`after`), and what text is kept in it. */
+function carried(set: PlacedChanges, kept: ReadonlyMap<number, KeptParagraph>, before: readonly string[], after: readonly string[], paragraphs: readonly Paragraph[]): SinceChanges {
+  const out: SinceChanges = { added: [], removed: [] };
+  for (const range of set.added) {
+    const place = kept.get(range.paragraph);
+    if (!place) continue;
+    const text = after[place.at]!;
+    let last: SinceAdded | null = null;
+    for (const [from, to, length] of place.parts) {
+      const start = Math.max(range.from, from);
+      const end = Math.min(range.to, from + length);
+      if (start >= end) continue;
+      const at = { paragraph: paragraphs[place.at]!, from: start - from + to, to: end - from + to };
+      // Kept words with only spaces between them are one mark, as new ones are; a mark starts and ends at a word.
+      if (last && blank(text.slice(last.to, at.from))) last.to = at.to;
+      else out.added.push((last = at));
+    }
+  }
+  out.added = out.added.flatMap((a) => {
+    const text = paragraphText(a.paragraph).slice(a.from, a.to);
+    return blank(text) ? [] : [{ ...a, from: a.from + text.length - text.trimStart().length, to: a.to - text.length + text.trimEnd().length }];
+  });
+
+  for (const passage of set.removed) {
+    const { paragraph, offset, block, ...rest } = passage;
+    const place = kept.get(paragraph);
+    if (block) {
+      // Whole paragraphs: before the paragraph they were before, or the next one still there; else after the last.
+      let next = paragraph;
+      while (!block.after && next < before.length && !kept.has(next)) next++;
+      const at = block.after ? undefined : kept.get(next)?.at;
+      const last = paragraphs.length - 1;
+      out.removed.push(
+        at !== undefined
+          ? { ...rest, paragraph: paragraphs[at]!, offset: 0, block: { ...block, after: false } }
+          : { ...rest, paragraph: paragraphs[last]!, offset: after[last]!.length, block: { ...block, after: true } },
+      );
+      continue;
+    }
+    // Words from within a paragraph that went altogether went with it: it is shown gone, as it was.
+    if (!place) continue;
+    // Before the word they were before (or within it), else at the end.
+    const part = place.parts.find(([from, , length]) => offset < from + length);
+    out.removed.push({ ...rest, paragraph: paragraphs[place.at]!, offset: part ? part[1] + Math.max(0, offset - part[0]) : after[place.at]!.length });
+  }
+  return out;
+}
+
 /** The stretches [a0, a1) of `a` and [b0, b1) of `b` that don't match, in order: what lies between the matched paragraphs. */
 function changedStretches(a: readonly string[], b: readonly string[]): [number, number, number, number][] {
   let start = 0;
@@ -238,22 +330,30 @@ function stretch(
   const added = (k: number) => {
     if (!blank(now[k]!)) out.added.push({ paragraph: paragraphs[k]!, from: 0, to: now[k]!.length });
   };
+  walk(old.map((p) => p.text), now, {
+    pair(i, k) {
+      flush(k);
+      edited(old[i]!.text, paragraphs[k]!, now[k]!, out, budget);
+    },
+    gone: (i) => void gone.push(old[i]!),
+    fresh(k) {
+      // Gone before what is new in its place: shown before it, as a change reads (and as Word shows one).
+      flush(k);
+      added(k);
+    },
+  });
+  flush(now.length);
+}
+
+/** Goes through a stretch of old paragraphs replaced by new ones, in order: each pair that is one paragraph edited, and what is left over on either side. */
+function walk(old: readonly string[], now: readonly string[], on: { pair(i: number, k: number): void; gone(i: number): void; fresh(k: number): void }): void {
   let i = 0;
   let k = 0;
   while (i < old.length || k < now.length) {
-    if (i < old.length && k < now.length && overlap(old[i]!.text, now[k]!) >= SAME_PARAGRAPH) {
-      flush(k);
-      edited(old[i]!.text, paragraphs[k]!, now[k]!, out, budget);
-      i++;
-      k++;
-    } else if (i < old.length && (k >= now.length || old.length - i >= now.length - k)) gone.push(old[i++]!);
-    else {
-      // Gone before what is new in its place: shown before it, as a change reads (and as Word shows one).
-      flush(k);
-      added(k++);
-    }
+    if (i < old.length && k < now.length && overlap(old[i]!, now[k]!) >= SAME_PARAGRAPH) on.pair(i++, k++);
+    else if (i < old.length && (k >= now.length || old.length - i >= now.length - k)) on.gone(i++);
+    else on.fresh(k++);
   }
-  flush(k);
 }
 
 /** Words gone from within a paragraph, before `offset`: `lost` as it was, spaces and all. */
@@ -261,6 +361,27 @@ function removedWords(paragraph: Paragraph, offset: number, lost: string): Since
   const text = shown(lost);
   const raw = lost.replace(/￼/g, '');
   return { paragraph, offset, text, ...(raw !== text && { raw }) };
+}
+
+/** The words of a paragraph kept in it as edited, as `edited` matches them: [from in the old text, from in the new, length]; next to each other on both sides, one. */
+function keptWords(old: string, now: string, budget: { cells: number }): [number, number, number][] {
+  const a = words(old);
+  const b = words(now);
+  budget.cells -= a.length * b.length;
+  if (a.length * b.length > MAX_WORD_CELLS || budget.cells < 0) return [];
+  const starts = (list: readonly string[]) => {
+    let at = 0;
+    return list.map((w) => (at += w.length) - w.length);
+  };
+  const inOld = starts(a);
+  const inNow = starts(b);
+  const out: [number, number, number][] = [];
+  for (const [x, y] of matches(a, b)) {
+    const last = out[out.length - 1];
+    if (last && last[0] + last[2] === inOld[x] && last[1] + last[2] === inNow[y]) last[2] += a[x]!.length;
+    else out.push([inOld[x]!, inNow[y]!, a[x]!.length]);
+  }
+  return out;
 }
 
 /** One paragraph edited: its new words, and what of it is gone. */

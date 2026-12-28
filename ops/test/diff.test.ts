@@ -32,6 +32,19 @@ async function roundTrip(before: WordDocument, after: WordDocument) {
   return { replica, diff, ids, applied };
 }
 
+test('a document made here and the same one read back from its file differ only in what was changed', async () => {
+  const before = await documentOf([para('One two three.')]);
+  // As a new note is: its defaults set, and nothing about how a file writes them.
+  before.styles.defaultRunProperties = { size: 22 };
+  delete before.styles.hasRunDefaults;
+  delete before.styles.hasParagraphDefaults;
+  const after = await WordDocument.read(await before.write());
+  assert.equal(after.styles.hasRunDefaults, true);
+  after.body = [para('One two three four.')];
+  const { replica } = await roundTrip(before, after);
+  assert.deepEqual(texts(replica.doc), ['One two three four.']);
+});
+
 test('a word changed in one paragraph changes only that text, and the paragraph keeps its id', async () => {
   const before = await documentOf([para('One two three.'), para('The quick brown fox.'), para('Last.')]);
   const after = await documentOf([para('One two three.'), para('The slow brown fox.'), para('Last.')]);

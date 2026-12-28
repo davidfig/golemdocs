@@ -5,7 +5,9 @@
 
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures';
-import { newPerson, openCloud } from './helpers';
+import { importFile, text as textFile } from '../files/helpers';
+import { openNote } from '../../server/src/mcp/note.ts';
+import { cloudDocs, newPerson, openCloud } from './helpers';
 import { CLIENT_ORIGIN } from '../ports.ts';
 
 /** A Markdown note saved straight to the account, as the vault sync saves an agent's edit. */
@@ -164,5 +166,83 @@ test('changes made outside the app while the note is open are kept, add up, and 
 
   await notice.getByRole('button', { name: 'Hide Changes' }).click();
   await expect(notice).toBeHidden();
+  await person.context.close();
+});
+
+/** Next Change reads out each of `texts` as new (the changes being one section). Asked again until it does: what was read out before stays a while. */
+async function readsAsNew(page: Page, ...texts: string[]): Promise<void> {
+  await expect(async () => {
+    await page.getByRole('complementary', { name: 'What changed' }).getByRole('button', { name: 'Next Change' }).click();
+    for (const text of ['New: ', ...texts]) await expect(spoken(page)).toContainText(text, { timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
+}
+/** The highlights drawn over new text: a rectangle each. */
+const addedMarks = (page: Page) => page.evaluate(() => (window as unknown as { selectionState: { addedMarks: number[][] } }).selectionState.addedMarks);
+
+const ACT = 'The first act has a long opening that goes on for a while and says what the people in it are doing and why.';
+const FIRST = ' Claude added this sentence.';
+const SECOND = ' Then another one came later.';
+const act = (paragraph: string) => `# Acts\n\n${paragraph}\n`;
+
+test('a second outside change to a paragraph is highlighted with the first, also when it touches the paragraph in two places', async ({ browser }) => {
+  const person = await newPerson(browser, 'changed-twice');
+  const { page } = person;
+  const made = await saveFromOutside(page, 'Acts.md', act(ACT));
+  const app = await openCloud(page, made.id);
+  await expect.poll(() => app.text()).toContain('doing and why.');
+  const first = await saveFromOutside(page, 'Acts.md', act(ACT + FIRST), made.id, made.updatedAt);
+  await untilLooked(page, async () => expect(await app.text()).toContain(FIRST));
+  await expect.poll(async () => (await addedMarks(page)).length).toBeGreaterThan(0);
+
+  // In front of the first change, and after it.
+  await saveFromOutside(page, 'Acts.md', act(ACT.replace('long', 'short') + FIRST + SECOND), made.id, first.updatedAt);
+  await untilLooked(page, async () => expect(await app.text()).toContain(SECOND));
+  await readsAsNew(page, 'short', FIRST.trim(), SECOND.trim());
+  // Each has its highlight: the word near the start, and the two sentences.
+  await expect.poll(async () => (await addedMarks(page)).length).toBeGreaterThanOrEqual(3);
+  await person.context.close();
+});
+
+test('an outside change to a note put in the app and still open is highlighted, and so is the next', async ({ browser }) => {
+  const person = await newPerson(browser, 'changed-imported');
+  const { page, app } = person;
+  await app.goto('?doc=welcome');
+  await importFile(app, textFile('Acts.md', act(ACT)));
+  const listed = async () => (await cloudDocs(page)).find((d) => d.name === 'Acts.md');
+  await expect.poll(async () => !!(await listed()), { timeout: 20_000 }).toBe(true);
+  for (const added of [FIRST, FIRST + SECOND]) {
+    // As the connector for Claude saves its edit: the stored file, with other text.
+    const { id, updatedAt } = (await listed())!;
+    const note = await openNote(new Uint8Array(await (await page.request.get(`/api/documents/${id}`)).body()), 'Acts.md');
+    const saved = await page.request.put(`/api/documents/${id}?base=${updatedAt}`, { data: Buffer.from(await note!.with(act(ACT + added))), headers: { origin: CLIENT_ORIGIN } });
+    expect(saved.ok(), await saved.text()).toBe(true);
+    await untilLooked(page, async () => expect(await app.text()).toContain(added));
+    await expect(page.getByRole('complementary', { name: 'What changed' })).toBeVisible();
+    await readsAsNew(page, ...[FIRST, SECOND].filter((sentence) => added.includes(sentence)).map((sentence) => sentence.trim()));
+    await expect.poll(async () => (await addedMarks(page)).length).toBeGreaterThan(0);
+  }
+  await person.context.close();
+});
+
+test('an outside change that opens the note again (a new picture) is highlighted, and what was highlighted stays', async ({ browser }) => {
+  const person = await newPerson(browser, 'changed-reopened');
+  const { page } = person;
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  expect((await page.request.post('/api/documents?name=Dot.png', { data: png, headers: { origin: CLIENT_ORIGIN } })).ok()).toBe(true);
+  const made = await saveFromOutside(page, 'Acts.md', act(ACT));
+  const app = await openCloud(page, made.id);
+  await expect.poll(() => app.text()).toContain('doing and why.');
+  const first = await saveFromOutside(page, 'Acts.md', act(ACT + FIRST), made.id, made.updatedAt);
+  await untilLooked(page, async () => expect(await app.text()).toContain(FIRST));
+  // The room it is in is its own, and one opened again has another.
+  const sameRoom = () => page.evaluate(() => (window as unknown as { room: { before?: boolean } | null }).room?.before === true);
+  await page.evaluate(() => void Object.assign((window as unknown as { room: object }).room, { before: true }));
+  expect(await sameRoom()).toBe(true);
+  await saveFromOutside(page, 'Acts.md', act(`${ACT}${FIRST}${SECOND}\n\n![[Dot.png]]`), made.id, first.updatedAt);
+  await untilLooked(page, async () => expect(await app.text()).toContain(SECOND));
+  // It was opened again, not edited in place.
+  expect(await sameRoom()).toBe(false);
+  await readsAsNew(page, FIRST.trim(), SECOND.trim());
+  await expect.poll(async () => (await addedMarks(page)).length).toBeGreaterThanOrEqual(2);
   await person.context.close();
 });

@@ -7,6 +7,7 @@ import { Editor, type Command } from '@golemdocs/editor';
 import { wordRange } from '@golemdocs/editor/textUnits';
 import {
   changeSections,
+  carryChanges,
   changesFrom,
   changeAt,
   changesSince,
@@ -28,6 +29,7 @@ import {
   type HistorySnapshot,
   type Mapping,
   type OldParagraph,
+  type PlacedChanges,
   type Pos,
   type Operation,
   type RunFormat,
@@ -250,6 +252,14 @@ const everyChange = (set: ChangeSet): Change[] => [...set.added.map((added) => (
 interface ReviewPart {
   set: ChangeSet;
   undoneBelow?: number;
+}
+
+/** What was on screen of a document and the changes shown in it, as an outside change goes in: they are followed into what it becomes (`carryChanges`). */
+interface ShownBefore {
+  paragraphs: OldParagraph[];
+  /** Each part's changes by the place of their paragraphs, and the undo depth it goes below (see `ReviewPart`). */
+  parts: { set: PlacedChanges; undoneBelow?: number }[];
+  outside: boolean;
 }
 
 /** Puts the pictures and notes a Markdown document embeds in place. Whatever isn't found in time stays a link. */
@@ -889,6 +899,47 @@ class OpenDocument {
     return summary;
   }
 
+  /** What is on screen and the changes shown in it, before an outside change goes in (or the document is opened again). */
+  shownBefore(): ShownBefore | null {
+    const { document, replica, review } = this;
+    if (!document || !replica || this.closed) return null;
+    const order = new Map(paragraphsIn(document.body).map((p, i) => [replica.id(p), i] as const));
+    const placed = (set: ChangeSet): PlacedChanges => ({
+      added: set.added.flatMap(({ paragraph, ...a }) => (order.has(paragraph) ? [{ ...a, paragraph: order.get(paragraph)! }] : [])),
+      removed: set.removed.flatMap(({ at, ...r }) => (order.has(at.paragraph) ? [{ ...r, paragraph: order.get(at.paragraph)!, offset: at.offset }] : [])),
+    });
+    return {
+      paragraphs: oldParagraphs(document.body),
+      parts: (review?.parts ?? []).map((part) => ({ set: placed(part.set), ...(part.undoneBelow !== undefined && { undoneBelow: part.undoneBelow }) })),
+      outside: review?.outside ?? false,
+    };
+  }
+
+  /**
+   * An outside change went in: the changes shown before it are on the words kept from them, and (unless `quiet`) what is new or gone
+   * joins them, until the person is done with them: an agent's run of saves adds up (`undoneBelow`: see `ReviewPart`). The edits that made the change have moved the
+   * changes already (`reviewMoved`), but they replace a paragraph from its first difference to its last, with whatever was shown between.
+   */
+  private showAfter(before: ShownBefore, quiet: boolean, undoneBelow?: number): void {
+    const paragraphs = paragraphsIn(this.document!.body);
+    const carried = carryChanges(before.paragraphs, before.parts.map((part) => part.set), paragraphs);
+    const parts = before.parts.map((part, k) => ({ ...part, set: this.changeSetOf(carried[k]!) })).filter((part) => !emptyChanges(part.set));
+    const had = this.review !== null || before.parts.length > 0;
+    this.review = parts.length ? { parts, outside: before.outside } : null;
+    this.reviewJoined = null;
+    this.reviewPacked = null;
+    if (!quiet) this.showChanges(this.changeSetOf(changesFrom(before.paragraphs, paragraphs)), true, undoneBelow);
+    if (had) this.relayShown();
+    this.tellReview(!quiet);
+  }
+
+  /** Opened again in place of itself, since an outside change couldn't be put in as edits: shows the changes as if it had been (`left`: from the document it replaces). */
+  openedAgain(left: ShownBefore, quiet: boolean): void {
+    if (!this.document || !this.replica || !this.editor || this.annotator || this.layers || this.vectorLayers || this.format === 'pdf' || isLayeredFormat(this.format)) return;
+    // Undo steps are the opened document's own.
+    this.showAfter({ ...left, parts: left.parts.map(({ set }) => ({ set })) }, quiet);
+  }
+
   /** Adds changes to those being shown (none shown yet: these are); `undoneBelow`: see `ReviewPart`. */
   private showChanges(set: ChangeSet, outside: boolean, undoneBelow?: number): void {
     if (emptyChanges(set)) return;
@@ -934,8 +985,8 @@ class OpenDocument {
     return this.tellReview() ?? { sections: 0, outside: false };
   }
 
-  /** The document's paragraphs, and its undo steps, when edits made for someone else began (`outsideChanges`). */
-  private outsideFrom: { paragraphs: OldParagraph[]; depth: number } | null = null;
+  /** What was shown of the document, and its undo steps, when edits made for someone else began (`outsideChanges`). */
+  private outsideFrom: { before: ShownBefore; depth: number } | null = null;
 
   /**
    * Edits made for someone other than the person (the AI chat's model) begin, or end: at the end, what they changed is shown with the
@@ -945,15 +996,15 @@ class OpenDocument {
     const { document, editor } = this;
     if (!document || !editor || this.closed || this.readOnly) return;
     if (begin) {
-      this.outsideFrom = { paragraphs: oldParagraphs(document.body), depth: editor.undoDepth };
+      const before = this.shownBefore();
+      this.outsideFrom = before && { before, depth: editor.undoDepth };
       return;
     }
     const from = this.outsideFrom;
     this.outsideFrom = null;
     if (!from) return;
     // They are undo steps of this document: undone, they are no longer changes to show.
-    this.showChanges(this.changeSetOf(changesFrom(from.paragraphs, paragraphsIn(document.body))), true, from.depth + 1);
-    this.tellReview(true);
+    this.showAfter(from.before, false, from.depth + 1);
     this.sendSelection();
   }
 
@@ -2603,17 +2654,15 @@ class OpenDocument {
       const caret = editor.caretAt(pos);
       if (caret?.page.id === view!.page) anchor = { pos, dy: view!.y - caret.y };
     }
-    // What the document said before, to show what this change did (the changes shown so far move with their text as it goes in).
-    const was = undoable || quiet ? null : oldParagraphs(document.body);
+    // What the document said before, and the changes shown in it, to show what this change did.
+    const before = this.shownBefore()!;
     const { mapping } = editor.external(diff.ops, { undoable });
     if (anchor && mapping) {
       const { paragraph, offset } = mapping.map(anchor.pos, -1);
       this.keepView = { pos: { paragraph, offset }, dy: anchor.dy };
     }
-    if (was) {
-      // Kept until the person is done with it, with any changes shown already: an agent's run of saves adds up.
-      this.showChanges(this.changeSetOf(changesFrom(was, paragraphsIn(document.body))), true);
-      this.tellReview(true);
+    this.showAfter(before, undoable || quiet);
+    if (!undoable && !quiet) {
       void this.pump();
       return true;
     }
@@ -3622,12 +3671,13 @@ function drop(entry: OpenDocument): void {
  * then on, so the messages sent after this one find it. `replaces`: the document it takes the place of (in the same pane), which is
  * dropped; every other document when it names none, as a page with one document has it.
  */
-async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOptions, keepRoom?: boolean, version?: number, readOnly = false, replaces?: number, pdfPassword?: string): Promise<void> {
+async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOptions, keepRoom?: boolean, version?: number, readOnly = false, replaces?: number, pdfPassword?: string, again?: 'changed' | 'same'): Promise<void> {
   // Read-only from the start: never in a room (there is no one to edit it with).
   if (readOnly) requestedRoom = undefined;
   const replaced = docsFor(replaces);
   // The same picture or drawing, changed: it keeps its room (when alone in it) rather than leaving and joining again.
   const carried = keepRoom && !readOnly ? (replaced.at(-1)?.handOverRoom() ?? null) : null;
+  const left = again ? (replaced.at(-1)?.shownBefore() ?? null) : null;
   for (const entry of replaced) drop(entry);
   const entry = new OpenDocument(doc);
   entry.viewOnly = readOnly;
@@ -3737,6 +3787,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     if (isPictureFormat(entry.format)) await entry.setupLayers(clientId);
     else if (isVectorFormat(entry.format) && start?.kind === 'room') await entry.ensureVector();
     entry.ready();
+    if (left) entry.openedAgain(left, again === 'same');
     if (start) entry.net!.ready(start);
     // Opened again in place of itself (watching, it was saved): the room may let it be changed now.
     if (carried) entry.net?.refreshed(version);
@@ -4071,7 +4122,7 @@ function handleInbox(): void {
         .catch(() => {})
         .then(() => {
           held = false;
-          void open(message.doc, message.source, message.room, message.keepRoom, message.version, message.readOnly, message.replaces, message.pdfPassword);
+          void open(message.doc, message.source, message.room, message.keepRoom, message.version, message.readOnly, message.replaces, message.pdfPassword, message.again);
           handleInbox();
         });
     } else {

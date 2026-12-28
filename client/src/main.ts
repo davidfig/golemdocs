@@ -1407,7 +1407,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       const doc = s.doc;
       if (newPending(s.id)) return; // it is being left
       // Opened again in its own pane.
-      if (doc.localId && doc.unsavedSince === 0) void openLocal(doc.localId, { key: `local:${doc.localId}`, pane: s.id });
+      if (doc.localId && doc.unsavedSince === 0) void openLocal(doc.localId, { key: `local:${doc.localId}`, pane: s.id, again: 'same' });
       else if (doc.shared && !doc.shared.dirty) void openShared(doc.shared.id, { key: `shared:${doc.shared.id}`, pane: s.id });
     },
     roomState(state) {
@@ -1474,7 +1474,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (isPicture(s)) whenActive(s, 'pictureBase', () => void loadPictureBase());
       requestRender();
     },
-  }, requestedRoom, keptRoom !== null, keptRoom ? options.version : undefined, options.pdfPassword);
+  }, requestedRoom, keptRoom !== null, keptRoom ? options.version : undefined, options.pdfPassword, options.ask?.again);
   focusInput();
 }
 
@@ -3321,17 +3321,23 @@ const mergeHost: MergeHost = {
       return await keepTyping(doc, await shown.channel.save(), merge);
     } finally {
       merge.end();
-      for (const other of others) void openStored(other);
+      for (const other of others) void openStored(other, 'same');
     }
   },
 };
 
-/** Opens a document again from what is stored of it, in the pane that shows it: now, or once that pane has the keyboard. */
-async function openStored(doc: OpenDocument): Promise<void> {
+/**
+ * Opens a document again from what is stored of it, in the pane that shows it: now, or once that pane has the keyboard. The changes shown
+ * in it stay shown, and what is different joins them (`again`); 'same': it isn't shown, since it didn't come from outside the app, or
+ * (another pane's document, after a merge) can't be told from what the person typed there.
+ */
+async function openStored(doc: OpenDocument, again: 'changed' | 'same' = 'changed'): Promise<void> {
   const s = sessionShowing(doc);
   const id = doc.localId;
   if (!s || !id) return;
   doc.behind ??= {};
+  // Kept until it is opened again, whatever asks for that meanwhile: an outside change waiting for its pane is still one after a live block's.
+  if (again === 'changed') doc.behind.changed = true;
   if (doc.unsavedSince === 0) clearTimeout(s.autosaveTimer); // nothing it would save isn't saved
   // Nor may its room give what it has to whoever comes there (the same document in another pane, say). One that is watched gives nothing:
   // who comes there reads the account's.
@@ -3352,7 +3358,7 @@ async function openStored(doc: OpenDocument): Promise<void> {
   }
   if (openRequests.get(s.id) !== asked || newPending(s.id)) return;
   // By its address, which is the conflicted copy's if one was saved from here meanwhile.
-  whenActive(s, 'openStored', () => sessionShowing(doc) === s && openSource(`local:${id}`, 'replace', { pane: s.id }));
+  whenActive(s, 'openStored', () => sessionShowing(doc) === s && openSource(`local:${id}`, 'replace', { pane: s.id, again: doc.behind?.changed ? 'changed' : again }));
 }
 
 /** The document of session `s` is behind what is stored of it (`OpenDocument.behind`), and has something to save: it is the conflicted copy from now on. Its name (from `leftAs`, the one it had, when it was left since). */
@@ -4291,7 +4297,7 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
     if (sealed?.info.encrypted && !isUnlocked()) {
       openSource('none', 'replace', { pane });
       // Unless something else was opened meanwhile.
-      if ((await showUnlock()) && new URLSearchParams(location.search).get('doc') === 'none') openSource(`local:${id}`, 'replace', ask);
+      if ((await showUnlock()) && new URLSearchParams(location.search).get('doc') === 'none') openSource(`local:${id}`, 'replace', { ...ask, again: undefined }); // in place of nothing now
       return;
     }
     // Gone (deleted, or Back to where it was): nothing is open in its place.
@@ -4670,7 +4676,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     library.putLocal(info);
     if (account) scheduleUpload(info.id);
     // Brought up to date from its source, not changed by anyone: highlighted for a moment, not kept to review.
-    if (open && open.localId === info.id && open.unsavedSince === 0 && !(await refreshFromStore(open, true))) await openStored(open);
+    if (open && open.localId === info.id && open.unsavedSince === 0 && !(await refreshFromStore(open, true))) await openStored(open, 'same');
     return true;
   },
   report(entry, report) {
@@ -12969,7 +12975,7 @@ Object.defineProperties(window, {
   status: { get: () => status },
   room: { get: () => session.doc.room },
   pictureShapes: { get: () => drawLayer.shapes },
-  selectionState: { get: () => ({ caret: session.selection.caret, focus: session.selection.focus, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, strongCommentMarks: session.selection.strongCommentMarkCount, removedMarks: session.selection.removedCount, at: session.selection.at, fading: session.selection.fading }) },
+  selectionState: { get: () => ({ caret: session.selection.caret, focus: session.selection.focus, text: session.selection.text, others: session.selection.others, squiggles: session.selection.squiggleCount, commentMarks: session.selection.commentMarkCount, strongCommentMarks: session.selection.strongCommentMarkCount, removedMarks: session.selection.removedCount, addedMarks: session.selection.addedRects, at: session.selection.at, fading: session.selection.fading }) },
 });
 
 // Back and Forward: the document and the Documents screen the address names.

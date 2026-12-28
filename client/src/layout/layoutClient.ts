@@ -188,10 +188,10 @@ export class LayoutChannel {
   }
 
   /** Opens a document in place of this channel's (cancelling its layout); in a collaboration room if given. */
-  open(source: DocumentSource, listener: DocumentListener, room?: RoomOptions, keepRoom?: boolean, version?: number, pdfPassword?: string): void {
+  open(source: DocumentSource, listener: DocumentListener, room?: RoomOptions, keepRoom?: boolean, version?: number, pdfPassword?: string, again?: 'changed' | 'same'): void {
     const replaces = this.begin(listener);
     const transfer: Transferable[] = 'bytes' in source ? [source.bytes] : [];
-    this.connection.send({ type: 'open', doc: this.doc, source, room, ...(keepRoom && { keepRoom }), ...(version !== undefined && { version }), replaces, ...(pdfPassword !== undefined && { pdfPassword }) }, transfer);
+    this.connection.send({ type: 'open', doc: this.doc, source, room, ...(keepRoom && { keepRoom }), ...(version !== undefined && { version }), replaces, ...(pdfPassword !== undefined && { pdfPassword }), ...(again && { again }) }, transfer);
     this.sendFlow();
   }
 

@@ -317,6 +317,11 @@ export type ToWorker =
       replaces?: number;
       /** The password of a PDF locked with one (the page asked for it): it opens decrypted and is saved locked again. Kept in memory only. */
       pdfPassword?: string;
+      /**
+       * The document it replaces is this one, opened again: the changes shown in it stay shown (docs/unread.md), and what is different is
+       * shown with them if it came from outside the app (`changed`: a change that edits couldn't make).
+       */
+      again?: 'changed' | 'same';
     }
   /** What was edited here and not saved when the page last went away, to put back into the open document (see storage/editJournal.ts). */
   /** Undo steps kept with the copy just opened (see docs/undo-history.md), to put back before anything else changes it. */

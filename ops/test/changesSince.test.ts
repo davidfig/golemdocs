@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { paragraphText, type Block, type Paragraph } from '@golemdocs/docx';
-import { changesSince } from '../src/index.ts';
+import { carryChanges, changesFrom, changesSince, oldParagraphs, type PlacedChanges, type SinceChanges } from '../src/index.ts';
 
 const run = (text: string) => ({ kind: 'run' as const, properties: {}, attrs: {}, content: [{ kind: 'text' as const, text }] });
 const para = (text: string): Paragraph => ({ kind: 'paragraph', properties: {}, children: text ? [run(text)] : [], attrs: {} });
@@ -118,4 +118,89 @@ test('a paragraph replaced by a new one: the gone one is kept before the new one
   assert.equal(gone!.paragraph, now[1]);
   assert.equal(gone!.offset, 0);
   assert.equal(gone!.block?.after, false);
+});
+
+/** Outside changes one after another, each shown with the ones before, as the layout worker shows them: the text marked at the end. */
+function shownAfter(...versions: string[][]): { added: string[]; removed: { text: string; at: string }[]; found: SinceChanges; now: Block[] } {
+  let now = body(...versions[0]!);
+  let shown: SinceChanges = { added: [], removed: [] };
+  for (const version of versions.slice(1)) {
+    const old = oldParagraphs(now);
+    const place = (p: Paragraph) => now.indexOf(p);
+    const placed: PlacedChanges = {
+      added: shown.added.map((a) => ({ ...a, paragraph: place(a.paragraph) })),
+      removed: shown.removed.map((r) => ({ ...r, paragraph: place(r.paragraph) })),
+    };
+    now = body(...version);
+    const [kept] = carryChanges(old, [placed], now as Paragraph[]) as [SinceChanges];
+    const fresh = changesFrom(old, now as Paragraph[]);
+    shown = { added: [...kept.added, ...fresh.added], removed: [...kept.removed, ...fresh.removed] };
+  }
+  const text = (p: Paragraph) => paragraphText(p);
+  return {
+    added: [...shown.added].sort((a, b) => now.indexOf(a.paragraph) - now.indexOf(b.paragraph) || a.from - b.from).map((a) => text(a.paragraph).slice(a.from, a.to)),
+    removed: shown.removed.map((r) => ({ text: r.text, at: `${text(r.paragraph).slice(0, r.offset)}|${text(r.paragraph).slice(r.offset)}` })),
+    found: shown,
+    now,
+  };
+}
+
+test('a second change in two places of a paragraph keeps the first one marked between them', () => {
+  const { added } = shownAfter(
+    ['The long opening goes on and says why it matters.'],
+    ['The short opening goes on and says why it matters. Claude added this sentence.'],
+    ['The tiny opening goes on and says why it matters. Claude added this sentence. Then came another one.'],
+  );
+  assert.deepEqual(added, ['tiny', 'Claude added this sentence.', 'Then came another one.']);
+});
+
+test('changes shown follow paragraphs put in before them, and go with a paragraph that goes', () => {
+  assert.deepEqual(shownAfter(['One here.', 'Two there.'], ['One here.', 'Two is there.'], ['Something altogether different.', 'One here.', 'Two is there.']).added, ['Something altogether different.', 'is']);
+  assert.deepEqual(shownAfter(['One here.', 'Two there.'], ['One here.', 'Two is there.'], ['One here.']).added, []);
+});
+
+test('several sets are each carried on their own', () => {
+  const old = oldParagraphs(body('One two three.'));
+  const now = body('Zero one two three four.') as Paragraph[];
+  const set = (from: number, to: number): PlacedChanges => ({ added: [{ paragraph: 0, from, to }], removed: [] });
+  const found = carryChanges(old, [set(4, 7), { added: [], removed: [] }, set(8, 13)], now);
+  assert.deepEqual(found.map((f) => f.added.map((a) => paragraphText(a.paragraph).slice(a.from, a.to))), [['two'], [], ['three']]);
+});
+
+test('text gone keeps its place among the words around it, through the next change', () => {
+  const words = shownAfter(['Pack the big bags for tonight.'], ['Pack the bags for tonight.'], ['Please pack the bags for tomorrow.']);
+  assert.deepEqual(words.removed[0], { text: 'big', at: 'Please pack the |bags for tomorrow.' });
+  const paragraphs = shownAfter(['One.', 'Gone.', 'Two.'], ['One.', 'Two.'], ['Zero.', 'One.', 'Two.']);
+  assert.deepEqual(paragraphs.removed, [{ text: 'Gone.', at: '|Two.' }]);
+  // The paragraph it was before goes too: it is after the last one now.
+  const last = shownAfter(['One.', 'Gone.', 'Two.'], ['One.', 'Two.'], ['One.']);
+  assert.deepEqual(last.removed.map((r) => r.at), ['One.|', 'One.|']);
+  assert.ok(last.found.removed.every((r) => r.block?.after));
+});
+
+test('whatever outside changes come one after another, every word that came since the first is marked, and no word from before is', () => {
+  let seed = 7;
+  const random = (n: number) => Math.floor(((seed = (seed * 48271) % 2147483647) / 2147483647) * n);
+  for (let round = 0; round < 150; round++) {
+    let count = 0;
+    // Every word is a different one, so where each came from is known.
+    const sentence = () => Array.from({ length: 3 + random(5) }, () => `word${count++}`);
+    const state = [0, 1, 2].map(() => [...sentence(), ...sentence()]);
+    const versions = [state.map((p) => p.join(' '))];
+    const first = count;
+    for (let step = 0; step < 3; step++) {
+      for (let k = 0; k <= random(3); k++) {
+        const paragraph = state[random(state.length)]!;
+        const at = random(paragraph.length + 1);
+        const kind = random(4);
+        if (kind === 0) paragraph.push(...sentence());
+        else if (kind === 1) paragraph.splice(at, 0, ...sentence());
+        else if (kind === 2) paragraph.splice(at, 1, `word${count++}`);
+        else state.splice(random(state.length + 1), 0, sentence());
+      }
+      versions.push(state.map((p) => p.join(' ')));
+    }
+    const marked = new Set(shownAfter(...versions).added.join(' ').match(/word\d+/g));
+    for (const word of state.flat()) assert.equal(marked.has(word), Number(word.slice(4)) >= first || !versions[0]!.join(' ').split(' ').includes(word), `${word} in round ${round}`);
+  }
 });

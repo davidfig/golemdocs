@@ -957,6 +957,38 @@ test('a change to the open document replaces a whole numbered list with formatte
   await expect.poll(removedMarks).toBe(0);
 });
 
+test('a second change by the model to the same passage of the open document is highlighted with the first', async ({ app, page }) => {
+  const [was, first, second] = ['Wash the bike.', 'Wash the bike. Oil the chain.', 'Wash the bike. Oil the chain. Pump the tyres.'];
+  await shell(page, {
+    providers: [LOCAL],
+    replies: [
+      [toolCall('c1', 'edit_document', { path: 'Twice Test/Bike.md', find: was, replace: first }), finish('tool_calls')],
+      [toolCall('c2', 'edit_document', { path: 'Twice Test/Bike.md', find: first, replace: second }), finish('tool_calls')],
+      [delta('Both added.'), finish('stop')],
+    ],
+    routes: [TITLE],
+  });
+  await app.goto('?doc=welcome');
+  const key = await page.evaluate((text) => window.golem.vault.store('Twice Test/Bike.md', `# Bike\n\n${text}\n`), was);
+  await page.evaluate((key) => window.golem.doc.open(`local:${key}`), key);
+  await page.evaluate(() => localStorage.setItem('golem.chat.changes', 'auto'));
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await box.fill('Add the chain, then the tyres');
+  await box.press('Enter');
+  await expect(panel.locator('.wm-chat-assistant').last()).toContainText('Both added.');
+  await page.evaluate(() => window.golem.waitIdle());
+  expect(await page.evaluate(() => window.golem.doc.markdown())).toBe(`# Bike\n\n${second}\n`);
+  await expect(async () => {
+    await page.getByRole('complementary', { name: 'What changed' }).getByRole('button', { name: 'Next Change' }).click();
+    const said = page.getByRole('status').filter({ hasText: /New: / });
+    await expect(said).toContainText('Oil the chain.', { timeout: 1000 });
+    await expect(said).toContainText('Pump the tyres.', { timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
+});
+
 test('one change to the open document can replace several passages: one card shows each, and all are made', async ({ app, page }) => {
   await shell(page, {
     providers: [LOCAL],

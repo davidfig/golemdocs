@@ -224,8 +224,10 @@ export function diffDocuments(doc: WordDocument, next: WordDocument, newId: () =
 
 /** The operations that give `doc` `next`'s styles and comments, or null when its stylesheet differs in more than its styles. */
 function styleAndCommentOps(doc: WordDocument, next: WordDocument): Operation[] | null {
-  const { styles: _a, ...sheet } = doc.styles;
-  const { styles: _b, ...nextSheet } = next.styles;
+  // Whether a file spells out its (possibly empty) defaults is only how it is written: a note made here and still open has nothing about
+  // it, and the same note read back from its file does.
+  const { styles: _a, hasRunDefaults: _c, hasParagraphDefaults: _d, ...sheet } = doc.styles;
+  const { styles: _b, hasRunDefaults: _e, hasParagraphDefaults: _f, ...nextSheet } = next.styles;
   if (canonical(sheet) !== canonical(nextSheet)) return null;
   const ops: Operation[] = [];
   const styles = new Map(doc.styles.styles.map((x) => [x.id, x]));

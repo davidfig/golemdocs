@@ -67,6 +67,12 @@ export class SelectionLayer {
   /** How many places are marked as gone (for the end-to-end tests: the canvas can't be read). */
   removedCount = 0;
 
+  /** The highlights over new text among the changes shown: [page, x, y, width, height] each (tests read them). */
+  get addedRects(): number[][] {
+    const all = this.changes ?? [];
+    return Array.from({ length: all.length / 5 }, (_, i) => [...all.slice(i * 5, i * 5 + 5)]);
+  }
+
   /** Caret width in points (Tools › Options › Accessibility); the rect shader keeps it at least one device pixel wide. */
   private caretWidth = 0.01;
 

@@ -73,6 +73,7 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultSynced': 'Votre dossier coffre est dans {service}, qui enverrait les fichiers lisibles sur ses serveurs. Pour utiliser cette option, choisissez un dossier coffre hors de {service} (Fichier › Dossier coffre…).',
   'encryption.vaultStarted': '« {name} » est déchiffré dans votre dossier coffre jusqu’au verrouillage.',
   'encryption.vaultStopped': 'Les fichiers déchiffrés sont en cours de suppression de votre dossier coffre.',
+  'encryption.vaultLeft': 'Encore lisible dans votre dossier coffre, faute d’avoir pu être chiffré et supprimé : {names}. Pour réessayer, déchiffrez le dossier dans votre dossier coffre, puis verrouillez.',
   'encryption.moveOutTitle': 'Sortir « {name} » du dossier chiffré ?',
   'encryption.moveOutIntro': 'Tout ce qui se trouve dans un dossier chiffré est chiffré : le sortir le déchiffre. Il sera de nouveau conservé lisible, avec ses versions précédentes, ici et dans votre compte, et le serveur pourra le lire.',
   'encryption.moveOutFolderIntro': 'Tout ce qui se trouve dans un dossier chiffré est chiffré : sortir ce dossier le déchiffre, avec tout son contenu. Ils seront de nouveau conservés lisibles, avec leurs versions précédentes, ici et dans votre compte, et le serveur pourra les lire.',

@@ -13,7 +13,7 @@ export const GUIDE_PATH = '.golemdocs/AGENTS.md';
 export const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'] as const;
 
 /** Raise when the guide's text changes, so folders get the new one (an older app never overwrites a newer guide). */
-export const GUIDE_VERSION = 2;
+export const GUIDE_VERSION = 3;
 
 const MARKER = /^<!-- golemdocs-guide (\d+) -->/;
 
@@ -86,8 +86,10 @@ parts of the person's other documents, kept up to date as they change:
 
 ## What the sync does
 
-- **The file wins.** When a file here changed, it replaces the document. If the document was changed in the app too, the
-  app's version is kept in the document's history first, so nothing is lost.
+- **A changed file replaces the document.** If the document was changed in the app too, both sets of changes are kept: merged,
+  and written back to the file, when they are in different paragraphs; otherwise the file gets the app's text, and yours goes
+  into a new file beside it: its name with "(conflicted copy)" added, in whatever language the app is in. Read a file again right
+  before you edit it.
 - **Earlier versions are kept** before each burst of changes, and every ten minutes while changes go on.
 - **Moving or renaming a file** keeps it the same document, with its history. Folders here are folders in the app, and moving
   or renaming a whole folder keeps it the same folder, still shared with the same people.

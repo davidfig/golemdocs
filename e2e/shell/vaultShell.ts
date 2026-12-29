@@ -47,7 +47,7 @@ export async function vaultShell(page: Page, files: Record<string, string>, opti
           case 'vault_folders':
             return folders();
           case 'vault_read_base64':
-            if (!(path in window.__vault)) throw 'No such file';
+            if (!(path in window.__vault)) throw 'No such file or directory (os error 2)';
             return window.__vault[path];
           case 'vault_write_base64':
             window.__vault[path] = args.data as string;

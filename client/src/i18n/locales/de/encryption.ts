@@ -73,6 +73,7 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultSynced': 'Dein Tresorordner liegt in {service}, das die lesbaren Dateien auf seine Server hochladen würde. Wähle dafür einen Tresorordner außerhalb von {service} (Datei › Tresorordner…).',
   'encryption.vaultStarted': '„{name}“ ist bis zum Sperren in deinem Tresorordner entschlüsselt.',
   'encryption.vaultStopped': 'Die entschlüsselten Dateien werden aus deinem Tresorordner entfernt.',
+  'encryption.vaultLeft': 'In deinem Tresorordner noch lesbar, weil es nicht verschlüsselt und entfernt werden konnte: {names}. Um es noch einmal zu versuchen, entschlüssele den Ordner in deinen Tresorordner und sperre dann.',
   'encryption.moveOutTitle': '„{name}“ aus dem verschlüsselten Ordner verschieben?',
   'encryption.moveOutIntro': 'In einem verschlüsselten Ordner ist alles verschlüsselt, daher wird es beim Herausschieben entschlüsselt: Es wird mit seinen früheren Versionen wieder lesbar gespeichert, hier und in deinem Konto, und der Server kann es dann lesen.',
   'encryption.moveOutFolderIntro': 'In einem verschlüsselten Ordner ist alles verschlüsselt, daher werden dieser Ordner und alles darin beim Herausschieben entschlüsselt: Sie werden mit ihren früheren Versionen wieder lesbar gespeichert, hier und in deinem Konto, und der Server kann sie dann lesen.',

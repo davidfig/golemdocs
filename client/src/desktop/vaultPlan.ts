@@ -1,7 +1,8 @@
 // Deciding what a sync does, as pure functions: no disk, no network, nothing to mock.
 //
 // The vault (a folder on this computer) mirrors the account's documents. The rule is that the local file wins:
-// whatever the person did to the folder is what the account becomes. Nothing is lost by that, because the account
+// whatever the person did to the folder is what the account becomes (but for text changed on both sides: the driver keeps both, see
+// `keepBoth` in vaultSync.ts). Nothing is lost by that, because the account
 // keeps every version (a replaced document's old bytes are kept as a version first, a deleted one goes to the
 // trash for 30 days), so a mistake can be undone from the cloud side.
 //
@@ -15,6 +16,20 @@ export interface LocalFile {
   path: string;
   size: number;
   mtimeMs: number;
+}
+
+/** A changed file, as the last sync saw it, timed by this computer's clock and only over the time between syncs that followed each other. */
+export interface Watched {
+  hash: string;
+  mtimeMs: number;
+  /** When that sync looked. */
+  at: number;
+  /** For how long (ms) the file had been just so. */
+  quiet: number;
+  /** For how long (ms) it had been waited for; missing when it wasn't. */
+  waited?: number;
+  /** What the account's version of `updatedAt` is as a file, once that was found out: a file that waits is looked at often, its document read once. */
+  theirs?: { updatedAt: number; hash: string };
 }
 
 /** What the last sync left behind about one document: the link between a file and its cloud document. */
@@ -32,6 +47,8 @@ export interface ManifestEntry {
   dated?: boolean;
   /** The document's own name, when the vault doesn't know it and the file is called that plus ".txt" (vaultMapped.ts). */
   name?: string;
+  /** What the last syncs saw of its file, when that and the document have both changed (`beingWritten` in vaultSync.ts). */
+  watched?: Watched;
 }
 
 /** A document in the account, placed where it would be in the vault (see `cloudPaths`). */
@@ -363,8 +380,13 @@ const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 export function safeName(name: string): string {
   let clean = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').replace(/^\.+/, '_');
   if (!clean || RESERVED.test(clean)) clean = `_${clean}`;
-  return clean.length > 200 ? clean.slice(0, 200) : clean;
+  if (clean.length <= 200) return clean;
+  const extension = /\.[^. ]{1,20}$/.exec(clean)?.[0] ?? ''; // (without it, the file would be none of the vault's, and its document taken for deleted)
+  return cutName(clean, 200 - extension.length) + extension;
 }
+
+/** The start of a name, at most `length` long: never half of a character written in two parts, nor ending in a space or a dot. */
+export const cutName = (name: string, length: number): string => name.slice(0, Math.max(length, 1)).replace(/[\ud800-\udbff]$/, '').replace(/[. ]+$/, '');
 
 /** Turns a folder id into the names of the folders it is in and its own, as the vault spells them (outermost first). */
 function folderNames(folders: readonly CloudFolder[]): (id: string | null | undefined) => string[] {

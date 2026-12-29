@@ -50,9 +50,10 @@ function fakeCloud() {
       calls.push(`download ${id}`);
       return docs.get(id)!.bytes;
     },
-    async replace(id, bytes) {
-      calls.push(`replace ${id}`);
+    async replace(id, bytes, expected) {
       const d = docs.get(id)!;
+      if (expected !== undefined && expected !== d.updatedAt) throw Object.assign(new Error('changed elsewhere'), { status: 409 });
+      calls.push(`replace ${id}`);
       d.bytes = bytes;
       d.updatedAt = ++clock;
       return { updatedAt: d.updatedAt };
@@ -63,10 +64,17 @@ function fakeCloud() {
       docs.set(d.id, d);
       return { id: d.id, updatedAt: d.updatedAt };
     },
+    copyName: (name) => name.replace(/(\.[^.]*)?$/, (ext) => ` (conflicted copy)${ext}`),
+    async createCopy(id, bytes) {
+      const { name, dir } = docs.get(id)!;
+      const copy = cloud.copyName(name);
+      return { name: copy, ...(await cloud.create(dir, copy, bytes)) };
+    },
     async place(id, dir, name) {
       calls.push(`place ${id} ${[...dir, name].join('/')}`);
       const d = docs.get(id)!;
       Object.assign(d, { dir, name, updatedAt: ++clock });
+      return { updatedAt: clock };
     },
     async keepVersion(id) {
       calls.push(`keep ${id}`);
@@ -148,7 +156,7 @@ function fakeDisk(options: { folders?: boolean; caseless?: boolean } = {}) {
     },
     async read(path) {
       const f = files.get(path);
-      if (!f) throw new Error(`no ${path}`);
+      if (!f) throw new Error(`no ${path} (os error 2)`);
       return f.bytes;
     },
     async write(path, bytes) {
@@ -164,7 +172,7 @@ function fakeDisk(options: { folders?: boolean; caseless?: boolean } = {}) {
     },
     async setTimes(path, { created, modified }) {
       const f = files.get(path);
-      if (!f) throw new Error(`no ${path}`);
+      if (!f) throw new Error(`no ${path} (os error 2)`);
       dated.push(path);
       if (modified !== undefined) f.mtimeMs = modified;
       if (created !== undefined && created < (f.created ?? Infinity)) f.created = created;
@@ -206,8 +214,15 @@ function fakeMemory() {
 function setup(account = 'u1', options: { folders?: boolean; caseless?: boolean } = {}) {
   const account_ = fakeCloud();
   const folder = fakeDisk(options);
-  const host: VaultHost = { disk: folder.disk, memory: fakeMemory(), cloud: account_.cloud, codec, hash: async (b) => createHash('sha256').update(b).digest('hex'), account };
-  const sync = (options?: { allowMassDelete?: boolean }) => syncVault(host, options);
+  let time = 1e12;
+  const host: VaultHost = { disk: folder.disk, memory: fakeMemory(), cloud: account_.cloud, codec, hash: async (b) => createHash('sha256').update(b).digest('hex'), account, now: () => time };
+  /** Syncs until no file is waited for (vaultMerge.test.ts has the waiting). */
+  const sync = async (options?: { allowMassDelete?: boolean }) => {
+    for (; ; time += 30_000) {
+      const report = await syncVault(host, options);
+      if (!report.waiting) return report;
+    }
+  };
   return { ...account_, folder, host, sync };
 }
 
@@ -340,16 +355,18 @@ test('a file touched without changing it is not uploaded', async () => {
   assert.equal(counts(await s.sync()), quiet);
 });
 
-test('when both sides changed, the vault wins and the account version is kept first', async () => {
+test('when both sides changed and can’t be merged, the account keeps its text and the file’s is a conflicted copy', async () => {
   const s = setup();
   const id = s.add('one.md', 'old');
   await s.sync();
   s.edit(id, 'changed in the account');
   s.folder.put('one.md', 'changed here');
   const report = await s.sync();
-  assert.equal(counts(report), '0,1,0,0,0,0,0');
-  assert.deepEqual(s.calls.slice(-2), [`keep ${id}`, `replace ${id}`]);
-  assert.equal(read(s.docs.get(id)!.bytes), 'wdoc:changed here');
+  assert.equal(counts(report), '1,0,1,0,0,0,0');
+  assert.deepEqual(report.conflicts, [{ name: 'one.md', copy: 'one (conflicted copy).md' }]);
+  assert.equal(read(s.docs.get(id)!.bytes), 'wdoc:changed in the account');
+  assert.equal(s.folder.get('one.md'), 'changed in the account');
+  assert.equal(s.folder.get('one (conflicted copy).md'), 'changed here');
   assert.equal(counts(await s.sync()), quiet);
 });
 

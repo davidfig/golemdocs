@@ -3,12 +3,12 @@
 
 import { createDocument, createInSharedFolder, deleteDocuments, deleteSharedDocument, deleteSharedSubfolder, downloadDocument, listDocuments, listFolders, listSharedFolders, moveDocuments, putFolders, putSharedSubfolder, removeFolders, renameCloudDocument, saveCloudVersion, saveDocument, setSharedFolderLabel, sharedFolderTree, throwIfFailed } from '../cloud.ts';
 import type { Folder } from '../folders.ts';
-import { keepSyncedCopy } from '../library.ts';
+import { conflictCopyName, keepSyncedCopy } from '../library.ts';
 import type { DesktopBridge } from './bridge.ts';
 import { safeName } from './vaultPlan.ts';
 import { guestCloud } from './vaultGuest.ts';
 import { openNames, withoutEncrypted } from './vaultEncrypted.ts';
-import { decryptedInVault, documentInVault, newKey, openSealedFile, rememberInVault, sealFileWith, sealNameWith } from '../encryption/session.ts';
+import { decryptedInVault, documentInVault, newKey, openSealedFile, openSealedName, rememberInVault, sealFileWith, sealNameWith } from '../encryption/session.ts';
 import { encryptAccountDocument } from '../encryption/convert.ts';
 import type { CloudDocument } from '../cloud.ts';
 import type { SharedApi } from './vaultShared.ts';
@@ -73,6 +73,20 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
     return found;
   }
 
+  /** Makes a document: in an encrypted folder, or for a copy of an encrypted document, encrypted from the start, with its own key (the name is sealed by `createDocument`). */
+  async function make(folderId: string | undefined, name: string, bytes: Uint8Array, sealed: boolean): Promise<{ id: string; updatedAt: number }> {
+    if (sealed) {
+      const key = await newKey();
+      const doc = await createDocument(name, await sealFileWith(key, bytes), folderId, key);
+      sealedKeys.set(doc.id, key);
+      return { id: doc.id, updatedAt: doc.updatedAt };
+    }
+    const doc = await createDocument(name, bytes, folderId);
+    listed.set(doc.id, { name: doc.name, updatedAt: doc.updatedAt });
+    await kept({ id: doc.id, name: doc.name, updatedAt: doc.updatedAt }, bytes);
+    return { id: doc.id, updatedAt: doc.updatedAt };
+  }
+
   return {
     async list() {
       const [all, every] = await Promise.all([listDocuments(), listFolders()]);
@@ -102,12 +116,12 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       if (doc) await kept({ id, ...doc }, bytes);
       return bytes;
     },
-    // No `base`: the file in the vault wins, and `keepVersion` has already kept what it replaces.
-    async replace(id, given) {
+    // `expected` is the version the bytes were made from: refused (409) if the account has moved on, so the next sync has both sides.
+    async replace(id, given, expected) {
       // An encrypted document's file goes sealed (the server refuses anything else); while it is locked, this fails and is tried later.
       const key = sealedKeys.get(id);
       const bytes = key ? await sealFileWith(key, given) : given;
-      const { updatedAt } = await saveDocument(id, bytes);
+      const { updatedAt } = await saveDocument(id, bytes, undefined, expected);
       if (key) return { updatedAt };
       const name = listed.get(id)?.name;
       if (name !== undefined) {
@@ -118,24 +132,23 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
     },
     async create(directory, name, given) {
       const folderId = await folderFor(directory);
-      // Made in an encrypted folder: encrypted from the start, with its own key (the name is sealed by `createDocument`).
-      if (folderId && sealedFolders.has(folderId)) {
-        const key = await newKey();
-        const doc = await createDocument(name, await sealFileWith(key, given), folderId, key);
-        sealedKeys.set(doc.id, key);
-        return { id: doc.id, updatedAt: doc.updatedAt };
-      }
-      const bytes = given;
-      const doc = await createDocument(name, bytes, folderId);
-      listed.set(doc.id, { name: doc.name, updatedAt: doc.updatedAt });
-      await kept({ id: doc.id, name: doc.name, updatedAt: doc.updatedAt }, bytes);
-      return { id: doc.id, updatedAt: doc.updatedAt };
+      return make(folderId, name, given, !!folderId && sealedFolders.has(folderId));
     },
+    async createCopy(id, given) {
+      const doc = accountDocs.get(id);
+      const name = conflictCopyName(listed.get(id)?.name ?? (await openSealedName(doc?.name ?? '')));
+      const { id: made, updatedAt } = await make(doc?.folderId ?? undefined, name, given, sealedKeys.has(id));
+      return { id: made, name, updatedAt };
+    },
+    copyName: conflictCopyName,
+    sealed: (id) => sealedKeys.has(id),
+    version: (id) => accountDocs.get(id)?.updatedAt,
     async place(id, directory, name) {
       const to = (await folderFor(directory)) ?? null;
       // An ordinary document moved into an encrypted folder (decrypted into the vault) is encrypted first, file, name and versions, as
       // Encrypt… does: an encrypted folder takes only encrypted documents. One moved out stays encrypted (encryption/session.ts).
       let key = sealedKeys.get(id);
+      const converted = !key && to !== null && sealedFolders.has(to);
       const doc = accountDocs.get(id);
       if (!key && to !== null && sealedFolders.has(to) && doc) {
         key = await encryptAccountDocument(doc, owner);
@@ -145,6 +158,9 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       const listedDoc = listed.get(id);
       if (listedDoc) listed.set(id, { ...listedDoc, name });
       throwIfFailed(await moveDocuments([id], to));
+      if (doc) accountDocs.set(id, { ...doc, folderId: to });
+      // (A name and a folder leave the document's time as it was; encrypting it is a save, of what this browser had of it.)
+      return converted ? null : undefined;
     },
     keepVersion: async (id) => void (await saveCloudVersion(id)),
     async trash(id) {
@@ -188,7 +204,7 @@ export function sharedApi(): SharedApi {
     shares: listSharedFolders,
     tree: sharedFolderTree,
     download: async (id) => new Uint8Array(await downloadDocument(id)),
-    save: (id, bytes) => saveDocument(id, bytes),
+    save: (id, bytes, expected) => saveDocument(id, bytes, undefined, expected),
     keepVersion: async (id) => void (await saveCloudVersion(id)),
     create: (share, folderId, name, bytes) => createInSharedFolder(share.ownerId, folderId, name, bytes),
     rename: async (id, name) => void (await renameCloudDocument(id, name)),

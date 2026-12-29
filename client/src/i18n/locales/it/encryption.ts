@@ -73,6 +73,7 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultSynced': 'La cartella del vault è in {service}, che caricherebbe i file leggibili sui suoi server. Per usare questa funzione, scegli una cartella del vault fuori da {service} (File › Cartella del vault…).',
   'encryption.vaultStarted': '“{name}” è decrittografata nella cartella del vault finché non blocchi.',
   'encryption.vaultStopped': 'I file decrittografati vengono rimossi dalla cartella del vault.',
+  'encryption.vaultLeft': 'Ancora leggibile nella cartella del vault, perché non è stato possibile crittografarlo e rimuoverlo: {names}. Per riprovare, decrittografa la cartella nella cartella del vault, poi blocca.',
   'encryption.moveOutTitle': 'Spostare “{name}” fuori dalla cartella crittografata?',
   'encryption.moveOutIntro': 'Tutto ciò che è in una cartella crittografata è crittografato, quindi spostarlo fuori lo decrittografa: sarà di nuovo conservato leggibile, con le versioni precedenti, qui e nel tuo account, e il server potrà leggerlo.',
   'encryption.moveOutFolderIntro': 'Tutto ciò che è in una cartella crittografata è crittografato, quindi spostare fuori questa cartella decrittografa lei e tutto ciò che contiene: saranno di nuovo conservati leggibili, con le versioni precedenti, qui e nel tuo account, e il server potrà leggerli.',

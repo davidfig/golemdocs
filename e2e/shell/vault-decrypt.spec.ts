@@ -120,6 +120,53 @@ test('in a folder decrypted into the vault: a document moved in is encrypted, on
   expect(docs.every((d) => d.sealed)).toBe(true);
 });
 
+/** `log.csv` in an encrypted folder decrypted into the vault. */
+async function decryptedLog(page: Page, app: { goto(url: string): Promise<unknown>; menu(...path: string[]): Promise<unknown> }): Promise<void> {
+  await vaultShell(page, { 'Taxes/log.csv': 'a,b\n' });
+  await app.goto('?doc=welcome');
+  if (!(await sidebar(page).isVisible())) await app.menu('Window', 'Files Sidebar');
+  await expect(sidebar(page).locator('.wm-files-folder', { hasText: 'Taxes' })).toHaveCount(1, { timeout: 30_000 });
+  await encryptFolder(page, 'Taxes');
+  await sidebar(page).locator('.wm-files-folder', { hasText: 'Taxes' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Decrypt into vault folder…' }).click();
+  await page.getByRole('dialog', { name: 'Decrypt “Taxes” into your vault folder?' }).getByRole('button', { name: 'Decrypt into vault folder' }).click();
+  await expect.poll(() => vaultPaths(page), { timeout: 30_000 }).toEqual(['Taxes/log.csv']);
+}
+
+test('Lock right after a file and its document both changed leaves nothing readable, and keeps both', { tag: '@heavy' }, async ({ page, app }) => {
+  test.setTimeout(120_000);
+  await decryptedLog(page, app);
+  // The document gets other text, sealed: what the file says now, which the vault saves; then the version before that is put back over it.
+  const [doc] = await cloudDocs(page);
+  const url = `/api/documents/${doc!.id}`;
+  const first = await (await page.request.get(url)).body();
+  await writeVault(page, 'Taxes/log.csv', 'a,b\n1,2\n');
+  await expect.poll(async () => Buffer.compare(await (await page.request.get(url)).body(), first), { timeout: 30_000 }).not.toBe(0);
+  await page.waitForTimeout(5000);
+  expect(await page.evaluate(async ([to, bytes]) => (await fetch(to, { method: 'PUT', body: Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)) })).status, [url, first.toString('base64')] as const)).toBe(200);
+  await writeVault(page, 'Taxes/log.csv', 'a,b\n1,2\n3,4\n');
+  await app.menu('File', 'Encryption', 'Lock encrypted documents');
+  await expect.poll(() => vaultPaths(page), { timeout: 30_000 }).toEqual(['Taxes (encrypted).md']);
+  await page.waitForTimeout(6000);
+  expect(await vaultPaths(page)).toEqual(['Taxes (encrypted).md']);
+  const docs = await sealedDocs(page);
+  expect(docs).toHaveLength(2);
+  expect(docs.every((d) => d.sealed)).toBe(true);
+});
+
+test('a file that can’t be taken out at Lock: the person is told it is still readable', { tag: '@heavy' }, async ({ page, app }) => {
+  test.setTimeout(120_000);
+  await decryptedLog(page, app);
+  await page.evaluate(() => {
+    const { core } = (window as unknown as { __TAURI__: { core: { invoke(c: string, a?: object): Promise<unknown> } } }).__TAURI__;
+    const { invoke } = core;
+    core.invoke = (command, args) => (command === 'vault_remove' ? Promise.reject('Operation not permitted (os error 1)') : invoke(command, args));
+  });
+  const warning = /Still readable in your vault folder.*Taxes\/log\.csv/;
+  await app.menu('File', 'Encryption', 'Lock encrypted documents');
+  await expect(page.getByText(warning).first()).toBeVisible({ timeout: 30_000 });
+});
+
 test('a vault in a synced folder is refused, saying which service', async ({ page, app }) => {
   await vaultShell(page, { 'Taxes/Return.md': '# Return\n' }, { root: '/Users/someone/Library/CloudStorage/Dropbox/Vault' });
   await app.goto('?doc=welcome');

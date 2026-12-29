@@ -514,8 +514,9 @@ test('a mapped file that is no longer text is left alone, without an error at ev
   assert.deepEqual([w.disk(), read(w.docs.get(id)!.bytes), w.docs.size], [{ 'config.env.txt': BINARY }, 'KEY=2\n', 1]);
   w.put('config.env.txt', 'KEY=3\n');
   await pc.settle();
-  assert.equal(read(w.docs.get(id)!.bytes), 'KEY=3\n');
-  assert.deepEqual(w.kept, ['KEY=2\n']);
+  // Text again, and the document changed too: both are kept.
+  assert.equal(read(w.docs.get(id)!.bytes), 'KEY=2\n');
+  assert.deepEqual(w.disk(), { 'config (conflicted copy).env.txt': 'KEY=3\n', 'config.env.txt': 'KEY=2\n' });
 
   // In an encrypted folder that is locked again: the document takes it, its text kept as a version, and nothing readable is left.
   const v = world();
@@ -528,6 +529,19 @@ test('a mapped file that is no longer text is left alone, without an error at ev
   v.set({ decrypted: [] });
   await other.settle();
   assert.deepEqual([v.disk(), read(v.docs.get(secret)!.bytes), v.kept], [{}, BINARY, ['KEY=1\n']]);
+});
+
+test('a mapped document moved to where another document is, changed in the account and its file changed here: the file’s text is a conflicted copy', async () => {
+  const w = world();
+  const pc = w.computer();
+  const id = w.add('config.env', 'KEY=1\n');
+  w.add('b/config.env.txt', 'another\n');
+  await pc.settle();
+  w.put('config.env.txt', 'KEY=3\n');
+  w.change(id, { dir: 'b', content: 'KEY=2\n' });
+  await pc.settle();
+  assert.equal(read(w.docs.get(id)!.bytes), 'KEY=2\n');
+  assert.deepEqual([...w.docs.values()].map((d) => [d.name, read(d.bytes)]).filter(([name]) => name!.includes('conflicted')), [['config (conflicted copy).env', 'KEY=3\n']]);
 });
 
 test('two up-to-date computers share a folder: one document, one file, whoever edits, renames or deletes', async () => {

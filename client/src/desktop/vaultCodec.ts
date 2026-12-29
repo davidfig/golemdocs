@@ -30,7 +30,7 @@ import { withDrawingText } from '../formats/drawingText.ts';
 import { reflow, storedPdfFile } from '../formats/pdfFile.ts';
 import { sourceFromFile } from '../formats/source.ts';
 import { delimitedWdoc, isWdoc, readWdoc, writeWdoc, WDOC_VERSION, type Extensions } from '../formats/wdoc.ts';
-import { vaultFormat, vaultKind, vaultMaps } from './vaultFormats.ts';
+import { vaultFormat, vaultKind, vaultMaps, vaultMerges } from './vaultFormats.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
 import { isConversation } from '../chat/conversation.ts';
 
@@ -147,4 +147,55 @@ export async function fromVaultFile(file: Uint8Array, name: string, previous?: U
   }
   const { document, extensions } = await importDocument(format, file);
   return writeWdoc({ manifest: { version: WDOC_VERSION, lens: format, origin: format, pagesCurrent: false }, document: await document.write(), original: null, extensions });
+}
+
+/**
+ * What the account should store for a document that changed there while its file changed on disk: `theirs` (as stored) with what the file
+ * says differently (`mine`) from the one both last agreed on (`base`). Null when the two can't be told apart with confidence, as they changed
+ * the same words, or the format isn't merged: the caller keeps both.
+ */
+export async function mergeVaultFiles(base: Uint8Array, mine: Uint8Array, theirs: Uint8Array, name: string): Promise<Uint8Array | null> {
+  const format = vaultFormat(name);
+  if (!format || !vaultMerges(name)) return null;
+  const decoder = new TextDecoder();
+  if (format === 'md' && [base, mine, theirs].some((bytes) => isConversation(decoder.decode(bytes)))) return null;
+  let account: Uint8Array = theirs;
+  if (!isWdoc(theirs) && format !== 'docx') {
+    // Plain Word bytes under another name, or the file as it was uploaded: as the app would store it, to compare like with like.
+    if (sourceFromFile(name, theirs.slice().buffer)?.kind === 'docx') account = await writeWdoc({ manifest: { version: WDOC_VERSION, lens: format, origin: format, pagesCurrent: false }, document: theirs, original: null, extensions: {} });
+    else account = await fromVaultFile(theirs, name);
+  }
+  // The files as changes to the account's document, so what the format can't hold (colours, fonts...) is the same in all three.
+  const from = await fromVaultFile(base, name, account);
+  const changed = await fromVaultFile(mine, name, from);
+  const { mergeStored } = await import('../formats/merge.ts');
+  const merged = await mergeStored(from, changed, account);
+  if (merged) return merged;
+  const lines = async (stored: Uint8Array) => textLines(await toVaultFile(stored, name));
+  const [b, m, t] = [await lines(from), await lines(changed), await lines(account)];
+  return b && m && t && alreadyIn(b, m, t) ? theirs : null;
+}
+
+/** A text file's lines, but for empty ones; null for a file that isn't text (Word, EPUB...). */
+function textLines(file: Uint8Array | null): string[] | null {
+  if (!file || file.includes(0)) return null;
+  return new TextDecoder()
+    .decode(file)
+    .split(/\r?\n/)
+    .filter((line) => line.trim());
+}
+
+/**
+ * Whether the account has all of the file's changes already: this very merge was sent before (the app ended then, or another computer that
+ * shares the folder made it). Every line the file added is there, every one it took out is gone, and those both have are in the same order.
+ */
+export function alreadyIn(base: readonly string[], mine: readonly string[], theirs: readonly string[]): boolean {
+  const [inBase, inMine, inTheirs] = [new Set(base), new Set(mine), new Set(theirs)];
+  const added = mine.filter((line) => !inBase.has(line));
+  const removed = base.filter((line) => !inMine.has(line));
+  if (!added.length && !removed.length) return false;
+  if (!added.every((line) => inTheirs.has(line)) || removed.some((line) => inTheirs.has(line))) return false;
+  const shared = mine.filter((line) => inTheirs.has(line));
+  const there = theirs.filter((line) => inMine.has(line));
+  return shared.length === there.length && shared.every((line, i) => line === there[i]);
 }

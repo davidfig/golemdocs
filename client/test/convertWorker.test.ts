@@ -154,3 +154,16 @@ test('a worker that dies on the current build still says what it said', async ()
   void worker.toFile(text('y'), 'a.md').catch(() => {});
   worker.stop();
 });
+
+test('a file and its document that both changed are merged through the worker, and null comes back when they can’t be', async () => {
+  const { start, log } = loopback();
+  const worker = new ConvertWorker(start, 5);
+  const base = text('One.\n\nTwo.\n');
+  const theirs = await worker.fromFile(text('One, newer.\n\nTwo.\n'), 'a.md');
+  const merged = await worker.merge(base, text('One.\n\nTwo.\n\nThree.\n'), theirs, 'a.md');
+  assert.equal(read(await worker.toFile(merged!, 'a.md')), 'One, newer.\n\nTwo.\n\nThree.\n');
+  assert.equal(await worker.merge(base, text('One, mine.\n\nTwo.\n'), theirs, 'a.md'), null);
+  assert.equal(read(base), 'One.\n\nTwo.\n', 'the caller keeps its own bytes');
+  assert.equal(log.requests.at(-1)!.op, 'merge');
+  worker.stop();
+});

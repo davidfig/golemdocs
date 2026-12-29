@@ -13,6 +13,7 @@ import { decryptSaved, getSavedInfo, convertLocalVersions, getChunks, getSaved, 
 import { isSealed, sealedKeyId } from '@golemdocs/ops';
 import { encryptedDocumentKey, isEncryptedFolder, isUnlocked, knowOrdinary, LockedError, newKey, opens, openSealedFile, openSealedName, sealFileWith, sealNameWith, wrappedFor } from './encryption/session.ts';
 import { madeInAccount, makingInAccount } from './sync.ts';
+import { cutName } from './desktop/vaultPlan.ts';
 import { t } from './i18n/index.ts';
 
 export interface Uploaded {
@@ -83,7 +84,9 @@ export function conflictCopyName(name: string): string {
   const mark = t('app.conflictedCopy', { stem: '', ext: '' });
   let base = stem;
   while (mark && base.endsWith(mark)) base = base.slice(0, -mark.length);
-  return t('app.conflictedCopy', { stem: base, ext });
+  // (Within what a file's name can be in the vault, `safeName`, so the mark and the extension are not what is cut off there.)
+  const whole = t('app.conflictedCopy', { stem: base, ext });
+  return whole.length > 200 ? t('app.conflictedCopy', { stem: cutName(base, base.length - (whole.length - 200)), ext }) : whole;
 }
 
 /** Whether the account's copy of a document is byte for byte what this browser has: then there is nothing to keep apart. False if it cannot be told. */

@@ -7,14 +7,31 @@
 // sync runs in tests against in-memory stand-ins. One action failing is reported and the rest carry on; what failed
 // is still different from the manifest, so the next sync tries it again.
 
+import { t } from '../i18n/index.ts';
 import { playsInPlace } from '../media/mediaFiles.ts';
 import { asOnDisk, diskIgnoresCase } from './vaultFolderCase.ts';
 import { CACHE_BYTES, knownMapped, nameFromFile, placeMapped, type MappedMemory } from './vaultMapped.ts';
 import { followChanges, followMoves, MOST_NEW } from './vaultFollow.ts';
-import { cloudPaths, folderMoves, folderPaths, foldersOf, mayBeRenamed, needsHash, orderMoves, pathKey, planVault, safeName, vanishedFolders, type CloudDoc, type CloudFile, type CloudFolder, type LocalFile, type ManifestEntry, type VaultAction, type VaultPlan } from './vaultPlan.ts';
+import { cloudPaths, folderMoves, folderPaths, foldersOf, mayBeRenamed, needsHash, orderMoves, pathKey, planVault, safeName, vanishedFolders, type CloudDoc, type CloudFile, type CloudFolder, type LocalFile, type ManifestEntry, type VaultAction, type VaultPlan, type Watched } from './vaultPlan.ts';
 
 /** Files that are taken out and written again under one save of the memory (`letGo`). */
 const REWRITE_AT_ONCE = 100;
+
+/** A file bigger than this is not kept to merge from (as a document that big isn't merged elsewhere either: storage/local.ts, "Synced base"). */
+const MOST_TO_MERGE = 2 * 1024 * 1024;
+/** Files read in one sync only to be kept to merge from (a vault synced before they were); the rest wait for the next ones. */
+const BASES_AT_ONCE = 500;
+/** A link's `cloudUpdatedAt` while what the account has is still to be written to the file: the next sync takes the document for changed. */
+const STILL_TO_COME = -2;
+/**
+ * A file that changed while its document did is left alone this long (milliseconds) before anything is made of the two, as a program may still be
+ * writing it: each time would make one more version or conflicted copy. Longer once that has happened. The person hears of a file never left alone.
+ */
+const QUIET_MS = 5000;
+const QUIET_AGAIN_MS = 60_000;
+export const TELL_WAITING_MS = 120_000;
+/** The most that counts of the time between two looks at such a file: the computer may have slept, or the app been closed. */
+const LOOK_MS = 30_000;
 
 /** Failures in a row after which a sync stops: a bad file is skipped, but every file failing is a problem to show now. */
 const GIVE_UP_AFTER = 5;
@@ -56,12 +73,26 @@ export interface VaultCloud {
    */
   list(): Promise<{ docs: CloudDoc[]; folders: CloudFolder[]; encrypted?: string[]; notes?: { path: string; text: string }[]; encryptedPaths?: string[]; decryptedPaths?: string[] }>;
   download(id: string): Promise<Uint8Array>;
-  /** Replaces a document's bytes, whatever the account has now. */
-  replace(id: string, bytes: Uint8Array): Promise<{ updatedAt: number }>;
+  /** Replaces a document's bytes. With `expected`, the version these were made from, it fails if the account has another by now. */
+  replace(id: string, bytes: Uint8Array, expected?: number): Promise<{ updatedAt: number }>;
+  /**
+   * Makes a "(conflicted copy)" of a document with these bytes, in the same folder, encrypted if the document is: for a file that changed
+   * while its document did, when the two can't be merged.
+   */
+  createCopy(id: string, bytes: Uint8Array): Promise<{ id: string; name: string; updatedAt: number }>;
+  /** What `createCopy` calls the copy of a document with this name. */
+  copyName(name: string): string;
+  /** The version a document had when the account was last listed, for one that isn't in the listing (an encrypted one). */
+  version?(id: string): number | undefined;
+  /** Whether a document is encrypted in the account: then no readable text of it is kept in the vault's memory. */
+  sealed?(id: string): boolean;
   /** Makes a document in the folder named by `directory` (made if missing). */
   create(directory: string[], name: string, bytes: Uint8Array): Promise<{ id: string; updatedAt: number }>;
-  /** Renames and/or moves a document. */
-  place(id: string, directory: string[], name: string): Promise<void>;
+  /**
+   * Renames and/or moves a document. Where that is a save, giving it a new time: that time, or null when the document may have had more than
+   * was listed. Nothing where its time stays as it was.
+   */
+  place(id: string, directory: string[], name: string): Promise<{ updatedAt: number } | null | void>;
   /** Keeps the document as it is now, so a replacement can be undone. */
   keepVersion(id: string): Promise<void>;
   /** Moves a document to the account's trash. */
@@ -87,6 +118,10 @@ export interface VaultCodec {
   fromFile(file: Uint8Array, name: string, previous?: Uint8Array): Promise<Uint8Array>;
   /** Whether what the account stores for this file holds something the file doesn't (a CSV's column widths, a Markdown note's colours) to keep when it changes on disk. */
   keepsLayout?(name: string): boolean;
+  /** Whether a file with this name can be merged with its document when both changed. Missing: none can. */
+  merges?(name: string): boolean;
+  /** What the account should store with both sides' changes (`base`: the file as both last had it; `theirs`: as stored), or null when they can't be merged. */
+  merge?(base: Uint8Array, mine: Uint8Array, theirs: Uint8Array, name: string): Promise<Uint8Array | null>;
   /** Whether the vault keeps files with this name. */
   kept(name: string): boolean;
   /** Whether a name says nothing about what a document is, so that one that is text (with `bytes`: that these are) is in the vault as that name plus ".txt" (vaultMapped.ts). Missing: no such document is. */
@@ -98,6 +133,14 @@ export interface VaultMemory {
   /** Null when there is none yet; throws when the memory can't be read, which stops the sync before it changes anything. */
   load(): Promise<string | null>;
   save(text: string): Promise<void>;
+  /**
+   * The files as last synced, by hash: what a merge starts from when a file and its document both changed. Only those that can be merged, and
+   * of no encrypted document. Missing where none are kept: then the two are kept apart.
+   */
+  baseKeys?(): Promise<string[]>;
+  base?(hash: string): Promise<Uint8Array | null>;
+  keepBase?(hash: string, bytes: Uint8Array): Promise<void>;
+  dropBases?(hashes: readonly string[]): Promise<void>;
 }
 
 export interface VaultHost {
@@ -107,6 +150,8 @@ export interface VaultHost {
   codec: VaultCodec;
   /** Hex SHA-256. */
   hash(bytes: Uint8Array): Promise<string>;
+  /** The time now, as files are dated (`Date.now`, if missing). */
+  now?(): number;
   /** The signed-in account, or `GUEST_ACCOUNT`. A vault belongs to one account; another's files are never mixed in. */
   account: string;
 }
@@ -174,6 +219,12 @@ export interface SyncReport {
   touched: string[];
   /** The plan was not run because it would delete most of the vault; confirm and sync again with `allowMassDelete`. */
   blocked?: VaultPlan['blocked'];
+  /** Files that changed while their documents did, and couldn't be merged with them: the file's text is in the document called `copy` now. */
+  conflicts: { name: string; copy: string }[];
+  /** Files that changed while their documents did, and are still being written (for how long, in ms, that has gone on): the next sync is to look at them again soon. Missing when there are none. */
+  waiting?: { name: string; waited: number }[];
+  /** Files of encrypted folders not decrypted into the vault, and of other encrypted documents, that could not be put away: they are still there, readable. Missing when there are none. */
+  readable?: string[];
   /** Documents the account lists but has no file for (paths they would have): not copied. */
   missing: string[];
   /** The sync gave up after this many failures in a row (something is wrong for every file, so going on would only repeat it); the rest was not tried. */
@@ -226,8 +277,8 @@ function adoptable(entries: ManifestEntry[], account: string, listed: ReadonlySe
   return [];
 }
 
-export async function syncVault(host: VaultHost, options: { allowMassDelete?: boolean; progress?: (progress: SyncProgress) => void } = {}): Promise<SyncReport> {
-  const report: SyncReport = { accountDocs: 0, folderFiles: 0, downloaded: 0, uploaded: 0, linked: 0, created: 0, renamed: 0, movedHere: 0, deletedHere: 0, trashed: 0, foldersRemoved: 0, foldersMade: 0, foldersMoved: 0, skipped: 0, errors: [], touched: [], missing: [] };
+export async function syncVault(host: VaultHost, options: { allowMassDelete?: boolean; settle?: boolean; progress?: (progress: SyncProgress) => void } = {}): Promise<SyncReport> {
+  const report: SyncReport = { accountDocs: 0, folderFiles: 0, downloaded: 0, uploaded: 0, linked: 0, created: 0, renamed: 0, movedHere: 0, deletedHere: 0, trashed: 0, foldersRemoved: 0, foldersMade: 0, foldersMoved: 0, skipped: 0, errors: [], touched: [], conflicts: [], missing: [] };
   const { disk, codec } = host;
 
   const remembered = parseState(await host.memory.load());
@@ -275,26 +326,135 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   // One that was kept before it grew past the limit keeps its link, and its document in the account is left as it was.
   const heldBack = new Set(state.entries.filter((e) => inPlacePaths.has(e.path)).map((e) => e.id));
 
+  /**
+   * Whether the file at `path` is still the one the sync goes by (null: that there is none), read right before it is written over or removed: the
+   * folder was listed at the start, and what someone typed in a file since must not be lost.
+   */
+  async function still(path: string, hash: string | null): Promise<boolean> {
+    if (hash !== null) return (await host.hash(await disk.read(path))) === hash;
+    try {
+      await disk.read(path);
+      return false;
+    } catch (error) {
+      unlessAbandoned(error);
+      // Nothing there, says the system (2: no such file; 3: on Windows, no such folder). Anything else may be a file that can't be read now, and one
+      // under the name in other capitals is the same file on most disks.
+      if (/\(os error [23]\)/.test(error instanceof Error ? error.message : String(error))) return true;
+      return !(await disk.scan()).some((f) => pathKey(f.path) === pathKey(path));
+    }
+  }
+
+  /** What documents that may have changed are as files (null: that can't be told), and which version of each the account has. */
+  const accountHashes = new Map<string, string | null>();
+  const versions = new Map(all.map((c) => [c.id, c.updatedAt]));
+
+  /** Whether a document's file can't wait: the keys that its changes are to be encrypted with are about to go (`settle`). */
+  const atOnce = (id: string): boolean => !!options.settle && (!!cloud.sealed?.(id) || !!listing.encrypted?.includes(id));
+
+  /**
+   * Whether a changed file is still being written, so that nothing is made of what it says now (`QUIET_MS`) and it is looked at again soon. Goes by
+   * how long this computer has seen the same file there, not by the file's own date. Answers what is now known of it, to be remembered.
+   */
+  function beingWritten(was: ManifestEntry, name: string, hash: string): { waits: boolean; watched: Watched } {
+    const now = host.now?.() ?? Date.now();
+    const before = was.watched;
+    const mtimeMs = scanned.find((f) => f.path === was.path)?.mtimeMs ?? 0;
+    const passed = before ? Math.min(Math.max(now - before.at, 0), LOOK_MS) : 0;
+    const quiet = before?.hash === hash && before.mtimeMs === mtimeMs ? before.quiet + passed : 0;
+    const read = accountHashes.get(was.id);
+    const theirs = read ? { updatedAt: versions.get(was.id)!, hash: read } : before?.theirs;
+    const watched: Watched = { hash, mtimeMs, at: now, quiet, ...(theirs && { theirs }) };
+    if (atOnce(was.id) || quiet >= (was.cloudUpdatedAt === STILL_TO_COME ? QUIET_AGAIN_MS : QUIET_MS)) return { waits: false, watched };
+    return { waits: true, watched: waitFor(was, name, { ...watched, waited: before?.waited === undefined ? 0 : before.waited + passed }) };
+  }
+
+  /** Reports a file that waits. */
+  function waitFor(was: ManifestEntry, name: string, watched: Watched): Watched {
+    const { waited = 0 } = watched;
+    (report.waiting ??= []).push({ name, waited });
+    if (waited >= TELL_WAITING_MS) report.errors.push({ action: { kind: 'upload', id: was.id, path: was.path, keepCloudVersion: true }, message: t('vault.stillWritten', { name }) });
+    return { ...watched, waited };
+  }
+
+  /**
+   * What a changed file and its document make when the document may have changed too: null when it didn't, but for what the file can't hold,
+   * so the file goes in as it is. Else `theirs`, the document's file now (null: it can't be one), and `merged`, what the account should store with both changes (null:
+   * it has the file's already), or `apart`, when the two changed the same words, can't be merged, or what they last shared isn't known.
+   */
+  async function bothChanged(entry: ManifestEntry, file: Uint8Array, name: string): Promise<{ theirs: Uint8Array | null; merged: Uint8Array | null; apart: boolean } | null> {
+    let stored: Uint8Array;
+    try {
+      stored = await cloud.download(entry.id);
+    } catch (error) {
+      if ((error as { status?: number }).status === 404) return null; // the account has no file for it: nothing to lose
+      throw error;
+    }
+    const theirs = await codec.toFile(stored, name);
+    if (!theirs) return { theirs, merged: null, apart: true }; // what the account has now can't be a file of this name
+    const hash = await host.hash(theirs);
+    if (hash === entry.hash) return null;
+    if (hash === (await host.hash(file))) return { theirs, merged: null, apart: false };
+    const base = codec.merge && codec.merges?.(name) ? await host.memory.base?.(entry.hash).catch(unlessAbandoned) : null;
+    // (Only if it is what the link says: the two are written at different moments.)
+    const merged = base && (await host.hash(base)) === entry.hash ? await codec.merge!(base, file, stored, name) : null;
+    if (!merged) return { theirs, merged: null, apart: true };
+    const both = await codec.toFile(merged, name);
+    if (!both) return { theirs, merged: null, apart: true };
+    return (await host.hash(both)) === hash ? { theirs, merged: null, apart: false } : { theirs: both, merged, apart: false };
+  }
+
   // Encrypted documents (docs/encrypted-folders.md) are never in the vault. A file it still has for one (encrypted since) is taken out here,
   // before the plan, which would otherwise take its document for deleted and, had the file been edited, make it a readable document again:
-  // an edit made to the file since the last sync is saved into the document first, sealed. While that can't be done (it is locked), the
-  // file and the memory of it stay, out of the plan, until it can.
+  // an edit made to the file since the last sync is saved into the document first, sealed. While that can't be done (it is locked, or the
+  // file is still being written), the file and the memory of it stay, out of the plan, until it can.
   const sealedIds = new Set(listing.encrypted ?? []);
   const held: ManifestEntry[] = [];
   const outOfPlan = new Set<string>();
-  for (const entry of state.entries.filter((e) => sealedIds.has(e.id))) {
+  const takenOut = new Set<string>();
+  for (let entry of state.entries.filter((e) => sealedIds.has(e.id))) {
     reading(entry.path);
     try {
       if (local.some((f) => f.path === entry.path)) {
         const bytes = await disk.read(entry.path);
         if ((await host.hash(bytes)) !== entry.hash) {
+          const name = entry.name ?? baseName(entry.path);
           // One whose file is no longer text (vaultMapped.ts) becomes that file, as nothing readable may stay here; its text is kept as a version.
           const other = entry.name !== undefined && !!codec.mapped && !codec.mapped(entry.name, bytes);
-          if (other) await cloud.keepVersion(entry.id);
-          await cloud.replace(entry.id, other ? bytes : await codec.fromFile(bytes, entry.name ?? baseName(entry.path)));
-          report.uploaded++;
+          const { waits, watched } = beingWritten(entry, name, await host.hash(bytes));
+          entry = { ...entry, watched };
+          if (waits) {
+            held.push(entry);
+            outOfPlan.add(entry.path);
+            continue;
+          }
+          // (Encrypting it gave it a new time in the account: only what it says tells whether it was changed there too.)
+          const both = other ? null : await bothChanged(entry, bytes, name);
+          const version = cloud.version?.(entry.id);
+          if (!atOnce(entry.id) && !(await still(entry.path, watched.hash))) {
+            held.push({ ...entry, watched: waitFor(entry, name, { ...watched, quiet: 0 }) });
+            outOfPlan.add(entry.path);
+            continue;
+          }
+          if (both?.apart) {
+            const copy = await cloud.createCopy(entry.id, await codec.fromFile(bytes, name));
+            report.conflicts.push({ name, copy: copy.name });
+            report.created++;
+          } else if (!both || both.merged) {
+            // (Always: were the app to end once the old file is gone, but before that is remembered, a new one at its place would be taken for it.)
+            await cloud.keepVersion(entry.id);
+            await cloud.replace(entry.id, other ? bytes : (both?.merged ?? (await codec.fromFile(bytes, name))), version);
+            report.uploaded++;
+          }
+          // Remembered at once: were the file not to go now, or the app to end first, it is not sent, or copied, again.
+          // (Should the file have changed again, that is waited for longer: `STILL_TO_COME`.)
+          entry = { ...entry, hash: await host.hash(bytes), size: bytes.byteLength, cloudUpdatedAt: STILL_TO_COME, watched: undefined };
+          const sent = entry;
+          before.entries = before.entries.map((e) => (e.id === sent.id ? sent : e));
+          await host.memory.save(JSON.stringify(before));
         }
+        if (!(await still(entry.path, entry.hash))) throw new Error(`${entry.path} changed meanwhile`);
         await disk.remove(entry.path);
+        takenOut.add(entry.path);
         report.deletedHere++;
       }
     } catch (error) {
@@ -334,11 +494,13 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   // Audio and video too big for the account stay: the vault has the only copy, so taking one out would lose it.
   const decryptedNow = listing.decryptedPaths ?? [];
   const ended = (state.decrypted ?? []).filter((dir) => !decryptedNow.includes(dir));
+  // What is left of them, readable.
+  const readableStill = [...held.map((e) => e.path), ...local.filter((f) => under(f.path, encryptedPaths) && !takenOut.has(f.path) && !notes.has(f.path)).map((f) => f.path)];
   for (const file of scanned) {
     if (!under(file.path, ended) || notes.has(file.path) || codec.kept(baseName(file.path))) continue;
-    await disk.remove(file.path).catch(() => undefined);
-    report.deletedHere++;
+    await disk.remove(file.path).then(() => void report.deletedHere++, () => void readableStill.push(file.path));
   }
+  if (readableStill.length) report.readable = [...new Set(readableStill)];
   state.decrypted = decryptedNow.length ? decryptedNow : undefined;
   local = local.filter((f) => !outOfPlan.has(f.path));
   // Not listed from inside an encrypted folder that isn't decrypted into the vault: what it holds is not shown while it is locked.
@@ -355,13 +517,20 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   /** What documents looked at are on disk, so writing them needs no second download; not without end. */
   const accountFiles = new Map<string, Uint8Array>();
   let accountBytes = 0;
-  const accountHashes = new Map<string, string | null>();
   const placeOf = new Map(all.map((c) => [c.id, c.path]));
+  /** Documents the account has, but couldn't give now. */
+  const unfetched = new Set<string>();
   const accountHash = async (id: string): Promise<string | null> => {
+    const read = state.entries.find((e) => e.id === id)?.watched?.theirs;
+    if (!accountHashes.has(id) && read?.updatedAt === versions.get(id) && read) accountHashes.set(id, read.hash);
     if (!accountHashes.has(id)) {
       reading(placeOf.get(id)!);
       try {
-        const file = await codec.toFile(await cloud.download(id), nameOf.get(id)!);
+        const stored = await cloud.download(id).catch((error) => {
+          if ((error as { status?: number }).status !== 404) unfetched.add(id);
+          throw error;
+        });
+        const file = await codec.toFile(stored, nameOf.get(id)!);
         accountHashes.set(id, file && (await host.hash(file)));
         if (file && (accountBytes += file.byteLength) <= CACHE_BYTES) accountFiles.set(id, file);
       } catch (error) {
@@ -399,6 +568,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     for (const { path, id } of followed.stale) {
       gone.add(path);
       try {
+        if (!(await still(path, had.find((e) => e.id === id)!.hash))) throw new Error(`${path} changed meanwhile`);
         await disk.remove(path);
         removedHere.add(path);
         report.deletedHere++;
@@ -439,6 +609,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     for (const id of mapped.held) heldBack.add(id);
     report.linked += mapped.linked;
     report.created += mapped.created;
+    report.conflicts.push(...mapped.conflicts);
     report.uploaded += mapped.uploaded.length;
     report.touched.push(...mapped.uploaded);
     report.deletedHere += mapped.removed.length;
@@ -495,7 +666,17 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     const entry = entries.get(action.id)!;
     if (entry.path !== action.from) entries.set(entry.id, { ...entry, path: action.from, mtimeMs: localByPath.get(action.from)!.mtimeMs });
   }
-  const touched = new Set<string>(); // documents whose metadata changed in the account without their bytes
+  /** The version each document renamed or moved by this sync has since, where that gave it a new one (null: one with text that isn't known here). */
+  const placedAt = new Map<string, number | null>();
+  /** Documents whose files changed since the folder was listed: they are left as they are, for the next sync, which sees them as changed. */
+  const left = new Set<string>();
+  /** What may be written over at a place no document's file is at: nothing, or the file of a mapped document that gave way (what it said is saved). */
+  const inTheWay = (path: string): string | null => mapped?.givenUp.find((e) => e.path === path)?.hash ?? null;
+  const leave = (id: string): void => {
+    left.add(id);
+    const entry = entries.get(id);
+    if (entry) entries.set(id, { ...entry, mtimeMs: -1 });
+  };
   // Paths in use, so a move or download never writes over a different file. Two that differ only in case are one place on most disks.
   const taken = new Map<string, Set<string>>();
   const take = (path: string) => void taken.set(pathKey(path), (taken.get(pathKey(path)) ?? new Set()).add(path));
@@ -506,8 +687,12 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   const madeThere: { id: string; hash: string; version: number }[] = []; // documents this sync made in the account, and deleted there
   const trashedThere: { id: string; hash: string; version: number }[] = [];
 
-  const record = (id: string, path: string, bytes: Uint8Array, mtimeMs: number, cloudUpdatedAt: number, hash: string, dated = entries.get(id)?.dated) =>
+  const record = async (id: string, path: string, bytes: Uint8Array, mtimeMs: number, cloudUpdatedAt: number, hash: string, dated = entries.get(id)?.dated): Promise<void> => {
     entries.set(id, { id, path, hash, size: bytes.byteLength, mtimeMs, cloudUpdatedAt, ...(dated ? { dated } : {}) });
+    if (mergeable({ id, path, size: bytes.byteLength })) await host.memory.keepBase?.(hash, bytes).catch(unlessAbandoned);
+  };
+  /** Whether a document's file is kept to merge from (`VaultMemory.keepBase`). */
+  const mergeable = ({ id, path, size }: Pick<ManifestEntry, 'id' | 'path' | 'size'>): boolean => size <= MOST_TO_MERGE && !!codec.merges?.(baseName(path)) && !cloud.sealed?.(id);
   /** Who had each place at the last sync, or was moved there by another computer (`pathKey`: two names for one place are one). */
   const former = new Map<string, Set<string>>();
   for (const [path, id] of [...before.entries, ...state.entries].map((e) => [e.path, e.id] as const)) former.set(pathKey(path), (former.get(pathKey(path)) ?? new Set()).add(id));
@@ -531,7 +716,15 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   /** Dates a file the sync just wrote. Null when it can't be: the file keeps the date the disk gave it, and is not `dated`. */
   const date = async (path: string, times: { created?: number; modified?: number }): Promise<number | null> => (disk.setTimes ? disk.setTimes(path, times).catch(() => null) : null);
 
+  /** The same, for a file with these bytes just written: its time of change is given as one no file has if it isn't what was written any more, as dating it hid that. */
+  const datedAs = async (path: string, hash: string, written: number, times: { created?: number; modified?: number }): Promise<{ mtimeMs: number; dated?: boolean }> => {
+    const after = await date(path, times);
+    if (after === null) return { mtimeMs: written };
+    return { mtimeMs: (await still(path, hash).catch(unlessAbandoned)) ? after : -1, dated: times.created !== undefined };
+  };
+
   async function run(action: VaultAction): Promise<void> {
+    if ('id' in action && left.has(action.id)) return;
     switch (action.kind) {
       case 'download': {
         const name = nameAt(action.id, action.path);
@@ -556,17 +749,18 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         const hash = await host.hash(file);
         const same = existing?.path === action.path && existing.hash === hash && localByPath.has(action.path);
         const remote = remoteById.get(action.id);
-        if (!same) await keepFormer(action.id, action.path);
-        let mtime = same ? existing.mtimeMs : await disk.write(action.path, file);
-        let dated = same ? existing.dated : undefined;
+        let { mtimeMs: mtime, dated }: { mtimeMs: number; dated?: boolean } = same ? existing : { mtimeMs: 0 };
         if (!same) {
+          await keepFormer(action.id, action.path);
+          const own = existing?.path === action.path && (await still(action.path, existing.hash).catch(unlessAbandoned));
+          if (!own && !(await still(action.path, inTheWay(action.path)))) return leave(action.id);
           // Made when the account made it. Changed when the account changed it, unless the bytes are the ones it had (a document
           // moved or renamed in the account, whose time there moves too): then it keeps the time it had.
-          const after = await date(action.path, { created: remote?.createdAt, modified: existing?.hash === hash ? existing.mtimeMs : remote?.updatedAt });
-          if (after !== null) [mtime, dated] = [after, remote?.createdAt !== undefined];
+          const modified = existing?.hash === hash && existing.mtimeMs > 0 ? existing.mtimeMs : remote?.updatedAt;
+          ({ mtimeMs: mtime, dated } = await datedAs(action.path, hash, await disk.write(action.path, file), { created: remote?.createdAt, modified }));
         }
         take(action.path);
-        record(action.id, action.path, file, mtime, remote?.updatedAt ?? 0, hash, dated);
+        await record(action.id, action.path, file, mtime, remote?.updatedAt ?? 0, hash, dated);
         report.downloaded++;
         return;
       }
@@ -583,18 +777,23 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
             .catch(() => null);
           const hash = await host.hash(file);
           if (ours && remote && (await host.hash(ours)) === hash) {
-            record(action.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, remote.updatedAt, hash);
+            await record(action.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, remote.updatedAt, hash);
             report.linked++;
             return;
           }
         }
         const name = nameAt(action.id, action.path);
+        const placed = placedAt.get(action.id);
+        if (placed === null) return; // the next sync knows what the document has
+        const version = placed ?? remoteById.get(action.id)?.updatedAt;
+        // Changed in the account too: neither side's changes are written over. (A viewer's never go there, so theirs are put back.)
+        if (!action.unlinked && !cloud.viewOnly && version !== undefined && version !== entries.get(action.id)?.cloudUpdatedAt && (await keepBoth(action.id, action.path, name, file, version))) return;
         const previous = codec.keepsLayout?.(name) ? await cloud.download(action.id).catch(() => undefined) : undefined;
         const stored = await codec.fromFile(file, name, previous);
         if (action.keepCloudVersion || (await mayBeAnothers(action.id, action.path, await host.hash(file)))) await cloud.keepVersion(action.id);
-        const { updatedAt } = await cloud.replace(action.id, stored);
-        record(action.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, updatedAt, await host.hash(file));
-        touched.delete(action.id); // (its time is known: the one it was saved at)
+        // Changed there since the account was listed, it is refused, and the next sync has both.
+        const { updatedAt } = await cloud.replace(action.id, stored, version);
+        await record(action.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, updatedAt, await host.hash(file));
         report.uploaded++;
         report.touched.push(action.id);
         return;
@@ -605,7 +804,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         const name = state.entries.find((e) => e.path === action.path)?.name ?? baseName(action.path);
         const made = await cloud.create(directoryOf(action.path), name, await codec.fromFile(file, name));
         const hash = await host.hash(file);
-        record(made.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, made.updatedAt, hash);
+        await record(made.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, made.updatedAt, hash);
         madeThere.push({ id: made.id, hash, version: made.updatedAt });
         report.created++;
         return;
@@ -616,18 +815,22 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         const own = mapped?.names.get(action.id);
         const name = entry.name === undefined ? baseName(action.to) : nameFromFile(baseName(action.to), own === undefined ? [entry.name] : [own, entry.name], codec);
         // (A mapped document that another computer sharing the folder has renamed already is where it goes.)
-        if (follow(action.from) !== action.to && !(own === name && remoteById.get(action.id)?.path === action.to)) await cloud.place(action.id, directoryOf(action.to), name);
+        if (follow(action.from) !== action.to && !(own === name && remoteById.get(action.id)?.path === action.to)) {
+          const placed = await cloud.place(action.id, directoryOf(action.to), name);
+          if (placed !== undefined) placedAt.set(action.id, placed && placed.updatedAt);
+        }
         if (codec.mapped?.(name)) mapped?.names.set(action.id, name);
         else mapped?.names.delete(action.id);
         // Changed as well, it is still to be saved: should that fail, the next sync has to see it.
-        entries.set(action.id, { ...entry, path: action.to, mtimeMs: hashes.get(action.to) === entry.hash ? (localByPath.get(action.to)?.mtimeMs ?? entry.mtimeMs) : -1 });
-        // (Edited in the account too: that is still to come here.)
-        if (remoteById.get(action.id)?.updatedAt === entry.cloudUpdatedAt) touched.add(action.id);
+        // (Its new time, if this gave it one, is known to be of the same text only if it wasn't changed in the account too: else that is still to come here.)
+        const cloudUpdatedAt = (remoteById.get(action.id)?.updatedAt === entry.cloudUpdatedAt && placedAt.get(action.id)) || entry.cloudUpdatedAt;
+        entries.set(action.id, { ...entry, cloudUpdatedAt, path: action.to, mtimeMs: hashes.get(action.to) === entry.hash ? (localByPath.get(action.to)?.mtimeMs ?? entry.mtimeMs) : -1 });
         report.renamed++;
         report.touched.push(action.id);
-        // A new extension is a new format: the account's copy has to be written in it, or it would keep the old one's extras.
+        // A new extension is a new format: the account's copy has to be written in it, or it would keep the old one's extras. Not over what
+        // changed in the account meanwhile, though: that comes down in the new format.
         const extension = (n: string) => n.slice(n.lastIndexOf('.'));
-        if (codec.kept(name) && extension(name) !== extension(entry.name ?? baseName(action.from))) {
+        if (codec.kept(name) && remoteById.get(action.id)?.updatedAt === entry.cloudUpdatedAt && extension(name) !== extension(entry.name ?? baseName(action.from))) {
           await run({ kind: 'upload', id: action.id, path: action.to, keepCloudVersion: true });
         }
         return;
@@ -637,12 +840,28 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         await keepFormer(action.id, action.to);
         // Only its case (or how an accent is written) changes: where that is one file, the old name goes first, or removing it would remove what was just written.
         if (await sameFile(action)) return rewrite([action]);
-        const mtime = await disk.write(action.to, await disk.read(action.from));
+        const { hash } = entries.get(action.id)!;
+        const file = await disk.read(action.from);
+        if ((await host.hash(file)) !== hash || !(await still(action.to, inTheWay(action.to)))) return leave(action.id);
+        const mtime = await disk.write(action.to, file);
+        if (!(await still(action.from, hash))) {
+          // (Not what was typed in the new one already: that stays, as a file of its own.)
+          if (await still(action.to, hash).catch(unlessAbandoned)) await disk.remove(action.to);
+          return leave(action.id);
+        }
         await disk.remove(action.from);
         await movedTo(action, mtime);
         return;
       }
       case 'deleteLocal':
+        if (localByPath.has(action.path)) {
+          const same = await still(action.path, entries.get(action.id)!.hash).catch(async (error) => {
+            unlessAbandoned(error);
+            if (await still(action.path, null)) return true; // (gone already)
+            throw error; // what it says can't be told now: it stays
+          });
+          if (!same) return leave(action.id);
+        }
         await disk.remove(action.path);
         taken.get(pathKey(action.path))?.delete(action.path);
         removedHere.add(action.path);
@@ -688,17 +907,98 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         return;
     }
   }
+  /**
+   * The name of this document's conflicted copy that has what its changed file says already: made before the app ended, or by another computer that
+   * shares the folder. Only one that stays as it is: not one whose own file was changed or deleted.
+   */
+  async function copiedAlready(id: string, path: string, hash: string): Promise<string | null> {
+    const place = directoryOf(remoteById.get(id)!.path).join('/');
+    const copy = cloud.copyName(nameOf.get(id)!); // (its name in the account: the file's may have a number, or be an older one)
+    const dot = copy.lastIndexOf('.');
+    const [stem, extension] = dot > 0 ? [copy.slice(0, dot), copy.slice(dot)] : [copy, ''];
+    const isCopy = (n: string) => n === copy || (n.startsWith(stem) && n.endsWith(extension) && /^ \(\d+\)$/.test(n.slice(stem.length, n.length - extension.length)));
+    for (const doc of kept) {
+      if (doc.id === id || directoryOf(doc.path).join('/') !== place || !isCopy(nameOf.get(doc.id)!)) continue;
+      const changes = plan.actions.filter((a) => 'id' in a && a.id === doc.id && a.kind !== 'download' && a.kind !== 'moveLocal');
+      // Its file was written, and the app ended before it was linked: it gets what that file says.
+      const unlinked = changes.length > 0 && changes.every((a) => a.kind === 'upload' && a.unlinked);
+      if (changes.length && !unlinked) continue;
+      const own = entries.get(doc.id);
+      if (own && !localByPath.has(own.path)) continue;
+      const says = unlinked ? await readable(doc.path) : await accountHash(doc.id);
+      // (It may well be the one: were another made on a guess, there would be two.)
+      if (says === null && unfetched.has(doc.id)) throw new Error(`${nameOf.get(doc.id)!} can't be compared now`);
+      if (says === null || (says !== hash && says !== (await writtenHash(path)))) continue;
+      return nameOf.get(doc.id)!;
+    }
+    return null;
+  }
+
+  /**
+   * A file and its document both changed since they last agreed: merges them, or, if that can't be done, keeps the account's text in the
+   * document and the file's in a conflicted copy beside it. False when the document didn't change after all (see `bothChanged`).
+   */
+  async function keepBoth(id: string, path: string, name: string, file: Uint8Array, version: number): Promise<boolean> {
+    const hash = await host.hash(file);
+    const { waits, watched } = beingWritten({ ...entries.get(id)!, path }, name, hash);
+    const was = { ...entries.get(id)!, watched };
+    entries.set(id, was);
+    if (waits) return leave(id), true;
+    const both = await bothChanged(was, file, name);
+    if (!both) return false;
+    const mtimeMs = localByPath.get(path)?.mtimeMs ?? 0;
+    let updatedAt = version;
+    const had = both.apart ? await copiedAlready(id, path, hash) : null;
+    // (It may have taken a while to find that out.)
+    if (had === null && (both.apart || both.merged) && !atOnce(id) && !(await still(path, hash))) {
+      entries.set(id, { ...was, watched: waitFor(was, name, { ...watched, quiet: 0 }) });
+      leave(id);
+      return true;
+    }
+    if (had !== null) report.conflicts.push({ name, copy: had });
+    else if (both.apart) {
+      const previous = codec.keepsLayout?.(name) ? await cloud.download(id) : undefined;
+      const stored = await codec.fromFile(file, name, previous);
+      const copy = await cloud.createCopy(id, stored);
+      report.created++;
+      report.conflicts.push({ name, copy: copy.name });
+      // Its file too, at once: the text is not to be gone from the folder until the next sync.
+      const directory = directoryOf(follow(remoteById.get(id)!.path));
+      const beside = [...directory, safeName(copy.name)].join('/');
+      // (Not where another document goes, a copy made before: it would be taken for that one's.)
+      if (codec.kept(copy.name) && !occupied(beside) && !kept.some((c) => pathKey(c.path) === pathKey(beside)) && (await still(beside, null))) {
+        take(beside);
+        await disk.write(beside, file).then((written) => record(copy.id, beside, file, written, copy.updatedAt, hash)).catch(unlessAbandoned); // (else it comes down with the next sync)
+      }
+    } else if (both.merged) {
+      await cloud.keepVersion(id); // (so the merge can be undone)
+      ({ updatedAt } = await cloud.replace(id, both.merged, version));
+      report.uploaded++;
+      report.touched.push(id);
+    }
+    // The account has what this file says now, there or in the copy, and the file is still to get what the account has. Should that fail, or
+    // the file have changed again meanwhile, the next sync goes on from here.
+    await record(id, path, file, mtimeMs, STILL_TO_COME, hash);
+    if (!both.theirs) return true;
+    if (!(await still(path, hash))) return true;
+    const theirs = await host.hash(both.theirs);
+    if (theirs === hash) return await record(id, path, file, mtimeMs, updatedAt, hash), true;
+    const written = await disk.write(path, both.theirs);
+    const { mtimeMs: now, dated } = await datedAs(path, theirs, written, { created: remoteById.get(id)?.createdAt, modified: updatedAt });
+    await record(id, path, both.theirs, now, updatedAt, theirs, dated);
+    report.downloaded++;
+    return true;
+  }
   /** A document's file is where it goes now: its link follows, and it keeps its dates (moving a file changes neither when it was made nor when it was last changed). */
   async function movedTo({ id, from, to }: MoveLocal, written: number): Promise<void> {
     const entry = entries.get(id)!;
     const remote = remoteById.get(id);
-    const after = await date(to, { created: remote?.createdAt, modified: entry.mtimeMs });
-    const dated = after !== null ? remote?.createdAt !== undefined : entry.dated;
+    const { mtimeMs, dated = entry.dated } = await datedAs(to, entry.hash, written, { created: remote?.createdAt, modified: entry.mtimeMs > 0 ? entry.mtimeMs : undefined });
     removedHere.add(from);
     taken.get(pathKey(from))?.delete(from);
     take(to);
     // (Changed in the account too, that is still to come: should it fail, the next sync has to see it.)
-    entries.set(id, { ...entry, path: to, mtimeMs: after ?? written, ...(dated ? { dated } : {}) });
+    entries.set(id, { ...entry, path: to, mtimeMs, ...(dated ? { dated } : {}) });
     report.movedHere++;
   }
   /**
@@ -711,12 +1011,17 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     for (const { from } of moves) files.push(await disk.read(from));
     await letGo(moves);
     const written: number[] = [];
+    let removed = 0;
     try {
-      for (const { from } of moves) await disk.remove(from);
+      for (const { id, from } of moves) {
+        if (!(await still(from, entries.get(id)!.hash))) throw new Error(`${from} changed meanwhile`);
+        await disk.remove(from);
+        removed++;
+      }
       for (const [i, { to }] of moves.entries()) written.push(await disk.write(to, files[i]!));
     } catch (error) {
       // Put back as they were. One that can't be has no file here, and so no link: it is written again, not taken for deleted.
-      for (const [i, { id, from }] of moves.entries()) await disk.write(from, files[i]!).catch(() => entries.delete(id));
+      for (const [i, { id, from }] of moves.slice(0, removed).entries()) await disk.write(from, files[i]!).catch(() => entries.delete(id));
       throw error;
     }
     for (const [i, move] of moves.entries()) await movedTo(move, written[i]!);
@@ -823,20 +1128,6 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     entries.set(entry.id, { ...entry, dated: true });
   }
 
-  // Renaming or moving a document in the account changes its time there too; take the new one, or the next sync would download it again.
-  if (touched.size) {
-    try {
-      const fresh = new Map((await cloud.list()).docs.map((d) => [d.id, d.updatedAt]));
-      for (const id of touched) {
-        const entry = entries.get(id);
-        const updatedAt = fresh.get(id);
-        if (entry && updatedAt !== undefined) entries.set(id, { ...entry, cloudUpdatedAt: updatedAt });
-      }
-    } catch {
-      /* the next sync downloads it once more: wasteful, not wrong */
-    }
-  }
-
   // Folders removed from the vault (deleted, or renamed: their files are in the new one by now) go from the account once empty there.
   // Only those the vault had at the last sync: with no memory of folders yet, nothing is removed. One that is not removed yet
   // (it still holds documents, say a held-back delete's, or the account could not be reached) is looked at again next time.
@@ -925,10 +1216,37 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   const known = mirrored ?? [...foldersOf(filesNow), ...(diskFolders && state.mirrored ? (state.folders ?? []) : [])];
   state.folders = [...new Set([...known, ...leftHere, ...stillGone])].sort();
   await host.memory.save(JSON.stringify(state));
+  await tidyBases().catch(unlessAbandoned);
   if (folderState?.account !== host.account || folderState.entries.length) {
     await disk.write(STATE_PATH, new TextEncoder().encode(JSON.stringify({ version: 1, account: host.account, entries: [] } satisfies State)));
   }
   return report;
+
+  /**
+   * Keeps the files as last synced that a merge may need (`VaultMemory.keepBase`), and no others: not of a document that is gone, or encrypted
+   * by now. Those not kept yet (the vault was synced before they were, or another computer synced the file) are read, if they are still so.
+   */
+  async function tidyBases(): Promise<void> {
+    const { memory } = host;
+    if (!memory.baseKeys || !memory.keepBase || !memory.dropBases) return;
+    const have = new Set(await memory.baseKeys());
+    const linked = [...entries.values()].filter(mergeable);
+    // (And of one encrypted since whose changed file waits, until its changes are merged.)
+    const wanted = new Set([...linked, ...held.filter((e) => e.watched?.waited !== undefined)].map((e) => e.hash));
+    const unwanted = [...have].filter((hash) => !wanted.has(hash));
+    if (unwanted.length) await memory.dropBases(unwanted);
+    for (const entry of linked.filter((e) => !have.has(e.hash)).slice(0, BASES_AT_ONCE)) {
+      reading(entry.path);
+      const bytes = await disk.read(entry.path).catch(unlessAbandoned);
+      if (bytes && (await host.hash(bytes)) === entry.hash) await memory.keepBase(entry.hash, bytes);
+    }
+  }
+}
+
+/** For a step the sync can do without: goes on without it, unless the sync was let go of. */
+function unlessAbandoned(error: unknown): null {
+  if (error instanceof Error && error.name === 'SyncAbandoned') throw error;
+  return null;
 }
 
 /**

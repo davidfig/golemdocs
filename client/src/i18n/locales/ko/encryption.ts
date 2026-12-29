@@ -73,6 +73,7 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultSynced': '보관함 폴더가 {service} 안에 있어서 읽을 수 있는 파일이 그 서버에 업로드됩니다. 이 기능을 쓰려면 {service} 밖에 보관함 폴더를 선택하세요(파일 › 보관함 폴더…).',
   'encryption.vaultStarted': '“{name}”은(는) 잠글 때까지 보관함 폴더에 복호화되어 있습니다.',
   'encryption.vaultStopped': '복호화된 파일을 보관함 폴더에서 삭제하고 있습니다.',
+  'encryption.vaultLeft': '암호화하여 삭제하지 못해 보관함 폴더에서 아직 읽을 수 있습니다: {names}. 다시 시도하려면 폴더를 보관함 폴더에 복호화한 다음 잠그세요.',
   'encryption.moveOutTitle': '“{name}”을(를) 암호화된 폴더 밖으로 옮길까요?',
   'encryption.moveOutIntro': '암호화된 폴더 안의 모든 것은 암호화되므로, 밖으로 옮기면 복호화됩니다. 이전 버전과 함께 이 기기와 계정에서 다시 읽을 수 있게 저장되고, 서버가 읽을 수 있게 됩니다.',
   'encryption.moveOutFolderIntro': '암호화된 폴더 안의 모든 것은 암호화되므로, 이 폴더를 밖으로 옮기면 폴더와 그 안의 모든 것이 복호화됩니다. 이전 버전과 함께 이 기기와 계정에서 다시 읽을 수 있게 저장되고, 서버가 읽을 수 있게 됩니다.',

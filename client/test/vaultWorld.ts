@@ -1,10 +1,12 @@
 // A folder and an account in memory that several computers share, each with its own memory of the vault, synced with the real converters.
 
 import { createHash } from 'node:crypto';
-import { fromVaultFile, toVaultFile } from '../src/desktop/vaultCodec.ts';
-import { vaultKeeps, vaultMaps } from '../src/desktop/vaultFormats.ts';
+import { fromVaultFile, mergeVaultFiles, toVaultFile } from '../src/desktop/vaultCodec.ts';
+import { ConvertWorker } from '../src/desktop/convertClient.ts';
+import { conflictCopyName } from '../src/library.ts';
+import { vaultKeeps, vaultMaps, vaultMerges } from '../src/desktop/vaultFormats.ts';
 import { SyncAbandoned } from '../src/desktop/vaultService.ts';
-import { syncVault, type VaultHost } from '../src/desktop/vaultSync.ts';
+import { syncVault, type SyncReport, type VaultHost } from '../src/desktop/vaultSync.ts';
 import assert from 'node:assert/strict';
 
 export const text = (s: string) => new TextEncoder().encode(s);
@@ -26,9 +28,14 @@ export function world(options: { caseless?: boolean } = {}) {
   /** What each save put in the place of what. */
   const replaced: { was: Uint8Array; now: Uint8Array }[] = [];
   const paths: (string | undefined)[] = [];
+  /** The time it is. Unless a test says it (`at`), it passes until no file is waited for. */
+  let now = 1e12;
+  let timed = false;
   let decrypted: string[] = [];
   let locked = false;
   let offline = false;
+  let shared = false;
+  let bases = true;
   let failWrites = false;
   let missing = '';
   let stopAfter = Infinity;
@@ -48,7 +55,7 @@ export function world(options: { caseless?: boolean } = {}) {
   const disk: VaultHost['disk'] = {
     scan: async () => [...files].filter(([p]) => !p.startsWith('.')).map(([p, f]) => ({ path: p, size: f.bytes.length, mtimeMs: f.mtimeMs })),
     async read(p) {
-      if (!files.has(at(p))) throw new Error(`no ${p}`);
+      if (!files.has(at(p))) throw new Error(`no ${p} (os error 2)`);
       reads.push(p);
       return files.get(at(p))!.bytes;
     },
@@ -81,8 +88,11 @@ export function world(options: { caseless?: boolean } = {}) {
       calls.push(`download ${doc(id).name}`);
       return doc(id).bytes;
     },
-    async replace(id, bytes) {
+    async replace(id, bytes, expected) {
       if (locked) throw new Error('locked');
+      // As on the server: refused while a room saves the document, and when the account has moved on from what the save was made from.
+      if (shared) throw Object.assign(new Error('being edited by several people'), { status: 423 });
+      if (expected !== undefined && expected !== doc(id).updatedAt) throw Object.assign(new Error('changed elsewhere'), { status: 409 });
       calls.push(`replace ${doc(id).name}`);
       versions.push(read(doc(id).bytes));
       replaced.push({ was: doc(id).bytes, now: bytes });
@@ -95,6 +105,18 @@ export function world(options: { caseless?: boolean } = {}) {
       docs.set(id, { id, name, dir: dir.join('/'), bytes, createdAt: ++clock, updatedAt: clock });
       return { id, updatedAt: clock };
     },
+    async createCopy(id, bytes) {
+      if (locked) throw new Error('locked');
+      const { name, dir, encrypted } = doc(id);
+      const copy = conflictCopyName(name);
+      calls.push(`copy ${copy}`);
+      const made = `c${++ids}`;
+      docs.set(made, { id: made, name: copy, dir, bytes, createdAt: ++clock, updatedAt: clock, encrypted });
+      return { id: made, name: copy, updatedAt: clock };
+    },
+    copyName: conflictCopyName,
+    sealed: (id) => !!docs.get(id)?.encrypted,
+    version: (id) => docs.get(id)?.updatedAt,
     async place(id, dir, name) {
       calls.push(`place ${[...dir, name].join('/')}`);
       Object.assign(doc(id), { dir: dir.join('/'), name }); // as on the server, `updatedAt` is the content's: a rename or a move leaves it
@@ -122,20 +144,35 @@ export function world(options: { caseless?: boolean } = {}) {
     replaced,
     /** The folder itself, for a computer whose disk does something else. */
     ownDisk: disk,
+    /** The account, for a test to have something happen in the middle of a sync. */
+    cloud,
     paths,
     /** A computer with this folder and account and a memory of its own. `old`: its page is from before mapped documents (it has no `VaultCodec.mapped`). */
     computer(old = false, own: VaultHost['disk'] = disk) {
       let memory: string | null = null;
+      const baseFiles = new Map<string, Uint8Array>();
       const pc = {
         old,
-        async sync(): Promise<string[]> {
-          const codec: VaultHost['codec'] = { toFile: (b, name) => toVaultFile(b, name), fromFile: fromVaultFile, kept: vaultKeeps, ...(pc.old ? {} : { mapped: vaultMaps }) };
+        report: null as SyncReport | null,
+        /** The texts this computer keeps to merge from. */
+        baseTexts: () => [...baseFiles.values()].map(read).sort(),
+        async sync(options: { settle?: boolean } = {}): Promise<string[]> {
+          for (let looks = 1; ; looks++, now += 30_000) {
+            const errors = await pc.look(options);
+            if (timed || !pc.report!.waiting || looks > 5) return errors;
+          }
+        },
+        /** One look at the folder. */
+        async look(options: { settle?: boolean } = {}): Promise<string[]> {
+          const codec: VaultHost['codec'] = { toFile: (b, name) => toVaultFile(b, name), fromFile: fromVaultFile, keepsLayout: ConvertWorker.prototype.keepsLayout, merges: vaultMerges, merge: mergeVaultFiles, kept: vaultKeeps, ...(pc.old ? {} : { mapped: vaultMaps }) };
           const hash = async (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
-          const report = await syncVault({ account: 'u1', hash, codec, disk: own, cloud, memory: { load: async () => memory, save: async (t) => (stopped ? Promise.reject(new SyncAbandoned()) : void (memory = t)) } }, { progress: (p) => void paths.push(p.phase === 'compare' ? p.path : undefined) });
+          const report = await syncVault({ account: 'u1', hash, codec, now: () => now, disk: own, cloud, memory: { load: async () => memory, save: async (t) => (stopped ? Promise.reject(new SyncAbandoned()) : void (memory = t)), ...(bases && { baseKeys: async () => [...baseFiles.keys()], base: async (h: string) => baseFiles.get(h) ?? null, keepBase: async (h: string, b: Uint8Array) => void baseFiles.set(h, b), dropBases: async (hs: readonly string[]) => hs.forEach((h) => baseFiles.delete(h)) }) } }, { ...options, progress: (p) => void paths.push(p.phase === 'compare' ? p.path : undefined) });
+          pc.report = report;
           return report.errors.map((e) => e.message);
         },
-        /** Syncs without an error, and a second time with nothing to do. */
+        /** Syncs without an error, for as long as that takes, and a second time with nothing to do. */
         async settle() {
+          timed = false;
           assert.deepEqual(await pc.sync(), []);
           // (A move with an edit is followed by one more download, as for any document.)
           assert.deepEqual(await pc.sync(), []);
@@ -162,8 +199,13 @@ export function world(options: { caseless?: boolean } = {}) {
       files.set(to, file);
     },
     remove: (p: string) => void files.delete(p),
-    set(state: { decrypted?: string[]; locked?: boolean; offline?: boolean; failWrites?: boolean; missing?: string; stopAfter?: number; quit?: boolean }) {
-      ({ decrypted = decrypted, locked = locked, offline = offline, failWrites = failWrites, missing = missing, stopAfter = stopAfter } = state);
+    /** The time files are changed at from now on, and that it is: a sync is one look, then. */
+    at(time: number) {
+      clock = now = time;
+      timed = true;
+    },
+    set(state: { decrypted?: string[]; locked?: boolean; offline?: boolean; failWrites?: boolean; missing?: string; stopAfter?: number; quit?: boolean; shared?: boolean; bases?: boolean }) {
+      ({ decrypted = decrypted, locked = locked, offline = offline, failWrites = failWrites, missing = missing, stopAfter = stopAfter, shared = shared, bases = bases } = state);
       stopped = !!state.quit;
     },
     dropCopies(id: string) {

@@ -9,6 +9,15 @@ import { isFormat, type Format } from '../formats/convert.ts';
 import { isZipName, sourceFromFile, storedSource } from '../formats/source.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
 
+/** Formats whose documents are flowing text, so a change to the file and one to the document can be merged by paragraph (formats/merge.ts). */
+const MERGED: ReadonlySet<Format> = new Set<Format>(['docx', 'odt', 'rtf', 'html', 'epub', 'mhtml', 'tex', 'adoc', 'rst', 'org', 'mediawiki', 'textile', 'typst', 'docbook', 'jats', 'fb2', 'opml', 'eml', 'ipynb', 'md', 'txt']);
+
+/** Whether a file with this name may be merged with its document when both changed (`mergeVaultFiles`, vaultCodec.ts). */
+export function vaultMerges(name: string): boolean {
+  const format = vaultFormat(name);
+  return format !== null && MERGED.has(format);
+}
+
 /** The format a picture file is edited, and so written, as. */
 function pictureFormat(name: string): Format {
   if (/\.(jpe?g|hei[cf])$/i.test(name)) return 'jpeg';

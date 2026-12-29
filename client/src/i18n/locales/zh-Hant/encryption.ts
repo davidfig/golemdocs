@@ -73,6 +73,7 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultSynced': '你的保管庫資料夾位於 {service} 中，它會把可讀檔案上傳到其伺服器。要使用此功能，請在 {service} 之外選擇保管庫資料夾（檔案 › 保管庫資料夾…）。',
   'encryption.vaultStarted': '「{name}」在你鎖定前保持解密在保管庫資料夾中。',
   'encryption.vaultStopped': '正在從保管庫資料夾刪除已解密的檔案。',
+  'encryption.vaultLeft': '由於無法加密並刪除，以下內容在保管庫資料夾中仍可讀取：{names}。若要重試，請將資料夾解密到保管庫資料夾，然後鎖定。',
   'encryption.moveOutTitle': '將「{name}」移出加密資料夾？',
   'encryption.moveOutIntro': '加密資料夾中的一切都是加密的，所以把它移出就會解密它：它會連同先前的版本在這裡和你的帳戶中重新以可讀形式儲存，伺服器將能讀取它。',
   'encryption.moveOutFolderIntro': '加密資料夾中的一切都是加密的，所以把這個資料夾移出就會解密它及其中的一切：它們會連同先前的版本在這裡和你的帳戶中重新以可讀形式儲存，伺服器將能讀取它們。',

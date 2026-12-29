@@ -122,7 +122,7 @@ function world() {
     scan: async () => [...files].filter(([p]) => !p.startsWith('.')).map(([path, f]) => ({ path, size: f.bytes.byteLength, mtimeMs: f.mtimeMs })),
     async read(path) {
       const f = files.get(path);
-      if (!f) throw new Error(`no ${path}`);
+      if (!f) throw new Error(`no ${path} (os error 2)`);
       return f.bytes;
     },
     async write(path, bytes) {
@@ -133,6 +133,7 @@ function world() {
   };
   const codec: VaultCodec = { toFile: async (stored) => stored, fromFile: async (file) => file, kept: (name) => !name.endsWith('.zip') };
   let memory: string | null = null;
+  let time = 1e12;
   const host: VaultHost = {
     disk,
     memory: { load: async () => memory, save: async (t) => void (memory = t) },
@@ -140,6 +141,7 @@ function world() {
     codec,
     hash: async (b) => read(b),
     account: 'u1',
+    now: () => time,
   };
   const add = (name: string, content: string) => {
     const id = `a${++ids}`;
@@ -151,7 +153,13 @@ function world() {
     files,
     calls,
     add,
-    sync: (allowMassDelete = false) => syncVault(host, { allowMassDelete }),
+    /** Syncs until no file is waited for (vaultMerge.test.ts has the waiting). */
+    sync: async (allowMassDelete = false) => {
+      for (; ; time += 30_000) {
+        const report = await syncVault(host, { allowMassDelete });
+        if (!report.waiting) return report;
+      }
+    },
     encrypt: (id: string) => void (docs.get(id)!.encrypted = true),
     setLocked: (value: boolean) => void (locked = value),
     setShown: (value: boolean) => void (shown = value),

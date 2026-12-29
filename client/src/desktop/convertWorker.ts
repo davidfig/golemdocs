@@ -2,23 +2,27 @@
 // first sync converts every document in the account, so none of it runs on the page (see convertClient.ts).
 // It is started through convertWorkerEntry.ts, which the build keeps apart from this file (see `worker` in vite.config.ts).
 
-import { fromVaultFile, toVaultFile } from './vaultCodec.ts';
+import { fromVaultFile, mergeVaultFiles, toVaultFile } from './vaultCodec.ts';
 
 export interface ConvertRequest {
   id: number;
-  op: 'toFile' | 'fromFile';
+  op: 'toFile' | 'fromFile' | 'merge';
   bytes: ArrayBuffer;
   name: string;
   /** For `fromFile`: what the account stores now (see `fromVaultFile`). */
   previous?: ArrayBuffer;
+  /** For `merge` (`mergeVaultFiles`; `bytes` is the changed file): the file both sides last had, and what the account stores now. */
+  base?: ArrayBuffer;
+  theirs?: ArrayBuffer;
 }
 
-/** `bytes` is null when the vault does not keep the document (see `toVaultFile`). */
+/** `bytes` is null when the vault does not keep the document (see `toVaultFile`), or the two sides can't be merged. */
 export type ConvertReply = { id: number; bytes: ArrayBuffer | null } | { id: number; error: string };
 
 /** Handles one request; the same function the worker runs, so tests can call it without a worker. */
-export async function convert({ op, bytes, name, previous }: Pick<ConvertRequest, 'op' | 'bytes' | 'name' | 'previous'>): Promise<Uint8Array | null> {
+export async function convert({ op, bytes, name, previous, base, theirs }: Omit<ConvertRequest, 'id'>): Promise<Uint8Array | null> {
   const input = new Uint8Array(bytes);
+  if (op === 'merge') return mergeVaultFiles(new Uint8Array(base!), input, new Uint8Array(theirs!), name);
   return op === 'toFile' ? toVaultFile(input, name) : fromVaultFile(input, name, previous && new Uint8Array(previous));
 }
 

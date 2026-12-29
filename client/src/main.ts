@@ -163,9 +163,10 @@ import { TrashActions } from './ui/trashActions.ts';
 import { VaultDialog } from './ui/vaultDialog.ts';
 import { copyText, desktopBridge, desktopUpdater, isDesktopApp, linkBridge, openExternal } from './desktop/bridge.ts';
 import { printPdf } from './ui/printPdf.ts';
-import { vaultMemory } from './desktop/vaultMemory.ts';
+import { forgetTexts, vaultMemory } from './desktop/vaultMemory.ts';
 import { findInManifest, folderName, headingsAbove, makeLink, parseLink, pathInVault, revealPath, sectionHeadings, shownText, vaultMatches } from './desktop/vaultLink.ts';
 import { saveFile } from './ui/saveFile.ts';
+import { putAway } from './desktop/vaultEnding.ts';
 import { VaultService } from './desktop/vaultService.ts';
 import { excludedFolders, keepsCopy, setExcludedFolders, setKeepsCopy } from './desktop/vaultShared.ts';
 import { UpdateService } from './desktop/updateService.ts';
@@ -4256,7 +4257,10 @@ async function clearLocalData(): Promise<void> {
   clearTimeout(session.autosaveTimer);
   try {
     await saving.catch(() => {}); // a save still writing would otherwise land after the wipe
+    vaultService?.end(); // so would what a sync writes
     await clearAllSaved();
+    // The texts the vault keeps to merge from. (Which file is which document's stays known: the folder and its files stay too.)
+    await forgetTexts();
     // The audio editor's (media/edit/pageStore.ts).
     indexedDB.deleteDatabase('golemdocs-audio');
     searchLibrary.reset();
@@ -4267,6 +4271,7 @@ async function clearLocalData(): Promise<void> {
     }
   } catch (e) {
     cleared = false;
+    void vaultService?.start();
     reportError(t('app.clearFailed', { message: (e as Error).message }));
     return;
   }
@@ -4402,25 +4407,30 @@ onBeforeLock(async () => {
   if (session.doc.encrypted) await saveNow();
 });
 /**
- * Ends encrypted folders' time in the vault folder (Stop decrypting in vault folder, Lock, the idle timer): the vault syncs while they are
- * still decrypted into it, so a file changed or made there just now reaches its document, encrypted; then they stop, and it syncs again,
- * which removes their files. Not waited on for ever: what a sync can't finish is left for the next one, which removes what was not changed
- * even while locked.
+ * Ends encrypted folders' time in the vault folder (Stop decrypting in vault folder, Lock, the idle timer) before the keys go:
+ * `putAway`. Answers which files are still there, readable, if any (by their folders, when that isn't known).
  */
-async function endInVault(ids: readonly string[]): Promise<void> {
-  if (!ids.length) return;
-  const settled = async () => {
-    await vaultService?.syncAfterCurrent();
-    ending = true;
-    for (const id of ids) setDecryptedInVault(id, false);
-    ending = false;
-    await vaultService?.syncAfterCurrent();
-  };
-  await Promise.race([settled(), new Promise((resolve) => setTimeout(resolve, 60_000))]);
+async function endInVault(ids: readonly string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const names = library.folders.filter((f) => ids.includes(f.id)).map((f) => f.name);
+  const left = await putAway(
+    async () => (vaultService?.current.root ? vaultService.syncAfterCurrent({ settle: true }) : null),
+    () => {
+      ending = true;
+      for (const id of ids) setDecryptedInVault(id, false);
+      ending = false;
+    },
+  );
+  return left ?? names;
+}
+/** `endInVault`, and tells the person of files still readable there. */
+async function endAndTell(ids: readonly string[]): Promise<void> {
+  const left = await endInVault(ids);
+  if (left.length) reportError(t('encryption.vaultLeft', { names: left.slice(0, 3).join(', ') + (left.length > 3 ? ', …' : '') }));
 }
 let ending = false;
 // Before the keys go.
-onBeforeLock(() => endInVault(foldersInVault()));
+onBeforeLock(() => endAndTell(foldersInVault()));
 // Starting syncs the vault now, rather than at its next look (stopping syncs in `endInVault`).
 onVaultChange(() => {
   if (!ending) void vaultService?.syncAfterCurrent();
@@ -4436,7 +4446,7 @@ onSessionChange((open) => {
 let reopenAfterConvert: string | null = null;
 setEncryptionHost({
   vaultRoot: () => vaultService?.desktopRoot ?? null,
-  stopInVault: (folderId) => endInVault(foldersInVault().filter((id) => id === folderId)),
+  stopInVault: (folderId) => endAndTell(foldersInVault().filter((id) => id === folderId)),
   convert: () => ({ owner: account?.id, cloud: !!account }),
   folders: () => library.folders,
   entries: () => library.entries,
@@ -9066,7 +9076,7 @@ const VAULT_ASKED_KEY = 'word.vaultAsked';
 
 /**
  * A sync changed documents: the list is read again, and the open document, if a file in the folder just replaced it (or it
- * was renamed or deleted there), is opened again from what is stored. The file wins, as in the sync. One with edits not yet saved
+ * was renamed or deleted there), is opened again from what is stored. One with edits not yet saved
  * (or one other people are editing at once) is left as it is: it is saved or merged the ordinary way, and the next sync decides.
  */
 async function vaultChanged(touched: string[]): Promise<void> {
@@ -9135,6 +9145,8 @@ async function connectVault(): Promise<void> {
     settled: flushUploads,
     changed: (touched) => void vaultChanged(touched),
     replaced: (pairs) => unread.carryOver(pairs),
+    conflicted: (conflicts) => conflicts.forEach(({ name, copy }) => notify(t('app.conflictNotice', { before: name, name: copy }))),
+    stillWritten: (name) => reportError(t('vault.stillWritten', { name }), 'info'),
     openLocalIds: () => openDocuments().flatMap((doc) => (doc.localId ? [doc.localId] : [])),
     inPlace: (files) => library.setVaultEntries(vaultMediaEntries((vaultMedia = files))),
     // The convert worker's script went with a deploy while this page was open: only reloading into the new version brings it back.

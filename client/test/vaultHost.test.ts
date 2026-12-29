@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { accountCloud, type KeepCopy } from '../src/desktop/vaultHost.ts';
 
 let folderList: { id: string; name: string; parentId: string | null; createdAt: number; updatedAt: number }[] = [];
+const sent: string[] = [];
 const sentFolders: { id: string; name?: string; parentId?: string | null }[] = [];
 
 globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
@@ -20,6 +21,7 @@ globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
     return json({ ok: folders, failed: [] });
   }
   if (method === 'GET' && url === '/api/documents/d1') return new Response(new Uint8Array([1, 2]));
+  if (method !== 'GET') sent.push(`${method} ${decodeURIComponent(url)}`);
   if (method === 'PUT' && url.startsWith('/api/documents/d1')) return json({ id: 'd1', name: 'Notes.md', size: 1, createdAt: 1, updatedAt: 11 });
   if (method === 'POST' && url.startsWith('/api/documents')) return json({ id: 'd2', name: 'New.md', size: 1, createdAt: 1, updatedAt: 20 }, 201);
   return json({ error: 'not found' }, 404);
@@ -68,4 +70,14 @@ test('a folder moved in the vault is the same folder in the account, renamed and
   assert.equal(await cloud.moveFolder!(['Work', 'For Julie'], ['Elsewhere']), false);
   assert.equal(await cloud.moveFolder!(['Work', 'Wonderland', 'For Julie'], ['Taken']), false);
   folderList = [];
+});
+
+test('a save says which version it was made from, and a conflicted copy goes beside its document under that name', async () => {
+  const cloud = accountCloud();
+  await cloud.list();
+  sent.length = 0;
+  await cloud.replace('d1', new Uint8Array([3]), 10);
+  assert.deepEqual(await cloud.createCopy('d1', new Uint8Array([4])), { id: 'd2', name: 'Notes (conflicted copy).md', updatedAt: 20 });
+  assert.deepEqual(sent, ['PUT /api/documents/d1?base=10', 'POST /api/documents?name=Notes (conflicted copy).md']);
+  assert.equal(cloud.sealed!('d1'), false);
 });

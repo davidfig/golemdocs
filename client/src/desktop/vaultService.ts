@@ -9,10 +9,10 @@ import { addPointers, pointerState, writeGuide, type PointerState } from './agen
 import { desktopBridge, type DesktopBridge } from './bridge.ts';
 import { ConvertWorker, startConvertWorker } from './convertClient.ts';
 import { realHost, sharedApi } from './vaultHost.ts';
-import { vaultMemory } from './vaultMemory.ts';
+import { forgetTexts, vaultMemory } from './vaultMemory.ts';
 import { watched, type Listing } from './vaultSeen.ts';
 import { excludedFolders, keepsCopy, outsideDisk, setExcludedFolders, sharedRoot, syncShared, type MemoryFor, type SharedSyncReport } from './vaultShared.ts';
-import { syncVault, type SyncProgress, type SyncReport, type VaultCodec, type VaultHost } from './vaultSync.ts';
+import { syncVault, TELL_WAITING_MS, type SyncProgress, type SyncReport, type VaultCodec, type VaultHost } from './vaultSync.ts';
 import type { LocalFile } from './vaultPlan.ts';
 
 export type VaultState = 'off' | 'signedOut' | 'waiting' | 'syncing' | 'idle' | 'offline' | 'error' | 'access' | 'blocked' | 'wrongAccount';
@@ -39,6 +39,10 @@ export interface VaultHooks {
   changed(touched: string[]): void;
   /** Documents a sync deleted and made again with the same bytes (`SyncReport.replaced`): the new one is as read as the old one was. */
   replaced?(pairs: NonNullable<SyncReport['replaced']>): void;
+  /** Files that changed while their documents did, whose text is in a conflicted copy now (`SyncReport.conflicts`). */
+  conflicted?(conflicts: SyncReport['conflicts']): void;
+  /** A file that changed while its document did is never left alone, so the two still aren't put together. Told once. */
+  stillWritten?(name: string): void;
   /** This browser's ids for the documents open in an editor: the sync leaves their copies to `changed`. */
   openLocalIds?(): string[];
   /** The vault's audio and video too big for the account (see `SyncReport.inPlace`), after every sync, in the folder `root`. */
@@ -52,6 +56,29 @@ export interface VaultHooks {
 
 /** What the shell answers to a scan while iCloud Drive is still downloading files into the folder (desktop/src-tauri/src/icloud.rs). */
 export const ICLOUD_DOWNLOADING = 'icloud-downloading';
+
+/**
+ * On a phone, a file that iCloud Drive took off the device while a sync runs reads as one that isn't there (its placeholder has another name),
+ * and would be written over or taken for gone. The scan says whether there are placeholders, so a file that isn't there is only believed after
+ * one: at most one a second, as a first sync asks about every file it is about to write.
+ */
+export function tellingPlaceholders<T extends Pick<DesktopBridge, 'scan' | 'read'>>(disk: T, now: () => number = Date.now): T {
+  let checked = -Infinity;
+  return {
+    ...disk,
+    async read(path: string) {
+      try {
+        return await disk.read(path);
+      } catch (error) {
+        if (!path.startsWith('.') && now() - checked >= 1000) {
+          await disk.scan(); // (fails with `ICLOUD_DOWNLOADING` while there are any)
+          checked = now();
+        }
+        throw error;
+      }
+    },
+  };
+}
 
 const LOOK_MS = 4000;
 /** The desktop shell keeps the page's timers running while its window is hidden or the screen is locked, so the vault stays in step then too, at a pace that leaves the battery alone. */
@@ -181,6 +208,9 @@ export class VaultService {
     void this.bridge.log?.(`${new Date().toISOString()} vault: ${text}`);
   }
 
+  /** Files whose long wait the person has been told of (`stillWritten`). */
+  private toldWaiting = new Set<string>();
+
   private set(patch: Partial<VaultStatus>): void {
     this.status = { ...this.status, ...patch };
     for (const listener of this.listeners) listener(this.status);
@@ -225,8 +255,10 @@ export class VaultService {
 
   /** Asks for a folder and starts keeping it. Returns false if the person cancelled. */
   async choose(): Promise<boolean> {
+    const before = this.status.root;
     const root = await this.bridge.choose();
     if (!root) return false;
+    if (before && before !== root) await this.leave(before);
     this.signature = null;
     this.wanted = true;
     this.set({ root, state: 'waiting', report: null, message: undefined });
@@ -239,6 +271,7 @@ export class VaultService {
     const root = await this.bridge.useDefault();
     if (!root) return false;
     if (root === this.status.root) return true;
+    if (this.status.root) await this.leave(this.status.root);
     this.signature = null;
     this.wanted = true;
     this.set({ root, state: 'waiting', report: null, message: undefined });
@@ -268,9 +301,30 @@ export class VaultService {
 
   /** Stops using the folder. Its files stay where they are. */
   async forget(): Promise<void> {
+    const before = this.status.root;
     await this.bridge.forget();
     this.wanted = false;
+    if (before) await this.leave(before);
     this.set({ root: null, state: 'off', report: null, message: undefined });
+  }
+
+  /** Lets go of a running sync, for good: the person is clearing this browser's data. */
+  end(): void {
+    this.wanted = false;
+    this.stop();
+    this.letGo();
+  }
+
+  /** The folder at `root` is no longer the vault: a sync of it that is running changes nothing more, and the texts kept to merge from go. */
+  private async leave(root: string): Promise<void> {
+    this.letGo();
+    await forgetTexts(root).catch(() => undefined); // (storage is blocked: nothing could be kept there either)
+  }
+
+  private letGo(): void {
+    this.generation++; // it throws at its next step and leaves `running` alone
+    this.running = false;
+    this.set({ progress: undefined });
   }
 
   /** Which instruction files at the top of the folder agents read, and which of them don't point to the app's guide yet. Null with no folder, or on a phone. */
@@ -344,9 +398,9 @@ export class VaultService {
    * Runs a sync once the one running (if any) is done: for a change that has to be seen now, such as an encrypted folder decrypted into the
    * vault or no longer (docs/encrypted-folders.md), which a sync already under way listed before.
    */
-  async syncAfterCurrent(): Promise<void> {
+  async syncAfterCurrent(options: { settle?: boolean } = {}): Promise<SyncReport | null> {
     while (this.running) await new Promise((resolve) => setTimeout(resolve, 200));
-    await this.syncNow();
+    return this.syncNow(options);
   }
 
   /** The vault folder's path, or null while there is none (or the folder is fixed, as a phone's iCloud Drive one is). */
@@ -354,10 +408,13 @@ export class VaultService {
     return this.bridge.fixed ? null : this.status.root;
   }
 
-  /** Runs one sync now. `allowMassDelete` is for after the person confirmed a plan that was held back. */
-  async syncNow(options: { allowMassDelete?: boolean } = {}): Promise<void> {
+  /**
+   * Runs one sync now. `allowMassDelete` is for after the person confirmed a plan that was held back; `settle` when there is no later one to
+   * leave a file still being written to (vaultEnding.ts). Answers what it did, or null if it didn't get to the end.
+   */
+  async syncNow(options: { allowMassDelete?: boolean; settle?: boolean } = {}): Promise<SyncReport | null> {
     const root = this.status.root;
-    if (this.running || !root) return;
+    if (this.running || !root) return null;
     this.running = true;
     const generation = ++this.generation;
     const current = () => generation === this.generation;
@@ -367,18 +424,18 @@ export class VaultService {
       try {
         await this.bridge.check();
       } catch (error) {
-        if (!current()) return;
+        if (!current()) return null;
         this.set({ state: 'access', progress: undefined, message: error instanceof Error ? error.message : String(error) }); // the shell rejects with a string
-        return;
+        return null;
       }
       // Files still coming down from iCloud Drive: wait, and the next look tries again.
       try {
         await this.bridge.scan();
       } catch (error) {
-        if (!current()) return;
+        if (!current()) return null;
         if (String(error) === ICLOUD_DOWNLOADING) {
           this.set({ state: 'waiting', progress: undefined, message: ICLOUD_DOWNLOADING });
-          return;
+          return null;
         }
       }
       if (this.account()) {
@@ -386,24 +443,26 @@ export class VaultService {
         // Uploads that never finish (offline, a failing save) must not keep the vault from looking.
         await Promise.race([this.hooks.settled(), new Promise((resolve) => setTimeout(resolve, SETTLE_MS))]);
       }
-      if (!current()) return;
+      if (!current()) return null;
       const account = this.account(); // signing out can happen while waiting
       const gone = () => !current();
-      const seen = watched(this.bridge);
+      const seen = watched(this.bridge.fixed ? tellingPlaceholders(this.bridge) : this.bridge);
       const real = realHost(root, seen.disk, this.codec, account, () => this.hooks.openLocalIds?.() ?? []);
       // Copies of folders shared with this account are kept apart (vaultShared.ts): the vault's own sync never sees them.
       const memoryFor: MemoryFor = (name) => vaultMemory(`${root}\n${name}`);
       const copies = account ? await sharedRoot(memoryFor).catch(() => null) : null;
-      if (!current()) return;
+      if (!current()) return null;
       if (copies) real.disk = outsideDisk(real.disk, copies);
       const host = abandonableHost(real, gone);
       const report = await syncVault(host, { ...options, progress: (p) => current() && this.progress(p) });
-      if (!current()) return;
+      if (!current()) return null;
       let shared: SharedSyncReport | null = null;
       if (account && !report.wrongAccount && !report.blocked) {
         try {
           shared = await syncShared({ disk: abandonable(seen.disk, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders, progress: (p) => current() && this.progress(p) });
           for (const { label, report: copy } of shared.copies) {
+            report.conflicts.push(...copy.conflicts);
+            if (copy.waiting) (report.waiting ??= []).push(...copy.waiting);
             report.errors.push(...copy.errors.map((e) => ({ ...e, message: `${shared!.root}/${label}: ${e.message}` })));
             for (const key of ['downloaded', 'uploaded', 'created', 'renamed', 'movedHere', 'deletedHere', 'trashed', 'foldersRemoved', 'foldersMade', 'foldersMoved'] as const) report[key] += copy[key];
           }
@@ -411,12 +470,13 @@ export class VaultService {
           if (error instanceof SyncAbandoned) throw error;
           // The shares could not be listed (offline, say): the copies are left as they are until the next sync.
         }
-        if (!current()) return;
+        if (!current()) return null;
       }
       // What the sync itself wrote is not a change to sync again; what came while it ran is (vaultSeen.ts).
       const listing = await this.listing();
-      if (!current()) return;
-      this.signature = seen.unseen(listing) ? null : this.fingerprint(listing);
+      if (!current()) return null;
+      // (Nor is a file that is waited for: it is looked at again soon, changed or not.)
+      this.signature = seen.unseen(listing) || report.waiting ? null : this.fingerprint(listing);
       // The guide for ai apps, once the folder is known to be this account's. A phone keeps `.golemdocs/` outside the shared folder, where no agent would see it.
       if (!report.wrongAccount && !this.bridge.fixed && this.guideRoot !== root) {
         this.guideRoot = root;
@@ -431,14 +491,20 @@ export class VaultService {
       this.logOutcome(`${state} ${report.errors[0]?.message ?? ''}`, changes > 0 || took >= SLOW_MS, () => `sync ${state} in ${Math.round(took / 1000)} s: ${changes} change(s)${report.errors.length ? `, ${report.errors.length} error(s), first: ${report.errors[0].message}` : ''}`);
       if (report.replaced) this.hooks.replaced?.(report.replaced);
       if (changes > 0) this.hooks.changed(report.touched);
+      if (report.conflicts.length) this.hooks.conflicted?.(report.conflicts);
+      const long = new Set((report.waiting ?? []).filter((w) => w.waited >= TELL_WAITING_MS).map((w) => w.name));
+      for (const name of long) if (!this.toldWaiting.has(name)) this.hooks.stillWritten?.(name);
+      this.toldWaiting = long;
       // Audio and video too big for the account: the page lists them as on this computer only (none for a folder that isn't this account's).
       this.hooks.inPlace?.(report.wrongAccount ? [] : (report.inPlace ?? []), root);
+      return report;
     } catch (error) {
-      if (!current() || error instanceof SyncAbandoned) return;
+      if (!current() || error instanceof SyncAbandoned) return null;
       const offline = error instanceof TypeError || (error instanceof CloudError && error.status >= 500);
       const reason = error instanceof Error ? error.message : String(error);
       this.logOutcome(`failed ${reason}`, false, () => `sync failed after ${Math.round((Date.now() - started) / 1000)} s: ${reason}`);
       this.set({ progress: undefined, state: offline ? 'offline' : error instanceof CloudError && error.status === 401 ? 'signedOut' : 'error', message: error instanceof Error ? error.message : String(error) });
+      return null;
     } finally {
       if (current()) this.running = false;
     }

@@ -3,7 +3,7 @@
 // being watched holds no converters in memory.
 
 import { t } from '../i18n/index.ts';
-import { vaultFormat, vaultKeeps, vaultMaps } from './vaultFormats.ts';
+import { vaultFormat, vaultKeeps, vaultMaps, vaultMerges } from './vaultFormats.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
 import type { ConvertReply, ConvertRequest } from './convertWorker.ts';
 import type { VaultCodec } from './vaultSync.ts';
@@ -60,24 +60,32 @@ export class ConvertWorker implements VaultCodec {
 
   async fromFile(file: Uint8Array, name: string, previous?: Uint8Array): Promise<Uint8Array> {
     if (isMediaName(name)) return file;
-    const bytes = await this.run('fromFile', file, name, previous);
+    const bytes = await this.run('fromFile', file, name, { previous });
     if (!bytes) throw new Error(`not a file the vault keeps: ${name}`);
     return bytes;
   }
 
-  private run(op: ConvertRequest['op'], input: Uint8Array, name: string, previous?: Uint8Array): Promise<Uint8Array | null> {
+  merges(name: string): boolean {
+    return vaultMerges(name);
+  }
+
+  merge(base: Uint8Array, mine: Uint8Array, theirs: Uint8Array, name: string): Promise<Uint8Array | null> {
+    return this.run('merge', mine, name, { base, theirs });
+  }
+
+  private run(op: ConvertRequest['op'], input: Uint8Array, name: string, more: { previous?: Uint8Array; base?: Uint8Array; theirs?: Uint8Array } = {}): Promise<Uint8Array | null> {
     if (this.outdated) return Promise.reject(new Error(t('vault.outOfDate')));
     clearTimeout(this.idle);
     const worker = (this.worker ??= this.launch());
     const id = this.nextId++;
     // A copy goes: the caller still holds its bytes (a file that is also hashed and recorded).
     const bytes = input.slice().buffer as ArrayBuffer;
-    const before = previous?.slice().buffer as ArrayBuffer | undefined;
+    const others = Object.fromEntries(Object.entries(more).flatMap(([key, value]) => (value ? [[key, value.slice().buffer as ArrayBuffer]] : [])));
     return new Promise<Uint8Array | null>((resolve, reject) => {
       const timer = setTimeout(() => this.stop(new Error(`converting ${name} did not finish in ${Math.round(this.jobMs / 1000)} seconds`)), this.jobMs);
       this.waiting.set(id, { resolve: (value) => (clearTimeout(timer), resolve(value)), reject: (error) => (clearTimeout(timer), reject(error)) });
       try {
-        worker.postMessage({ id, op, bytes, name, previous: before }, before ? [bytes, before] : [bytes]);
+        worker.postMessage({ id, op, bytes, name, ...others }, [bytes, ...Object.values(others)]);
       } catch (e) {
         this.waiting.delete(id);
         reject(e instanceof Error ? e : new Error(String(e)));

@@ -31,6 +31,26 @@ function done<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+/** Beside each vault's record (its key is the folder's path), the files as last synced: `[path, 'base', hash]`. */
+const BASE = 'base';
+const bases = (root: string) => IDBKeyRange.bound([root, BASE], [root, BASE, []]);
+
+/**
+ * Deletes the files kept to merge from, which can be read by whoever uses this browser: those of the vault at `root` and of the shared copies in
+ * it, once the folder is no longer kept, or (with none) of every vault, when the person clears this browser's data. The memory itself stays: it says only which
+ * file is which document's, and a folder used again without it would have its files taken for new ones.
+ */
+export async function forgetTexts(root?: string): Promise<void> {
+  const db = await openDb();
+  const store = db.transaction(STORE, 'readwrite').objectStore(STORE);
+  for (const key of await done(store.getAllKeys())) {
+    if (!Array.isArray(key) || key[1] !== BASE) continue;
+    const of = String(key[0]);
+    if (root === undefined || of === root || of.startsWith(`${root}\n`)) store.delete(key);
+  }
+  await done(store.count()); // (answered once the deletes before it are)
+}
+
 /** The memory of the vault at `root`. Reading fails (rather than answering "nothing") when storage can't be opened, so a sync never mistakes a blocked store for a vault it has never seen. */
 export function vaultMemory(root: string): VaultMemory {
   return {
@@ -40,7 +60,27 @@ export function vaultMemory(root: string): VaultMemory {
     },
     async save(text) {
       const db = await openDb();
-      await done(db.transaction(STORE, 'readwrite').objectStore(STORE).put(text, root));
+      const store = db.transaction(STORE, 'readwrite').objectStore(STORE);
+      if (!text) store.delete(bases(root)); // forgotten (a shared folder's copy that is gone): so is what its files said
+      await done(store.put(text, root));
+    },
+    async baseKeys() {
+      const db = await openDb();
+      return (await done(db.transaction(STORE).objectStore(STORE).getAllKeys(bases(root)))).map((key) => (key as string[])[2]!);
+    },
+    async base(hash) {
+      const db = await openDb();
+      return (await done(db.transaction(STORE).objectStore(STORE).get([root, BASE, hash]) as IDBRequest<Uint8Array | undefined>)) ?? null;
+    },
+    async keepBase(hash, bytes) {
+      const db = await openDb();
+      // A copy with a buffer of its own: a view of a bigger one would take all of it into the database.
+      await done(db.transaction(STORE, 'readwrite').objectStore(STORE).put(bytes.slice(), [root, BASE, hash]));
+    },
+    async dropBases(hashes) {
+      const db = await openDb();
+      const store = db.transaction(STORE, 'readwrite').objectStore(STORE);
+      await Promise.all(hashes.map((hash) => done(store.delete([root, BASE, hash]))));
     },
   };
 }

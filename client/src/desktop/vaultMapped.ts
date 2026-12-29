@@ -60,6 +60,8 @@ export interface MappedResult {
   memory: MappedMemory;
   linked: number;
   created: number;
+  /** As `SyncReport.conflicts`. */
+  conflicts: { name: string; copy: string }[];
   uploaded: string[];
   removed: string[];
   errors: { id: string; path: string; message: string }[];
@@ -109,7 +111,7 @@ export async function placeMapped(input: MappedInput): Promise<MappedResult> {
   const away: MappedMemory['away'] = {};
   const entries = new Map(input.entries.map((e) => [e.id, e]));
   const local = new Map(input.local.map((f) => [f.path, f]));
-  const out: Omit<MappedResult, 'entries' | 'local'> = { placed: [], names, held: new Set(), heldPaths: new Set(), givenUp: [], files, memory: { kinds, away }, linked: 0, created: 0, uploaded: [], removed: [], errors: [] };
+  const out: Omit<MappedResult, 'entries' | 'local'> = { placed: [], names, held: new Set(), heldPaths: new Set(), givenUp: [], files, memory: { kinds, away }, linked: 0, created: 0, conflicts: [], uploaded: [], removed: [], errors: [] };
   const linkedPaths = new Set(input.entries.map((e) => e.path));
   const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -368,9 +370,15 @@ export async function placeMapped(input: MappedInput): Promise<MappedResult> {
         const name = freeName(entry.path);
         await cloud.create(entry.path.split('/').slice(0, -1), name, await codec.fromFile(bytes, name));
         out.created++;
+      } else if (!cloud.viewOnly && doc.updatedAt !== entry.cloudUpdatedAt && !(await isFile(doc.id, entry.hash))) {
+        // Changed in the account too, which keeps its text: the file's is a conflicted copy (as in `syncVault`).
+        const name = names.get(doc.id)!;
+        const copy = await cloud.createCopy(doc.id, await codec.fromFile(bytes, name));
+        out.conflicts.push({ name, copy: copy.name });
+        out.created++;
       } else {
         await cloud.keepVersion(doc.id);
-        left.cloudUpdatedAt = (await cloud.replace(doc.id, await codec.fromFile(bytes, names.get(doc.id)!))).updatedAt;
+        left.cloudUpdatedAt = (await cloud.replace(doc.id, await codec.fromFile(bytes, names.get(doc.id)!), doc.updatedAt)).updatedAt;
         kinds[doc.id] = { at: left.cloudUpdatedAt, text: true };
         out.uploaded.push(doc.id);
         files.delete(doc.id);
@@ -379,6 +387,7 @@ export async function placeMapped(input: MappedInput): Promise<MappedResult> {
     entries.set(doc.id, left); // saved: if the next step fails, it is not saved again
     if (same && !staysOut(there)) out.givenUp.push(left); // written over by the other document, so no computer sees the file gone in between
     else {
+      if ((await host.hash(await disk.read(entry.path))) !== now) throw new Error(`${entry.path} changed meanwhile`);
       await disk.remove(entry.path);
       out.removed.push(entry.path);
     }

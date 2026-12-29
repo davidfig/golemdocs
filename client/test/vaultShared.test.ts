@@ -25,7 +25,7 @@ function fakeDisk() {
     scan: async () => [...files].filter(([p]) => !p.split('/').some((s) => s.startsWith('.'))).map(([path, f]): LocalFile => ({ path, size: f.bytes.byteLength, mtimeMs: f.mtimeMs })),
     async read(path) {
       const f = files.get(path);
-      if (!f) throw new Error(`no ${path}`);
+      if (!f) throw new Error(`no ${path} (os error 2)`);
       return f.bytes;
     },
     async write(path, bytes) {
@@ -92,7 +92,8 @@ function fakeAccount(role: 'editor' | 'viewer' = 'viewer') {
       return { folders: [...folders.values()], documents: [...docs.values()].map(({ bytes: _, ...d }) => d) };
     },
     download: async (id) => docs.get(id)!.bytes,
-    async save(id, bytes) {
+    async save(id, bytes, expected) {
+      if (expected !== undefined && expected !== docs.get(id)!.updatedAt) throw Object.assign(new Error('changed elsewhere'), { status: 409 });
       calls.push(`save ${docs.get(id)!.name}`);
       const doc = docs.get(id)!;
       doc.bytes = bytes;
@@ -109,8 +110,7 @@ function fakeAccount(role: 'editor' | 'viewer' = 'viewer') {
     },
     async rename(id, name) {
       calls.push(`rename ${docs.get(id)!.name} ${name}`);
-      docs.get(id)!.name = name;
-      docs.get(id)!.updatedAt = ++clock;
+      docs.get(id)!.name = name; // (as on the server, a rename leaves `updatedAt`)
     },
     async trash(id) {
       calls.push(`trash ${docs.get(id)!.name}`);
@@ -440,4 +440,21 @@ test('what is left out: the folders under a chosen one, and the topmost of them;
   assert.equal(text.match(/^- `/gm)!.length, 1000);
   assert.match(text, /^- …and 2 more$/m);
   assert.match(indexText(share, { name: 'A' }, []), /It has no files yet\./);
+});
+
+test('an editor’s file and the owner’s document both changed: the owner’s stays, the editor’s is a conflicted copy beside it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1e12 });
+  const s = setup('editor');
+  await s.sync();
+  s.put('Shared/Alice/Project/Notes/Idea.md', 'mine');
+  s.edit(s.idea, 'theirs');
+  // (Once the file has been left alone.)
+  assert.deepEqual((await s.sync()).copies[0]!.report.waiting, [{ name: 'Idea.md', waited: 0 }]);
+  t.mock.timers.tick(6000);
+  const report = await s.sync();
+  assert.deepEqual(report.copies[0]!.report.errors, []);
+  assert.equal(read(s.docs.get(s.idea)!.bytes), 'theirs');
+  assert.equal(s.content('Shared/Alice/Project/Notes/Idea.md'), 'theirs');
+  assert.equal(s.content('Shared/Alice/Project/Notes/Idea (conflicted copy).md'), 'mine');
+  assert.ok(s.calls.includes('create Notes/Idea (conflicted copy).md'));
 });

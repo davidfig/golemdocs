@@ -73,6 +73,7 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultSynced': 'Tu carpeta del baúl está en {service}, que subiría los archivos legibles a sus servidores. Para usar esto, elige una carpeta del baúl fuera de {service} (Archivo › Carpeta del baúl…).',
   'encryption.vaultStarted': '«{name}» está descifrada en tu carpeta del baúl hasta que bloquees.',
   'encryption.vaultStopped': 'Se están eliminando los archivos descifrados de tu carpeta del baúl.',
+  'encryption.vaultLeft': 'Sigue legible en tu carpeta del baúl, porque no se pudo cifrar y eliminar: {names}. Para intentarlo de nuevo, descifra la carpeta en tu carpeta del baúl y luego bloquea.',
   'encryption.moveOutTitle': '¿Sacar «{name}» de la carpeta cifrada?',
   'encryption.moveOutIntro': 'Todo lo que hay en una carpeta cifrada está cifrado, así que sacarlo lo descifra: se guardará de nuevo legible, con sus versiones anteriores, aquí y en tu cuenta, y el servidor podrá leerlo.',
   'encryption.moveOutFolderIntro': 'Todo lo que hay en una carpeta cifrada está cifrado, así que sacar esta carpeta la descifra a ella y a todo su contenido: se guardarán de nuevo legibles, con sus versiones anteriores, aquí y en tu cuenta, y el servidor podrá leerlos.',

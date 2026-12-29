@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DesktopBridge } from '../src/desktop/bridge.ts';
-import { abandonable, ICLOUD_DOWNLOADING, lookDue, STUCK_MS, SyncAbandoned, syncStuck, VaultService } from '../src/desktop/vaultService.ts';
+import { abandonable, ICLOUD_DOWNLOADING, lookDue, STUCK_MS, SyncAbandoned, syncStuck, tellingPlaceholders, VaultService } from '../src/desktop/vaultService.ts';
 import type { VaultCodec } from '../src/desktop/vaultSync.ts';
 
 function bridge(scan: () => Promise<{ path: string; size: number; mtimeMs: number }[]>): DesktopBridge & { reads: number } {
@@ -94,4 +94,31 @@ test('a stuck sync is let go of and a new one started, and the stuck one, when i
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(service.current, before, 'the sync that was let go of changed nothing');
   assert.equal(service.current.state, 'syncing', 'the new sync is still the one running');
+});
+
+test('on a phone, a file iCloud Drive took off the device meanwhile is not one that isn’t there', async () => {
+  let placeholders = false;
+  let scans = 0;
+  let now = 0;
+  const missing = 'No such file or directory (os error 2)';
+  const disk = tellingPlaceholders(
+    {
+      scan: async () => {
+        scans++;
+        if (placeholders) throw ICLOUD_DOWNLOADING; // the shell rejects with a string
+        return [];
+      },
+      read: (): Promise<Uint8Array> => Promise.reject(missing),
+    },
+    () => now,
+  );
+  const said = (path: string) => disk.read(path).then(() => 'read', String);
+  for (let i = 0; i < 5; i++) assert.equal(await said('a.md'), missing);
+  const listings = scans;
+  placeholders = true;
+  now += 1000;
+  assert.equal(await said('a.md'), ICLOUD_DOWNLOADING);
+  assert.equal(await said('b.md'), ICLOUD_DOWNLOADING);
+  assert.equal(await said('.golemdocs/state.json'), missing);
+  assert.equal(listings, 1, 'the folder is not listed for each of the files a first sync writes');
 });

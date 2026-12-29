@@ -73,6 +73,7 @@ export const encryption = {
   'encryption.vaultSynced': 'Your vault folder is in {service}, which would upload the readable files to its servers. To use this, choose a vault folder outside {service} (File › Vault Folder…).',
   'encryption.vaultStarted': '“{name}” is decrypted in your vault folder until you lock.',
   'encryption.vaultStopped': 'The decrypted files are being removed from your vault folder.',
+  'encryption.vaultLeft': 'Still readable in your vault folder, because it couldn’t be encrypted and removed: {names}. To try again, decrypt the folder into your vault folder, then lock.',
   'encryption.moveOutTitle': 'Move “{name}” out of the encrypted folder?',
   'encryption.moveOutIntro': 'Everything in an encrypted folder is encrypted, so moving it out decrypts it: it will be kept readable again, with its earlier versions, here and in your account, and the server will be able to read it.',
   'encryption.moveOutFolderIntro': 'Everything in an encrypted folder is encrypted, so moving this folder out decrypts it and everything in it: they will be kept readable again, with their earlier versions, here and in your account, and the server will be able to read them.',

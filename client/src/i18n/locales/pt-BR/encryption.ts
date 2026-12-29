@@ -73,6 +73,7 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultSynced': 'Sua pasta do cofre está no {service}, que enviaria os arquivos legíveis para os servidores dele. Para usar isto, escolha uma pasta do cofre fora do {service} (Arquivo › Pasta do cofre…).',
   'encryption.vaultStarted': '“{name}” está descriptografada na sua pasta do cofre até você bloquear.',
   'encryption.vaultStopped': 'Os arquivos descriptografados estão sendo removidos da sua pasta do cofre.',
+  'encryption.vaultLeft': 'Ainda legível na sua pasta do cofre, porque não foi possível criptografar e remover: {names}. Para tentar de novo, descriptografe a pasta na sua pasta do cofre e depois bloqueie.',
   'encryption.moveOutTitle': 'Mover “{name}” para fora da pasta criptografada?',
   'encryption.moveOutIntro': 'Tudo o que está numa pasta criptografada é criptografado, então movê-lo para fora o descriptografa: ele voltará a ser guardado legível, com as versões anteriores, aqui e na sua conta, e o servidor poderá lê-lo.',
   'encryption.moveOutFolderIntro': 'Tudo o que está numa pasta criptografada é criptografado, então mover esta pasta para fora a descriptografa, com tudo o que há nela: voltarão a ser guardados legíveis, com as versões anteriores, aqui e na sua conta, e o servidor poderá lê-los.',

@@ -51,14 +51,14 @@ function setup({ caseless = true } = {}) {
     return clock;
   };
   const remove = (path: string) => {
-    if (!files.delete(key(path))) throw new Error(`no ${path}`);
+    if (!files.delete(key(path))) throw new Error(`no ${path} (os error 2)`);
     prune(path);
   };
   const disk: VaultHost['disk'] = {
     scan: async () => [...files.values()].filter((f) => !hidden(f.path)).map((f) => ({ path: f.path, size: f.bytes.length, mtimeMs: f.mtimeMs })),
     async read(path) {
       const file = files.get(key(path));
-      if (!file) throw new Error(`no ${path}`);
+      if (!file) throw new Error(`no ${path} (os error 2)`);
       return file.bytes;
     },
     write: async (path, bytes) => put(path, bytes),
@@ -155,9 +155,11 @@ function setup({ caseless = true } = {}) {
     folderNames: () => folders.map((f) => f.name).sort(),
     computer() {
       let memory: string | null = null;
+      let time = 0;
       const sync = (): Promise<SyncReport> =>
         syncVault({
           account: 'u1',
+          now: () => (time += 60_000), // (nothing is waited for at a second look)
           hash: async (b) => createHash('sha256').update(b).digest('hex'),
           codec: { toFile: toVaultFile, fromFile: fromVaultFile, kept: vaultKeeps, mapped: vaultMaps },
           disk,

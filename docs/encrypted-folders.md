@@ -95,16 +95,20 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   (`encryptAccountDocument`, or `encryptDocument` signed out), then moved. One moved out stays encrypted in the account (moving a file never
   decrypts anything on the server); its file stays in the vault where it was put while the folder's session lasts
   (`rememberInVault`/`documentInVault`, session.ts), and goes with the rest when it ends.
-- **Taken out when it ends:** Stop decrypting in vault folder, Lock, or the idle timer (`endInVault` in `main.ts`, before the keys go) sync
+- **Taken out when it ends:** Stop decrypting in vault folder, Lock, or the idle timer (`endInVault` in `main.ts`, `desktop/vaultEnding.ts`, before the keys go) sync
   the vault while the folder is still decrypted into it, so a file changed or made just now reaches its document, encrypted; then the folder
   stops and the vault syncs again, which saves any change into its document, sealed, and removes every document's file (the same path as for
   a document encrypted since, `syncVault`). Files the vault doesn't sync that are left under the folder go too (`State.decrypted`). Audio and video over 50 MB
   ([media.md](media.md)) are the exception: no document holds them and the vault has the only copy, so they stay on disk, readable, and are
   not listed in Files until the folder is decrypted into the vault again.
+  These syncs leave nothing for later (`settle`): a file changed a moment ago that its document changed along with is not waited for, but merged or
+  kept as an encrypted conflicted copy at once, and one written to meanwhile is tried again. What still can't be put away (`SyncReport.readable`), or
+  the folder when the vault can't sync within a minute, is named to the person (`encryption.vaultLeft`).
   Starting and any conversion sync the vault at once (`VaultService.syncAfterCurrent`).
 - **Never a readable document from an encrypted folder's path:** a file under an encrypted folder that isn't decrypted into the vault is
   left out of the plan, so it is never uploaded as an ordinary document; one made there after the last sync is taken in, encrypted, the
   next time the folder is decrypted into the vault.
+- **Signing out or Clear Local Data** doesn't end it: the files of a folder decrypted into the vault stay on disk, readable.
 - **After a quit or a crash** the files are still there (the shell doesn't let the page finish first). The next start's sync, locked,
   removes the documents' files that were not changed and the files the vault doesn't sync (not audio and video over 50 MB); a changed document is kept (not lost, not
   uploaded readable) until the key is entered, then saved and removed, and a document made just before is kept until the folder is

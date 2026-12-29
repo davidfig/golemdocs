@@ -22,7 +22,7 @@ const disk: VaultDisk = {
   },
   async read(path) {
     const f = files.get(path);
-    if (!f) throw new Error(`no ${path}`);
+    if (!f) throw new Error(`no ${path} (os error 2)`);
     return f.bytes;
   },
   async write(path, bytes) {
@@ -132,4 +132,23 @@ test('a folder moved in the folder is the same folder in this browser, under its
   assert.equal(moved.name, 'Flyer');
   assert.equal(folders.find((f) => f.id === moved.parentId)?.name, 'Wonderland');
   assert.equal((await local.listSaved())[0].folderId, 'f1');
+});
+
+test('a document saved in the app while its changed file is sent is not written over', async () => {
+  const doc = await local.saveSaved({ name: 'one.md', bytes: text('old') });
+  const cloud = guestCloud();
+  const { docs } = await cloud.list();
+  await local.saveSaved({ id: doc.id, name: 'one.md', bytes: text('typed in the app') });
+  await assert.rejects(cloud.replace(doc.id, text('from the file'), docs.find((d) => d.id === doc.id)!.updatedAt), { status: 409 });
+  assert.equal(read((await local.getSaved(doc.id))!.bytes), 'typed in the app');
+});
+
+test('a document changed in the app since it was listed, renamed by its file: its new time is not given for one that is known', async () => {
+  const doc = await local.saveSaved({ name: 'one.md', bytes: text('old') });
+  const cloud = guestCloud();
+  await cloud.list();
+  assert.deepEqual(await cloud.place(doc.id, [], 'two.md'), { updatedAt: (await local.getSaved(doc.id))!.info.updatedAt });
+  await local.saveSaved({ id: doc.id, name: 'two.md', bytes: text('typed in the app') });
+  assert.equal(await cloud.place(doc.id, [], 'three.md'), null);
+  assert.equal(read((await local.getSaved(doc.id))!.bytes), 'typed in the app');
 });

@@ -15,6 +15,7 @@
 
 import { t } from '../i18n/index.ts';
 import { cloudPaths, folderPaths, safeName, type CloudDoc, type CloudFolder, type LocalFile } from './vaultPlan.ts';
+import { conflictCopyName } from '../library.ts';
 import { STATE_PATH, syncVault, type SyncProgress, type SyncReport, type VaultCodec, type VaultDisk, type VaultHost, type VaultMemory } from './vaultSync.ts';
 
 /** Where shared folders are kept in the vault, unless the account has a folder of its own by that name (then `SHARED_ROOTS[1]`). */
@@ -41,7 +42,8 @@ export interface SharedApi {
   shares(): Promise<VaultShare[]>;
   tree(share: VaultShare): Promise<ShareTree>;
   download(id: string): Promise<Uint8Array>;
-  save(id: string, bytes: Uint8Array): Promise<{ updatedAt: number }>;
+  /** With `expected`, refused if the document has another version by now. */
+  save(id: string, bytes: Uint8Array, expected?: number): Promise<{ updatedAt: number }>;
   keepVersion(id: string): Promise<void>;
   create(share: VaultShare, folderId: string, name: string, bytes: Uint8Array): Promise<{ id: string; updatedAt: number }>;
   rename(id: string, name: string): Promise<void>;
@@ -148,15 +150,15 @@ export function sharedCloud(api: SharedApi, share: VaultShare, tree: ShareTree, 
       return { docs: documents, folders };
     },
     download: (id) => api.download(id),
-    async replace(id, bytes) {
+    async replace(id, bytes, expected) {
       // Remembered as a time the account never had: the account's copy is newer, so the next run writes it back.
       if (!editor) return refuse(), { updatedAt: -1 };
-      if (!accountWins) return api.save(id, bytes);
+      if (!accountWins) return api.save(id, bytes, expected);
       // The account's copy stays the document; the file is kept as a version of it (the sync has kept the account's already).
       const theirs = await api.download(id);
-      await api.save(id, bytes);
+      const { updatedAt } = await api.save(id, bytes, expected);
       await api.keepVersion(id);
-      await api.save(id, theirs);
+      await api.save(id, theirs, updatedAt);
       refuse();
       return { updatedAt: -1 };
     },
@@ -166,6 +168,12 @@ export function sharedCloud(api: SharedApi, share: VaultShare, tree: ShareTree, 
       current = { ...current, documents: [...current.documents, { id: made.id, name, folderId: '', createdAt: made.updatedAt, updatedAt: made.updatedAt, createdByYou: true }] };
       return made;
     },
+    async createCopy(id, bytes) {
+      const doc = docs().get(id)!;
+      const name = conflictCopyName(doc.name);
+      return { name, ...(await api.create(share, doc.folderId, name, bytes)) };
+    },
+    copyName: conflictCopyName,
     async place(id, directory, name) {
       const doc = docs().get(id);
       const folder = doc && current.folders.find((f) => f.id === doc.folderId);
@@ -175,7 +183,7 @@ export function sharedCloud(api: SharedApi, share: VaultShare, tree: ShareTree, 
         return path;
       })();
       // Only a rename, in its folder, of what this person added: no moves, and nothing of the owner's.
-      if (!editor || !doc?.createdByYou || here.join('/') !== directory.join('/')) return refuse();
+      if (!editor || !doc?.createdByYou || here.join('/') !== directory.join('/')) return void refuse();
       await api.rename(id, name);
     },
     keepVersion: async (id) => (editor ? api.keepVersion(id) : undefined),
@@ -360,17 +368,17 @@ export async function syncShared(options: SharedOptions): Promise<SharedSyncRepo
       const remembered = await entriesOf(copy);
       const present = new Set((await disk.scan()).filter((f) => f.path.startsWith(under(prefix))).map((f) => f.path.slice(prefix.length + 1)));
       const movedSizes = new Set((remembered as { path: string; size?: number }[]).filter((e) => !present.has(e.path)).map((e) => e.size));
-      let strays = 0;
-      const keepFile = share.role === 'viewer' ? (f: LocalFile) => ours.has(f.path) || movedSizes.has(f.size) || (strays++, false) : () => true;
+      const strays = new Set<string>(); // (by path: a sync may list the folder more than once)
+      const keepFile = share.role === 'viewer' ? (f: LocalFile) => ours.has(f.path) || movedSizes.has(f.size) || (strays.add(f.path), false) : () => true;
       let result: SyncReport | null = null;
       for (let pass = 0; pass < 2; pass++) {
         const refused: Refusals = { count: 0 };
-        strays = 0;
+        strays.clear();
         const host: VaultHost = { disk: scopedDisk(disk, prefix, keepFile, hidden), memory: copy, cloud: sharedCloud(api, share, tree, refused, noMemory && pass === 0, out.folders), codec: options.codec, hash: options.hash, account: options.account };
         result = await syncVault(host, { progress: (p) => options.progress?.({ ...p, path: p.path === undefined ? prefix : `${prefix}/${p.path}` }) });
         if (!refused.count) break;
       }
-      report.kept += strays;
+      report.kept += strays.size;
       report.copies.push({ label, report: result! });
     } catch (error) {
       report.copies.push({ label, report: failed(error) });
@@ -518,7 +526,7 @@ async function writeIndexes(disk: VaultDisk, prefix: string, share: VaultShare, 
 /** A copy's run that failed before it began (the shared folder could not be listed). */
 function failed(error: unknown): SyncReport {
   const message = error instanceof Error ? error.message : String(error);
-  return { accountDocs: 0, folderFiles: 0, downloaded: 0, uploaded: 0, linked: 0, created: 0, renamed: 0, movedHere: 0, deletedHere: 0, trashed: 0, foldersRemoved: 0, foldersMade: 0, foldersMoved: 0, skipped: 0, errors: [{ action: { kind: 'forget', id: '' }, message }], touched: [], missing: [] };
+  return { accountDocs: 0, folderFiles: 0, downloaded: 0, uploaded: 0, linked: 0, created: 0, renamed: 0, movedHere: 0, deletedHere: 0, trashed: 0, foldersRemoved: 0, foldersMade: 0, foldersMoved: 0, skipped: 0, errors: [{ action: { kind: 'forget', id: '' }, message }], touched: [], conflicts: [], missing: [] };
 }
 
 /**

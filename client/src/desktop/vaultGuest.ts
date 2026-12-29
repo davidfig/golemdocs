@@ -9,12 +9,20 @@ import { openNames, withoutEncrypted } from './vaultEncrypted.ts';
 import { decryptedInVault, documentInVault, isEncryptedFolder, newKey, rememberInVault, sealNameWith } from '../encryption/session.ts';
 import { encryptDocument } from '../encryption/convert.ts';
 import type { Folder } from '../folders.ts';
-import { deleteLocalFolder, getSaved, keepVersion, listLocalFolders, listSaved, ownedBy, putLocalFolder, saveSaved, setSavedFolder, trashSaved, updateLocalFolder } from '../storage/local.ts';
+import { deleteLocalFolder, getSaved, getSavedInfo, keepVersion, listLocalFolders, listSaved, openInfo, ownedBy, putLocalFolder, saveSaved, saveSavedOver, setSavedFolder, trashSaved, updateLocalFolder } from '../storage/local.ts';
 import { safeName } from './vaultPlan.ts';
 import type { VaultCloud } from './vaultSync.ts';
+import { conflictCopyName } from '../library.ts';
+
+/** As the account answers a save made from a version it no longer has (409). */
+const changedElsewhere = () => Object.assign(new Error('changed elsewhere'), { status: 409 });
 
 export function guestCloud(): VaultCloud {
   let folders: Folder[] = [];
+  /** The encrypted documents, from the last listing and since. */
+  const sealed = new Set<string>();
+  /** When each document was last saved, as of the last listing. */
+  const listed = new Map<string, number>();
 
   async function folderFor(directory: string[]): Promise<string | null> {
     let parent: string | null = null;
@@ -58,7 +66,12 @@ export function guestCloud(): VaultCloud {
     async list() {
       // Encrypted documents and folders are not in the vault (vaultEncrypted.ts, docs/encrypted-folders.md), unless decrypted into it
       // for this session: then they are, with their names opened (storage seals what comes back, and opens what goes out).
-      const shown = withoutEncrypted(ownedBy(await listSaved(), null), await listLocalFolders(), decryptedInVault, documentInVault);
+      const all = ownedBy(await listSaved(), null);
+      sealed.clear();
+      for (const doc of all) if (doc.encrypted) sealed.add(doc.id);
+      listed.clear();
+      for (const doc of all) listed.set(doc.id, doc.updatedAt);
+      const shown = withoutEncrypted(all, await listLocalFolders(), decryptedInVault, documentInVault);
       rememberInVault(shown.decryptedDocs);
       folders = await openNames(shown.folders);
       // This browser keeps no creation time; with all equal, documents are ordered by id, which never changes.
@@ -66,15 +79,29 @@ export function guestCloud(): VaultCloud {
       return { docs, folders, encrypted: shown.encrypted, notes: shown.notes, encryptedPaths: shown.encryptedPaths, decryptedPaths: shown.decryptedPaths };
     },
     download: async (id) => new Uint8Array((await stored(id)).bytes),
-    async replace(id, bytes) {
-      const { info } = await stored(id);
-      return { updatedAt: (await saveSaved({ id, name: info.name, bytes })).updatedAt };
+    async replace(id, bytes, expected) {
+      const info = await getSavedInfo(id);
+      if (!info) throw new Error('that document is no longer in this browser');
+      const over = { updatedAt: expected ?? info.updatedAt, name: info.name };
+      const saved = await saveSavedOver({ id, name: (await openInfo(info)).name, bytes }, over);
+      if (!saved) throw changedElsewhere();
+      return { updatedAt: saved.updatedAt };
     },
     async create(directory, name, bytes) {
       const folderId = await folderFor(directory);
       const info = await saveSaved({ name, bytes, ...(folderId !== null && { folderId }) });
       return { id: info.id, updatedAt: info.updatedAt };
     },
+    async createCopy(id, bytes) {
+      const { info: of } = await stored(id);
+      const name = conflictCopyName(of.name);
+      const info = await saveSaved({ name, bytes, ...(of.folderId != null && { folderId: of.folderId }), ...(of.encrypted && { wrappedKey: await newKey() }) });
+      if (of.encrypted) sealed.add(info.id);
+      return { id: info.id, name, updatedAt: info.updatedAt };
+    },
+    copyName: conflictCopyName,
+    sealed: (id) => sealed.has(id),
+    version: (id) => listed.get(id),
     async place(id, directory, name) {
       const to = await folderFor(directory);
       // An ordinary document moved into an encrypted folder (decrypted into the vault) is encrypted first, as Encrypt… does.
@@ -82,10 +109,19 @@ export function guestCloud(): VaultCloud {
       if (!before.info.encrypted && isEncryptedFolder(to)) {
         const { info } = before;
         await encryptDocument({ key: info.id, name: info.name, size: info.size, updatedAt: info.updatedAt, local: info, cloud: null, state: 'local-only', folderId: info.folderId ?? null }, { owner: undefined, cloud: false });
+        sealed.add(id);
       }
       const { info, bytes } = await stored(id);
-      if (info.name !== name) await saveSaved({ id, name, bytes });
+      let { updatedAt } = info;
+      if (info.name !== name) {
+        // (Its name as stored: an encrypted one's is sealed.)
+        const saved = await saveSavedOver({ id, name, bytes }, { updatedAt, name: (await getSavedInfo(id))?.name ?? '' });
+        if (!saved) throw changedElsewhere();
+        updatedAt = saved.updatedAt;
+      }
       await setSavedFolder(id, to);
+      // One changed in the app since it was listed, or just encrypted, has more than the vault knows of.
+      return info.updatedAt === listed.get(id) ? { updatedAt } : null;
     },
     keepVersion: async (id) => void (await keepVersion(id)),
     trash: trashSaved,

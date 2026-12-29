@@ -73,6 +73,7 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultSynced': 'Vault フォルダーは {service} の中にあり、読めるファイルがそのサーバーにアップロードされてしまいます。この機能を使うには、{service} の外に Vault フォルダーを選んでください (ファイル › Vault フォルダー…)。',
   'encryption.vaultStarted': '「{name}」はロックするまで Vault フォルダーに復号されています。',
   'encryption.vaultStopped': '復号したファイルを Vault フォルダーから削除しています。',
+  'encryption.vaultLeft': '暗号化して削除できなかったため、Vault フォルダーでまだ読み取れる状態です: {names}。もう一度試すには、フォルダーを Vault フォルダーに復号してからロックしてください。',
   'encryption.moveOutTitle': '「{name}」を暗号化フォルダーの外に移動しますか?',
   'encryption.moveOutIntro': '暗号化フォルダーの中のものはすべて暗号化されるため、外に移動すると復号されます。以前のバージョンとともに、このデバイスとアカウントで読める形に戻り、サーバーが読めるようになります。',
   'encryption.moveOutFolderIntro': '暗号化フォルダーの中のものはすべて暗号化されるため、このフォルダーを外に移動すると、フォルダーと中のものすべてが復号されます。以前のバージョンとともに、このデバイスとアカウントで読める形に戻り、サーバーが読めるようになります。',

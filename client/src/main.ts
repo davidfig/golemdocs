@@ -7880,8 +7880,9 @@ let overPicture = false;
 let overSeam = false;
 let linkKeyDown = false;
 function updateCursor(): void {
-  // The vector editor sets the cursor itself, from what is under the pointer.
-  if (isDrawing() && vector?.editor.active) return;
+  // The vector editor sets the cursor itself, from what is under the pointer: in a drawing of its own, and in one inside a document
+  // for as long as the document has it (someone else in the room may delete it).
+  if (drawingOpen() && (isDrawing() || embeddedRect())) return;
   // The picture tools do the same.
   if (isPicture() && drawLayer.active) return;
   const seam = pagesJoined() ? SEAM_SHOW_CURSOR : SEAM_HIDE_CURSOR;

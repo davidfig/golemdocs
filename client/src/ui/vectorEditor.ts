@@ -151,23 +151,24 @@ export class VectorEditor {
   private nodes: NodeMode | null = null;
   private lastClick: { time: number; x: number; y: number } | null = null;
   private typing: TextEntry | null = null;
-  private cursor = '';
+  /** The pointer is outside a drawing embedded in a document, where a press leaves the drawing rather than using the tool. */
+  private away = false;
 
   private setCursor(cursor: string): void {
-    if (cursor === this.cursor) return;
-    this.cursor = cursor;
+    // Always set, not only when it is another one than last time: the page sets it too, while the drawing is off its pages.
     this.host.canvas.style.cursor = cursor;
   }
 
   /** The cursor a tool has where there is nothing special under the pointer. */
   private toolCursor(): string {
+    if (this.away) return 'default';
     switch (this._tool) {
       case 'text':
         return 'text';
       case 'pencil':
         return PENCIL_CURSOR;
       case 'select':
-        return '';
+        return 'default'; // not '', which is the page's own: the text cursor
       case 'rect':
         return badgedCursor('rectangle');
       default:
@@ -449,6 +450,7 @@ export class VectorEditor {
   open(scene: Scene): void {
     this.scene = scene;
     this.reset();
+    this.setCursor(this.toolCursor());
     this.host.layer.show(scene);
     this.refresh();
   }
@@ -501,6 +503,7 @@ export class VectorEditor {
     this.lastClick = null;
     this.closeText();
     this._tool = 'select';
+    this.away = false;
     this.setCursor('');
   }
 
@@ -1386,6 +1389,7 @@ export class VectorEditor {
       e.preventDefault();
       return this.host.leave?.();
     }
+    this.away = false;
     // A box being typed in is settled by clicking away from it.
     if (this.typing) this.closeText(true);
     e.stopImmediatePropagation();
@@ -1596,7 +1600,8 @@ export class VectorEditor {
     const gesture = this.gesture;
     if (!gesture) {
       const [sx, sy] = this.screen(e);
-      this.setCursor(this.hoverCursor(frame, sx, sy) || this.toolCursor());
+      this.away = this.host.outside?.(e) ?? false;
+      this.setCursor((!this.away && this.hoverCursor(frame, sx, sy)) || this.toolCursor());
       // The pen shows where the next segment would go.
       if (this.pen) {
         this.pen.hover = this.point(e, frame);
@@ -1849,7 +1854,7 @@ export class VectorEditor {
     if (style !== 'dash:solid' && ((node.kind === 'path' && !closedShape) || style.startsWith('dash:'))) this.styleLine(next, path, style, line?.brushed);
     if (!keepTool) {
       this._tool = 'select';
-      this.setCursor('');
+      this.setCursor(this.toolCursor());
     }
     this.commit(next, select ? [path] : []);
   }

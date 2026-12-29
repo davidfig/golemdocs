@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- When you edit a drawing inside a note or a Word document, the pointer shows the tool you picked (the pen, the pencil, a shape). It used to stay the text cursor. The Select tool shows an arrow, there and in a drawing of its own, and so does the dimmed page around the drawing, where a click finishes editing it.
 - Opening an “On this device” version of an encrypted document from File › Version History makes an encrypted document. It used to make one that wasn’t encrypted, and send it to your account that way.
 - What you make from an encrypted document is encrypted too: a live PDF copy, a book converted to a document, pages converted to a picture or drawing, audio saved as a FLAC, the captions of a sound, and a picture or drawing put in a Markdown note. These used to be saved, and sent to your account, without encryption. A live PDF copy made before you encrypted its document stays as it was and is no longer updated.
 - The message that a version was opened as a new document is no longer red, as if something had gone wrong.

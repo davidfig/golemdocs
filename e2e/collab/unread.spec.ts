@@ -105,6 +105,9 @@ test('Mark as Read and Mark as Unread, the Unread list, and a move that leaves i
   await page.waitForTimeout(2000);
   await expect(fileRow(page, 'Notes')).toHaveAttribute('aria-description', 'Unread');
   expect(((await (await page.request.get('/api/seen')).json()) as { marks: Record<string, number> }).marks[doc.id]).toBeLessThan(0);
+  // A click on it, open as it is, reads it.
+  await fileRow(page, 'Notes').click();
+  await expect(fileRow(page, 'Notes')).not.toHaveAttribute('aria-description', /Unread/);
   await person.context.close();
 });
 

@@ -39,6 +39,7 @@ import {
   getSaved,
   getUndo,
   getSavedInfo, getSavedManifest,
+  openInfo,
   getThumbnail, getImage, saveImage,
   listLocalFolders,
   listSaved,
@@ -664,10 +665,10 @@ let footerEdits = 0;
 /** How long the current document took to open, ms. */
 let loadTimes: { pages: number; glyphs: number; firstPage: number; total: number; read: number; fonts: number; body: number; headers: number } | null = null;
 /**
- * The source `openSource` was last asked for, until an open begins: what is on its way, for the checks that skip opening again what is
- * open or about to be. What the open is for travels with it, as `OpenOptions.ask`.
+ * The source `openSource` was last asked for in each pane (its session's id), until an open begins there: what is on its way, for the checks
+ * that skip opening again what is open or about to be. What the open is for travels with it, as `OpenOptions.ask`.
  */
-let openingKey: string | null = null;
+const openingKeys = new Map<string, string>();
 
 /**
  * What a document's view is remembered under: its copy in this browser when it has one, so it is the same
@@ -933,7 +934,7 @@ let updateNotice: UpdateNotice | undefined;
  * site no longer has, the person is told what to do about it instead. `say`: how to word any other failure.
  */
 async function reportOpenFailure(message: string, say: (message: string) => string = (message) => t('app.openFailed', { message })): Promise<void> {
-  openingKey = null; // nothing is on its way any more: asking for it again opens it
+  openingKeys.clear(); // whichever pane it was for: asking for it again opens it
   if (await isChunkOfOldBuild(message, __BUILD_ID__)) {
     void updateNotice?.show();
     reportError(t('app.outOfDate'));
@@ -1017,8 +1018,13 @@ function uncover(pane: string): void {
   paneSessions.get(pane)?.editors.loading?.hide();
 }
 
+/** What was on its way to a pane was given up (its password not given, say): asked for again, it opens. Not if something else is on its way by now. */
+function givenUp(pane: string, source: string | null): void {
+  if (openingKeys.get(pane) === source) openingKeys.delete(pane);
+}
+
 /** `keepRoom`: the same document, opened again in place of itself (watching it, it was saved): it keeps its room; `version`: the save it is. */
-type OpenOptions = { ask?: OpenAsk; /** A new document made from an encrypted one: the item key to save it with (`besideOpen`). */ wrappedKey?: string; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean; /** The password of a PDF locked with one (asked for, or known from the document it opens in place of). */ pdfPassword?: string };
+type OpenOptions = { ask?: OpenAsk; /** A new document made from an encrypted one: the item key to save it with (`besideOpen`). */ wrappedKey?: string; delimited?: 'csv' | 'tsv'; sheetLayout?: SheetLayout; wdocChecked?: boolean; detour?: boolean; grid?: boolean; localId?: string; cloudId?: string; shared?: CloudDocument; pictureEdit?: boolean; keepRoom?: boolean; version?: number; store?: boolean; asDocument?: boolean; /** Shown this once in a way it doesn't open in by itself (`OpenDocument.passing`). */ passing?: boolean; none?: boolean; pageChecked?: boolean; /** A PDF looked at for a password already. */ pdfChecked?: boolean; /** The password of a PDF locked with one (asked for, or known from the document it opens in place of). */ pdfPassword?: string };
 
 /** Documents renamed in a list while not open, by what each is opened as: one that was read before the rename still has an old name (`from`). */
 const renamedUnopened = new Map<string, { from: string[]; name: string; saved: boolean }>();
@@ -1051,7 +1057,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   if (session.loaded && session.view.cameraPlaced && reflowing() && !editorHolds(session)) session.view.readFlowAt(session.view.camera.zoom);
   closeBook();
   const ask = options.ask ?? { key: null };
-  openingKey = null;
+  openingKeys.delete(session.id);
   const key = viewMemoryKey(options.localId, ask.key);
   session.view.pendingView = (key && loadView(key)) || (ask.key && loadView(ask.key)) || null;
   commandsAtOpen = commandsSent;
@@ -1104,12 +1110,14 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     ...(ask.making && { making: ask.making }),
     // Once anything is changed in it, it is one no more (`documentEdited`).
     blank: ask.blank || ask.making?.opens === 1,
+    ...((options.asDocument || options.passing) && { passing: true }),
     name,
     kind: kindOfSource(source),
     ...(options.detour && { detour: true }),
     ...(options.none && { none: true }),
   };
   session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
+  void Promise.resolve(ask.stored).then((stored) => (doc.stored ??= stored));
   session.viewKey = ask.key;
   if (ask.key) rememberNavName(ask.key, name);
   paneSessions.set(session.id, session);
@@ -1220,7 +1228,10 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       (unlocked) => {
         if (!latest()) return;
         if (unlocked) open(source, { ...options, pdfChecked: true, pdfPassword: unlocked.password });
-        else setStatus(t('dialogs.pdfPassword.cancelled', { name: source.name }));
+        else {
+          givenUp(pane, options.ask?.key ?? null);
+          setStatus(t('dialogs.pdfPassword.cancelled', { name: source.name }));
+        }
       },
       (e: unknown) => {
         if (!latest()) return;
@@ -1244,7 +1255,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (view === 'page') openPage(source, { ...options, ask }, stored);
       else if (view === 'source')
         void openLarge(source.name, new TextEncoder().encode(html), { localId: options.localId, cloudId: options.cloudId, shared: options.shared, ask }).then(() => showSourceBar(source.name));
-      else open(source, { ...options, ask, pageChecked: true });
+      else open(source, { ...options, ask, pageChecked: true, passing: view !== pageView.viewFor(key, html) });
     });
     return;
   }
@@ -1443,13 +1454,13 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     error(message, crashed) {
       const fresh = !s.loaded && opening === s.doc;
       s.loaded = true;
+      opening.failed = true;
       documentReady();
       void (async () => {
         // A file that could not be read at all (damaged, or not what its name says): nothing is left open, and a dialog says so in
         // plain words, rather than an empty page under a toast that goes away. (Code of an older build is reported as before, and so is a
         // worker that crashed: that is no fault of the file's.)
         if (fresh && !crashed && !(await isChunkOfOldBuild(message, __BUILD_ID__)) && opening === s.doc) {
-          openingKey = null;
           openSource('none', 'replace', { pane: s.id });
           showDialog(t('app.cantOpenTitle', { name }), h('div', {}, h('p', { text: t('app.cantOpenBody') }), message ? h('p', { class: 'wm-find-message', text: t('app.cantOpenDetail', { message }) }) : null));
           return;
@@ -2213,8 +2224,8 @@ function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', 
   // The open document opened again in place of itself (its room is back, say) is nothing new, and stays in view.
   const same = !!paneSessions.get(pane)?.doc.localId && source === `local:${paneSessions.get(pane)!.doc.localId}`;
   if (!same) newAsk(pane);
+  openingKeys.set(pane, source);
   if (first) {
-    openingKey = source;
     const params = new URLSearchParams(location.search);
     params.set('doc', source);
     if (step === 'none') noteAddressDoc(source);
@@ -2244,7 +2255,7 @@ function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', 
     if (!siteUnknown()) open({ kind: 'welcome', links: site().links }, { ask });
     else
       void Promise.race([loadSite(), new Promise<void>((resolve) => setTimeout(resolve, SITE_WAIT_MS)).then(site)]).then(({ links }) => {
-        if (!first || openingKey === 'welcome') open({ kind: 'welcome', links }, { ask });
+        if (openingKeys.get(pane) === 'welcome') open({ kind: 'welcome', links }, { ask });
       });
   } else if (source === 'privacy' || source === 'terms') {
     open({ kind: 'legal', page: source }, { ask });
@@ -3029,11 +3040,17 @@ async function refreshLibrary(): Promise<void> {
   showSync();
 }
 
-/** Where to open a listed document from: the account only when this browser's copy is missing or older. */
+/** A document has opened, and has taken the keyboard, which is done in the same go. */
+function settle(doc: OpenDocument): void {
+  window.setTimeout(() => (doc.settled = true), 0);
+}
+
 /** Waiting for a document other than `before` to finish opening (its first layout done, or failed); `before` null: whichever finishes next. */
 const readyWaiters: { before: OpenDocument | null; resolve: () => void }[] = [];
 
 function documentReady(): void {
+  // (A drawing's editor is still to come: see `showDrawing`.)
+  for (const s of sessions()) if (s.loaded && !isDrawing(s)) settle(s.doc);
   for (const waiter of readyWaiters.filter((w) => w.before !== session.doc)) {
     readyWaiters.splice(readyWaiters.indexOf(waiter), 1);
     waiter.resolve();
@@ -3053,6 +3070,7 @@ function nextDocumentReady(ms = 30_000, before: OpenDocument | null = session.do
   });
 }
 
+/** Where to open a listed document from: the account only when this browser's copy is missing or older. */
 function sourceOf(entry: LibraryEntry): string {
   if (entry.vault) return `vault:${entry.vault.path}`;
   if (isSharedWithMe(entry)) return `shared:${entry.cloud!.id}`;
@@ -3906,6 +3924,7 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
           })
           .catch(() => undefined);
       doc.localId = info.id;
+      doc.stored = info;
       noteSavedLater(doc, info.id);
       // A page opened from the computer and kept here: what is known of it (it came from outside) goes with its new key.
       const page = editorsOf(shown()).page;
@@ -4314,8 +4333,8 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
   const cloudId = saved.info.cloudId;
   const source = storedSource(saved.info.name, saved.bytes);
   // A huge text file (imported in a ZIP, say) opens in the viewer, as it does from the computer.
-  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask: { ...ask, blank: !!saved.info.blank } });
-  open(source, { localId: id, cloudId, ask: { ...ask, blank: !!saved.info.blank } });
+  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask: { ...ask, blank: !!saved.info.blank, stored: saved.info } });
+  open(source, { localId: id, cloudId, ask: { ...ask, blank: !!saved.info.blank, stored: saved.info } });
   bringBackEdits(saved.info, source, kept ?? null, undo);
   const doc = session.doc;
   if (cloudId && !doc.roomRequested) {
@@ -5082,7 +5101,10 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
     if (!latest()) return;
     open(storedSource(doc.name, bytes), { shared: doc, ask });
   } catch (e) {
-    if (latest()) uncover(pane);
+    if (latest()) {
+      uncover(pane);
+      givenUp(pane, ask.key);
+    }
     if (e instanceof CloudError && e.status === 401) showSignInDialog(returnTo({ doc: `shared:${id}` }));
     else void reportOpenFailure((e as Error).message, (message) => t('app.openSharedFailed', { message }));
   }
@@ -5259,16 +5281,20 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
     }
     if (!stored && mergesStored !== before) return openCloud(id, ask); // it may have been read before a merge
     const source = storedSource(info.name, bytes);
-    if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id, ask });
+    const asked: OpenAsk = { ...ask, stored: stored?.catch(() => undefined) ?? info };
+    if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id, ask: asked });
     else {
-      open(source, { localId: info.id, cloudId: info.cloudId, ask });
+      open(source, { localId: info.id, cloudId: info.cloudId, ask: asked });
       bringBackEdits(info, source, kept, undo);
     }
     rememberInUrl(`local:${info.id}`);
     // Only the lists need the new browser copy, so they catch up after the document is on screen.
     window.setTimeout(() => void refreshLibrary(), 1000);
   } catch (e) {
-    if (latest()) uncover(pane);
+    if (latest()) {
+      uncover(pane);
+      givenUp(pane, ask.key);
+    }
     if (e instanceof CloudError && e.status === 401) showSignInDialog(returnTo({ doc: `cloud:${id}` }));
     else if (e instanceof LockedError && !isUnlocked() && latest()) {
       // The copy here is encrypted, and locked: it opens once unlocked, as from the list.
@@ -5446,7 +5472,7 @@ async function convertTo(to: DocumentKind): Promise<void> {
   if (!source) throw new Error(t('app.cannotOpenFormat', { label: FORMATS[to].label }));
   address(new URLSearchParams());
   // So it opens without the password; only a PDF still is one (converted back from a document kept beside its locked original).
-  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice, making: doc.making, blank: !!info.blank }, ...(doc.pdfPassword !== undefined && to === 'pdf' && { pdfPassword: doc.pdfPassword }) });
+  open(source, { grid: session.view.grid, localId: info.id, ask: { key: `local:${info.id}`, notice, making: doc.making, blank: !!info.blank, stored: info }, ...(doc.pdfPassword !== undefined && to === 'pdf' && { pdfPassword: doc.pdfPassword }) });
   rememberInUrl(`local:${info.id}`);
   chrome.update({ documentName: session.doc.name, kind: session.doc.kind });
   giveBack(was);
@@ -6262,7 +6288,7 @@ async function openDocumentLink(title: string, section = ''): Promise<void> {
     if (headings.length) {
       const jump: Jump = { source, find: '', place: { headings } };
       // Already open: the caret moves there, with nothing opened again.
-      if (source === (openingKey ?? session.viewKey) && session.loaded) {
+      if (source === (openingKeys.get(session.id) ?? session.viewKey) && session.loaded) {
         goToHit(jump);
         focusInput();
         return;
@@ -9127,6 +9153,7 @@ async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boole
   if (put === true && sessionShowing(doc)) {
     doc.journal?.replaced(saved.info.updatedAt);
     doc.blank = !!saved.info.blank;
+    doc.stored = saved.info;
     doc.behind = undefined;
   }
   return put || !sessionShowing(doc);
@@ -9757,7 +9784,7 @@ function listedDocuments(): ListedDocument[] {
   const own = new Set(library.entries.flatMap((e) => (e.cloud ? [e.cloud.id] : [])));
   // The one already open (or on its way) stays as it is: opening it again would only reload it.
   const opening = (source: string, name: string, isOpen: boolean) => () => {
-    if (source === (openingKey ?? session.viewKey) || isOpen) return stayHere();
+    if (source === (openingKeys.get(session.id) ?? session.viewKey) || isOpen) return stayHere();
     newDocumentFolder = null;
     showLoading(name);
     openSource(source);
@@ -9830,7 +9857,7 @@ async function openVaultLink(text: string): Promise<void> {
   }
   const source = sourceOf(entry);
   const jump: Jump = { source, find: '', ...(place && { place }) };
-  if (source === (openingKey ?? session.viewKey) && session.loaded) {
+  if (source === (openingKeys.get(session.id) ?? session.viewKey) && session.loaded) {
     goToHit(jump);
     focusInput();
     return;
@@ -10075,7 +10102,11 @@ function makeSheetEditor(viewport: HTMLElement, camera: Camera): SheetEditor {
     render: () => requestRender(),
     viewKey: (e) => viewKey(e),
     notify: (message) => reportError(message),
-    openFailed: (message) => void reportOpenFailure(message),
+    openFailed: (message) => {
+      const s = sessions().find((x) => x.viewport === viewport);
+      if (s) s.doc.failed = true;
+      void reportOpenFailure(message);
+    },
     appKey: () => false,
     author: () => commentAuthor(),
     pickImage: () => pickImageFile(),
@@ -11108,7 +11139,7 @@ const chats = chatPane({ host: chatHostApp, panes: () => paneSystem });
 /** A conversation file opened from the vault: shown in the chat panel, and the document that was open stays open. */
 function openConversation(options: OpenOptions, text: string): void {
   const key = options.localId ? (library.entries.find((e) => e.local?.id === options.localId)?.key ?? options.localId) : (options.cloudId ?? null);
-  openingKey = null;
+  openingKeys.delete(session.id);
   // The address goes back to the document still shown; when there is none yet (the app started on a chat), nothing is opened
   // beside it, as when the app starts with nothing.
   if (session.doc.localId) rememberInUrl(`local:${session.doc.localId}`);
@@ -11492,6 +11523,7 @@ async function showDrawing(): Promise<void> {
   } catch {
     // The page's own picture of the drawing stays.
   }
+  settle(doc);
   requestRender();
 }
 
@@ -11938,14 +11970,60 @@ function paintEdits(ctx: CanvasRenderingContext2D, width: number, height: number
   return isPicture(s) && !!s.editors.draw?.paintOver(ctx, width, height);
 }
 
+/** Whether the active pane's document (or what `source` names) is a listed one. */
+const isEntry = (entry: LibraryEntry, source: string | null | undefined): boolean => !!source && (source === sourceOf(entry) || openedAs(entry).includes(source));
+
+/**
+ * Whether the active pane shows a listed document already, live and as it opens by itself, or is opening it: asked for again, it stays as it
+ * is. In any doubt it doesn't count, and is opened again. (Whether its copy here has changed since, in another tab, takes a look at the
+ * store: `changedInStore`.)
+ */
+function alreadyOpen(entry: LibraryEntry): boolean {
+  const { doc } = session;
+  const covered = loadingScreen.visible;
+  const coming = openingKeys.get(session.id);
+  if (coming !== undefined) return covered && isEntry(entry, coming);
+  if (!isEntry(entry, session.viewKey) || doc.failed || doc.behind) return false;
+  // A file played from the vault: nothing tells whether it has changed there.
+  if (entry.vault || (mediaView.active && mediaView.failed)) return false;
+  // Shown otherwise than it opens by itself.
+  if (doc.passing || session.embeddedDrawing || session.markdownSource || session.view.grid || (slidesView.active && slidesView.sorter)) return false;
+  // Its room is lost, or (someone else's, which has no copy here) there is none to bring what others change.
+  if (doc.room?.mode === 'offline' || (doc.shared && session.loaded && !doc.room)) return false;
+  // Changed elsewhere, and not together with this session.
+  if (entry.state === 'cloud-ahead' && doc.room?.mode !== 'shared') return false;
+  return session.loaded ? !covered || newPending() : covered || session.pages.length > 0;
+}
+
+/** Whether the copy of an open document kept here is another than the one it shows: saved or renamed in another tab, which nothing tells this one of. */
+async function changedInStore(doc: OpenDocument): Promise<boolean> {
+  if (!doc.localId || doc.room?.mode === 'shared') return false;
+  let now: SavedInfo | null;
+  do {
+    await saving;
+    now = await getSavedInfo(doc.localId)
+      .then((info) => info && openInfo(info))
+      .catch(() => null);
+  } while (savesInFlight);
+  return !now || now.updatedAt !== doc.stored?.updatedAt || (now.name !== doc.stored.name && now.name !== doc.name);
+}
+
 // The account's folders and documents as a tree, left of everything else (see ui/filesPanel.ts).
 const filesPanel = new FilesPanel({
   ...libraryHost,
   // On a phone one pane shows at a time: opening a document brings the document's forward.
   open: (entry: LibraryEntry) => {
     showDocumentPane();
-    libraryHost.open(entry);
+    if (entry.locked || !alreadyOpen(entry)) return libraryHost.open(entry);
+    stayHere();
+    dashboard.hide();
+    // Marked unread while open, it is read now, as when it is opened.
+    if (libraryHost.unread.active() && libraryHost.unread.isUnread(entry)) libraryHost.unread.mark([entry], true);
+    focusInput();
+    const { doc } = session;
+    if (!openingKeys.has(session.id)) void changedInStore(doc).then((changed) => changed && session.doc === doc && alreadyOpen(entry) && libraryHost.open(entry));
   },
+  opensIn: (entry, el) => !session.doc.settled && session.viewport.contains(el) && (isEntry(entry, session.viewKey) || isEntry(entry, session.doc.asked.key)),
   canOpenToSide: () => severalPanes(),
   openToSide,
   current: openDocumentIds,
@@ -12601,6 +12679,7 @@ registerDocumentPane({
     // Closed: nothing opens in it again after a restart.
     rememberPaneDoc(id, null);
     openRequests.delete(id);
+    openingKeys.delete(id);
     // What it has unsaved is kept first: the bytes are asked for now, while the worker and the pane's editors still have them
     // (the worker answers a request sent before the document is closed).
     rememberView(s);

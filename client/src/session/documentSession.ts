@@ -79,6 +79,8 @@ export type OpenAsk = {
   making?: Making;
   /** The document pane it opens in, by its session's id (Open to the Side, a pane brought back after a restart); none: the active one. */
   pane?: string;
+  /** The copy in this browser it is opened from (still being written, for one just downloaded). */
+  stored?: Pick<SavedInfo, 'updatedAt' | 'name'> | Promise<Pick<SavedInfo, 'updatedAt' | 'name'> | undefined>;
   /** The document open there is this one: the changes shown in it stay, with what is different if an outside change is why (`changed`). See the worker's `open`. */
   again?: 'changed' | 'same';
 };
@@ -125,6 +127,14 @@ export interface OpenDocument {
   notice?: string;
   /** Audio or video too big to keep (media/mediaFiles.ts), or a vault file kept nowhere else: it plays from where it is and is never saved. */
   inPlace?: boolean;
+  /** It could not be read, or its worker is gone: asking for it again opens it afresh (`alreadyOpen` in main.ts). */
+  failed?: boolean;
+  /** Shown in a way it doesn't open in by itself: a text file as a document, for printing, or a web page as one. */
+  passing?: boolean;
+  /** Its copy in this browser as it was opened from, or last saved: another one there now was saved elsewhere (another tab). */
+  stored?: Pick<SavedInfo, 'updatedAt' | 'name'>;
+  /** It has opened, and its editor has taken the keyboard if it was going to. */
+  settled?: boolean;
   /** Nothing is open (File › Close): an empty document the No Document screen covers, which nothing can change. */
   none?: boolean;
   /** The edits since its last save, kept where the page going away can't lose them (see storage/editJournal.ts). */

@@ -77,6 +77,8 @@ export interface FilesPanelHost {
   /** The trash, shown as the tree's last entry. */
   trash: TrashActions;
   focusEditor(): void;
+  /** Whether an element that takes the keyboard is `entry`'s editor, doing so because that document is just opening. */
+  opensIn(entry: LibraryEntry, el: Element): boolean;
   /**
    * What the person hasn't seen yet (docs/unread.md): marked in the tree, and listed newest first under Unread. Absent, or `active` false,
    * where nothing is kept (signed out, or without sync).
@@ -150,8 +152,22 @@ export class FilesPanel {
   private focusTrash = false;
   /** The folder (its id) or document (`doc:<key>`) being renamed in place. */
   private renaming: string | null = null;
+  /** The person has pressed something that takes the keyboard out of the name field (`mayLeave`), since they were last in it. */
+  private leaving = false;
   /** What has been typed in the name field so far (and where the caret is), kept when the rows are rebuilt under it. */
   private renameDraft: { id: string; value: string; start: number; end: number } | null = null;
+  /** The document last clicked, and where its row was then, for a second click straight after (`pressed`); null after any other press. */
+  private clicked: { entry: LibraryEntry; at: DOMRect; twice: boolean } | null = null;
+  /** The last press was the second (or a later one) of a double-click on a document. */
+  private again = false;
+  /** The document whose double-click opened it and started renaming it: it may take the keyboard as it opens, and gives it back. */
+  private opening: LibraryEntry | null = null;
+  /** The mouse button is down. */
+  private down = false;
+  /** What waits for it to be up (`afterPress`). */
+  private waiting: (() => void)[] = [];
+  /** The row (its `data-row`) that takes the keyboard once its name field is gone, when the field was left with Enter or Escape. */
+  private focusNext: string | null = null;
   private dragged: Dragged | null = null;
   /** Dragging one of several picked rows: all of them go (`dragged` is the one under the pointer). */
   private draggedGroup: Dragged[] | null = null;
@@ -233,6 +249,12 @@ export class FilesPanel {
       this.menuAt(e.clientX, e.clientY, this.inTrash ? [this.host.trash.emptyItem()] : this.rootItems());
     });
     this.makeDropTarget(this.tree, null);
+    window.addEventListener('mousedown', (e) => this.pressed(e), true);
+    for (const type of ['mouseup', 'dragstart', 'pointercancel'] as const) window.addEventListener(type, () => this.pressOver(), true);
+    // A release that never came here (over another window, say).
+    window.addEventListener('pointermove', (e) => this.down && !e.buttons && this.pressOver(), true);
+    window.addEventListener('blur', () => this.pressOver());
+    for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, (e) => this.mayLeave(e), true);
     // Keys typed here stay here: the document's handlers listen on the window.
     this.el.addEventListener('keydown', (e) => this.key(e));
     for (const list of [this.tree, this.trashList]) {
@@ -449,6 +471,7 @@ export class FilesPanel {
   private render(): void {
     if (this.dragged) return void (this.redrawAfterDrag = true);
     this.redrawAfterDrag = false;
+    this.followRenamed();
     const field = this.tree.querySelector<HTMLInputElement>('input.wm-files-rename');
     this.renameDraft =
       field && this.renaming ? { id: this.renaming, value: field.value, start: field.selectionStart ?? field.value.length, end: field.selectionEnd ?? field.value.length } : null;
@@ -476,7 +499,10 @@ export class FilesPanel {
       this.tree.querySelector<HTMLElement>('.wm-files-current') ??
       this.tree.querySelector<HTMLElement>('.wm-files-row');
     if (stop) stop.tabIndex = 0;
-    if (focused) this.tree.querySelector<HTMLElement>(`[data-row="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    // Unless the person has gone on elsewhere.
+    const next = focused ?? (this.renaming || (document.activeElement !== document.body && !this.el.contains(document.activeElement)) ? null : this.focusNext);
+    if (next) this.tree.querySelector<HTMLElement>(`[data-row="${CSS.escape(next)}"]`)?.focus({ preventScroll: true });
+    this.focusNext = null;
     if (!this.inTrash) this.treeRestore.apply(this.tree);
   }
 
@@ -574,6 +600,8 @@ export class FilesPanel {
     if (!folder) warmOnHover(el, () => this.host.warm(row.item));
     el.addEventListener('click', (event) => {
       const e = event as MouseEvent;
+      // The first click of a double-click has opened the document: the second doesn't too. (A finger's gets here though the row was redrawn.)
+      if (e.detail && this.again) return;
       // Ctrl/Cmd-click picks the row too (or drops it), Shift-click every row from the last one clicked: nothing opens.
       const add = e.metaKey || e.ctrlKey;
       if (add || e.shiftKey) {
@@ -584,6 +612,7 @@ export class FilesPanel {
         return;
       }
       this.pick(id, { add: false, range: false });
+      if (!folder && !e.altKey && e.detail) this.clicked = { entry: row.item, at: el.getBoundingClientRect(), twice: false };
       // A locked encrypted folder opens by being unlocked (a locked document does, through `open`).
       if (folder && row.folder.locked) void showUnlock();
       else if (folder) this.toggleFolder(row.folder.id);
@@ -722,27 +751,49 @@ export class FilesPanel {
     const label = row.kind === 'folder' ? t('panels.dashboard.folderName') : t('chrome.title.label');
     const input = h('input', { class: 'wm-files-rename', attrs: { type: 'text', value: draft ?? value, 'aria-label': label, maxlength: row.kind === 'folder' ? '255' : '120' } });
     let finished = false;
-    const finish = (save: boolean) => {
+    const finish = (save: boolean, byKey = false) => {
       if (finished) return;
       finished = true;
       this.renaming = null;
+      this.opening = null;
       const change = save ? this.renameChange(row, input.value) : null;
-      if (change) void this.run(change);
-      else this.render();
+      const done = () => {
+        if (byKey) this.focusNext = row.kind === 'folder' ? `f:${row.folder.id}` : `d:${row.item.key}`;
+        if (change) void this.run(change);
+        else this.render();
+      };
+      // Left by a press on something else here, perhaps another row: drawn again under the press, that row would get no click.
+      this.afterPress(done);
     };
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') finish(true);
+      if (e.key === 'Enter') {
+        e.preventDefault(); // or the row, which has the keyboard next, is pressed by it
+        finish(true, true);
+      }
       else if (e.key === 'Escape') {
         e.stopPropagation();
-        finish(false);
+        finish(false, true);
       }
     });
-    // Listing again rebuilds the rows and drops this field, which blurs it: that is not the person leaving it, so only a field still in the page is done.
-    input.addEventListener('blur', () =>
+    input.addEventListener('focus', () => (this.leaving = false));
+    input.addEventListener('blur', (e) => {
+      // The document the first click of a double-click opened takes the keyboard as it opens: that is not the person leaving the field,
+      // which has the keyboard back before the next key.
+      const opening = this.opening && (this.listed(this.opening) ?? this.opening);
+      if (opening && !this.leaving && e.relatedTarget instanceof Element && this.host.opensIn(opening, e.relatedTarget)) {
+        const { selectionStart, selectionEnd } = input;
+        queueMicrotask(() => {
+          if (finished || !input.isConnected) return;
+          input.focus({ preventScroll: true });
+          input.setSelectionRange(selectionStart, selectionEnd);
+        });
+        return;
+      }
+      // Listing again rebuilds the rows and drops this field, which blurs it: that is not the person leaving it, so only a field still in the page is done.
       setTimeout(() => {
         if (input.isConnected) finish(true);
-      }, 0),
-    );
+      }, 0);
+    });
     return input;
   }
 
@@ -780,7 +831,7 @@ export class FilesPanel {
       ...(entry.cloud && !entry.encrypted ? [{ label: t('panels.dashboard.share'), run: () => this.host.share(entry.cloud!.id, entry.cloud!.name) }] : []),
       ...this.markItems(entry),
       'separator',
-      ...(entry.locked ? [] : [{ label: menuText(t('chrome.file.rename')), run: () => this.startRename(`doc:${entry.key}`) }]),
+      ...(this.canRename(entry) ? [{ label: menuText(t('chrome.file.rename')), run: () => this.startRename(`doc:${entry.key}`) }] : []),
       { label: t('panels.dashboard.move'), run: () => pickFolder(this.folders, t('panels.dashboard.moveTitle', { name: entry.name }), (id) => outOfReach(this.folders, { kind: 'doc', entry }, id), folderOf(entry, this.folders), (to) => void this.relocate({ kind: 'doc', entry }, to)) },
       // Encrypt… or Decrypt… (a locked document opens by being unlocked, so Open stands for Unlock…).
       ...(entry.locked ? [] : documentItems(entry)),
@@ -1047,9 +1098,71 @@ export class FilesPanel {
     };
   }
 
-  private startRename(id: string): void {
+  /** Once the mouse button is up, and the click that makes has been taken; at once when it isn't down. */
+  private afterPress(done: () => void): void {
+    if (this.down) this.waiting.push(done);
+    else done();
+  }
+
+  private pressOver(): void {
+    this.down = false;
+    for (const done of this.waiting.splice(0)) setTimeout(done, 0);
+  }
+
+  private startRename(id: string, opening: LibraryEntry | null = null): void {
+    this.opening = opening;
     this.renaming = id;
     this.render();
+  }
+
+  /** Whether a document is renamed here: not a file in the vault only, someone else's, or a locked one. */
+  private canRename(entry: LibraryEntry): boolean {
+    return !entry.vault && !isSharedWithMe(entry) && !entry.locked;
+  }
+
+  /** The document of a row, as it is listed now: its key changes when opening it makes a copy here. */
+  private listed(entry: LibraryEntry): LibraryEntry | undefined {
+    return this.entries.find((e) => e.key === entry.key) ?? this.entries.find((e) => !!entry.cloud && e.cloud?.id === entry.cloud.id);
+  }
+
+  /**
+   * The second click of a double-click on a document (the first opened it, at once) starts renaming it. Told by the count of presses, and by
+   * where the row of the first was, rather than by `dblclick`: opening the document can redraw the rows, or move it up in Recent, between the
+   * clicks or while the button is down, and a row redrawn under a press gets no click.
+   */
+  private pressed(e: MouseEvent): void {
+    this.down = e.button === 0;
+    const first = this.clicked;
+    const on = (at: MouseEvent) => !!first && at.clientX >= first.at.left && at.clientX < first.at.right && at.clientY >= first.at.top && at.clientY < first.at.bottom;
+    this.again = e.detail > 1 && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && this.tree.contains(e.target as Node) && on(e);
+    if (!first || !this.again) return void (this.clicked = null);
+    if (first.twice) return;
+    first.twice = true;
+    const released = (up: MouseEvent) => {
+      const entry = this.clicked === first && on(up) ? this.listed(first.entry) : undefined; // (null: it became a drag)
+      if (entry && this.canRename(entry)) this.startRename(`doc:${entry.key}`, entry);
+    };
+    window.addEventListener('mouseup', released, { once: true });
+  }
+
+  /**
+   * A press outside the name field, Tab or F6: what a person leaves the field with, unlike a document taking the keyboard by itself. (A
+   * finger's press takes it only once it is lifted.)
+   */
+  private mayLeave(e: PointerEvent | KeyboardEvent): void {
+    if (this.renaming) this.leaving = e instanceof KeyboardEvent ? e.key === 'Tab' || e.key === 'F6' : !(e.target as Element).matches?.('.wm-files-rename');
+  }
+
+  /** The document being renamed, to find it by when its key changes under the field (see `listed`). */
+  private renamed: LibraryEntry | null = null;
+
+  private followRenamed(): void {
+    if (!this.renaming?.startsWith('doc:')) return void (this.renamed = null);
+    const key = this.renaming.slice(4);
+    const entry = this.entries.find((e) => e.key === key) ?? (this.renamed?.key === key ? this.listed(this.renamed) : undefined);
+    if (!entry) return;
+    this.renamed = entry;
+    this.renaming = `doc:${entry.key}`;
   }
 
   /**
@@ -1156,6 +1269,7 @@ export class FilesPanel {
   private makeDraggable(el: HTMLElement, item: Dragged, id: string): void {
     el.draggable = true;
     el.addEventListener('dragstart', (e) => {
+      this.clicked = null;
       this.dragged = item;
       this.draggedGroup = this.selecting && this.picked.has(id) ? this.pickedItems() : null;
       this.stopDragWatch?.();

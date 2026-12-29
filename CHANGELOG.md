@@ -12,6 +12,7 @@
 - File › Version History shows the names you gave the versions of an encrypted document, instead of scrambled text. A name whose key you haven’t entered shows as “Encrypted name”.
 - When a document and its file in your vault folder both change (you edit it on another computer while Claude changes the file, say), both sets of changes are kept. In different paragraphs, they are put together. If both changed the same words, or the format can’t be merged, the document keeps its text and the file’s goes into a “(conflicted copy)” beside it. The older file used to replace the newer document.
 - While encrypted documents are locked, they stay in their folders as you type in another document. “Encrypted document” rows no longer appear at the bottom of the Files sidebar for a moment each time it is saved.
+- In the Files sidebar, clicking the name of the document that’s already open no longer reloads it, and double-clicking a document’s name lets you rename it.
 
 ## 0.71.2 - 2026-12-27
 

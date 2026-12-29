@@ -11,6 +11,7 @@
 - When a document you have open is changed outside the app several times (by Claude or another agent, say), every change stays highlighted. A later change to the same paragraph could take the highlight off an earlier one, and a change to a note you had just made or imported, or one that added a picture, wasn’t highlighted at all.
 - File › Version History shows the names you gave the versions of an encrypted document, instead of scrambled text. A name whose key you haven’t entered shows as “Encrypted name”.
 - When a document and its file in your vault folder both change (you edit it on another computer while Claude changes the file, say), both sets of changes are kept. In different paragraphs, they are put together. If both changed the same words, or the format can’t be merged, the document keeps its text and the file’s goes into a “(conflicted copy)” beside it. The older file used to replace the newer document.
+- While encrypted documents are locked, they stay in their folders as you type in another document. “Encrypted document” rows no longer appear at the bottom of the Files sidebar for a moment each time it is saved.
 
 ## 0.71.2 - 2026-12-27
 

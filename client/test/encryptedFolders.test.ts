@@ -251,7 +251,7 @@ test('the library shows encrypted things where they are: names opened while unlo
     locked.entries.map((e) => [e.name, e.locked ?? false]),
     [['Encrypted document', true], ['Notes.md', false]],
   );
-  assert.deepEqual(locked.cloud, [], 'what is locked is left out of the copies');
+  assert.deepEqual(locked.cloud, [cloud], 'the account’s list stays whole, as stored: it is merged again');
   assert.deepEqual(
     locked.folders!.map((f) => [f.name, f.locked ?? false]),
     [['Taxes', true], ['Encrypted folder', true], ['Plain', false]],
@@ -415,6 +415,107 @@ test('a save or an upload in an unlocked folder never shows a sealed name, nor l
   shown.length = 0;
   library.putCloud(inAccount);
   assert.deepEqual(shown, ['Encrypted document (locked) (encrypted)']);
+});
+
+/**
+ * A library with locked documents, one of each kind: in the account with a copy here (`copy`), in the account only (`far`), encrypted by itself
+ * at the top level (`single`), never uploaded (`unsent`), in the trash (`trashed`), and one that is not encrypted (`note`). `rows` is each time
+ * the list was shown: where every document was, and whether it had its padlock. `account.hold` holds the account's answer, `account.down` refuses.
+ */
+async function lockedLibrary() {
+  const { taxes, key } = await encryptedFolder();
+  await session.unlock(key);
+  const owner = 'u1';
+  const inAccount = async (id: string, folderId: string | null) => {
+    const wrappedKey = await session.newKey();
+    const file = await session.sealFileWith(wrappedKey, bytes(1));
+    return { doc: { id, name: await session.sealNameWith(wrappedKey, `${id}.docx`), size: file.length, createdAt: now, updatedAt: now, thumbAt: null, folderId, encrypted: true, wrappedKey }, file };
+  };
+  const [copied, far, single] = [await inAccount('copied', taxes.id), await inAccount('far', taxes.id), await inAccount('single', null)];
+  const copyOf = ({ doc, file }: typeof copied) => local.saveFromCloud({ name: doc.name, bytes: file, owner, cloudId: doc.id, cloudUpdatedAt: now, wrappedKey: doc.wrappedKey });
+  const copy = await copyOf(copied);
+  const alone = await copyOf(single);
+  const unsent = await local.saveSaved({ name: 'Unsent.docx', bytes: bytes(2), owner, folderId: taxes.id });
+  const trashed = await local.saveSaved({ name: 'Trashed.docx', bytes: bytes(3), owner, folderId: taxes.id });
+  await local.trashSaved(trashed.id);
+  const note = await local.saveSaved({ name: 'Note.md', bytes: bytes(4), owner });
+  session.lock();
+  const account = { hold: null as Promise<void> | null, down: false, documents: [copied.doc, far.doc, single.doc] as unknown[] };
+  const shared = { id: 'theirs', name: 'Theirs.docx', size: 1, createdAt: now, updatedAt: now, thumbAt: null, folderId: null, role: 'editor' };
+  globalThis.fetch = (async (input: unknown) => {
+    const answer = { '/api/documents': account.documents, '/api/folders': [taxes], '/api/shared': [shared] }[String(input)];
+    if (account.hold) await account.hold;
+    if (account.down) throw new TypeError('fetch failed');
+    return new Response(JSON.stringify(answer ?? {}), { status: answer ? 200 : 404, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  const user = { id: owner, email: 'u@example.com', name: 'U' } as never;
+  const library = new LibraryStore({ account: () => user, signedIn: () => user });
+  const called = new Map([[copy.id, 'copy'], [alone.id, 'single'], [unsent.id, 'unsent'], [trashed.id, 'trashed'], [note.id, 'note']]);
+  const list = () => library.entries.map((e) => `${called.get(e.key) ?? e.key}${e.locked ? ' locked' : ''} ${e.folderId === taxes.id ? 'in Taxes' : 'at the top'}`).sort();
+  await library.refresh();
+  const rows: string[][] = [];
+  library.subscribe(() => rows.push(list()));
+  return { library, account, taxes, key, note, owner, rows, list };
+}
+const LOCKED_ROWS = ['copy locked in Taxes', 'far locked in Taxes', 'note at the top', 'single locked at the top', 'unsent locked in Taxes'];
+
+test('a note saved while the account is asked for its list never takes locked documents out of their folders, or off the list', async () => {
+  const { library, account, note, owner, rows, list } = await lockedLibrary();
+  assert.deepEqual(list(), LOCKED_ROWS);
+  for (const save of ['putLocal', 'reloadLocal'] as const) {
+    let release!: () => void;
+    account.hold = new Promise((resolve) => (release = resolve));
+    const listing = library.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const saved = await local.saveSaved({ id: note.id, name: 'Note.md', bytes: bytes(5), owner });
+    if (save === 'putLocal') library.putLocal(saved);
+    else await library.reloadLocal();
+    release();
+    await listing;
+    // The next save is shown from the list that listing left.
+    library.putLocal(saved);
+  }
+  assert.ok(rows.length >= 6);
+  for (const shown of rows) assert.deepEqual(shown, LOCKED_ROWS);
+  assert.ok(session.encryptedDocumentKey('copied'), 'still known to be encrypted in the account');
+  assert.deepEqual(library.shared.map((d) => d.id), ['theirs']);
+});
+
+test('with the account out of reach, locked documents stay listed as they were: in their folders, with their copies here', async () => {
+  const { library, account, note, owner, rows } = await lockedLibrary();
+  const copies = () => library.local.map((l) => l.id).sort();
+  const before = copies();
+  account.down = true;
+  await library.refresh();
+  assert.ok(library.problem);
+  assert.deepEqual(copies(), before);
+  // And with a note saved meanwhile.
+  let release!: () => void;
+  account.hold = new Promise((resolve) => (release = resolve));
+  const listing = library.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  library.putLocal(await local.saveSaved({ id: note.id, name: 'Note.md', bytes: bytes(5), owner }));
+  release();
+  await listing;
+  assert.deepEqual(copies(), before);
+  for (const shown of rows) assert.deepEqual(shown, LOCKED_ROWS);
+});
+
+test('unlocked, a note saved while the account is asked for its list leaves encrypted documents where they are, with their names', async () => {
+  const { library, account, note, owner, key, taxes } = await lockedLibrary();
+  await session.unlock(key);
+  await library.refresh();
+  const names = () => library.entries.map((e) => `${e.name} ${e.folderId === taxes.id}`).sort();
+  const before = names();
+  assert.deepEqual(before, ['Note.md false', 'Unsent.docx true', 'copied.docx true', 'far.docx true', 'single.docx false']);
+  let release!: () => void;
+  account.hold = new Promise((resolve) => (release = resolve));
+  const listing = library.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  library.putLocal(await local.saveSaved({ id: note.id, name: 'Note.md', bytes: bytes(5), owner }));
+  release();
+  await listing;
+  assert.deepEqual(names(), before);
 });
 
 test('once all that was encrypted is deleted for good, nothing counts as encrypted and a new key can be set up; until then it does', async () => {

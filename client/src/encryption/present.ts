@@ -24,7 +24,11 @@ const opened = (name: string): Promise<string | null> => openSealedName(name).ca
 const isEncrypted = (entry: { local: SavedInfo | null; cloud: CloudDocument | null }): boolean => !!entry.local?.encrypted || !!entry.cloud?.encrypted;
 const keyOf = (entry: { local: SavedInfo | null; cloud: CloudDocument | null }): string | undefined => entry.local?.wrappedKey ?? entry.cloud?.wrappedKey;
 
-/** The listing as it should show: encrypted names opened, or placeholders with a padlock while locked. */
+/**
+ * The listing as it should show: encrypted names opened, or placeholders with a padlock while locked. Its `local` and `cloud` stay whole and as
+ * stored (names sealed): the library merges them again when something changed while it was listing, and a locked document missing from them
+ * would lose its folder, or its copy here.
+ */
 export async function presentSealed<T extends Listing>(listing: T): Promise<T> {
   if (listing.folders) knowFolders(listing.folders);
   if (listing.cloud) knowDocuments(listing.cloud);
@@ -33,7 +37,6 @@ export async function presentSealed<T extends Listing>(listing: T): Promise<T> {
 
   const folders = listing.folders && (await Promise.all(listing.folders.map(presentFolder)));
   const entries: LibraryEntry[] = [];
-  const lockedKeys = new Set<string>();
   for (const entry of listing.entries) {
     if (!isEncrypted(entry)) {
       entries.push(entry);
@@ -42,7 +45,6 @@ export async function presentSealed<T extends Listing>(listing: T): Promise<T> {
     const name = isUnlocked() && (await opens(keyOf(entry))) ? await opened(entry.name) : null;
     if (name === null) {
       entries.push({ ...entry, name: t('encryption.lockedDocument'), locked: true, encrypted: true });
-      lockedKeys.add(entry.key);
       continue;
     }
     entries.push({
@@ -53,17 +55,7 @@ export async function presentSealed<T extends Listing>(listing: T): Promise<T> {
       cloud: entry.cloud && { ...entry.cloud, name: (await opened(entry.cloud.name)) ?? name },
     });
   }
-  // The copies and the account's list the entries came from: what is locked is left out of those, so nothing reads it by mistake.
-  const lockedEntry = (e: LibraryEntry) => lockedKeys.has(e.key);
-  const lockedLocal = new Set(listing.entries.filter(lockedEntry).flatMap((e) => (e.local ? [e.local.id] : [])));
-  const lockedCloud = new Set(listing.entries.filter(lockedEntry).flatMap((e) => (e.cloud ? [e.cloud.id] : [])));
-  return {
-    ...listing,
-    entries,
-    folders,
-    local: listing.local.filter((l) => !lockedLocal.has(l.id)),
-    cloud: listing.cloud && listing.cloud.filter((d) => !lockedCloud.has(d.id)),
-  };
+  return { ...listing, entries, folders };
 }
 
 /**

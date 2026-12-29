@@ -2,11 +2,19 @@
 
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { deflateSync } from 'node:zlib';
 import { WordDocument, writeZip } from '@golemdocs/docx';
 import { fromBase64Url, SEALED_MAGIC, toBase64Url } from '@golemdocs/ops';
+import { withoutEncrypted } from '../../client/src/desktop/vaultEncrypted.ts';
+import { vaultKeeps, vaultMaps } from '../../client/src/desktop/vaultFormats.ts';
+import { findInManifest, parseLink, pathInVault, vaultMatches } from '../../client/src/desktop/vaultLink.ts';
+import { mappedName } from '../../client/src/desktop/vaultMapped.ts';
+import { cloudPaths } from '../../client/src/desktop/vaultPlan.ts';
 import { smallText } from '../src/http.ts';
+import { inVault, links, vaultFiles } from '../src/mcp/links.ts';
 import { newNote, openNote } from '../src/mcp/note.ts';
 import { pace } from '../src/mcp/search.ts';
 import { documentText } from '../src/mcp/text.ts';
@@ -1217,4 +1225,181 @@ test('a change whose answer was lost is not made again over a later save', async
   }) as typeof fetch;
   assert.ok((await tool(t, 'edit_document', { id, append: 'added' })).text.includes('could not confirm'));
   assert.equal(await textOf(id, 'Plan.md'), 'one\n\nadded\n');
+});
+
+// --- links
+
+/** The page behind /home/open, run as the browser runs it: the golemdocs:// link it hands to the app. */
+function openPage(address: string): string {
+  const script = readFileSync(new URL('../../client/public/home/site.js', import.meta.url), 'utf8');
+  const from = script.indexOf("  (function () {\n    var go = document.getElementById('open-go')");
+  const to = script.indexOf('\n  })();', from);
+  assert.ok(from >= 0 && to > from, 'the Open page’s script is where it was');
+  const { search, hash } = new URL(address);
+  const location = { search, hash, href: '' };
+  runInNewContext(script.slice(from, to) + '\n  })();', { location, URLSearchParams, encodeURIComponent, setTimeout: () => 0, document: { getElementById: () => ({}) } });
+  return location.href;
+}
+
+type Vault = { id: string; path: string }[];
+/** What the desktop app's vault would remember after a sync now: each document it keeps, at its place. */
+async function synced(): Promise<Vault> {
+  const list = async (what: string) => ((await (await w.call(OWNER, 'GET', `/api/${what}`)).json()) as any);
+  const shown = withoutEncrypted<any, any>(await list('documents'), await list('folders'));
+  const names = new Map<string, string>(shown.docs.map((d) => [d.id, d.name]));
+  const all = cloudPaths(shown.docs, shown.folders);
+  const kept = all.filter((f) => vaultKeeps(names.get(f.id)!));
+  // Text under a name that says nothing goes beside them, where its place is free (vaultMapped.ts).
+  const mapped = all.filter((f) => vaultMaps(names.get(f.id)!)).map((f) => ({ id: f.id, path: f.path.slice(0, f.path.lastIndexOf('/') + 1) + mappedName(names.get(f.id)!) }));
+  return [...kept, ...mapped.filter((m) => !kept.some((k) => k.path === m.path))];
+}
+
+/** The document an app link opens in the Mac app with this vault, by its id; null when it finds none. */
+function opens(link: string, vault: Vault): string | null {
+  const url = new URL(link);
+  assert.equal(url.origin + url.pathname, `${ORIGIN}/home/open`);
+  assert.equal(url.search, '', 'the name stays in the browser');
+  const root = "/Users/olive/Documents/Olive's Vault";
+  const asked = parseLink(openPage(link))!;
+  assert.ok(vaultMatches(asked.vault, root));
+  const path = pathInVault(asked.file, root);
+  return path && (findInManifest(vault, path)?.id ?? null);
+}
+
+/** The Mac app link given with the document of this id in a tool's answer, or null. The browser one has to be there, and its own. */
+const appLink = (text: string, id: string): string | null => {
+  const found = new RegExp(`id: ${id}[^\\n]*\\n  any browser: (\\S+)(?:\\n  Mac app: (\\S+))?`).exec(text);
+  assert.equal(found?.[1], `${ORIGIN}/?doc=cloud:${id}`, `the browser link of ${id} in:\n${text}`);
+  return found![2] ?? null;
+};
+const listed = async (t: string) => (await tool(t, 'list_documents', { sort: 'recent' })).text;
+const rename = async (id: string, name: string) => assert.ok((await w.call(OWNER, 'PATCH', `/api/documents/${id}`, { body: JSON.stringify({ name }), type: 'application/json' })).ok);
+/** Long enough for a new document to be given an app link. */
+const wait = () => (ahead += 11 * 60_000);
+
+test('every document found, listed or read comes with its links', async () => {
+  const trips = await folder("Bob's trips (2026)");
+  const { id } = await add('Ferry & tent.md', 'marmalade', trips);
+  wait();
+  const { access_token: t } = await connect();
+  const link = `${ORIGIN}/home/open#file=Bob%27s%20trips%20%282026%29%2FFerry%20%26%20tent.md`;
+  assert.equal(appLink((await tool(t, 'search_documents', { query: 'marmalade' })).text, id), link);
+  assert.equal(appLink((await tool(t, 'list_documents', { folder: "Bob's trips (2026)" })).text, id), link);
+  assert.equal(appLink(await listed(t), id), link);
+  assert.equal(appLink((await tool(t, 'read_document', { id })).text, id), link);
+  assert.equal(opens(link, await synced()), id);
+});
+
+test('an app link opens its own document, however it is called', async () => {
+  const names = ["David's plan (v2) [draft]!.md", 'a & b #1 = 50% + 2?.md', '日本語 🎉.md', 'Café.md', 'Q3: "final" <x>|y*.docx', '..hidden.md', ' lead.txt', 'x_y~z`.md', 'Scan.pdf', 'Song.mp3', 'trailing. .md', 'CON.md', 'Budget.xlsx', 'Notes (2).md', `${'a'.repeat(196)}🎉.md`];
+  const deep = await folder('50% / "done"', await folder('Work'));
+  const ids: string[] = [];
+  for (const at of [undefined, deep]) for (const name of names) ids.push((await add(name, 'x', at)).id);
+  // A path under `~` is read as the home folder.
+  const none = [(await add('Plan.md', 'x', await folder('~'))).id];
+  wait();
+  const { access_token: t } = await connect();
+  const [text, vault] = [await listed(t), await synced()];
+  for (const id of ids) {
+    const link = appLink(text, id);
+    assert.ok(link);
+    assert.equal(opens(link, vault), id, link);
+    assert.doesNotMatch(link, /[\s()[\]<>"'`*!|\\]/, 'nothing that ends a Markdown link');
+  }
+  for (const id of none) assert.equal(appLink(text, id), null);
+});
+
+test('documents that would share a file have only the browser link', async () => {
+  const ids: string[] = [];
+  // The same name, by letter case, by a character a file can't have, by the number the vault adds, and by the ".txt" it adds.
+  for (const name of ['Plan.md', 'Plan.md', 'PLAN.md', 'Plan (2).md', 'Plan (2) (3).md', 'Budget?.md', 'Budget_.md', 'config.env', 'config.env.txt', 'Notes']) ids.push((await add(name, 'x')).id);
+  const notes = await add('Notes.md', 'x');
+  const third = await add('Trip (3).md', 'x');
+  wait();
+  const { access_token: t } = await connect();
+  const [text, vault] = [await listed(t), await synced()];
+  for (const id of ids) assert.equal(appLink(text, id), null);
+  for (const { id } of [notes, third]) assert.equal(opens(appLink(text, id)!, vault), id);
+});
+
+test('an app link never opens what was at its place before the Mac synced', async () => {
+  const old = await add('Plan.md', 'the old plan');
+  const env = await add('config.env', 'A=1');
+  wait();
+  const before = await synced();
+  assert.deepEqual(before.map((f) => f.path).sort(), ['Plan.md', 'config.env.txt']);
+  const { access_token: t } = await connect();
+  await rename(old.id, 'Old plan.md');
+  const plan = await add('Plan.md', 'the new plan');
+  const real = await add('config.env.txt', 'a real file of that name');
+  const text = await listed(t);
+  assert.equal(appLink(text, plan.id), null, 'new: the Mac may still have the old one there');
+  assert.equal(opens(appLink(text, old.id)!, before), null, 'not there yet, so the app syncs and looks again');
+  assert.equal(opens(appLink(text, old.id)!, await synced()), old.id);
+  wait();
+  const later = await listed(t);
+  assert.equal(opens(appLink(later, plan.id)!, await synced()), plan.id);
+  for (const { id } of [real, env]) assert.equal(appLink(later, id), null, 'however long ago');
+});
+
+test('a new note comes with the browser link alone', async () => {
+  await add('Trip.md', 'x');
+  const { access_token: t } = await connect();
+  const { text } = await tool(t, 'create_document', { path: 'Packing.md', content: 'socks' });
+  const id = /id: (\S+)/.exec(text)![1]!;
+  assert.equal(text, `Made “Packing.md”.\n  id: ${id}\n  any browser: ${ORIGIN}/?doc=cloud:${id}`);
+});
+
+test('what is encrypted takes no part in the links, and what someone else added does', async () => {
+  const vault = await folder('Vault');
+  // Encrypted with its folder and not converted yet, so it still has its name.
+  const secret = await add('Plan.md', 'secret', vault);
+  await w.call(OWNER, 'PUT', `/api/folders/${vault}`, { body: JSON.stringify({ encrypted: true, wrappedKey: key() }), type: 'application/json' });
+  const plan = await add('Plan.md', 'mine');
+  const team = await folder('Team');
+  const mine = await add('Agenda.md', 'mine', team);
+  assert.ok((await w.call(OWNER, 'PUT', `/api/folders/${team}/shares`, { body: JSON.stringify({ email: ALICE, role: 'editor' }), type: 'application/json' })).ok);
+  wait();
+  const { access_token: t } = await connect();
+  assert.ok(appLink(await listed(t), mine.id));
+  const added = await w.call(ALICE, 'POST', `/api/documents?name=Agenda.md&folder=${team}&owner=${ownerId}`, { body: bytes('hers') as BodyInit, type: DOCX });
+  assert.equal(added.status, 201);
+  const hers = ((await added.json()) as any).id;
+  const text = await listed(t);
+  assert.equal(opens(appLink(text, plan.id)!, await synced()), plan.id, 'as if the encrypted one weren’t there');
+  assert.equal(appLink(text, mine.id), null, 'hers is in the vault too, under the same name');
+  assert.ok(!text.includes(secret.id) && !text.includes(hers));
+});
+
+test('a link that can’t be worked out leaves the browser’s', () => {
+  const error = console.error;
+  console.error = () => {};
+  try {
+    const web = '  any browser: https://x.example/?doc=cloud:1';
+    assert.equal(links('https://x.example', '1', () => assert.fail()), web);
+    assert.equal(links('https://x.example', '1', () => '\ud83c'), web, 'half a character can’t be encoded');
+  } finally {
+    console.error = error;
+  }
+});
+
+test('the files the links name are where the vault puts them, and thousands of one name take no time', () => {
+  const pick = <T>(from: T[]): T => from[Math.floor(Math.random() * from.length)]!;
+  const folders = [{ id: 'a', name: 'A.b' }, { id: 'b', name: 'a.B' }, { id: 'c', name: 'C', parentId: 'a' }];
+  let given = 0;
+  for (let round = 0; round < 500; round++) {
+    const docs = Array.from({ length: 12 }, (_, i) => ({ id: `${i}`, name: `${pick(['x', 'X', 'x.y', 'é', 'e\u0301', 'z?', 'z_', '.x'])}${pick(['', '', ' (2)', ' (3)', ' (2) (2)'])}${pick(['.md', '.md', '.txt', '.env', '.env.txt', ''])}`, folderId: pick([null, 'a', 'b', 'c']), createdAt: Math.floor(Math.random() * 5), updatedAt: 0 }));
+    const places = new Map(cloudPaths(docs, folders).map((f) => [f.id, f.path]));
+    for (const [id, path] of vaultFiles(docs, folders)) assert.equal(path, places.get(id), (given++, JSON.stringify(docs)));
+  }
+  assert.ok(given > 500);
+  const same = Array.from({ length: 5000 }, (_, i) => ({ id: `${i}`, name: 'Untitled.md', folderId: null, createdAt: i }));
+  const start = performance.now();
+  assert.equal(vaultFiles(same, []).size, 0);
+  assert.ok(performance.now() - start < 500);
+});
+
+test('the names taken for files of the vault are those the vault keeps', () => {
+  const extensions = 'docx docm dotx doc dot odt fodt rtf html htm xhtml epub mht mhtml csv tsv tab tex latex adoc asciidoc asc rst rest org wiki mediawiki textile typ dbk docbook nxml jats fb2 opml xml eml ipynb png jpg jpeg webp gif bmp heic heif svg svgz pdf md markdown txt text wdoc xlsx xlsm xltx xltm pptx pptm potx potm ppsx ppsm mp3 wav flac m4a ogg mp4 mov webm js ts py json yaml toml sh css sql zip env exe bin xls key'.split(' ');
+  for (const name of [...extensions.flatMap((e) => [`File.${e}`, `FILE.${e.toUpperCase()}`]), 'Makefile', 'Notes', 'v1.2', '.md', '']) assert.equal(inVault(name), vaultKeeps(name), name);
 });

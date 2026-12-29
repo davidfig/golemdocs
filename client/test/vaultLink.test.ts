@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findHeading, findInManifest, folderName, headingAt, headingKey, headingsAbove, makeLink, parseLink, pathInVault, placeIndex, revealPath, sectionHeadings, shownText, vaultMatches } from '../src/desktop/vaultLink.ts';
+import { findHeading, findInManifest, folderName, headingAt, headingKey, headingsAbove, makeLink, makeWebLink, parseLink, pathInVault, placeIndex, revealPath, sectionHeadings, shownText, vaultMatches } from '../src/desktop/vaultLink.ts';
 
 const ROOT = "/Users/someone/Documents/David's Vault";
 const FILE = 'Computer Science/AI Research/Agents/Context and Memory/Preprocessing Large Documents for Agents.md';
@@ -13,6 +13,7 @@ test('a link made for a note reads back as the same note, whatever its name hold
   assert.doesNotMatch(link, /[ ',()]/, 'nothing a shell or Markdown would trip on');
   assert.deepEqual(parseLink(link), { vault: "David's Vault", file: FILE, heading: 'Key findings, in short' });
   assert.deepEqual(parseLink(makeLink({ file: 'a & b #1.md', line: 12 })), { file: 'a & b #1.md', line: 12 });
+  assert.equal(makeWebLink('https://golemdocs.com', { vault: "David's Vault", file: 'a (1).md' }), 'https://golemdocs.com/home/open#vault=David%27s%20Vault&file=a%20%281%29.md');
 });
 
 test('links are read in the forms people write them', () => {

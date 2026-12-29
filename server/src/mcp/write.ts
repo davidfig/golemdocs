@@ -14,6 +14,7 @@ import { hasSync } from '../subscriptions.ts';
 import { existingUserDb, type UserDb } from '../userDb.ts';
 import { checkpoint, removeVersions, type Live, type VersionRow } from '../versions.ts';
 import { editText, isLiveSourceName, type PassageEdit } from './appFormats.js';
+import { browserLink } from './links.ts';
 import { pathOf, type Library, type LibraryDocument } from './library.ts';
 import { isMarkdownName, isNoteName, newNote, openNote } from './note.ts';
 
@@ -326,7 +327,7 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, e
   }
 }
 
-export async function createNote(env: Env, userId: string, library: Library, path: string, content: string, later: Defer): Promise<Outcome> {
+export async function createNote(env: Env, userId: string, origin: string, library: Library, path: string, content: string, later: Defer): Promise<Outcome> {
   const db = await existingUserDb(env, userId);
   if (!db) return refused('This account has no documents yet.');
   const parts = path.split('/').map((p) => p.trim()).filter(Boolean);
@@ -356,7 +357,7 @@ export async function createNote(env: Env, userId: string, library: Library, pat
     const url = new URL(`https://golemdocs.internal/api/documents?${new URLSearchParams({ name, ...(place.id ? { folder: place.id } : {}) })}`);
     const made = (await (await handleDocuments(new Request(url, { method: 'POST', body: bytes }), env, userId, url, { collection: 'documents' }, later)).json()) as { id: string; updatedAt: number };
     await wrote(env, userId, made.id, 0, made.updatedAt);
-    return { done: `Made “${at}”.\n  id: ${made.id}` };
+    return { done: `Made “${at}”.\n  id: ${made.id}\n  ${browserLink(origin, made.id)}` };
   } catch (error) {
     if (!(error instanceof HttpError)) return unsure(error, 'Look for it with list_documents');
     return refused(why(error));

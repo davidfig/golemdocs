@@ -58,13 +58,18 @@ export function parseLink(text: string): VaultLink | null {
 // encodeURIComponent leaves ' ( ) ! * as they are; a link pasted into a shell, between single quotes, or into Markdown is safer without them.
 const encode = (text: string) => encodeURIComponent(text).replace(/['()!*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
-/** The link that opens `file` of the vault `vault` (its folder name), at `heading` or `line` if given. */
-export function makeLink(link: VaultLink): string {
+function fields(link: VaultLink): string {
   const parts = [...(link.vault ? [`vault=${encode(link.vault)}`] : []), `file=${encode(link.file)}`];
   if (link.heading) parts.push(`heading=${encode(link.heading)}`);
   if (link.line) parts.push(`line=${link.line}`);
-  return `${LINK_SCHEME}://open?${parts.join('&')}`;
+  return parts.join('&');
 }
+
+/** The link that opens `file` of the vault `vault` (its folder name), at `heading` or `line` if given. */
+export const makeLink = (link: VaultLink): string => `${LINK_SCHEME}://open?${fields(link)}`;
+
+/** The same link as a web address, for places that make only those clickable: the site's Open page (client/home/open.html), which hands it to the app. */
+export const makeWebLink = (origin: string, link: VaultLink): string => `${origin}/home/open#${fields(link)}`;
 
 /** The last name of a folder path. */
 export const folderName = (path: string): string => path.replace(/[/\\]+$/, '').split(/[/\\]/).pop() ?? path;

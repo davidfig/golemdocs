@@ -7,6 +7,17 @@ export interface PassageEdit {
 }
 export function editText(text: string, edits: readonly PassageEdit[]): { text: string } | { fail: 'notFound' | 'many' | 'overlap' | 'repeats'; at: number };
 
+export interface PlacedFolder {
+  id: string;
+  name: string;
+  parentId?: string | null;
+}
+export function makeWebLink(origin: string, link: { vault?: string; file: string; heading?: string; line?: number }): string;
+export function folderPaths(folders: readonly PlacedFolder[]): Map<string, string>;
+export function pathKey(path: string): string;
+export function safeName(name: string): string;
+export function sourceFromFile(name: string, bytes: ArrayBuffer): { kind: string } | null;
+
 export function splitFrontMatter(source: string): { frontMatter: string | null; body: string };
 export function documentToMarkdown(doc: WordDocument): string;
 export function markdownToDocument(source: string): Promise<WordDocument>;

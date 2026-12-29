@@ -61,7 +61,7 @@ export async function handleMcp(request: Request, env: Env, url: URL, later?: (w
     case 'tools/call': {
       const args = params.arguments && typeof params.arguments === 'object' ? (params.arguments as Record<string, unknown>) : {};
       try {
-        const result = await callTool(env, userId, String(params.name ?? ''), args, later);
+        const result = await callTool(env, userId, url.origin, String(params.name ?? ''), args, later);
         return result ? reply(result) : fail(-32602, 'Unknown tool');
       } catch (error) {
         console.error('a connector tool failed:', error instanceof Error ? `${error.name}: ${error.message}` : 'unknown error');

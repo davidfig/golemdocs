@@ -20,7 +20,7 @@ It revisits a decision. A larger version (reading and writing, for every subscri
 
 - **Transport:** MCP over streamable HTTP, stateless, answering JSON (protocol 2025-11-25, 2025-06-18, 2025-03-26). No event stream: the server never sends anything on its own.
 - **Tools:** `search_documents`, `read_document`, `list_documents`; `edit_document` and `create_document`, for notes, and `delete_document`, to the trash (see [Writing](#writing)). None moves, renames, shares or deletes for good.
-- **The app's own code:** Markdown is read, written and merged by `client/src/formats`, reached through `appFormats.js`, whose types are declared by hand in `appFormats.d.ts` (the client's own types reach into browser code). A change to one of those functions' signatures has to be made there too; the connector's tests run the real ones.
+- **The app's own code:** Markdown is read, written and merged by `client/src/formats`, and places in the vault worked out by `client/src/desktop`, reached through `appFormats.js`, whose types are declared by hand in `appFormats.d.ts` (the client's own types reach into browser code). A change to one of those functions' signatures has to be made there too; the connector's tests run the real ones.
 - **By hand, no dependency,** like the rest of sign-in ([AUTH.md](../server/AUTH.md)). `@golemdocs/pdf` (a workspace package) is new to the Worker, for reading PDFs.
 
 ## Who gets in
@@ -38,6 +38,17 @@ It revisits a decision. A larger version (reading and writing, for every subscri
 - **Encrypted documents and folders are left out**: the server has no key and is never given one ([encrypted-folders.md](encrypted-folders.md)). A document not converted yet in an encrypted folder counts as encrypted. A file is refused by its bytes too, whatever its row says. Answers say how many documents were left out, never which.
 - **Other people's documents are left out**, shared with the person or added by someone else to a folder of theirs (`created_by`), and so is the trash. One that was deleted and restored counts as the person's own, since the trash doesn't remember who added it. A document of the person's own that others also edit is read, so someone else's words can still reach Claude that way; the instructions tell it that documents are information, not orders, and what it can change is kept away from other people (below).
 - **As text** (`text.ts`): Word documents, and all the app keeps as one, as light Markdown; text files as they are; PDFs' text. A Markdown note is given as its exact Markdown, front matter and all, so a passage of it can be quoted to `edit_document`. Pictures, drawings, workbooks and decks say they can't be read.
+
+## Links
+
+Every document found, listed, read or made comes with links for the person (`links.ts`), on the origin the request came to; editing and deleting give none. The instructions say which to hand over: both, or only the first when the person isn't on a Mac.
+
+- **`any browser:` `/?doc=cloud:<id>`**, the web app's address, for every document. It is always that document, on any device.
+- **`Mac app:` `/home/open#file=<path in the vault>`**, the [Open page](architecture/desktop.md#links-into-the-vault), which hands the link to the Mac app; nothing else takes it (not the iPhone app, Windows or Linux), and the app needs a vault folder. `vault` is left out: the server doesn't know what the person's folder is called, the app refuses a link that names another, and without it takes the link for its own.
+
+The app link is given only when a path names the document for certain (`vaultFiles`). It is left out for: documents that have a claim to the same file, counting the number the vault adds to a second one of a name ("Plan (2).md") and the ".txt" it adds to a name it doesn't know (`config.env`); those with such names themselves; a folder called `~` at the top level; a name with half of a character in it; and a document made in the last 10 minutes, as the app looks in what its last sync remembers, where the file may still be another's. It is worked out once a call, only when a document is described, and an error in it leaves the browser link.
+
+What the server can't tell, so the app link can still open another document: until the Mac next syncs, any rename, move, delete or restore that changes which document has a place, even one of the *other* document (the server keeps no time for a rename or a move), and one made over 10 minutes ago while the app was closed; an old link in a chat, after something else took its place; and a folder decrypted into the vault for a session, with the same name as an ordinary one and a document of the same name in both. The browser link has none of these.
 
 ## Writing
 

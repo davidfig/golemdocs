@@ -240,6 +240,8 @@ export interface RoomOptions {
   /** How this user appears to others. */
   user: string;
   color: number;
+  /** How long opening the document waits for the room to answer, ms, before it opens as it is (the worker's own choice when left out). */
+  wait?: number;
 }
 
 /** Where a document stands in the multiplayer server's room. */
@@ -343,6 +345,8 @@ export type ToWorker =
   | { type: 'leave'; doc?: number }
   /** Leaves the room of `doc`, which stays open: it may join again (`joinRoom`). */
   | { type: 'leaveRoom'; doc: number }
+  /** A newer version of `doc` is on its way, and what is typed couldn't be merged with it: nothing may be changed until it is in (or given up). */
+  | { type: 'hold'; doc: number; on: boolean }
   /**
    * The open document is closed and none replaces it (the page now shows something the worker does not hold: a plain text file):
    * `doc`, or every open document when left out.
@@ -375,7 +379,7 @@ export type ToWorker =
   | { type: 'vectorStep'; doc: number; action: 'undo' | 'redo' }
   | { type: 'putDrawing'; doc: number; svg: string; png: ArrayBuffer; width: number; height: number; description?: string; replace?: string }
   /** The whole document as a .wdoc; `lens` records a different format to edit it as next time. */
-  | { type: 'save'; doc: number; request: number; lens?: Format }
+  | { type: 'save'; doc: number; request: number; lens?: Format; /** Only once it has all its room has (`RoomClient.caughtUp`); fails if that can't be had. */ caughtUp?: boolean }
   /** The document exported as a file of a format (the open document is left as it is). */
   | { type: 'convert'; doc: number; request: number; to: Format; title?: string; /** A locked PDF as it opens, not locked again (to print). */ unlocked?: boolean }
   /** The open picture's own file, without the shapes drawn over it. */
@@ -441,6 +445,10 @@ export interface TextMark {
 export interface LayoutTimings {
   /** Reading and parsing the file. */
   read: number;
+  /** Waiting for the pictures and notes it embeds. */
+  embeds: number;
+  /** Waiting to hear from its room. */
+  room: number;
   /** Loading font metrics. */
   fonts: number;
   body: number;
@@ -601,7 +609,8 @@ export type FromWorker =
   | { type: 'book'; doc: number; key: string }
   | ({ type: 'layout'; doc: number } & LayoutUpdate)
   /** The first full layout finished. */
-  | { type: 'done'; doc: number; pages: number; timings: LayoutTimings }
+  /** `fromRoom`: it is what the others editing it have, rather than the file given. */
+  | { type: 'done'; doc: number; pages: number; timings: LayoutTimings; fromRoom?: boolean }
   | ({ type: 'selection'; doc: number } & SelectionUpdate)
   /** The selected text as HTML (`text` is the plain text it was made from, to match it with the selection), for copy. */
   | { type: 'selectionHtml'; doc: number; /** The selection it is for (`selectionKey`). */ text: string; html: string }
@@ -617,7 +626,10 @@ export type FromWorker =
   /** Collaboration status: people in the room, and edits not yet confirmed by the server. */
   /** The multiplayer room changed: who is in it, what this user may do, who saves. */
   | ({ type: 'roomState'; doc: number } & RoomState)
+  /** Its room answered once it was open, and others are editing it: it is to be opened again, with what was typed meanwhile (see `OpenAsk.typed`). */
   | { type: 'roomReplace'; doc: number }
+  /** Whether someone else holds the document isn't known yet: it can't be changed for a moment (a PDF, a picture). */
+  | { type: 'checking'; doc: number; on: boolean }
   /** A document edited one person at a time: the person holding it saved it (open it again, watching); someone takes over (save
    * what there is, then answer `roomReleased`); someone started watching (save now). */
   | { type: 'roomSaved'; doc: number; updatedAt: number }

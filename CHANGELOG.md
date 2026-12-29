@@ -2,8 +2,15 @@
 
 ## 0.71.3 - Unreleased
 
+### Changed
+
+- If you type in a document before the newest version of it has arrived from your account, and the newest version changed the same place, the newest version is kept. What you typed is in File › Version History. Changes in different paragraphs are both kept, as before.
+
 ### Fixed
 
+- A document you have opened before shows within about half a second on a slow connection. It used to wait up to 3 seconds to hear whether someone else had it open, and for as long as it took when a newer version was on its way. The newer version now goes in when it arrives. PDFs, pictures, workbooks and text files can’t be changed until then.
+- What you type just after opening a document that someone else is editing is no longer lost when the connection is slow.
+- Typing in a document just after opening it no longer makes a “(conflicted copy)” when it was changed on another computer and this one hadn’t heard of it yet.
 - When you edit a drawing inside a note or a Word document, the pointer shows the tool you picked (the pen, the pencil, a shape). It used to stay the text cursor. The Select tool shows an arrow, there and in a drawing of its own, and so does the dimmed page around the drawing, where a click finishes editing it.
 - Opening an “On this device” version of an encrypted document from File › Version History makes an encrypted document. It used to make one that wasn’t encrypted, and send it to your account that way.
 - What you make from an encrypted document is encrypted too: a live PDF copy, a book converted to a document, pages converted to a picture or drawing, audio saved as a FLAC, the captions of a sound, and a picture or drawing put in a Markdown note. These used to be saved, and sent to your account, without encryption. A live PDF copy made before you encrypted its document stays as it was and is no longer updated.

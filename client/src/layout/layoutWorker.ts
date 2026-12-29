@@ -272,8 +272,13 @@ async function showEmbeds(document: WordDocument, fonts: FontSet): Promise<void>
 }
 
 /** The most a picture added to a shared PDF may be, as the text that carries it: one change is one message to the room. */
-/** How long a document being opened waits to hear from its room before it opens anyway (the room's answer is taken when it comes). */
-const OPEN_JOIN_MS = 3000;
+/**
+ * How long a document being opened waits to hear from its room before it opens anyway (the room's answer is taken when it comes), unless
+ * the page says otherwise (`RoomOptions.wait`).
+ */
+const OPEN_JOIN_MS = 500;
+/** How long one that is edited by one person at a time (a PDF, a picture) can't be changed while its room hasn't answered: then it is edited as if it had none. */
+const WATCH_CHECK_MS = 3000;
 
 /** A document as read from its source: the universal document (see ../formats/wdoc.ts). */
 interface Loaded {
@@ -455,6 +460,15 @@ interface CarriedRoom {
   target: { entry: OpenDocument };
   clientId: string;
   netDoc: string | null;
+}
+
+/** A room joined, and its answer that someone else is editing the document, on their way from one opening of it to the next (see `startLate`). */
+interface JoinedRoom {
+  net: RoomClient;
+  target: { entry: OpenDocument };
+  clientId: string;
+  docId: string;
+  start: RoomStart;
 }
 
 /**
@@ -1870,6 +1884,7 @@ class OpenDocument {
   /** Leaves the document's room (`pageGone`: the page is going away, and may be back in a moment). */
   leave(pageGone = false): void {
     this.net?.leave(pageGone);
+    this.joined?.net.leave(pageGone);
   }
 
   /**
@@ -1895,11 +1910,33 @@ class OpenDocument {
   private startLate(start: RoomStart): void {
     if (this.closed || !this.net) return;
     if (start.kind === 'own') return this.net.ready(start);
-    this.net.leave();
+    // Others are editing it: the page opens it again from the room's copy, which takes this answer as it is (`takeJoined`) rather than
+    // asking the room again. What was typed here meanwhile is put into that by the page, so nothing more may be typed into this one.
+    this.joined = { net: this.net, target: this.roomTarget!, clientId: this.clientId, docId: this.netDoc!, start };
     this.net = null;
     this.roomTarget = null;
-    // Nothing typed here yet: the page reopens the document from the room's copy instead.
-    if (!this.edited) post({ type: 'roomReplace', doc: this.doc });
+    post({ type: 'roomReplace', doc: this.doc });
+  }
+
+  /** The room's answer that came once the document was open, kept for the same document opened again in place of this one. */
+  private joined: JoinedRoom | null = null;
+
+  /** Gives that answer to the document that opens in place of this one, if it is for the same room. */
+  handOverJoined(room: RoomOptions | undefined): JoinedRoom | null {
+    const joined = this.joined;
+    if (!joined || joined.docId !== room?.docId) return null;
+    this.joined = null;
+    return joined;
+  }
+
+  /** Goes on from an answer another document of the same room was given. */
+  takeJoined(joined: JoinedRoom): RoomStart {
+    this.net = joined.net;
+    this.roomTarget = joined.target;
+    joined.target.entry = this;
+    this.clientId = joined.clientId;
+    this.netDoc = joined.docId;
+    return joined.start;
   }
 
   /**
@@ -1909,15 +1946,24 @@ class OpenDocument {
    */
   async joinWithin(room: RoomOptions, clientId: string, ms: number): Promise<RoomStart | null> {
     const joining = this.joinNetwork(room, clientId);
+    const asked = performance.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ms)));
     const first = await Promise.race([joining, late]);
     clearTimeout(timer);
     if (first !== 'late') return first;
     if (this.joining?.answered) return joining;
+    // Someone else may hold it: shown, but not changed until that is known (or for as long as it would have waited to be shown).
+    let checked: ReturnType<typeof setTimeout> | undefined;
+    if (ROOM_POLICY[roomKind(this.format)] === 'watch') {
+      this.setChecking(true);
+      checked = setTimeout(() => this.setChecking(false), Math.max(0, WATCH_CHECK_MS - (performance.now() - asked)));
+    }
     void joining.then(async (start) => {
       await this.setUp;
       if (start) this.startLate(start);
+      clearTimeout(checked);
+      this.setChecking(false);
     });
     return null;
   }
@@ -1973,9 +2019,21 @@ class OpenDocument {
   /** Opened read-only (the embeddable viewer): it can be looked at, selected, searched and copied, never changed. */
   viewOnly = false;
 
+  /** The page has a newer version of it on its way (the `hold` message): nothing is changed until that is in. */
+  held = false;
+
+  /** Whether someone else holds it isn't known yet (see joinWithin). */
+  private checking = false;
+
+  private setChecking(on: boolean): void {
+    if (this.checking === on || (on && this.closed)) return;
+    this.checking = on;
+    if (!this.closed) post({ type: 'checking', doc: this.doc, on });
+  }
+
   /** Viewers, anyone whose connection to the room is gone, and anyone watching while someone else holds the document can look but not edit; a book is read, never edited. */
   get readOnly(): boolean {
-    return this.viewOnly || this.book || (this.net !== null && (!this.net.canEdit || this.net.watching || this.net.catchingUp));
+    return this.viewOnly || this.held || this.checking || this.joined !== null || this.book || (this.net !== null && (!this.net.canEdit || this.net.watching || this.net.catchingUp));
   }
 
   /** A book (an EPUB): read as it is, never edited or written back (Convert To makes something to edit). */
@@ -2633,7 +2691,7 @@ class OpenDocument {
     if (!loaded.document || loaded.lens !== this.format) return false;
     if (loaded.lens === 'md') await showEmbeds(loaded.document, fonts);
     await session.ensureFor(loaded.document);
-    if (this.closed || this.editor !== editor) return false;
+    if (this.closed || this.editor !== editor || (this.shared && changes === undefined)) return false;
     if (this.typedAt !== typed || this.waiting || (changes !== undefined && this.changes !== changes)) return 'typed';
     // The document's properties (title, author, when it was modified) aren't laid out, and a file may not keep them all: a save here
     // sets "modified", which a Markdown file has nowhere to put. Compared, they would make every outside change to a document edited
@@ -3678,6 +3736,8 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
   // The same picture or drawing, changed: it keeps its room (when alone in it) rather than leaving and joining again.
   const carried = keepRoom && !readOnly ? (replaced.at(-1)?.handOverRoom() ?? null) : null;
   const left = again ? (replaced.at(-1)?.shownBefore() ?? null) : null;
+  // The same document, opened again as its room answered late: it goes on from that answer.
+  const joined = replaced.at(-1)?.handOverJoined(requestedRoom) ?? null;
   for (const entry of replaced) drop(entry);
   const entry = new OpenDocument(doc);
   entry.viewOnly = readOnly;
@@ -3688,6 +3748,9 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
   if (carried) entry.takeRoom(carried);
   // It could not keep it (it was being handed over): the page joins again once the document is next saved.
   else if (keepRoom) post({ type: 'roomGone', doc });
+  const joinedStart = joined && entry.takeJoined(joined);
+  let roomMs = 0;
+  let embedsMs = 0;
   try {
     const fonts = await fontsReady;
     const t0 = performance.now();
@@ -3697,7 +3760,9 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     if (entry.closed) return;
     // In a room the first person's embeds go to the others with the document (a picture's bytes are in the file the room starts from).
     if (loaded.document && loaded.lens === 'md') {
+      const asked = performance.now();
       await showEmbeds(loaded.document, fonts);
+      embedsMs = performance.now() - asked;
       if (entry.closed) return;
     }
     entry.format = loaded.lens;
@@ -3715,7 +3780,9 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
       let source = loaded;
       let start: RoomStart | null = null;
       if (pdfRoom) {
-        start = await entry.joinWithin(pdfRoom, pdfClient, OPEN_JOIN_MS);
+        const asked = performance.now();
+        start = await entry.joinWithin(pdfRoom, pdfClient, pdfRoom.wait ?? OPEN_JOIN_MS);
+        roomMs = performance.now() - asked;
         if (entry.closed) return;
         if (start?.kind === 'room') {
           source = await load({ kind: 'wdoc', name: loaded.name, bytes: start.bytes.slice().buffer }, fonts);
@@ -3723,7 +3790,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
           if (entry.closed) return;
         }
       }
-      return await openPdf(entry, source, fonts, t0, { start, client: pdfClient, ...(carried && { version: version ?? null }) });
+      return await openPdf(entry, source, fonts, t0, { start, client: pdfClient, roomMs, ...(carried && { version: version ?? null }) });
     }
     // A PDF edited as anything else is reflowed into a flowing document the first time.
     let document = loaded.document ?? (await reflow(loaded.original!, loaded.extensions, async () => editFontsFor(await fonts)));
@@ -3733,7 +3800,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     const room = carried ? undefined : requestedRoom;
     const readMs = performance.now() - t0;
     if (entry.closed) return;
-    const clientId = carried?.clientId ?? crypto.randomUUID().slice(0, 8);
+    const clientId = (carried ?? joined)?.clientId ?? crypto.randomUUID().slice(0, 8);
     // The room's document says what everyone edits it as (a person who joined by a link starts from a blank Word one).
     const adopt = async (shared: { lens: Format; origin: Format; extensions: Extensions }, from: WordDocument): Promise<void> => {
       entry.format = shared.lens;
@@ -3742,7 +3809,9 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     };
     let start: RoomStart | null = null;
     if (room) {
-      start = await entry.joinWithin(room, clientId, OPEN_JOIN_MS);
+      const asked = performance.now();
+      start = joinedStart ?? (await entry.joinWithin(room, clientId, room.wait ?? OPEN_JOIN_MS));
+      roomMs = performance.now() - asked;
       if (entry.closed) return;
       if (start?.kind === 'room') {
         if (layered) {
@@ -3804,7 +3873,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     if (entry.vectorLayers) entry.postVector(true);
     await entry.pump();
     if (entry.closed) return;
-    post({ type: 'done', doc, pages: session.pages.length, timings: { read: readMs, ...session.timings } });
+    post({ type: 'done', doc, pages: session.pages.length, timings: { read: readMs - embedsMs, embeds: embedsMs, room: roomMs, ...session.timings }, ...(start?.kind === 'room' && { fromRoom: true }) });
   } catch (e) {
     if (entry.closed) return;
     console.error(e);
@@ -3821,7 +3890,7 @@ async function openPdf(
   source: Loaded,
   fonts: FontSet,
   t0: number,
-  options: { start: RoomStart | null; client: string; /** Opened again in place of itself (see `open`): the version it is. */ version?: number | null },
+  options: { start: RoomStart | null; client: string; roomMs: number; /** Opened again in place of itself (see `open`): the version it is. */ version?: number | null },
 ): Promise<void> {
   const { openPdfView, PdfAnnotator } = await import('../formats/handlers/pdf.ts');
   const view = await openPdfView(source.original!, fonts, { annotations: source.extensions.pdf?.annotations, fields: source.extensions.pdf?.fields, edits: source.extensions.pdf?.edits, editFonts: await editFontsFor(fonts) });
@@ -3843,7 +3912,7 @@ async function openPdf(
   post({ type: 'opened', doc: entry.doc, name: source.name, format: 'pdf', annotating: true, outdated: !!source.document && !source.pagesCurrent });
   const bodyMs = await entry.pumpPdf();
   if (entry.closed) return;
-  post({ type: 'done', doc: entry.doc, pages: view.pageCount, timings: { read: readMs, fonts: 0, body: bodyMs, headers: 0 } });
+  post({ type: 'done', doc: entry.doc, pages: view.pageCount, timings: { read: readMs - options.roomMs, embeds: 0, room: options.roomMs, fonts: 0, body: bodyMs, headers: 0 } });
 }
 
 async function media(doc: number, request: number, part: string): Promise<void> {
@@ -3877,12 +3946,13 @@ function currentExtensions(open: OpenDocument): Extensions {
 const now = (): string => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 
 /** The whole open document as a .wdoc, to be edited as `lens` (default: as now) when next opened. */
-async function save(doc: number, request: number, lens?: Format): Promise<void> {
+async function save(doc: number, request: number, lens?: Format, caughtUp = false): Promise<void> {
   const open = openDoc(doc);
   try {
     // Asked for while the document was loading, or with commands still to run: once they have.
     const turn = open?.doc === doc ? open.turn() : null;
     if (turn) await turn;
+    if (caughtUp && !(await (open?.net?.caughtUp ?? true))) throw new Error('its room was lost');
     taskLog.begin('save');
     if (open?.doc !== doc || (!open.document && !open.original)) throw new Error(t('app.documentNotOpen'));
     // Pictures others added that haven't been needed yet are brought in, so the file holds them all.
@@ -4165,6 +4235,9 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
     case 'leaveRoom':
       if (target) target.leaveRoom();
       break;
+    case 'hold':
+      if (target) target.held = message.on;
+      break;
     case 'close':
       for (const entry of docsFor(message.doc)) drop(entry);
       break;
@@ -4286,7 +4359,7 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       if (target) target.putDrawing(message.svg, new Uint8Array(message.png), message.width, message.height, message.description, message.replace);
       break;
     case 'save':
-      void save(message.doc, message.request, message.lens);
+      void save(message.doc, message.request, message.lens, message.caughtUp);
       break;
     case 'restoreUndo':
       if (target) target.restoreUndo(message.undo);

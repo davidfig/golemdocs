@@ -189,10 +189,25 @@ export class LibraryStore {
    * that one is: whoever waits for it reads a list at least as new as the one they asked for.
    */
   refresh(): Promise<void> {
-    const listing = this.list(++this.listings);
+    const number = ++this.listings;
+    this.askedAt = performance.now();
+    this.underWay = true;
+    const listing = this.list(number).finally(() => {
+      if (number === this.listings) this.underWay = false;
+    });
     this.latest = listing;
     return listing;
   }
+
+  /** Resolves once a listing asked for within the last `ms` is in: the one under way, or a new one if there is none. */
+  recent(ms: number): Promise<void> {
+    if (this.underWay) return this.latest!;
+    return performance.now() - this.askedAt < ms ? Promise.resolve() : this.refresh();
+  }
+
+  /** When the newest listing was asked for, and whether it is still on its way. */
+  private askedAt = -Infinity;
+  private underWay = false;
 
   /** How many listings were asked for, and the newest one: an older one overtaken by it waits for it. */
   private listings = 0;

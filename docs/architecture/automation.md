@@ -24,6 +24,7 @@ It lives in `client/src/automation.ts` and is installed by `main.ts` at start-up
 | `golem.selection()` | The selected text and the caret |
 | `golem.dialogs()` | The open dialogs and in-document cards (`dialog[open]`, `role="dialog"`): title, `modal`, fields (accessible name, type or role, value, checked), buttons, and `messages` (what its alert or status lines say, such as a value refused) |
 | `golem.waitIdle(timeoutMs?)` | Resolves once the document is loaded, the worker has handled every message sent so far, and two frames are drawn |
+| `golem.openTimes()` | The last 50 opens on this device: kind, size, ms until shown, and what each waited for (`openTimes.ts`) |
 
 ## How it works
 

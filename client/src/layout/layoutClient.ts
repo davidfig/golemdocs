@@ -27,7 +27,8 @@ export interface DocumentListener {
   /** The document is a book: `key` is what its reading place is kept under. */
   book?(key: string): void;
   /** The first full layout finished. */
-  done(pages: number, timings: LayoutTimings): void;
+  /** `fromRoom`: what opened is what the others editing it have, rather than the file given. */
+  done(pages: number, timings: LayoutTimings, fromRoom: boolean): void;
   /** An edit made, for the page to keep until a save holds it (see storage/editJournal.ts). */
   journal?(seq: number, ops: Operation[] | null): void;
   selection(update: SelectionUpdate): void;
@@ -36,6 +37,8 @@ export interface DocumentListener {
   roomState(state: RoomState): void;
   /** The room has its own copy of the document, and nothing typed here yet: reopen from the room. */
   roomReplace(): void;
+  /** Whether someone else holds the document isn't known yet: it can't be changed for a moment. */
+  checking?(on: boolean): void;
   /** The document has no room after all (it could not be joined, or was lost while alone in it). */
   roomGone(): void;
   /** A document edited one person at a time: the holder saved it (watching: open it again). */
@@ -248,6 +251,11 @@ export class LayoutChannel {
     this.connection.send({ type: 'leaveRoom', doc: this.doc });
   }
 
+  /** Nothing in the open document may be changed (a newer version of it is on its way), or it may again. */
+  hold(on: boolean): void {
+    this.connection.send({ type: 'hold', doc: this.doc, on });
+  }
+
   /** The page is going away: leave the document's collaboration room. */
   leave(): void {
     if (this.doc > 0) this.connection.send({ type: 'leave', doc: this.doc });
@@ -406,11 +414,11 @@ export class LayoutChannel {
     this.connection.send({ type: 'restoreUndo', doc: this.doc, undo });
   }
 
-  /** `save`, and how many changes the open document had had then (for a live block update made from it, `refresh`). */
-  snapshot(): Promise<{ bytes: Uint8Array; changes: number }> {
+  /** `save`, and how many changes the open document had had then (for a live block update made from it, `refresh`). `caughtUp`: once it has all its room has. */
+  snapshot(caughtUp = false): Promise<{ bytes: Uint8Array; changes: number }> {
     const doc = this.doc;
     return this.connection.ask(
-      (request) => ({ type: 'save', doc, request }),
+      (request) => ({ type: 'save', doc, request, ...(caughtUp && { caughtUp }) }),
       (answer) => {
         const saved = answer as Extract<Answer, { type: 'saved' }>;
         if (!saved.bytes) throw new Error(saved.error ?? t('app.documentNotOpen'));
@@ -537,7 +545,7 @@ export class LayoutChannel {
         this.listener.journal?.(message.seq, message.ops);
         break;
       case 'done':
-        this.listener.done(message.pages, message.timings);
+        this.listener.done(message.pages, message.timings, !!message.fromRoom);
         break;
       case 'selection':
         this.listener.selection(message);
@@ -547,6 +555,9 @@ export class LayoutChannel {
         break;
       case 'roomReplace':
         this.listener.roomReplace();
+        break;
+      case 'checking':
+        this.listener.checking?.(message.on);
         break;
       case 'roomGone':
         this.listener.roomGone();

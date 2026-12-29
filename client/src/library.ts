@@ -331,6 +331,54 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
   return made;
 }
 
+interface UnderWay {
+  updatedAt?: number;
+  bytes: Promise<ArrayBuffer>;
+  listeners: Set<(share: number) => void>;
+  /** When something last came of it (`performance.now()`). */
+  heard: number;
+}
+
+/** Downloads under way, by document: one version is fetched once, whoever wants it (the vault sync and an open of it, say). */
+const underWay = new Map<string, UnderWay>();
+/** Nothing has come of a download for this long: it has stalled, and isn't waited for by anyone new. */
+export const STALLED_MS = 20_000;
+
+/** The download of this version that is under way, if something still comes of it. (One of a version that isn't known may be of an older one.) */
+function comingNow(cloud: { id: string; updatedAt?: number }): UnderWay | null {
+  const have = underWay.get(cloud.id);
+  return have && cloud.updatedAt !== undefined && have.updatedAt === cloud.updatedAt && performance.now() - have.heard < STALLED_MS ? have : null;
+}
+
+/** When something last came of the download of a document that is under way: null when there is none. */
+export const downloadHeard = (id: string): number | null => underWay.get(id)?.heard ?? null;
+
+/** Downloads this version of a document, or joins the download of it that is already under way. Each caller has bytes of its own. */
+export function downloadOnce(cloud: { id: string; updatedAt?: number }, onProgress?: (share: number) => void): Promise<ArrayBuffer> {
+  const have = comingNow(cloud);
+  if (have) {
+    if (onProgress) have.listeners.add(onProgress);
+    return have.bytes.then((bytes) => bytes.slice(0));
+  }
+  const listeners = new Set(onProgress ? [onProgress] : []);
+  const heard = () => void (entry.heard = performance.now());
+  const bytes = downloadDocument(cloud.id, (share) => listeners.forEach((listener) => listener(share)), heard);
+  const entry: UnderWay = { updatedAt: cloud.updatedAt, bytes, listeners, heard: performance.now() };
+  underWay.set(cloud.id, entry);
+  const over = () => {
+    if (underWay.get(cloud.id) === entry) underWay.delete(cloud.id);
+  };
+  bytes.then(over, over);
+  return bytes.then((all) => all.slice(0));
+}
+
+/** The download of this version for an open: one under way (started ahead of it, say), one that has come already, or a new one. */
+export function downloadToOpen(cloud: { id: string; updatedAt?: number }, onProgress?: (share: number) => void): Promise<ArrayBuffer> {
+  const ahead = takePrefetched(cloud);
+  // (One that is under way and has stalled is neither: it is asked for again.)
+  return ahead && !underWay.has(cloud.id) ? ahead : downloadOnce(cloud, onProgress);
+}
+
 /** Downloads started ahead of an open (the pointer is on the document), by id; each is good for a short while. */
 const prefetched = new Map<string, { updatedAt?: number; bytes: Promise<ArrayBuffer>; at: number }>();
 const PREFETCH_TTL_MS = 30_000;
@@ -341,7 +389,7 @@ export function prefetchFromCloud(cloud: { id: string; updatedAt?: number }): vo
   const now = Date.now();
   const have = prefetched.get(cloud.id);
   if (have && have.updatedAt === cloud.updatedAt && now - have.at < PREFETCH_TTL_MS) return;
-  const bytes = downloadDocument(cloud.id);
+  const bytes = downloadOnce(cloud);
   bytes.catch(() => prefetched.delete(cloud.id)); // a failed one is not reused; opening asks again
   prefetched.delete(cloud.id);
   prefetched.set(cloud.id, { updatedAt: cloud.updatedAt, bytes, at: now });
@@ -448,9 +496,10 @@ export function cloudAtLeast(listed: CloudRef | null | undefined, fallback: Clou
  * Makes the cloud document available as a browser copy, unless that would discard unsynced edits.
  * When the caller knows the cloud copy's `updatedAt` and it's the one the browser copy already
  * has, nothing is downloaded. With `progress`, the share of a download received is reported as it comes. With `early` a download is returned as soon as it arrives, while its browser copy is written (chunked,
- * hashed, stored: seconds for a big file) in the background as `stored`: the caller opens the bytes without waiting for it.
+ * hashed, stored: seconds for a big file) in the background as `stored`: the caller opens the bytes without waiting for it. `coming`: its
+ * download, when the caller has begun it.
  */
-export async function openFromCloud(cloud: { id: string; name: string; updatedAt?: number; wrappedKey?: string }, owner?: string, options: { early?: boolean; progress?: (share: number) => void } = {}): Promise<OpenedFromCloud> {
+export async function openFromCloud(cloud: { id: string; name: string; updatedAt?: number; wrappedKey?: string }, owner?: string, options: { early?: boolean; progress?: (share: number) => void; coming?: Promise<ArrayBuffer> } = {}): Promise<OpenedFromCloud> {
   let linked: SavedInfo | undefined;
   /** The copy here, if it is the one to open: it has changes the account hasn't got, or this version, or a newer one (for a listing from before it was saved or encrypted here). */
   const copyHere = async (again = false): Promise<OpenedFromCloud | null> => {
@@ -469,7 +518,7 @@ export async function openFromCloud(cloud: { id: string; name: string; updatedAt
   if (have) return have;
   let bytes: ArrayBuffer;
   try {
-    bytes = await (takePrefetched(cloud) ?? downloadDocument(cloud.id, options.progress));
+    bytes = await (options.coming ?? downloadToOpen(cloud, options.progress));
   } catch (error) {
     // Offline: the copy this browser has is better than nothing.
     const saved = linked && !(error instanceof CloudError) ? await getSaved(linked.id) : null;

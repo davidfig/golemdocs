@@ -137,10 +137,12 @@ export function documentUrl(id: string): string {
  * The document's .docx bytes. With `onProgress` the body is read as it arrives and the share received is reported (only when the
  * size is known: a compressed response's length is not the length of what it holds).
  */
-export async function downloadDocument(id: string, onProgress?: (share: number) => void): Promise<ArrayBuffer> {
+/** `heard`: called whenever something of it comes, also when its length isn't known (no share can be said then). */
+export async function downloadDocument(id: string, onProgress?: (share: number) => void, heard?: () => void): Promise<ArrayBuffer> {
   const response = await check(await send(documentUrl(id)));
   const total = response.headers.has('content-encoding') ? 0 : Number(response.headers.get('content-length'));
-  if (!onProgress || !response.body || !(total > 0)) return response.arrayBuffer();
+  heard?.();
+  if (!response.body || !(heard || (onProgress && total > 0))) return response.arrayBuffer();
   const parts: Uint8Array[] = [];
   let received = 0;
   const reader = response.body.getReader();
@@ -149,7 +151,8 @@ export async function downloadDocument(id: string, onProgress?: (share: number) 
     if (done) break;
     parts.push(value);
     received += value.length;
-    onProgress(Math.min(1, received / total));
+    heard?.();
+    if (total > 0) onProgress?.(Math.min(1, received / total));
   }
   const bytes = new Uint8Array(received);
   let at = 0;

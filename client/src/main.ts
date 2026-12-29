@@ -4,6 +4,7 @@ import { installAutomation } from './automation.ts';
 import warAndPeaceUrl from '../../scripts/war-and-peace.txt?url';
 import { replacementFor } from '@golemdocs/editor/pattern';
 import { deskColor, onThemeChange, pagesDark, rereadTheme } from './ui/theme.ts';
+import { OpenClock, openTimes } from './openTimes.ts';
 import { FrameMonitor, debugFlags, onDebugFlagsChange } from './debug.ts';
 import { currentUser, forgetLapsedAccount, lapsedAccount, remembered, signOut as signOutOfCloud, type User } from './auth.ts';
 import { createChromeHost } from './chromeHost.ts';
@@ -27,7 +28,7 @@ import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, 
 import { isSealed, isSealedName } from '@golemdocs/ops';
 import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
-import { cloudAtLeast, conflictCopyName, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
+import { cloudAtLeast, conflictCopyName, downloadHeard, downloadToOpen, STALLED_MS, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
 import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
 import { MAX_SHOWN, RecentDocs, resolve as resolveRecent, type RecentIds } from './recentDocs.ts';
 import {
@@ -59,8 +60,12 @@ import {
   putSearchIndex,
   setSavedConversation,
   type SavedInfo,
+  addVersion,
+  getSyncedBase,
   keepVersion,
   nameVersion,
+  saveFromCloudOver,
+  saveSavedOver,
 } from './storage/local.ts';
 import { folderContents, folderOf, folderPath, resolveFolder, type Folder } from './folders.ts';
 import { isBuiltin } from './live/builtinAddress.ts';
@@ -147,7 +152,7 @@ import { SpellMenu } from './ui/spellMenu.ts';
 import { ThesaurusDialog } from './ui/thesaurusDialog.ts';
 import { loadIgnored, saveIgnored, withIgnored } from './spelling/ignored.ts';
 import { makeDocumentPane } from './session/documentPaneDom.ts';
-import { DocumentSession, noDocument, type EditedPicture, type Jump, type Making, type OpenAsk, type OpenDocument, type SharedState } from './session/documentSession.ts';
+import { DocumentSession, noDocument, type EditedPicture, type Jump, type Making, type OpenAsk, type OpenDocument, type SharedState, type TypedEarly } from './session/documentSession.ts';
 import { showColumnsDialog } from './ui/columnsDialog.ts';
 import { showParagraphDialog } from './ui/paragraphDialog.ts';
 import { showPageSetupDialog } from './ui/pageSetupDialog.ts';
@@ -663,7 +668,7 @@ let editsSent = 0;
 let footerDue = 0;
 let footerEdits = 0;
 /** How long the current document took to open, ms. */
-let loadTimes: { pages: number; glyphs: number; firstPage: number; total: number; read: number; fonts: number; body: number; headers: number } | null = null;
+let loadTimes: { pages: number; glyphs: number; firstPage: number; total: number; read: number; embeds: number; room: number; fonts: number; body: number; headers: number } | null = null;
 /**
  * The source `openSource` was last asked for in each pane (its session's id), until an open begins there: what is on its way, for the checks
  * that skip opening again what is open or about to be. What the open is for travels with it, as `OpenOptions.ask`.
@@ -983,7 +988,31 @@ function stayHere(): void {
   newAsk();
   nextOpen(); // its editor may be on its way already
   loadingScreen.hide();
+  onTheWay.delete(session.id);
+  openAgainIfWaiting(session);
 }
+
+/**
+ * What was to take the place of the document in `s` isn't coming, so that stays. It may have been about to be opened again itself, and
+ * can't be changed until it is: a newer version of it came, or its room answered that others are editing it.
+ */
+function openAgainIfWaiting(s: DocumentSession | undefined): void {
+  const doc = s?.doc;
+  if (!s || !doc || !(doc.roomHas || doc.reopen)) return;
+  // Once what gave up is done; and not again and again if it can't be opened.
+  const tries = (doc.roomTries = (doc.roomTries ?? 0) + 1);
+  if (tries > 5) return;
+  window.setTimeout(() => {
+    if (sessionShowing(doc) !== s) return;
+    if (doc.roomHas) void openFromRoom(s);
+    else if (doc.behind) void openStored(doc, 'same'); // (or 'changed', if that is why it is behind: it keeps that)
+  }, (tries - 1) * 3000);
+}
+
+/** The panes a document is on its way to (read, or downloaded), until it opens or won't. */
+const onTheWay = new Set<string>();
+/** Whether something else is on its way to the pane of `s`: what the person asked for there isn't given up for opening again what it shows. */
+const opensNext = (s: DocumentSession): boolean => newPending(s.id) || onTheWay.has(s.id);
 
 /** For an open that waits for something first: says whether it is still the latest one asked for in its pane. */
 function openTicket(pane = session.id): () => boolean {
@@ -1015,7 +1044,10 @@ function giveBack(was: string): void {
 
 /** What was on its way to a pane won't open: its loading screen goes, whichever pane has the keyboard now. */
 function uncover(pane: string): void {
-  paneSessions.get(pane)?.editors.loading?.hide();
+  const s = paneSessions.get(pane);
+  s?.editors.loading?.hide();
+  onTheWay.delete(pane);
+  openAgainIfWaiting(s);
 }
 
 /** What was on its way to a pane was given up (its password not given, say): asked for again, it opens. Not if something else is on its way by now. */
@@ -1053,11 +1085,13 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   const sniffed = source.kind === 'image' ? sniffedPictureKind(source.bytes) : null;
   const name = sniffed ? pictureFileName(named, sniffed) : named;
   saveIfEdited(); // the worker is asked for the bytes now, before it switches documents
+  keepEarly(session.doc);
   rememberView();
   if (session.loaded && session.view.cameraPlaced && reflowing() && !editorHolds(session)) session.view.readFlowAt(session.view.camera.zoom);
   closeBook();
   const ask = options.ask ?? { key: null };
   openingKeys.delete(session.id);
+  onTheWay.delete(session.id);
   const key = viewMemoryKey(options.localId, ask.key);
   session.view.pendingView = (key && loadView(key)) || (ask.key && loadView(ask.key)) || null;
   commandsAtOpen = commandsSent;
@@ -1195,7 +1229,38 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   drawLayer.unbind();
   drawLayer.setBase(null);
   session.baseFor = null;
+  // (Used once: what opens in place of this document reads its copy again.)
+  const { read, older, downloaded } = ask;
+  delete ask.read;
+  delete ask.older;
+  delete ask.downloaded;
+  if (older) opening.olderEdits = true;
+  if (isHeld(opening.localId)) opening.heldFor = opening.localId!;
+  if (from) opening.early = ask.typed?.mine;
+  if (read && opening.localId) {
+    opening.from = read.cloudUpdatedAt;
+    // Before anything typed into it is sent: what is typed until its room answers may have to be put into what the others have (`openFromRoom`).
+    if (read.cloudUpdatedAt !== undefined) {
+      const id = opening.localId;
+      opening.agreed = ask.unsent ? Promise.resolve(ask.unsent.base) : downloaded ? downloaded.then(() => agreedVersion(id)) : agreedVersion(id);
+    }
+    void stillThatCopy(opening, read);
+    // (One just downloaded is the newest.)
+    if (read.cloudUpdatedAt !== undefined && !older && !downloaded) void newerListed(opening, read.cloudUpdatedAt, read.bytes);
+  }
   return { name, opening };
+}
+
+/**
+ * A document that has just opened was read a while ago (its editor was fetched since, or its password asked for): if the account's newer
+ * version was put into its copy meanwhile, that is opened instead. What is on screen would be saved over it otherwise.
+ */
+async function stillThatCopy(doc: OpenDocument, read: { updatedAt: number; cloudUpdatedAt?: number }): Promise<void> {
+  const id = doc.localId!;
+  const now = await getSavedInfo(id).catch(() => null);
+  if (!now || now.updatedAt === read.updatedAt || (now.cloudUpdatedAt ?? 0) <= (read.cloudUpdatedAt ?? 0)) return;
+  // (One still on its way, or a merge, sees to every document open by then.)
+  if (doc.localId === id && !doc.behind && !doc.merging && !newerVersions.has(id)) await openStored(doc);
 }
 
 function open(source: DocumentSource, options: OpenOptions = {}): void {
@@ -1224,12 +1289,13 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
     const latest = openTicket();
     const sameDocument = (!!options.localId && options.localId === session.doc.localId) || (!!options.shared && options.shared.id === session.doc.shared?.id);
     const known = options.pdfPassword ?? (sameDocument ? session.doc.pdfPassword : undefined);
-    void pdfPasswordFor(source.name, source.kind, new Uint8Array(source.bytes), known, () => latest() && uncover(pane)).then(
+    void pdfPasswordFor(source.name, source.kind, new Uint8Array(source.bytes), known, () => void (latest() && paneSessions.get(pane)?.editors.loading?.hide())).then(
       (unlocked) => {
         if (!latest()) return;
         if (unlocked) open(source, { ...options, pdfChecked: true, pdfPassword: unlocked.password });
         else {
           givenUp(pane, options.ask?.key ?? null);
+          uncover(pane);
           setStatus(t('dialogs.pdfPassword.cancelled', { name: source.name }));
         }
       },
@@ -1307,7 +1373,11 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
   // The session this open makes: what the worker says of the document goes to it, whichever is shown when the answer comes.
   const s = session;
   let firstPage = 0;
+  const { clock } = opening.asked;
+  if (clock && 'bytes' in source) clock.size = source.bytes.byteLength;
   const requestedRoom = keptRoom ? undefined : networkRoom(options.cloudId ?? options.shared?.id);
+  // Someone else's has just been downloaded, and keeps no copy here to look at meanwhile: its room is waited for a little longer.
+  if (requestedRoom && options.shared) requestedRoom.wait = SHARED_ROOM_WAIT_MS;
   session.doc.roomRequested = keptRoom !== null || requestedRoom !== undefined;
   session.doc.room = keptRoom;
   showWatch();
@@ -1329,6 +1399,13 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
         opening.kind = format;
         rereadViewMode();
       } else opening.kind = format;
+      // Not what its name says (a PDF kept under a document's, say): it can't be merged with the newer version on its way after all.
+      const coming = opening.localId ? newerVersions.get(opening.localId) : undefined;
+      if (coming && !coming.held && UNMERGED_KINDS.has(format)) {
+        coming.held = true;
+        opening.heldFor = coming.localId;
+        s.channel.hold(true);
+      }
       screenReader.layer.setName(name);
       s.annotating = fixedPages;
       // A document saved by an older version as plain text (a .wdoc of the text lens): the text editor takes it from here.
@@ -1342,7 +1419,10 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (!opening.none) setStatus(t('app.layingOut', { name }));
     },
     layout(update) {
-      if (!firstPage && update.pages.length) firstPage = performance.now() - start;
+      if (!firstPage && update.pages.length) {
+        firstPage = performance.now() - start;
+        clock?.shown();
+      }
       applyLayout(update, s);
       // The first pages are the document: the rest is laid out behind them while they are looked at (the status bar counts them).
       // A book reopened at its place stays behind the loading screen until that place is laid out, rather than showing its first page and then jumping.
@@ -1351,8 +1431,12 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (update.selection) s.takeSelection(update.selection);
       if (!s.loaded && !opening.none && s === session) setStatus(t('app.layingOutPages', { name, count: s.pages.length, pages: s.pages.length.toLocaleString(getLocale()) }));
     },
-    done(count, times) {
+    done(count, times, fromRoom) {
       s.loaded = true;
+      if (clock) {
+        for (const step of ['read', 'embeds', 'room', 'fonts', 'body', 'headers'] as const) clock.add(step, times[step]);
+        if (!opening.none) clock.done(opening.kind);
+      }
       // The words it opened with, before anything is typed: where today's writing starts (wordHistory.ts).
       if (s.docWords) send({ kind: 'countWords', whole: true, footer: true }, s);
       // A book's place should have come with the last pages (or just after, when it was asked for late): if it hasn't, there is none to show.
@@ -1380,12 +1464,15 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
         s.view.pendingView = null;
       }
       const glyphs = s.pages.reduce((n, p) => n + p.glyphCount, 0);
-      loadTimes = { pages: count, glyphs, firstPage, total: performance.now() - start, read: times.read, fonts: times.fonts, body: times.body, headers: times.headers };
+      loadTimes = { pages: count, glyphs, firstPage, total: performance.now() - start, read: times.read, embeds: times.embeds, room: times.room, fonts: times.fonts, body: times.body, headers: times.headers };
       setStatus(opening.none ? t('app.nothingOpen') : t('app.ready', { name }));
-      const { jump, picture } = opening.asked;
+      const { jump, picture, typed, unsent } = opening.asked;
       opening.asked = { key: opening.asked.key };
       if (jump && jump.source === s.viewKey) goToHit(jump);
       if (picture && picture.source === s.viewKey) putEditedPicture(picture, s);
+      if (typed) void putTypedIn(s, typed);
+      // Its room answered at once, and others are editing it: the edits made here before (offline, say) go into what they have.
+      else if (fromRoom && unsent) void putTypedIn(s, { mine: unsent.mine, bases: unsent.base ? [unsent.base] : [], version: null, older: true });
       if (opening.notice) {
         setStatus(opening.notice);
         opening.notice = undefined;
@@ -1416,11 +1503,10 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       selectionHtml = { text, html };
     },
     roomReplace() {
-      const doc = s.doc;
-      if (newPending(s.id)) return; // it is being left
-      // Opened again in its own pane.
-      if (doc.localId && doc.unsavedSince === 0) void openLocal(doc.localId, { key: `local:${doc.localId}`, pane: s.id, again: 'same' });
-      else if (doc.shared && !doc.shared.dirty) void openShared(doc.shared.id, { key: `shared:${doc.shared.id}`, pane: s.id });
+      void openFromRoom(s);
+    },
+    checking(on) {
+      opening.checking = on;
     },
     roomState(state) {
       // Its pane's document, whichever pane has the keyboard.
@@ -1487,6 +1573,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       requestRender();
     },
   }, requestedRoom, keptRoom !== null, keptRoom ? options.version : undefined, options.pdfPassword, options.ask?.again);
+  if (isHeld(opening.localId)) s.channel.hold(true);
   focusInput();
 }
 
@@ -1585,6 +1672,7 @@ async function accountSaved(doc: OpenDocument, updatedAt: number): Promise<void>
   const shown = sessionShowing(doc);
   if (shown && shown !== session) return whenActive(shown, 'accountSaved', () => void accountSaved(doc, updatedAt));
   if (session.doc !== doc || !doc.localId || doc.shared || !account) return;
+  await newerVersions.get(doc.localId)?.done;
   // This browser's own save is announced too, before its answer is back: let it finish, then see whose save it was.
   await flushUploads().catch(() => {});
   const info = (await getSaved(doc.localId).catch(() => null))?.info;
@@ -1594,12 +1682,17 @@ async function accountSaved(doc: OpenDocument, updatedAt: number): Promise<void>
   // Never older than the save heard of: the listing may have been overtaken by another before it landed (see `cloudAtLeast`).
   const cloud = cloudAtLeast(library.entries.find((e) => e.local?.id === doc.localId)?.cloud, { id: info.cloudId, name: info.name, updatedAt });
   await openFromCloud(cloud, account.id).catch(() => {});
+  if (withOthers(doc.localId)) return; // someone came meanwhile
   if (!newPending() && session.doc === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openStored(doc);
 }
 
 /** Someone else holds the open document (one edited by one person at a time): says so, and is true. Also true, saying nothing, for a moment while its newest save is being opened. */
 function refuseWhileWatching(): boolean {
   const room = session.doc.room;
+  if (session.doc.heldFor || session.doc.checking) {
+    reportError(t(session.doc.heldFor ? 'app.fetchingNewer' : 'app.checkingOthers', { name: session.doc.name }), 'info');
+    return true;
+  }
   if (!room?.watching) return !!room?.catchingUp;
   reportError(room.holder?.mine ? t('room.watchingMineNoEdit') : t('room.watchingNoEdit', { name: room.holder?.name ?? '' }));
   return true;
@@ -1643,6 +1736,7 @@ function roomGone(doc: OpenDocument): void {
   if (!s) return;
   doc.room = null;
   doc.roomRequested = false;
+  if (doc.localId && account) doc.agreed ??= agreedVersion(doc.localId);
   s.editors.pointers?.update([]);
   requestRender();
   // What the window shows is the active document's.
@@ -1673,6 +1767,8 @@ function roomStateChanged(state: RoomState, s: DocumentSession = session): void 
   const shown = s === session;
   const was = doc.room;
   doc.room = state;
+  doc.agreed = undefined; // only until its room answers, or once it is lost (`roomGone`)
+  if (state.mode === 'shared') doc.openedFrom = doc.sentAlone = undefined;
   if (state.mode === 'shared') doc.journal?.clear(); // the room holds the edits now
   // What the others typed is in it, whatever this browser's copy was: never taken for a new document's blank.
   if (state.mode === 'shared') {
@@ -1824,7 +1920,7 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
     view: () => (text.editor === view ? view : null),
     changed: (state) => {
       if (shown().doc !== doc) return;
-      view.readOnly = state.role === 'viewer';
+      view.readOnly = state.role === 'viewer' || isHeld(doc.localId);
       roomStateChanged(state, shown());
     },
     remoteEdit: () => {
@@ -1844,10 +1940,29 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
     const start = await handle.client.join();
     if (shown().doc !== doc || text.editor !== view) return handle.client.leave();
     // Others are editing: the room's file is the one to open (as UTF-8: a room keeps it so whatever the file was).
-    if (start.kind === 'room') text.open(text.fileName, start.bytes, { encoding: 'utf-8', bom: false, original: null });
+    let replaced = false;
+    if (start.kind === 'room') {
+      // What was typed before the room was heard from gives way to the room's text, and is kept (`keepReplaced`): all of it, so nothing more is typed meanwhile.
+      view.readOnly = true;
+      const info = doc.localId ? await getSavedInfo(doc.localId).catch(() => null) : null;
+      const mine = doc.unsavedSince || doc.changed || doc.olderEdits || (info && hasUnsentEdits(info)) ? text.snapshot() : null;
+      // Unless the others have it already: it was sent since, say.
+      const has = (bytes: Uint8Array) => new TextDecoder().decode(toUtf8WithEncoding(bytes).bytes).split(/\r?\n/);
+      const theirs = new Set(has(start.bytes));
+      if (mine && !has(mine).every((line) => !line || theirs.has(line)) && shown().doc === doc && text.editor === view) {
+        await keepReplaced(doc, mine, null, !!doc.olderEdits);
+        replaced = true;
+      }
+      if (shown().doc !== doc || text.editor !== view) return handle.client.leave();
+      if (doc.shared) doc.shared.dirty = false;
+      text.open(text.fileName, start.bytes, { encoding: 'utf-8', bom: false, original: null });
+      view.readOnly = doc.shared?.role === 'viewer';
+    }
     handle.client.ready(start);
+    if (replaced && doc.localId) documentEdited(shown()); // the copy here is the room's text from now on
   } catch {
     // No room to be had: the file is edited alone, and saved as usual.
+    if (shown().doc === doc) view.readOnly = doc.shared?.role === 'viewer' || isHeld(doc.localId);
     handle.client.leave();
     if (shown().textRoomHandle === handle) shown().textRoomHandle = null;
     doc.roomRequested = false;
@@ -1866,6 +1981,8 @@ const guestName = (): string => t('app.guestName', { number: guestNumber });
 function networkRoom(cloudId: string | undefined): RoomOptions | undefined {
   // An encrypted document never has a room: the server would read the edits it orders (docs/encrypted-folders.md).
   if (!cloudId || !account || encryptedDocumentKey(cloudId) || session.doc.encrypted) return undefined;
+  // Shown while a newer version is on its way: joined once that is in, or whoever comes there would be given the older one.
+  if ([...newerVersions.values()].some((n) => n.cloud.id === cloudId)) return undefined;
   return { docId: cloudId, user: account.name ?? account.email ?? guestName(), color: userColor };
 }
 
@@ -2220,7 +2337,7 @@ function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', 
   // are the first pane's; what another pane has open is remembered for it on this device, and opened in it again after a restart.
   const pane = what.pane ?? session.id;
   const first = pane === firstSession().id;
-  const ask: OpenAsk = { ...what, pane, key: source };
+  const ask: OpenAsk = { ...what, pane, key: source, clock: new OpenClock() };
   // The open document opened again in place of itself (its room is back, say) is nothing new, and stays in view.
   const same = !!paneSessions.get(pane)?.doc.localId && source === `local:${paneSessions.get(pane)!.doc.localId}`;
   if (!same) newAsk(pane);
@@ -2306,6 +2423,7 @@ let savesInFlight = 0;
 /** The document was edited: it is saved once editing pauses. */
 function documentEdited(s: DocumentSession = session): void {
   s.doc.blank = false;
+  s.doc.changed = true;
   saveSoon(s);
 }
 
@@ -2423,6 +2541,8 @@ function sendShared(doc: OpenDocument, shared: SharedState, asked: Promise<Uint8
         putDocInCatalogue(await saveDocument(shared.id, bytes));
         shared.known = undefined;
       }
+      if (doc.room?.mode === 'solo') doc.openedFrom = bytes;
+      else if (!doc.room) doc.sentAlone = bytes;
       library.refreshSoon();
       // Without a room (it could not be reached when the document opened): try it again now the account answers.
       joinRoomOf(doc, shared.id);
@@ -3051,6 +3171,8 @@ const readyWaiters: { before: OpenDocument | null; resolve: () => void }[] = [];
 function documentReady(): void {
   // (A drawing's editor is still to come: see `showDrawing`.)
   for (const s of sessions()) if (s.loaded && !isDrawing(s)) settle(s.doc);
+  // (A document of the layout worker is timed in its `done`, with what the worker waited for.)
+  session.doc.asked.clock?.done(session.doc.kind);
   for (const waiter of readyWaiters.filter((w) => w.before !== session.doc)) {
     readyWaiters.splice(readyWaiters.indexOf(waiter), 1);
     waiter.resolve();
@@ -3152,7 +3274,9 @@ function scheduleUpload(id: string, delay?: number): void {
 }
 
 /** Uploads everything waiting, now. Resolves once they have all gone (or can't, for now). */
-function flushUploads(): Promise<void> {
+async function flushUploads(): Promise<void> {
+  // One just opened, that may turn out to have a newer version in the account, has a moment to hear of it.
+  if (listAwaited.size) await inTime(Promise.all([...listAwaited.values()].flatMap((waits) => [...waits])), 5_000);
   return uploads.flush();
 }
 
@@ -3188,6 +3312,8 @@ async function upload(id: string): Promise<void> {
   // and would refuse this upload (423). It is uploaded from here again once the room is down to one session.
   // An offline room was a shared one (a room lost while alone is let go of), as in roomStateChanged.
   if (openDocuments().some((d) => d.localId === id && d.room && d.room.mode !== 'solo')) return;
+  // Typed while a newer version is on its way: sent once the two are put together (`followNewer`).
+  if (newerVersions.has(id) || listAwaited.has(id)) return;
   const before = library.local.find((d) => d.id === id)?.name;
   // A rename from a list still on its way goes first, or it could reach the account after this one's name and undo it.
   if (kept?.cloudId) await inNameTurn(kept.cloudId, async () => {});
@@ -3244,6 +3370,9 @@ let mergesStored = 0;
 const MERGE_WAIT_MS = 5_000;
 
 const withId = (localId: string): OpenDocument[] => openDocuments().filter((doc) => doc.localId === localId);
+
+/** Whether the document is open in a room with others in it, or about to be (`openFromRoom`): it has the newest there is, and nothing of the account's or the copy's goes into it. */
+const withOthers = (localId: string): boolean => withId(localId).some((doc) => doc.roomHas || (doc.room && doc.room.mode !== 'solo'));
 
 function beginMerge(localId: string): Merge {
   let resolve!: () => void;
@@ -3308,42 +3437,63 @@ const mergeHost: MergeHost = {
       // What is on screen is behind until it is put in (`refreshFromStore`), or opened again.
       for (const shown of [...others, ...(putIn ? [doc!] : [])]) shown.behind = {};
       if (!putIn || !doc) return true;
-      let before = mine;
-      let next = merged;
-      for (let attempt = 0; attempt < 3 && sessionShowing(doc); attempt++) {
-        if (doc.unsavedSince === 0) {
-          const put = await refreshFromStore(doc);
-          // In, in place: anything typed from now on is on top of the merge.
-          if (put === true) return true;
-          // It can't be put in place (a text file in its own editor, say): opened again, nothing being unsaved.
-          if (put === false && doc.unsavedSince === 0) {
-            merge.end();
-            await openStored(doc);
-            return true;
-          }
-        }
-        // Typed meanwhile: what is on screen is `before` plus that typing, without the account's changes. Merge it in too.
-        const shown = sessionShowing(doc);
-        if (!shown) return true; // closed: what was typed is saved as a conflicted copy (`behind`)
-        doc.unsavedSince = 0; // what is typed from here on isn't in the bytes asked for
-        const onScreen = await shown.channel.save();
-        const { mergeStored } = await import('./formats/merge.ts');
-        const again = await mergeStored(before, onScreen, next);
-        if (!again) return await keepTyping(doc, onScreen, merge);
-        await saveSaved({ id: localId, name: doc.name, bytes: again });
-        before = onScreen;
-        next = again;
-      }
-      const shown = sessionShowing(doc);
-      if (!shown) return true;
-      doc.unsavedSince = 0;
-      return await keepTyping(doc, await shown.channel.save(), merge);
+      return await putOnScreen(doc, merge, mine, merged, (typed) => keepTyping(doc, typed, merge));
     } finally {
       merge.end();
       for (const other of others) void openStored(other, 'same');
     }
   },
 };
+
+/**
+ * Puts what is stored of the open document now (`next`) into it, during `merge`: in place, or by opening it again. `before`: what was on
+ * screen when that was made. What is typed meanwhile is merged in too; when it can't be, `conflicted` is given what is on screen.
+ */
+async function putOnScreen(doc: OpenDocument, merge: Merge, before: Uint8Array, next: Uint8Array, conflicted: (onScreen: Uint8Array) => Promise<boolean>): Promise<boolean> {
+  const localId = doc.localId!;
+  let taken = 0;
+  /** What is on screen, which counts as saved from here on: what is typed next isn't in it. */
+  const take = (s: DocumentSession): Promise<Uint8Array> => {
+    taken = doc.unsavedSince || taken || performance.now();
+    doc.unsavedSince = 0;
+    return onScreen(s);
+  };
+  try {
+    for (let attempt = 0; attempt < 3 && sessionShowing(doc); attempt++) {
+      if (doc.unsavedSince === 0) {
+        const put = await refreshFromStore(doc);
+        // In, in place: anything typed from now on is on top of the merge.
+        if (put === true) return true;
+        // It can't be put in place (a text file in its own editor, say): opened again, nothing being unsaved.
+        if (put === false && doc.unsavedSince === 0) {
+          merge.end();
+          await openStored(doc);
+          return true;
+        }
+      }
+      // Typed meanwhile: what is on screen is `before` plus that typing, without the account's changes. Merge it in too.
+      const shown = sessionShowing(doc);
+      if (!shown) return true; // closed: what was typed is saved as a conflicted copy (`behind`)
+      const typed = await take(shown);
+      const { mergeStored } = await import('./formats/merge.ts');
+      const again = await mergeStored(before, typed, next);
+      if (!again) return await conflicted(typed);
+      // (Under the name it has there: it may have been renamed elsewhere too.)
+      await saveSaved({ id: localId, name: (await getSavedName(localId)) ?? doc.name, bytes: again });
+      before = typed;
+      next = again;
+    }
+    const shown = sessionShowing(doc);
+    if (!shown) return true;
+    return await conflicted(await take(shown));
+  } catch (e) {
+    // It wasn't saved after all (storage is full, say): it is tried again, as a conflicted copy (`behind`).
+    const s = sessionShowing(doc);
+    if (taken) doc.unsavedSince ||= taken;
+    if (taken && s) saveSoon(s);
+    throw e;
+  }
+}
 
 /**
  * Opens a document again from what is stored of it, in the pane that shows it: now, or once that pane has the keyboard. The changes shown
@@ -3375,9 +3525,11 @@ async function openStored(doc: OpenDocument, again: 'changed' | 'same' = 'change
     if (leaves && sessionShowing(doc) === s) whenActive(s, 'joinRoomOf', () => rejoinRoom(doc));
     return;
   }
-  if (openRequests.get(s.id) !== asked || newPending(s.id)) return;
+  // Something else is on its way there: it takes this one's place, or this one is opened again once it isn't coming (`openAgainIfWaiting`).
+  doc.reopen = true;
+  if (openRequests.get(s.id) !== asked || opensNext(s)) return;
   // By its address, which is the conflicted copy's if one was saved from here meanwhile.
-  whenActive(s, 'openStored', () => sessionShowing(doc) === s && openSource(`local:${id}`, 'replace', { pane: s.id, again: doc.behind?.changed ? 'changed' : again }));
+  whenActive(s, 'openStored', () => sessionShowing(doc) === s && !opensNext(s) && openSource(`local:${id}`, 'replace', { pane: s.id, again: doc.behind?.changed ? 'changed' : again }));
 }
 
 /** The document of session `s` is behind what is stored of it (`OpenDocument.behind`), and has something to save: it is the conflicted copy from now on. Its name (from `leftAs`, the one it had, when it was left since). */
@@ -3539,7 +3691,8 @@ function renameDocument(input: string, s: DocumentSession = session): string | n
   // Still being read: its name is saved by itself. A save of the whole document waits for it to be read, and is lost if another document
   // takes its place first (one already due still comes).
   // Behind what is stored of it (`behind`): only its name is new, and the whole document would be saved as a conflicted copy.
-  if ((s.doc.openingAs !== undefined || s.doc.behind) && s.doc.localId) saveNameOnly(s, fileName(s));
+  // So is it while a newer version is on its way to what can't be merged: the older document would be saved as a change of its own.
+  if ((s.doc.openingAs !== undefined || s.doc.behind || isHeld(s.doc.localId)) && s.doc.localId) saveNameOnly(s, fileName(s));
   else saveSoon(s); // saved under the new name, which goes on to the account too
   paneSystem?.refresh();
   return s.doc.name;
@@ -3907,6 +4060,14 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
       const journal = doc.journal && marked ? { session: doc.journal.session, seq, ...(absorbed && { absorbed }) } : undefined;
       // The undo steps go with the bytes they fit, so Undo still works when the document is next opened here (docs/undo-history.md).
       const undo = marked ? (await marked).undo : undefined;
+      // A newer version is on its way (`followNewer`), and another tab has put it in the copy already: what is typed here isn't saved over
+      // it, but merged with it when it comes here, or kept as a version if the document was left.
+      const newer = doc.localId ? newerVersions.get(doc.localId) : undefined;
+      if (newer && ((await getSavedInfo(doc.localId!))?.cloudUpdatedAt ?? 0) > (doc.from ?? newer.from)) {
+        if (sessionShowing(doc)) doc.unsavedSince ||= performance.now();
+        else if (!(await addVersion(doc.localId!, await bytes, t('app.versionReplaced')))) throw new Error('no version could be kept');
+        return doc.localId;
+      }
       const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: await bytes, owner, folderId, ...(created && doc.newKey && { wrappedKey: doc.newKey }), journal, undo, blank: doc.sharedOnce ? undefined : blank });
       if (journal) {
         doc.journal!.saved(info.id, info.updatedAt, seq);
@@ -4305,13 +4466,22 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
   earlySaved = null;
   if (!early) readingAfresh(ask.key);
   const latest = openTicket();
+  onTheWay.add(pane);
   // Reopened straight after leaving it (Back, say), its last edits may still be on their way to this
   // browser's copy: reading the copy before they land would open, and then save, the older one.
   if (!early) await copySettled(id);
+  // Open in another pane while a newer version is on its way: what is typed in two places couldn't be put together with that.
+  if (newerVersions.has(id) && openInOtherPane(id, pane)) {
+    await newerVersions.get(id)!.done;
+    if (!latest()) return;
+    await copySettled(id);
+  }
+  ask.clock?.mark('saving');
   const before = early ? 0 : mergesStored;
   const saved = await (early ?? getSaved(id).catch(() => null));
   const kept = saved && (await keptEdits(saved.info));
   const undo = saved && (await getUndo(saved.info).catch(() => null));
+  const base = saved && hasUnsentEdits(saved.info) ? await agreedVersion(id) : null;
   if (!latest()) return;
   if (mergesStored !== before) return openLocal(id, ask); // it may have been read before a merge
   if (!saved) {
@@ -4328,18 +4498,42 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
     openSource('none', 'replace', { pane, notice: t('app.localGone') });
     return;
   }
+  ask.clock?.mark('copy');
+  if (ask.clock) ask.clock.from = 'copy';
+  openCopy(saved, kept ?? null, undo, ask, base);
+}
+
+/** What an open remembers of the copy it read (`OpenAsk.read`, `older` and `unsent`). */
+const readAs = (info: SavedInfo, bytes: ArrayBuffer, kept: RecoveryPlan | null | undefined, base: Uint8Array | null): Pick<OpenAsk, 'read' | 'older' | 'unsent'> => ({
+  read: { updatedAt: info.updatedAt, cloudUpdatedAt: info.cloudUpdatedAt, ...(info.cloudId && bytes.byteLength < CHUNK_MIN_FILE && { bytes: new Uint8Array(bytes.slice(0)) }) },
+  older: hasUnsentEdits(info) || !!kept?.replay.length,
+  // (The document takes the bytes it is opened with.)
+  unsent: info.cloudId && hasUnsentEdits(info) ? { mine: new Uint8Array(bytes.slice(0)), base } : undefined,
+});
+
+/** The version the copy here and the account last agreed on (the start of a merge). */
+const agreedVersion = (localId: string): Promise<Uint8Array | null> => getSyncedBase(localId).then((base) => base && new Uint8Array(base.bytes), () => null);
+
+/** Whether the copy `localId` is open in a pane other than `pane`. */
+const openInOtherPane = (localId: string, pane: string): boolean => sessions().some((s) => s.id !== pane && s.doc.localId === localId);
+
+/** Opens this browser's copy of a document, as read. */
+function openCopy(saved: { info: SavedInfo; bytes: ArrayBuffer }, kept: RecoveryPlan | null, undo: string | null, given: OpenAsk, base: Uint8Array | null): void {
+  const id = saved.info.id;
+  const ask: OpenAsk = { ...given, ...readAs(saved.info, saved.bytes, kept, base) };
   // Shown at once. Whether it joins its room depends on who is signed in, so if that isn't known
   // yet the room is joined once it is (the room's own copy replaces this one only if untouched).
   const cloudId = saved.info.cloudId;
   const source = storedSource(saved.info.name, saved.bytes);
   // A huge text file (imported in a ZIP, say) opens in the viewer, as it does from the computer.
-  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask: { ...ask, blank: !!saved.info.blank, stored: saved.info } });
+  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return void openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask: { ...ask, blank: !!saved.info.blank, stored: saved.info } });
   open(source, { localId: id, cloudId, ask: { ...ask, blank: !!saved.info.blank, stored: saved.info } });
-  bringBackEdits(saved.info, source, kept ?? null, undo);
+  bringBackEdits(saved.info, source, kept, undo);
   const doc = session.doc;
   if (cloudId && !doc.roomRequested) {
     void accountKnown.then(() => {
-      const room = session.doc === doc && !doc.roomRequested ? networkRoom(cloudId) : undefined;
+      // (What was read may have opened elsewhere, as a chat does: this is another document then.)
+      const room = session.doc === doc && doc.localId === id && !doc.roomRequested ? networkRoom(cloudId) : undefined;
       if (!room) return;
       doc.roomRequested = true;
       session.channel.joinRoom(room);
@@ -5062,7 +5256,14 @@ worker.embeds = async (title) => {
     const found = findByTitle(title, library.entries.filter((e) => e.key !== session.doc.localId && !(session.doc.shared && e.cloud?.id === session.doc.shared.id)), linkPlaces());
   if (!found) return null;
   try {
-    const bytes = (found.local && !opensFromCloud(found) ? (await getSaved(found.local.id))?.bytes : null) ?? (found.cloud ? await downloadDocument(found.cloud.id) : null);
+    const here = async () => (found.local ? ((await getSaved(found.local.id))?.bytes ?? null) : null);
+    let bytes = !opensFromCloud(found) ? await here() : null;
+    if (!bytes && found.cloud) {
+      const coming = downloadToOpen({ id: found.cloud.id, updatedAt: found.cloud.updatedAt });
+      // An older copy here is shown rather than keeping the document from opening (the download is offline's or a slow connection's).
+      const soon = found.local ? await inTime(coming, SHOW_COPY_MS) : null;
+      bytes = soon ?? (found.local ? await here() : null) ?? (await coming);
+    }
     return bytes ? { name: found.name, bytes: bytes.slice(0) } : null;
   } catch {
     return null;
@@ -5077,6 +5278,7 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
   intoPane(ask);
   const pane = session.id;
   const latest = openTicket();
+  onTheWay.add(pane);
   await firstConnect;
   try {
     let doc = sharedDocs.get(id);
@@ -5099,7 +5301,9 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
     // Opened by what it is, as the owner's own copy is: a workbook in the grid, a deck in the slides editor, a text file in the text editor.
     const bytes = await downloadDocument(doc.id);
     if (!latest()) return;
-    open(storedSource(doc.name, bytes), { shared: doc, ask });
+    ask.clock?.mark('download');
+    if (ask.clock) ask.clock.from = 'account';
+    openSharedBytes(doc, bytes, ask);
   } catch (e) {
     if (latest()) {
       uncover(pane);
@@ -5108,6 +5312,20 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
     if (e instanceof CloudError && e.status === 401) showSignInDialog(returnTo({ doc: `shared:${id}` }));
     else void reportOpenFailure((e as Error).message, (message) => t('app.openSharedFailed', { message }));
   }
+}
+
+/** Opens someone else's document from its file, which is kept until its room is heard from (`openFromRoom`). */
+function openSharedBytes(cloud: CloudDocument, bytes: ArrayBuffer, ask: OpenAsk): void {
+  intoPane(ask);
+  const openedFrom = new Uint8Array(bytes.slice(0));
+  // What was typed into it goes into its room from here on (`ask.typed`), not over the document in the account.
+  const was = session.doc.shared;
+  if (ask.typed && was?.id === cloud.id) {
+    clearTimeout(session.sharedTimer);
+    was.dirty = false;
+  }
+  open(storedSource(cloud.name, bytes), { shared: cloud, ask });
+  if (session.doc.shared?.id === cloud.id && !session.doc.room && !ask.typed) session.doc.openedFrom = openedFrom;
 }
 
 /** A document in a folder shared with this user (docs/folder-sharing.md), found by looking in each: a page reloaded at `shared:<id>`. */
@@ -5239,7 +5457,9 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
   intoPane(ask);
   const pane = session.id;
   const latest = openTicket();
+  onTheWay.add(pane);
   readingAfresh(ask.key);
+  const { clock } = ask;
   // The copy made here is the account's: who that is (and whether they have sync) must be known first.
   await accountKnown;
   try {
@@ -5247,14 +5467,47 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
     // A listing that another one overtook leaves the list empty: ask for it directly (the name says what kind of file it is).
     const cloud = library.cloud.find((d) => d.id === id) ?? (await listDocuments().catch(() => [])).find((d) => d.id === id);
     const name = cloud?.name ?? t('app.cloudDocumentName');
+    clock?.mark('account');
     setStatus(t('app.opening', { name }));
     worker.warm(); // the fonts load while the document downloads
     // A copy here with changes not uploaded yet opens as it is; uploading it sorts out the rest. So
     // whatever is still being saved to it lands first.
     await copySettled(library.local.find((d) => d.cloudId === id)?.id);
+    clock?.mark('saving');
     const before = mergesStored;
+    // An older copy is here: it is shown if the newer version takes more than a moment to come, which is then put in (`followNewer`).
+    const older = cloud ? await olderCopy(cloud) : null;
+    clock?.mark('copy');
+    let coming: Promise<ArrayBuffer> | undefined;
+    if (older && latest()) {
+      const already = newerVersions.get(older.info.id);
+      // In another pane too, what is typed in two places couldn't be put together with it: the newer version is waited for.
+      const elsewhere = openInOtherPane(older.info.id, pane);
+      if (already && elsewhere) {
+        await already.done;
+        return latest() ? openCloud(id, ask) : undefined;
+      }
+      if (!already) coming = downloadToOpen({ id, updatedAt: cloud!.updatedAt }, (share) => status === t('app.opening', { name }) && share < 1 && setStatus(t('app.openingProgress', { name, percent: Math.round(share * 100) })));
+      coming?.catch(() => {}); // handled where it is waited for
+      // (One that failed has been answered: offline is seen to below.)
+      const answered = elsewhere || (coming && (await inTime(coming.then(() => true, () => true), SHOW_COPY_MS)));
+      // (Unless its copy was replaced meanwhile.)
+      const now = answered ? null : await getSavedInfo(older.info.id).catch(() => null);
+      if (now && now.updatedAt === older.info.updatedAt && now.cloudUpdatedAt === older.info.cloudUpdatedAt && latest()) {
+        if (coming && !newerVersions.has(older.info.id)) followNewer(cloud!, older, coming);
+        const undo = await getUndo(older.info).catch(() => null);
+        if (!latest()) return;
+        clock?.mark('download');
+        if (clock) clock.from = 'copy, newer on its way';
+        openCopy(older, null, undo, ask, null); // (nothing unsent)
+        rememberInUrl(`local:${older.info.id}`);
+        setStatus(t('app.fetchingNewer', { name: older.info.name }));
+        return;
+      }
+    }
     const { info, bytes, stored } = await openFromCloud({ id, name, updatedAt: cloud?.updatedAt }, account?.id, {
       early: true,
+      coming,
       progress: (share) => setStatus(t('app.openingProgress', { name, percent: Math.round(share * 100) })),
     });
     // The browser copy is written while the document opens; whatever saves next waits for it, so an edit can't be overwritten by it.
@@ -5268,6 +5521,7 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
     const kept = await keptEdits(info);
     // Undo steps are kept only with a copy saved here: one just written from the account's has none.
     const undo = stored ? null : await getUndo(info).catch(() => null);
+    const base = hasUnsentEdits(info) ? await agreedVersion(info.id) : null;
     if (!latest()) {
       // Something else was opened meanwhile: this one is saved here, for next time, under the name a list gave it while it came.
       // (One the account hasn't answered yet is seen to by `renameListed`, which finds this copy, stored by then.)
@@ -5280,16 +5534,18 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
       return;
     }
     if (!stored && mergesStored !== before) return openCloud(id, ask); // it may have been read before a merge
+    clock?.mark('download');
+    if (clock) clock.from = stored ? 'account' : 'copy';
     const source = storedSource(info.name, bytes);
-    const asked: OpenAsk = { ...ask, stored: stored?.catch(() => undefined) ?? info };
-    if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id, ask: asked });
+    Object.assign(ask, readAs(info, bytes, kept, base), { stored: stored?.catch(() => undefined) ?? info, downloaded: stored?.catch(() => null) });
+    if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id, ask });
     else {
-      open(source, { localId: info.id, cloudId: info.cloudId, ask: asked });
+      open(source, { localId: info.id, cloudId: info.cloudId, ask });
       bringBackEdits(info, source, kept, undo);
     }
     rememberInUrl(`local:${info.id}`);
     // Only the lists need the new browser copy, so they catch up after the document is on screen.
-    window.setTimeout(() => void refreshLibrary(), 1000);
+    window.setTimeout(() => void library.recent(1000).then(showSync), 1000);
   } catch (e) {
     if (latest()) {
       uncover(pane);
@@ -5302,6 +5558,429 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
       if ((await showUnlock()) && new URLSearchParams(location.search).get('doc') === 'none') openSource(`cloud:${id}`, 'replace', ask);
     } else void reportOpenFailure((e as Error).message);
   }
+}
+
+// --- A newer version on its way ----------------------------------------------------------------------
+// A document whose copy here is older than the account's opens from that copy when the newer version takes more than a moment to come,
+// and the newer version is put in once it is here (docs/architecture/storage-and-sync.md, "Opening never waits long for the network").
+// What was typed meanwhile is merged with it. Where the two changed the same place the newer version wins: what was typed gives way, and
+// stays in Version History. What can't be merged at all (a PDF, a picture, a workbook, a text file, an encrypted document) can't be
+// changed until the newer version is in, or is given up.
+
+/** How long an open waits for the account before it shows the copy here. */
+const SHOW_COPY_MS = 500;
+/** How long someone else's document waits to hear from its room (see `open`). */
+const SHARED_ROOM_WAIT_MS = 3_000;
+
+/** What `mergeStored` can't merge, or isn't edited in the layout worker. */
+const UNMERGED_KINDS = new Set<DocumentKind>(['pdf', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz', 'txt', 'largetext', 'xlsx', 'pptx', 'csv', 'tsv', 'audio', 'video', 'page', 'html', 'mhtml', 'epub']);
+
+interface NewerVersion {
+  cloud: CloudDocument;
+  localId: string;
+  /** The account's version the copy here is. */
+  from: number;
+  /** Nothing may be changed until it is in: it couldn't be merged. */
+  held: boolean;
+  /** It is in, or given up. */
+  done: Promise<void>;
+}
+
+/** By the id of the copy here. */
+const newerVersions = new Map<string, NewerVersion>();
+
+function isHeld(localId: string | null | undefined): boolean {
+  return !!localId && !!newerVersions.get(localId)?.held;
+}
+
+/** What `promise` gives if it does so within `ms`; null if it hasn't by then. */
+function inTime<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer = 0;
+  const late = new Promise<null>((resolve) => (timer = window.setTimeout(() => resolve(null), ms)));
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+type Copy = { info: SavedInfo; bytes: ArrayBuffer };
+
+/** This browser's copy of a document whose account's version is newer, if that is all there is to it: null when it has changes of its own, or can't be read. */
+async function olderCopy(cloud: CloudDocument): Promise<Copy | null> {
+  const listed = library.local.find((d) => d.cloudId === cloud.id && (d.owner === undefined || d.owner === account?.id));
+  const saved = listed && (await getSaved(listed.id).catch(() => null));
+  if (!saved || newerVersions.has(saved.info.id)) return saved ?? null;
+  if (hasUnsentEdits(saved.info) || (saved.info.cloudUpdatedAt ?? 0) >= cloud.updatedAt || (await keptEdits(saved.info))) return null;
+  // A chat is read once, and written as it was read with what is said next: only the newest will do.
+  if (saved.bytes.byteLength < CHUNK_MIN_FILE && conversationText(storedSource(saved.info.name, saved.bytes)) !== null) return null;
+  return saved;
+}
+
+/** Whether the account's version can be merged with what is typed into the copy here. */
+function mergesInto(cloud: CloudDocument, { info, bytes }: Copy): boolean {
+  const source = storedSource(info.name, bytes);
+  return !info.encrypted && !cloud.encrypted && bytes.byteLength < CHUNK_MIN_FILE && !usesTextEngine(source.kind, bytes.byteLength) && !UNMERGED_KINDS.has(kindOfSource(source));
+}
+
+/** The copies just opened that the account's list hasn't been looked at for yet (`newerListed`), with what settles once it has: nothing of them is sent before that. */
+const listAwaited = new Map<string, Set<Promise<void>>>();
+/** A list asked for this recently is new enough. */
+const LIST_FRESH_MS = 2_000;
+
+/**
+ * A copy was opened as the newest there is, going by the account's list as last seen. Looks again, once: when the list says there is a newer
+ * version after all, that is put in as one known of from the start is (`followNewer`), with what was typed meanwhile. `from` is the
+ * account's version the copy is, and `base` its contents. (A document with edits from before is left to its upload.)
+ */
+async function newerListed(doc: OpenDocument, from: number, base: Uint8Array | undefined): Promise<void> {
+  const id = doc.localId!;
+  await accountKnown;
+  if (!account || newerVersions.has(id)) return;
+  let settled!: () => void;
+  const wait = new Promise<void>((resolve) => (settled = resolve));
+  const waits = listAwaited.get(id) ?? new Set();
+  listAwaited.set(id, waits.add(wait));
+  try {
+    const until = performance.now() + STALLED_MS;
+    await inTime(library.recent(LIST_FRESH_MS), STALLED_MS);
+    // Its room is heard from first: with others in it, it has the newest there is, and what is typed goes there.
+    // (By what shows the document now: once its room answered it may have been opened again from there.)
+    while (withId(id).some((d) => d.roomRequested && !d.room) && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+    await saving;
+    const info = await getSavedInfo(id).catch(() => null);
+    const cloud = library.cloud.find((d) => d.id === info?.cloudId);
+    if (!account || !info || !cloud || cloud.updatedAt <= from || info.cloudUpdatedAt !== from) return;
+    if (doc.localId !== id || doc.behind || doc.merging || newerVersions.has(id) || withOthers(id) || !sessionShowing(doc)) return;
+    const copy = base && { info, bytes: base.slice().buffer };
+    // What can't be merged, or is typed into in two places, is as a save made elsewhere: put in unless it was changed here.
+    if (!copy || !mergesInto(cloud, copy) || withId(id).length > 1) return void accountSaved(doc, cloud.updatedAt);
+    const coming = downloadToOpen({ id: cloud.id, updatedAt: cloud.updatedAt });
+    coming.catch(() => {}); // handled where it is waited for
+    followNewer(cloud, copy, coming);
+  } catch (e) {
+    console.warn('the account could not be asked for a newer version', e);
+  } finally {
+    waits.delete(wait);
+    if (!waits.size) listAwaited.delete(id);
+    const info = await getSavedInfo(id).catch(() => null);
+    if (!waits.size && account && info && hasUnsentEdits(info)) uploads.schedule(id);
+    settled();
+  }
+}
+
+/** The copy here is about to be shown while `coming`, the account's newer version, is on its way: puts it in once it is here. */
+function followNewer(cloud: CloudDocument, copy: Copy, coming: Promise<ArrayBuffer>): void {
+  const localId = copy.info.id;
+  const merges = mergesInto(cloud, copy);
+  // The document takes the bytes it is opened with.
+  const base = merges ? new Uint8Array(copy.bytes.slice(0)) : null;
+  let over!: () => void;
+  const newer: NewerVersion = { cloud, localId, from: copy.info.cloudUpdatedAt ?? 0, held: !merges, done: new Promise((resolve) => (over = resolve)) };
+  newerVersions.set(localId, newer);
+  /** Nothing more is waited for: what is open can be changed, sent and joined as usual. */
+  const release = (): void => {
+    if (newerVersions.get(localId) === newer) newerVersions.delete(localId);
+    over();
+  };
+  const started = performance.now();
+  void (async () => {
+    let bytes: ArrayBuffer | null = null;
+    try {
+      while (!bytes && !cleared && performance.now() - Math.max(started, downloadHeard(cloud.id) ?? 0) < STALLED_MS) bytes = await inTime(coming, 1000);
+    } catch (e) {
+      console.warn('the newer version could not be downloaded', e);
+    }
+    if (cleared) return release(); // signed out: nothing is stored any more
+    try {
+      if (newer.held || !base) await openNewer(newer, bytes, release);
+      else await putNewerIn(newer, copy.info.name, base, bytes && new Uint8Array(bytes), release);
+    } catch (e) {
+      console.warn('the newer version could not be put in', e);
+    }
+    release();
+    const info = await getSavedInfo(localId).catch(() => null);
+    const isIn = (info?.cloudUpdatedAt ?? 0) >= cloud.updatedAt;
+    // (By what held it too: while it is being deleted it has no copy, and it may stay after all.)
+    for (const doc of openDocuments().filter((d) => d.localId === localId || d.heldFor === localId)) {
+      const s = sessionShowing(doc);
+      if (!s || doc.behind) continue; // opened again in a moment
+      if (doc.heldFor) letGo(s);
+      if (s === session && status === t('app.fetchingNewer', { name: doc.name })) setStatus(t('app.ready', { name: doc.name }));
+      // Not with the older version, which whoever comes there would be given: that joins once it has been saved, as one offline does.
+      if (isIn) whenActive(s, 'joinRoomOf', () => joinRoomOf(doc, cloud.id));
+    }
+    await library.reloadLocal();
+    if (info && account && hasUnsentEdits(info)) uploads.schedule(localId);
+    // Given up, but it comes after all: put in as a save made elsewhere is, unless it was changed here.
+    if (!isIn) void coming.then(() => Promise.all(withId(localId).map((doc) => accountSaved(doc, cloud.updatedAt)))).catch(() => {});
+  })();
+}
+
+/** What a newer version on its way kept from being changed may be changed again. */
+function letGo(s: DocumentSession): void {
+  s.doc.heldFor = undefined;
+  s.channel.hold(false);
+  const { text, sheet, slides, media } = editorsOf(s);
+  if (text.active && text.editor) text.editor.readOnly = false;
+  if (sheet.active) sheet.readOnly = false;
+  if (slides.active) slides.readOnly = false;
+  if (media.active) {
+    if (s === session) setAudioReadOnly(false);
+    else s.audioReadOnly = false;
+  }
+}
+
+/** The newer version of a document nothing could be typed into: stored, and opened in its place. `bytes` is null when it didn't come. */
+async function openNewer({ cloud, localId, from }: NewerVersion, bytes: ArrayBuffer | null, release: () => void): Promise<void> {
+  if (bytes) await openFromCloud({ id: cloud.id, name: cloud.name, updatedAt: cloud.updatedAt, wrappedKey: cloud.wrappedKey }, account?.id, { coming: Promise.resolve(bytes) });
+  // (Another tab, or the vault sync, may have stored it.)
+  const now = await getSavedInfo(localId).catch(() => null);
+  if ((now?.cloudUpdatedAt ?? 0) <= from) return;
+  mergesStored++; // an open that has read the older one reads it again
+  release();
+  await Promise.all(withId(localId).filter((doc) => (doc.from ?? from) < now!.cloudUpdatedAt!).map((doc) => openStored(doc)));
+}
+
+/** A stored file as the document it is, for a merge: a bare Markdown file, say, is read into one (as opening and saving it would). */
+async function asDocument(name: string, bytes: Uint8Array): Promise<Uint8Array> {
+  const source = storedSource(name, bytes.slice().buffer);
+  return source.kind === 'wdoc' || source.kind === 'docx' ? bytes : worker.journalCopy(source, []);
+}
+
+/** The newer version (`bytes`; null when it didn't come) goes into the copy here, which was opened from `base`, and into the open document, with what was typed meanwhile. */
+async function putNewerIn(newer: NewerVersion, name: string, base: Uint8Array, bytes: Uint8Array | null, release: () => void): Promise<void> {
+  const [from, theirs] = await Promise.all([asDocument(name, base), bytes && asDocument(newer.cloud.name, bytes)]);
+  // (Not when it was opened again, or saved in another tab, while it was being done.)
+  for (let attempt = 0; attempt < 5; attempt++) if (await tryNewer(newer, from, bytes && theirs && { bytes, document: theirs }, release)) return;
+  throw new Error('the copy here kept changing');
+}
+
+async function tryNewer({ cloud, localId, from }: NewerVersion, base: Uint8Array, came: { bytes: Uint8Array; document: Uint8Array } | null, release: () => void): Promise<boolean> {
+  const { mergeStored } = await import('./formats/merge.ts');
+  await saving;
+  // From here on saves wait until this is over; the one before is written first.
+  const merge = beginMerge(localId);
+  let restore: (() => void) | null = null;
+  let others: OpenDocument[] = [];
+  /** Something typed here went in with it: another pane can't tell that from the outside change (as in `mergeHost`). */
+  let typedToo = false;
+  try {
+    await saving;
+    if (withOthers(localId)) return true; // its room answered meanwhile
+    const here = await getSaved(localId).catch(() => null);
+    // Deleted, another document by now, or encrypted here meanwhile (its upload sorts that out).
+    if (!here || here.info.cloudId !== cloud.id || here.info.encrypted) return true;
+    /** Another tab, or the vault sync, has put a newer version in the copy already: that is the one to put in the open document. */
+    const stored = (here.info.cloudUpdatedAt ?? 0) > from;
+    if (!stored && !came) return true;
+    const theirs = stored ? await asDocument(here.info.name, new Uint8Array(here.bytes)) : came!.document;
+    // (One opened since from the newer version has it.)
+    const open = withId(localId).filter((d) => !stored || (d.from ?? from) < here.info.cloudUpdatedAt!);
+    const doc = open.find((d) => d === session.doc) ?? open[0];
+    const shown = doc && sessionShowing(doc);
+    const unsent = !stored && hasUnsentEdits(here.info);
+    let mine: Uint8Array | null = null;
+    if (doc && shown && doc.unsavedSince) {
+      const since = doc.unsavedSince;
+      doc.unsavedSince = 0; // what is typed from here on isn't in the bytes asked for
+      restore = () => {
+        doc.unsavedSince ||= since;
+        const still = sessionShowing(doc);
+        if (still) saveSoon(still);
+      };
+      // Asked for before anything else is waited for, as another document may be open there next. Left meanwhile: what was taken as it was left has it all.
+      mine = await onScreen(shown).catch(async () => (await (doc.taken as ReturnType<typeof takeSave> | undefined)?.bytes) ?? new Uint8Array(here.bytes.slice(0)));
+      // Another tab has saved its own typing in the copy: this one's goes in its place, so that is kept.
+      if (unsent && here.info.journal?.session !== doc.journal?.session) await addVersion(localId, new Uint8Array(here.bytes.slice(0)), t('app.versionReplaced'));
+    } else if (unsent) mine = new Uint8Array(here.bytes.slice(0));
+    typedToo = !!mine;
+    const merged = mine && (await mergeStored(base, mine, theirs));
+    if (!merge.begin()) return false;
+    // Kept as it was before anything replaces it: by its name when the newer version takes its place, and nothing does unless it is kept.
+    if (mine && !merged && !(await addVersion(localId, mine, t('app.versionReplaced')))) throw new Error('what was typed could not be kept');
+    if (mine && merged) await addVersion(localId, mine).catch((e: unknown) => console.error(e));
+    const seen = { updatedAt: here.info.updatedAt, name: here.info.name };
+    let info: SavedInfo | null = here.info;
+    if (!stored) info = await saveFromCloudOver({ id: localId, name: cloud.name, bytes: came!.bytes, owner: account?.id, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt }, seen);
+    else if (merged) info = await saveSavedOver({ id: localId, name: here.info.name, bytes: merged }, seen);
+    if (!info) return false;
+    // What is on screen is behind the copy from now on: whatever goes wrong next, it is never saved over it.
+    const after = withId(localId).filter((d) => !stored || open.includes(d));
+    for (const d of after) {
+      d.behind = {};
+      if (d.agreed) d.agreed = agreedVersion(localId); // the newer one, which what was typed is on top of now
+    }
+    merge.stored = true;
+    mergesStored++;
+    others = after.filter((d) => d !== doc);
+    if (doc && !restore) restore = () => void openStored(doc); // if the next fails
+    if (!stored && merged) await saveSaved({ id: localId, name: info.name, bytes: merged });
+    restore = null;
+    release();
+    if (doc && sessionShowing(doc)) {
+      try {
+        await putOnScreen(doc, merge, mine ?? base, merged ?? theirs, (typed) => giveWay(doc, typed, merge));
+      } catch (e) {
+        console.error(e);
+        if (!doc.unsavedSince) others.push(doc); // opened again from the copy
+      }
+    }
+    if (mine) {
+      if (merged) notify(t('app.mergedNotice', { name: info.name }));
+      else say(t('app.newerWon', { name: info.name }));
+    }
+    return true;
+  } finally {
+    merge.end();
+    restore?.();
+    for (const other of others) void openStored(other, typedToo ? 'same' : 'changed');
+  }
+}
+
+/** What was typed while a newer version was being put in changed the same place as it did: the newer version is opened, and what was typed stays in Version History. */
+async function giveWay(doc: OpenDocument, onScreen: Uint8Array, merge: Merge): Promise<boolean> {
+  // It can't be kept there (no room, say): as any conflict, then.
+  if (!(await addVersion(doc.localId!, onScreen, t('app.versionReplaced')).catch(() => null))) return keepTyping(doc, onScreen, merge);
+  doc.behind ??= {};
+  if (doc.unsavedSince === 0) doc.journal?.clear();
+  merge.end();
+  await openStored(doc);
+  say(t('app.newerWon', { name: doc.name }));
+  return true;
+}
+
+/** The document in session `s` as it is on screen, as stored: also while its Markdown source shows (the worker has it without what was typed there). */
+function onScreen(s: DocumentSession): Promise<Uint8Array> {
+  const source = s.markdownSource?.doc === s.doc ? s.markdownSource : null;
+  const text = source && editorsOf(s).text.snapshot();
+  return source && text ? sourceMerged(source, text) : s.channel.save();
+}
+
+/**
+ * The room of the document in session `s` answered after it was open, and others are editing it: it is opened again from the room's copy
+ * (the worker has it already). What was typed here before that goes into it once it is open (`putTypedIn`).
+ */
+async function openFromRoom(s: DocumentSession): Promise<void> {
+  const doc = s.doc;
+  const here = () => sessionShowing(doc) === s;
+  doc.roomHas = true;
+  if (opensNext(s)) return; // it is being left (`openAgainIfWaiting` if it isn't after all)
+  // Through the open path, so in its pane once that has the keyboard: what is typed in another goes on there.
+  if (s !== session) return whenActive(s, 'openFromRoom', () => void (here() && openFromRoom(s)));
+  const id = doc.localId;
+  const ask: OpenAsk = { key: id ? `local:${id}` : `shared:${doc.shared?.id}`, pane: s.id, ...(id && { again: 'same' as const }) };
+  try {
+    if (doc.shared) {
+      const now = await onScreen(s);
+      if (!here() || opensNext(s)) return; // left: sent as it was then
+      if (doc.changed) ask.typed = { mine: now, bases: [doc.openedFrom, doc.sentAlone].filter((b) => b !== undefined), version: null, older: false };
+      const cloud = sharedDocs.get(doc.shared.id);
+      if (!cloud) return void openShared(doc.shared.id, ask);
+      // The worker has the room's document: this says only what it is called. (Downloading it could fail, and what was typed is only here.)
+      nextOpen(s.id);
+      return openSharedBytes(cloud, now.slice().buffer, ask);
+    }
+    if (!id) return;
+    // Saved first: whatever becomes of this, the copy here has what was typed.
+    if (doc.unsavedSince) await saveInBrowser(s);
+    await saving;
+    if (!here()) return;
+    const saved = await getSaved(id).catch(() => null);
+    // (Also when it has been sent since: the others may have been given their document before that got there.)
+    if (saved && (hasUnsentEdits(saved.info) || doc.changed || doc.olderEdits)) {
+      const mine = doc.unsavedSince ? await onScreen(s) : new Uint8Array(saved.bytes.slice(0));
+      const bases = [await doc.agreed, await agreedVersion(id)].filter((b) => !!b);
+      if (!here()) return;
+      const version = await addVersion(id, mine).catch(() => null);
+      ask.typed = { mine, bases, version: version?.version ?? null, older: !!doc.olderEdits };
+    }
+    if (here() && !opensNext(s)) await openLocal(id, ask);
+  } catch (e) {
+    // It stays on screen, where it can't be changed, rather than losing what was typed.
+    console.error(e);
+    if (here()) reportError(t('app.saveFailed', { message: (e as Error).message }));
+  }
+}
+
+/** Puts what was typed before the room of the document in session `s` was heard from into the room's copy, now open: the others see it as any edit. */
+async function putTypedIn(s: DocumentSession, { mine, bases, version, older }: TypedEarly): Promise<void> {
+  const doc = s.doc;
+  // Looked at before anything is asked of the pane: it answers with the next document's contents once another is open there.
+  const here = () => sessionShowing(doc) === s;
+  try {
+    const { alreadyHas, mergeStored } = await import('./formats/merge.ts');
+    const from = await Promise.all(bases.map((base) => asDocument(doc.name, base)));
+    const typed = await asDocument(doc.name, mine);
+    // (Again while the others go on typing.)
+    for (let attempt = 0; from.length && here() && attempt < 10; attempt++) {
+      // With all the room has: what was typed may have reached it before (then a reload), and would be put in twice.
+      const now = await s.channel.snapshot(true);
+      if (!here()) break;
+      const theirs = await asDocument(doc.name, now.bytes);
+      let merged = await mergeStored(from[0]!, typed, theirs);
+      if (!merged && (await alreadyHas(from[0]!, typed, theirs))) {
+        doc.early = undefined;
+        if (doc.localId && here()) documentEdited(s); // its copy here is the room's from now on
+        return;
+      }
+      // The others have some of it already, sent since: only what came after that is new. (Taken only if nothing typed is missing then.)
+      if (!merged && from[1]) {
+        merged = await mergeStored(from[1], typed, theirs);
+        if (merged && !(await alreadyHas(from[0]!, typed, merged))) merged = null;
+      }
+      if (!merged || !here()) break;
+      const put = await refreshWith(storedSource(doc.name, merged.slice().buffer), now.changes, true, s);
+      if (put === true) {
+        doc.early = undefined;
+        // The room's own copy is saved by the server; this browser's follows.
+        if (here()) documentEdited(s);
+        return;
+      }
+      if (put === false) break;
+    }
+  } catch (e) {
+    console.error(e);
+  }
+  // Left meanwhile: someone else's was kept as it was left (`keepEarly`).
+  if (!here() && !doc.localId) return;
+  doc.early = undefined;
+  // One's own copy may still have it: its upload sees to it, as to any edits.
+  if (!here() && doc.localId) {
+    const info = await getSavedInfo(doc.localId).catch(() => null);
+    if (info && hasUnsentEdits(info)) return;
+  }
+  await keepReplaced(doc, mine, version, older);
+  // The copy here is the room's from now on, rather than one with edits to send.
+  if (doc.localId && here()) documentEdited(s);
+}
+
+/**
+ * What was typed before a document's room was heard from (`mine`) gives way to what the others have there: it stays in Version History
+ * (as `version`, when it is there already). Edits from before this opening (`older`), or that can't be kept there, are a "(conflicted copy)".
+ */
+async function keepReplaced(doc: OpenDocument, mine: Uint8Array, version: number | null, older: boolean): Promise<void> {
+  const id = doc.localId;
+  if (!id) return say(t('app.newerWonShared', { name: doc.name })); // someone else's: nothing of it is kept here
+  if (!older) {
+    version ??= (await addVersion(id, mine).catch(() => null))?.version ?? null;
+    if (version !== null) {
+      await nameVersion(id, version, t('app.versionReplaced')).catch(() => {});
+      return say(t('app.newerWon', { name: doc.name }));
+    }
+  }
+  await keepAsCopy(doc.name, mine, (await getSavedInfo(id).catch(() => null))?.folderId);
+}
+
+/** Keeps `bytes` as a "(conflicted copy)" of the document `name`, and says so. */
+async function keepAsCopy(name: string, bytes: Uint8Array, folderId?: string | null): Promise<void> {
+  const copy = await saveSaved({ name: conflictCopyName(name), bytes, owner: account?.id, folderId: folderId ?? undefined });
+  library.putLocal(copy);
+  if (account) uploads.schedule(copy.id);
+  notify(t('app.conflictNotice', { before: name, name: copy.name }));
+}
+
+/** Someone else's document is left while what was typed into it early was still on its way into its room: nothing else has it, so it is a copy of the person's own. */
+function keepEarly(doc: OpenDocument): void {
+  const { early } = doc;
+  doc.early = undefined;
+  if (early) void keepAsCopy(doc.name, early).catch((e: Error) => reportError(t('app.saveFailed', { message: e.message })));
 }
 
 /** Downloads a copy of the document as a file of the format it is edited as (an export: only what that format holds). */
@@ -5914,7 +6593,7 @@ async function openLarge(name: string, bytes: Uint8Array, options: { localId?: s
   startIgnored(opening);
   const text = toUtf8WithEncoding(bytes);
   textView.open(name, text.bytes, { encoding: text.encoding, bom: text.bom, original: bytes });
-  textView.editor!.readOnly = options.shared?.role === 'viewer';
+  textView.editor!.readOnly = options.shared?.role === 'viewer' || isHeld(options.localId);
   const big = bytes.length >= LARGE_TEXT_BYTES;
   const notice = (big ? t('textEditor.notice', { name, size: `${(bytes.length / (1 << 20)).toFixed(bytes.length < 10 << 20 ? 1 : 0)} MB` }) : '') + (text.encoding === 'windows-1252' ? `${big ? ' ' : ''}${t('textEditor.latin1Note')}` : '');
   // What opening a document ends with: it is ready, the loading screen goes, and a search hit is gone to.
@@ -6085,7 +6764,7 @@ async function openSheet(name: string, bytes: Uint8Array, options: OpenOptions =
   session.view.camera.x = 0;
   session.view.camera.y = 0;
   sheetView.open(name, bytes, image, options.delimited, options.sheetLayout);
-  sheetView.readOnly = options.shared?.role === 'viewer';
+  sheetView.readOnly = options.shared?.role === 'viewer' || isHeld(options.localId);
   if (keptRoom) {
     opening.room = keptRoom;
     opening.roomRequested = true;
@@ -6153,7 +6832,7 @@ async function openSlides(name: string, bytes: Uint8Array, options: OpenOptions 
     return giveBack(now);
   }
   opening.openingAs = undefined;
-  slidesView.readOnly = options.shared?.role === 'viewer';
+  slidesView.readOnly = options.shared?.role === 'viewer' || isHeld(options.localId);
   // A deck opens with its first slide fitted to the window.
   slidesView.fitFirst(session.view.width, session.view.height);
   if (keptRoom) {
@@ -7078,6 +7757,8 @@ function updateDebug(): void {
         ['first page', ms(times.firstPage)],
         ['all', ms(times.total)],
         ['read', ms(times.read)],
+        ['embeds', ms(times.embeds)],
+        ['room', ms(times.room)],
         ['fonts', ms(times.fonts)],
         ['body', ms(times.body)],
         ['headers', ms(times.headers)],
@@ -9119,6 +9800,8 @@ async function vaultChanged(touched: string[]): Promise<void> {
 
 /** An open document the vault sync changed (`touched`: ids on either side) gets what it has now, unless it is being edited. */
 async function refreshIfTouched(doc: OpenDocument, touched: string[]): Promise<void> {
+  // (A newer version already on its way into it goes first.)
+  if (doc.localId) await newerVersions.get(doc.localId)?.done;
   if (!doc.localId || doc.shared || doc.unsavedSince !== 0 || doc.room?.mode === 'shared') return;
   const entry = library.entries.find((e) => e.local?.id === doc.localId);
   const cloudId = entry?.cloud?.id ?? entry?.local?.cloudId;
@@ -9156,6 +9839,8 @@ async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boole
     doc.blank = !!saved.info.blank;
     doc.stored = saved.info;
     doc.behind = undefined;
+    doc.reopen = false;
+    if (doc.agreed) doc.agreed = agreedVersion(doc.localId); // it has that version now
   }
   return put || !sessionShowing(doc);
 }
@@ -10610,7 +11295,7 @@ function openMedia(name: string, kind: 'audio' | 'video', input: { blob: Blob } 
   const moment = opening.asked.moment ?? null;
   const resumeAt = session.viewKey ? mediaPositions()[session.viewKey] : undefined;
   mediaView.open({ name, kind, url, size, moment, resumeAt });
-  session.audioReadOnly = opening.shared?.role === 'viewer';
+  session.audioReadOnly = opening.shared?.role === 'viewer' || isHeld(options.localId);
   if (keptRoom) {
     opening.room = keptRoom;
     opening.roomRequested = true;
@@ -11145,7 +11830,7 @@ function openConversation(options: OpenOptions, text: string): void {
   // beside it, as when the app starts with nothing.
   if (session.doc.localId) rememberInUrl(`local:${session.doc.localId}`);
   else if (!session.doc.name && !session.doc.none) openSource('none', 'replace');
-  loadingScreen.hide();
+  uncover(options.ask?.pane ?? session.id); // the document there stays
   if (key) void chats.openChat(key, text);
 }
 
@@ -11984,15 +12669,15 @@ function alreadyOpen(entry: LibraryEntry): boolean {
   const covered = loadingScreen.visible;
   const coming = openingKeys.get(session.id);
   if (coming !== undefined) return covered && isEntry(entry, coming);
-  if (!isEntry(entry, session.viewKey) || doc.failed || doc.behind) return false;
+  if (!isEntry(entry, session.viewKey) || doc.failed || doc.behind || doc.roomHas) return false;
   // A file played from the vault: nothing tells whether it has changed there.
   if (entry.vault || (mediaView.active && mediaView.failed)) return false;
   // Shown otherwise than it opens by itself.
   if (doc.passing || session.embeddedDrawing || session.markdownSource || session.view.grid || (slidesView.active && slidesView.sorter)) return false;
   // Its room is lost, or (someone else's, which has no copy here) there is none to bring what others change.
   if (doc.room?.mode === 'offline' || (doc.shared && session.loaded && !doc.room)) return false;
-  // Changed elsewhere, and not together with this session.
-  if (entry.state === 'cloud-ahead' && doc.room?.mode !== 'shared') return false;
+  // Changed elsewhere, and not together with this session (nor is that on its way into it).
+  if (entry.state === 'cloud-ahead' && doc.room?.mode !== 'shared' && !(doc.localId && newerVersions.has(doc.localId))) return false;
   return session.loaded ? !covered || newPending() : covered || session.pages.length > 0;
 }
 
@@ -12019,10 +12704,12 @@ const filesPanel = new FilesPanel({
     stayHere();
     dashboard.hide();
     // Marked unread while open, it is read now, as when it is opened.
-    if (libraryHost.unread.active() && libraryHost.unread.isUnread(entry)) libraryHost.unread.mark([entry], true);
-    focusInput();
+    // (Not while the version that made it unread is on its way: it hasn't been shown, and puts itself in, over whatever is stored here.)
     const { doc } = session;
-    if (!openingKeys.has(session.id)) void changedInStore(doc).then((changed) => changed && session.doc === doc && alreadyOpen(entry) && libraryHost.open(entry));
+    const waiting = !!doc.localId && newerVersions.has(doc.localId);
+    if (!waiting && libraryHost.unread.active() && libraryHost.unread.isUnread(entry)) libraryHost.unread.mark([entry], true);
+    focusInput();
+    if (!waiting && !openingKeys.has(session.id)) void changedInStore(doc).then((changed) => changed && session.doc === doc && alreadyOpen(entry) && libraryHost.open(entry));
   },
   opensIn: (entry, el) => !session.doc.settled && session.viewport.contains(el) && (isEntry(entry, session.viewKey) || isEntry(entry, session.doc.asked.key)),
   canOpenToSide: () => severalPanes(),
@@ -12685,6 +13372,7 @@ registerDocumentPane({
     // (the worker answers a request sent before the document is closed).
     rememberView(s);
     const saved = saveIfEdited(s);
+    keepEarly(s.doc);
     // Its workbook's or text file's room is left, as when another document opens in it: otherwise the room still counts it, and
     // the next pane to open the file watches this one, gone, as if it were another device.
     leaveTextRoom(s);
@@ -13024,6 +13712,7 @@ installAutomation({
   },
   loaded: (pane) => paneSession(pane).loaded,
   status: () => status,
+  openTimes,
   selection: () => ({ text: session.selection.text, caret: session.selection.caret }),
   outline: (pane) => {
     const s = paneSession(pane);

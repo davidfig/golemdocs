@@ -1156,6 +1156,29 @@ export async function keepVersion(id: string, given: string | null = null): Prom
   return entry;
 }
 
+/**
+ * Keeps `bytes`, something the document had that its copy here doesn't, as a version of it: what was typed before a newer version from the
+ * account took its place, say. Not for an encrypted document. Null if there is no such document.
+ */
+export async function addVersion(id: string, bytes: Uint8Array, name: string | null = null): Promise<LocalVersion | null> {
+  const db = await openDb();
+  const tx = db.transaction([META, HISTORY, HISTORY_DATA, CHUNK_REFS, CHUNKS], 'readwrite');
+  const live = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
+  if (!live || live.encrypted) {
+    await finished(tx);
+    return null;
+  }
+  const list = ((await done(tx.objectStore(HISTORY).get(id))) as LocalVersion[] | undefined) ?? [];
+  // A moment no other version has, nor the copy as it is (which is kept under its own when it is replaced).
+  const taken = new Set([live.updatedAt, ...list.map((v) => v.version)]);
+  let version = Date.now();
+  while (taken.has(version)) version++;
+  const entry: LocalVersion = { version, size: bytes.byteLength, name, chunked: false };
+  await recordVersion(tx, id, entry, live.size, own(bytes));
+  await finished(tx);
+  return entry;
+}
+
 /** Names a kept version, or (null) lets it be thinned like the others. */
 export async function nameVersion(id: string, version: number, given: string | null): Promise<void> {
   const db = await openDb();

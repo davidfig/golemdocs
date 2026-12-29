@@ -4,7 +4,7 @@
 // document is edited as, front matter, a format's extension) is taken whole from whichever side changed it, and is a conflict if both
 // did. Pictures, drawings and PDFs are not merged. Null whenever it can't be done with confidence: the caller keeps the two apart.
 
-import { WordDocument, ZipArchive, writeZip } from '@golemdocs/docx';
+import { paragraphsIn, paragraphText, WordDocument, ZipArchive, writeZip } from '@golemdocs/docx';
 import { mergeDocuments } from '@golemdocs/ops';
 import { isWdoc } from './wdoc.ts';
 
@@ -68,4 +68,22 @@ export async function mergeStored(baseBytes: Uint8Array, mineBytes: Uint8Array, 
   // `mimetype` first and stored, so the file is still recognised by its first bytes; the document is already compressed.
   const names = ['mimetype', ...[...merged.keys()].filter((name) => name !== 'mimetype')];
   return writeZip(names.filter((name) => merged.has(name)).map((name) => ({ name, data: merged.get(name)!, compress: name.endsWith('.json') })));
+}
+
+/**
+ * Whether what `mine` has that `base` hasn't is in `theirs` already (it reached the others another way, and may have been added to since):
+ * then a merge that can't be made has nothing to lose. Only text counts, and only what was added: false when nothing was, as what else
+ * changed can't be told.
+ */
+export async function alreadyHas(baseBytes: Uint8Array, mineBytes: Uint8Array, theirsBytes: Uint8Array): Promise<boolean> {
+  const files = await Promise.all([entriesOf(baseBytes), entriesOf(mineBytes), entriesOf(theirsBytes)]);
+  const texts: string[][] = [];
+  for (const file of files) {
+    const data = file?.entries.get(DOCUMENT);
+    if (!data) return false;
+    texts.push(paragraphsIn((await WordDocument.read(data)).body).map(paragraphText));
+  }
+  const [base, mine, theirs] = texts as [string[], string[], string[]];
+  const added = mine.filter((text) => text.trim() && !base.includes(text));
+  return added.length > 0 && added.every((text) => theirs.some((other) => other.includes(text)));
 }

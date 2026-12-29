@@ -58,7 +58,7 @@ const bytes = (...values: number[]) => new Uint8Array(values);
 (globalThis as { indexedDB: unknown }).indexedDB = fakeIndexedDB();
 const local = await import('../src/storage/local.ts');
 const { CloudError } = await import('../src/cloud.ts');
-const { cloudAtLeast, keepSyncedCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud } = await import('../src/library.ts');
+const { cloudAtLeast, downloadOnce, keepSyncedCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud } = await import('../src/library.ts');
 const { moveEntries } = await import('../src/folderOps.ts');
 const { downloadDocument } = await import('../src/cloud.ts');
 const sync = await import('../src/sync.ts');
@@ -949,4 +949,32 @@ test('a save heard of from the room is fetched even when the library\'s entry is
   // A newer entry is used as it is, and no entry at all falls back on what was heard.
   assert.equal(cloudAtLeast({ id: 'c1', name: 'Doc.docx', updatedAt: 9 }, { id: 'c1', name: 'Doc.docx', updatedAt: 8 }).updatedAt, 9);
   assert.equal(cloudAtLeast(undefined, { id: 'c1', name: 'Doc.docx', updatedAt: 8 }).updatedAt, 8);
+});
+
+test('a version being downloaded is not downloaded again, and each who asked has bytes of its own', async () => {
+  cloudHas = true;
+  const [a, b] = await Promise.all([downloadOnce({ id: 'c1', updatedAt: 1 }), downloadOnce({ id: 'c1', updatedAt: 1 })]);
+  assert.equal(calls.filter((c) => c.url === '/api/documents/c1').length, 1);
+  new Uint8Array(a).fill(0);
+  assert.deepEqual([...new Uint8Array(b)], [9, 9, 9]);
+  // Another version, one that isn't known, or the same one later, is asked for.
+  await Promise.all([downloadOnce({ id: 'c1', updatedAt: 1 }), downloadOnce({ id: 'c1', updatedAt: 2 }), downloadOnce({ id: 'c1' })]);
+  assert.equal(calls.filter((c) => c.url === '/api/documents/c1').length, 4);
+});
+
+test('a download that has stalled is not joined: the document is asked for again', async () => {
+  cloudHas = true;
+  const answer = globalThis.fetch;
+  const now = performance.now.bind(performance);
+  let stalled = 0;
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) => (stalled++ ? answer(...args) : new Promise(() => {}))) as typeof fetch;
+  try {
+    const first = downloadOnce({ id: 'c1', updatedAt: 5 });
+    first.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    performance.now = () => now() + 21_000;
+    assert.deepEqual([...new Uint8Array(await downloadOnce({ id: 'c1', updatedAt: 5 }))], [9, 9, 9]);
+  } finally {
+    performance.now = now;
+  }
 });

@@ -161,3 +161,26 @@ test('what a listing found out is told once its list shows, so the save button r
   await library.refresh();
   assert.equal(seen, copy.updatedAt, 'told after the listing put in the copy as sent');
 });
+
+test('a recent listing does for whoever needs one: the one under way, or one asked for a moment ago', async () => {
+  const library = store();
+  await library.recent(1000); // none yet
+  assert.equal(listings, 1);
+  await library.recent(1000);
+  assert.equal(listings, 1);
+  await library.recent(0);
+  assert.equal(listings, 2);
+  // One under way is waited for, not asked for again, and is in once it resolves.
+  let go!: () => void;
+  hold = new Promise((resolve) => (go = resolve));
+  cloud = [doc('c3')];
+  const asked = library.refresh();
+  let done = false;
+  const waited = library.recent(0).then(() => (done = true));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(done, false);
+  go();
+  await Promise.all([asked, waited]);
+  assert.equal(listings, 3);
+  assert.deepEqual(library.cloud.map((d) => d.id), ['c3']);
+});

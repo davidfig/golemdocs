@@ -180,6 +180,13 @@ export class RoomClient {
   /** The room has said who is here (joining may still wait for it to hand the document over from someone else). */
   answered = false;
 
+  /**
+   * Settles once what the room was changed by since the copy of it opened here is in (the answer to `sync`): until then that copy may lack
+   * edits the room has, also this person's own from before a reload. False: they won't come (the room was lost, or left).
+   */
+  caughtUp: Promise<boolean> = Promise.resolve(true);
+  private catchUp: ((inStep: boolean) => void) | null = null;
+
   /** The document is being handed to the room (someone arrived): it must stay as it is until that is done. */
   get handingOver(): boolean {
     return this.handoff !== null;
@@ -256,7 +263,14 @@ export class RoomClient {
   /** The document is open (from `join`'s answer): start sending, and process what arrived meanwhile. */
   ready(start: RoomStart): void {
     this.opened = true;
+    if (start.kind === 'room' && this.mode === 'offline') {
+      // Lost for good before the document was open (its pane was waiting, say): it isn't joined after all.
+      this.caughtUp = Promise.resolve(false);
+      this.backlog = [];
+      return this.announce();
+    }
     if (start.kind === 'room') {
+      this.caughtUp = new Promise((resolve) => (this.catchUp = resolve));
       this.attach(start.version);
       this.send({ type: 'sync', epoch: start.epoch, version: start.version });
     }
@@ -330,6 +344,11 @@ export class RoomClient {
       case 'transactions':
         if (message.epoch !== this.epoch || !this.attached) break;
         host.receive(message);
+        if (this.catchUp) {
+          this.catchUp(true);
+          this.catchUp = null;
+          host.people(this.people); // where the carets were as we came, now that the text they are in is here
+        }
         if (this.reconnected) {
           this.reconnected = false;
           host.resubmit();
@@ -343,6 +362,7 @@ export class RoomClient {
       case 'solo':
         this.epoch = message.epoch;
         this.settling = false;
+        this.catchUp?.(false);
         if (this.attached) host.disconnect();
         this.attached = false;
         this.mode = 'solo';
@@ -505,6 +525,7 @@ export class RoomClient {
 
   /** The room can't be rejoined: keep what is on screen, but stop editing it. */
   private giveUp(): void {
+    this.catchUp?.(false);
     if (this.attached) this.o.host.disconnect();
     this.attached = false;
     this.mode = 'offline';
@@ -514,6 +535,7 @@ export class RoomClient {
   /** Leaves the room: on purpose (1000), or, with `pageGone`, because the page is going away and may be back in a moment. */
   leave(pageGone = false): void {
     this.closedByUs = true;
+    this.catchUp?.(false);
     this.socket?.close(pageGone ? ROOM_CLOSE.pageGone : 1000);
     this.socket = null;
   }

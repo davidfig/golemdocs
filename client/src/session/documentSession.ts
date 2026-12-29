@@ -31,6 +31,7 @@ import type { Scene } from '../vector/model.ts';
 import type { DocumentWords } from '../wordHistory.ts';
 import type { MediaMoment } from '../media/timecode.ts';
 import type { Ignored } from '../spelling/ignored.ts';
+import type { OpenClock } from '../openTimes.ts';
 import type { EditJournal } from '../storage/editJournal.ts';
 import type { SavedInfo } from '../storage/local.ts';
 import type { DocumentSession as PaneSession } from '../panes/documentPane.ts';
@@ -77,6 +78,21 @@ export type OpenAsk = {
   blank?: boolean;
   /** The File › New that is making it, for what is typed meanwhile. */
   making?: Making;
+  /** What was typed into it before its room was heard from, where others are editing it: put into the room's copy once that is open. */
+  typed?: TypedEarly;
+  /**
+   * The copy here as it was read, when it has edits the account hasn't got, and the version they were made to (null: not known): they go
+   * into what the others have, if that is what opens.
+   */
+  unsent?: { mine: Uint8Array; base: Uint8Array | null };
+  /** Times the open (openTimes.ts). */
+  clock?: OpenClock;
+  /** What is known of the copy here when it was read to be opened: whether it is still that one is looked at once it is open. */
+  read?: { updatedAt: number; cloudUpdatedAt?: number; /** Its contents, for a merge: not those of a big file. */ bytes?: Uint8Array };
+  /** It was just downloaded, and the copy here is still being written: settles once it is. */
+  downloaded?: Promise<unknown>;
+  /** That copy has edits the account hasn't got, from before this opening (`OpenDocument.olderEdits`). */
+  older?: boolean;
   /** The document pane it opens in, by its session's id (Open to the Side, a pane brought back after a restart); none: the active one. */
   pane?: string;
   /** The copy in this browser it is opened from (still being written, for one just downloaded). */
@@ -85,9 +101,48 @@ export type OpenAsk = {
   again?: 'changed' | 'same';
 };
 
+/** See `OpenAsk.typed`. */
+export interface TypedEarly {
+  /** The document with what was typed, as stored. */
+  mine: Uint8Array;
+  /** What it was before, as far as known: the version it was opened from, or its room was lost at; then the last one sent since, if that is another. */
+  bases: Uint8Array[];
+  /** `mine` as a version of the document (null: it has no history here). */
+  version: number | null;
+  /** Some of it is from before this opening (offline, say): if it can't be merged it is a "(conflicted copy)", as offline edits are. */
+  older: boolean;
+}
+
 export interface OpenDocument {
   /** The File › New that made it (see `Making`). */
   making?: Making;
+  /** Opened with edits the account hadn't got (made offline, or put back after a crash): they never give way to a newer version. */
+  olderEdits?: boolean;
+  /** The account's version the copy it was opened from was. */
+  from?: number;
+  /** Something was changed in it since it was opened. */
+  changed?: boolean;
+  /**
+   * The version the account and the copy here last agreed on as it was opened, or as its room was lost, until its room is heard from. (An
+   * upload that goes in just before that moves it on, and what was typed here would no longer count as a change.)
+   */
+  agreed?: Promise<Uint8Array | null>;
+  /** It couldn't be changed when it opened, as a newer version of this copy (its id) is on its way (`NewerVersion.held`). */
+  heldFor?: string;
+  /** Its room answered that others are editing it, and it waits to be opened again from there: nothing can be typed into it. */
+  roomHas?: boolean;
+  /** How often that was tried again. */
+  roomTries?: number;
+  /** It is to be opened again from its copy, but something else was on its way to its pane: once that isn't coming after all. */
+  reopen?: boolean;
+  /** Someone else's document: what was typed before its room answered, until that is in the room's copy (`putTypedIn`): nothing else has it. */
+  early?: Uint8Array;
+  /** Someone else's document: what it was opened from, or the last sent while its room was there, for a merge with what its room has. */
+  openedFrom?: Uint8Array;
+  /** And the last sent since, without a room. */
+  sentAlone?: Uint8Array;
+  /** Whether someone else holds it isn't known yet: it can't be changed for a moment (the worker's `checking`). */
+  checking?: boolean;
   /** Its id among the documents saved in this browser (null until first saved). */
   localId: string | null;
   /** When its oldest unsaved edit was made (performance.now()), or 0 when everything is saved. */

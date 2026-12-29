@@ -74,6 +74,19 @@ test('a version is kept on purpose, with a name, renamed and removed', async () 
   assert.equal(await local.keepVersion('nothing-here'), null);
 });
 
+test('what the copy here never had can be kept as a version too, beside those it did', async () => {
+  const doc = await save(undefined, filled(1));
+  const kept = await local.addVersion(doc.id, filled(7), 'Replaced');
+  const again = await local.addVersion(doc.id, filled(8));
+  assert.ok(kept && again);
+  assert.notEqual(kept.version, again.version, 'two in the same moment are two versions');
+  assert.notEqual(kept.version, doc.updatedAt);
+  assert.deepEqual(bytesOf(await local.getVersion(doc.id, kept.version)), [7]);
+  assert.deepEqual(bytesOf((await local.getSaved(doc.id))!.bytes), [1], 'the copy stays as it is');
+  assert.equal((await local.listVersions(doc.id)).find((v) => v.version === kept.version)?.name, 'Replaced');
+  assert.equal(await local.addVersion('nothing', filled(7)), null);
+});
+
 test('keeping a version twice is one version', async () => {
   const doc = await save(undefined, filled(1));
   await local.keepVersion(doc.id);

@@ -149,6 +149,32 @@ test('joining a room that is already shared opens its document and starts syncin
   assert.equal(t.states.at(-1)?.mode, 'shared', 'the host is told');
 });
 
+test('the copy of a shared room is up to date only once the room has answered what came after it, and never if the room is lost', async () => {
+  const until = async (client: RoomClient) => Promise.race([client.caughtUp, new Promise((resolve) => setTimeout(() => resolve('waiting'), 5))]);
+  for (const end of ['answer', 'refused', 'left'] as const) {
+    const t = setup();
+    t.client.ready(await t.join(welcome({ mode: 'shared', epoch: 3, people: [person('me'), person('ann')] })));
+    assert.equal(await until(t.client), 'waiting', 'its edits since that copy are still to come');
+    if (end === 'answer') t.socket.deliver(txs(3, 5));
+    else if (end === 'refused') t.socket.drop(ROOM_CLOSE.revoked);
+    else t.client.leave();
+    assert.equal(await until(t.client), end === 'answer');
+    assert.equal(t.received.length, end === 'answer' ? 1 : 0);
+    assert.equal(t.log.filter((l) => l === 'people').length, end === 'answer' ? 1 : 0, 'the carets there were as we came are shown, once the text is up to date');
+  }
+});
+
+test('a shared room lost for good before its document is open is not joined: the page is told, and nothing waits for its edits', async () => {
+  const t = setup();
+  const start = await t.join(welcome({ mode: 'shared', epoch: 3, people: [person('me'), person('ann')] }));
+  t.socket.drop(ROOM_CLOSE.revoked);
+  t.client.ready(start);
+  assert.equal(await t.client.caughtUp, false);
+  assert.equal(t.states.at(-1)?.mode, 'offline');
+  assert.equal(t.client.canEdit, false);
+  assert.ok(!t.log.some((l) => l.startsWith('connect@')), 'no edits are sent to it');
+});
+
 test('edits go to the room stamped with its epoch', async () => {
   const t = setup();
   const start = await t.join(welcome({ mode: 'shared', people: [person('me'), person('ann')] }));

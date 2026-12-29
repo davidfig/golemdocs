@@ -7,6 +7,7 @@
 // controls, and uses this to set up and to read the result.
 
 import type { OutlineNode } from './layout/a11y.ts';
+import type { OpenTime } from './openTimes.ts';
 import type { ChromeState } from './ui/actions.ts';
 import type { Command, CommandRegistry } from './ui/commands.ts';
 import type { Edge, Layout } from './panes/layout.ts';
@@ -33,6 +34,7 @@ export interface AutomationContext {
    */
   loaded: (pane?: string) => boolean;
   status: () => string;
+  openTimes: () => OpenTime[];
   selection: () => { text: string; caret: unknown };
   /** The open document's paragraphs, or null when it has none (a PDF, a plain text file, a workbook). */
   outline: (pane?: string) => Promise<OutlineNode[] | null>;
@@ -136,6 +138,8 @@ export interface GolemAutomation {
   selection(): { text: string; caret: unknown };
   dialogs(): DialogInfo[];
   waitIdle(timeoutMs?: number): Promise<void>;
+  /** How long the last documents opened took, and what each waited for (openTimes.ts). */
+  openTimes(): OpenTime[];
   panes: {
     list(): PaneInfo[];
     layout(): Layout | null;
@@ -169,6 +173,7 @@ golem.vault.folders()             every folder as a path from the top, with its 
 golem.selection()                 the selected text and the caret
 golem.dialogs()                   open dialogs and cards: title, fields (label, value), buttons, messages
 golem.waitIdle(timeoutMs?)        resolves once the document is loaded, the layout worker has caught up and a frame is drawn
+golem.openTimes()                 the last 50 opens on this device: when, kind, size, ms until shown, and what each waited for
 golem.panes.list()                the panes in reading order: id, kind, title, group, active, visible, rect
 golem.panes.layout()              the layout tree (splits of groups of panes), as kept on this device
 golem.panes.show(kind)            shows a pane of a kind ("files", "pages", "outline", "comments", "search", "layers"); its id
@@ -392,6 +397,7 @@ export function createAutomation(context: AutomationContext): GolemAutomation {
     selection: () => context.selection(),
     dialogs: () => listDialogs(),
     waitIdle,
+    openTimes: () => context.openTimes(),
     panes: paneApi(context.panes),
   };
 }

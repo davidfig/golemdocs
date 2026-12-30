@@ -14,7 +14,7 @@ import type { HeldAnswer } from './vaultHeld.ts';
 import type { Left } from './vaultRemoval.ts';
 import { watched, type Listing } from './vaultSeen.ts';
 import { excludedFolders, keepsCopy, outsideDisk, setExcludedFolders, sharedRoot, syncShared, type MemoryFor, type SharedSyncReport } from './vaultShared.ts';
-import { syncVault, TELL_WAITING_MS, type SyncProgress, type SyncReport, type VaultCodec, type VaultHost } from './vaultSync.ts';
+import { GUEST_ACCOUNT, readableIn, syncVault, TELL_WAITING_MS, type Readable, type SyncProgress, type SyncReport, type VaultCodec, type VaultHost } from './vaultSync.ts';
 import type { LocalFile } from './vaultPlan.ts';
 
 export type VaultState = 'off' | 'signedOut' | 'waiting' | 'syncing' | 'idle' | 'offline' | 'error' | 'access' | 'blocked' | 'wrongAccount';
@@ -385,6 +385,24 @@ export class VaultService {
       return paths.filter((path) => there.has(path));
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * The files in the folder that are, or may be, readable ones of encrypted folders, going by what this computer remembers, however the account
+   * is. `mine`: the vault is the one signed in now's. `reached`: the folder could be looked at; if not, the files are those it is known to have had.
+   */
+  async readable(): Promise<Readable & { mine: boolean; reached: boolean }> {
+    const root = this.status.root;
+    const text = root ? await vaultMemory(root).load().catch(() => null) : null;
+    const mine = (known: Readable) => known.account === (this.account() ?? GUEST_ACCOUNT);
+    const known = readableIn(text, null);
+    if (!known.any) return { ...known, mine: mine(known), reached: true };
+    try {
+      await this.bridge.check();
+      return { ...readableIn(text, await this.bridge.scan()), mine: mine(known), reached: true };
+    } catch {
+      return { ...known, mine: mine(known), reached: false };
     }
   }
 

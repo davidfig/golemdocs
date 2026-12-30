@@ -421,7 +421,8 @@ export function showLeftInVault(next: VaultNotice | null, seen: (folders: readon
   }
 }
 
-function noticeWords({ folders, unsaved, unsynced, unchecked = [] }: VaultNotice): HTMLElement[] {
+/** `again`: a sync that looks again is to come. */
+function noticeWords({ folders, unsaved, unsynced, unchecked = [] }: VaultNotice, again = true): HTMLElement[] {
   // (Told of by themselves: in no folder that was decrypted into the vault, so there is none to decrypt again.)
   const single = unsaved.filter((path) => folders.includes(path));
   const inFolders = unsaved.filter((path) => !folders.includes(path));
@@ -430,15 +431,28 @@ function noticeWords({ folders, unsaved, unsynced, unchecked = [] }: VaultNotice
     ...leftList(t('encryption.vaultLeftSingle', { count: single.length }), single),
     ...(unchecked.length ? [h('p', { text: t('encryption.vaultUnchecked', { names: unchecked.join(', ') }) })] : []),
     // (No sync comes when the vault folder is no longer in use.)
-    ...(unchecked.length && host?.vaultRoot?.() ? [h('p', { text: t('encryption.vaultCheckedAgain') })] : []),
+    ...(unchecked.length && again && host?.vaultRoot?.() ? [h('p', { text: t('encryption.vaultCheckedAgain') })] : []),
     ...leftList(t('encryption.vaultUnsynced', { count: unsynced.length }), unsynced),
   ];
 }
 
-/** Whether to leave the vault folder though it can't be reached (`message` says why), so readable files may still be in it. */
-export async function leaveUnreachable(message: string): Promise<boolean> {
-  const body = h('p', { text: t('encryption.vaultUnreachable', { message: message.replace(/\.$/, '') }) });
-  return !!(await showChoice(t('encryption.vaultNoticeTitle'), body, [{ label: t('encryption.vaultGoOn'), value: true }], { className: 'wm-vault-dialog' }));
+const goOn = async (words: HTMLElement[]): Promise<boolean> => !!(await showChoice(t('encryption.vaultNoticeTitle'), h('div', {}, ...words), [{ label: t('encryption.vaultGoOn'), value: true }], { className: 'wm-vault-dialog' }));
+
+/**
+ * Whether to leave the vault folder though it can't be reached (`message` says why), so readable files may still be in it: `files`, as far as is
+ * known. `mayLose`: going on deletes encrypted documents whose newest text may not be in the vault.
+ */
+export function leaveUnreachable(message: string, files: readonly string[], mayLose = false): Promise<boolean> {
+  const text = t('encryption.vaultUnreachable', { message: message.replace(/\.$/, '') });
+  return goOn([...(files.length ? leftList(text, files) : [h('p', { text })]), ...(mayLose ? [h('p', { text: t('encryption.vaultMayLose') })] : [])]);
+}
+
+/**
+ * Whether to sign out, or clear this browser's data, though these files stay in the vault folder, readable. `held`: ones that may be an encrypted
+ * folder's; `only`: ones whose encrypted documents are about to be deleted.
+ */
+export function leaveReadable(left: VaultNotice, held: readonly string[], only: readonly string[] = []): Promise<boolean> {
+  return goOn([...leftList(t('encryption.vaultOnly', { count: only.length }), only), ...noticeWords(left, false), ...(held.length ? [h('p', { text: t('vault.held', { names: held.slice(0, MOST_NAMED).join(', ') + (held.length > MOST_NAMED ? ', …' : '') }) })] : [])]);
 }
 
 /** Whether something that comes up unasked has to wait: another modal dialog is open (the key being typed, say), or the person is typing. */

@@ -82,6 +82,8 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultUnreachable': 'Golem Docs non riesce ad accedere alla cartella del vault, quindi non può sapere se contiene ancora file leggibili di una cartella crittografata: {message}. Se continui, controlla tu di persona.',
   'encryption.vaultGoOn': 'Continua comunque',
   'encryption.vaultUnsynced': 'Golem Docs non sincronizza questi elementi, quindi questa potrebbe essere l’unica copia: sono ancora nella cartella del vault, leggibili (elementi: {count}). Per proteggerli, spostali in un posto sicuro o eliminali.',
+  'encryption.vaultOnly': 'La cancellazione elimina i tuoi documenti crittografati da questo browser, ma non questi loro file, che potrebbero quindi essere le uniche copie: restano nella cartella del vault, leggibili (elementi: {count}).',
+  'encryption.vaultMayLose': 'La cancellazione elimina i tuoi documenti crittografati da questo browser, e ciò che hai scritto per ultimo potrebbe non essere nella cartella del vault.',
   'encryption.vaultHidden': '{folder} (può contenere file nascosti)',
   'encryption.heldTitle': 'Questi file fanno parte di una cartella crittografata?',
   'encryption.heldIntro': 'Questi file nella cartella del vault potrebbero appartenere a una cartella crittografata. Golem Docs non può saperlo, quindi non li ha aggiunti ai tuoi documenti.',

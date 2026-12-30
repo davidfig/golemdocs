@@ -23,6 +23,7 @@ export async function putAway(sync: () => Promise<SyncReport | null>, stop: () =
     for (let n = 1; ; n++) {
       const report = await sync();
       if (report && (report.left?.unsaved.length || report.leftUnsure) && n < TRIES && !late) continue;
+      if (report?.wrongAccount) return null; // (the sign-in ended: it did nothing)
       return report && (report.left ?? (report.leftUnsure ? null : { folders: [], unsaved: [], unsynced: [] }));
     }
   };

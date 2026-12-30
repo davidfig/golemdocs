@@ -82,6 +82,8 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultUnreachable': 'Golem Docs no puede acceder a tu carpeta del baúl, así que no puede saber si aún contiene archivos legibles de una carpeta cifrada: {message}. Si continúas, búscalos allí.',
   'encryption.vaultGoOn': 'Continuar de todos modos',
   'encryption.vaultUnsynced': 'Golem Docs no sincroniza estos, así que esta puede ser la única copia: siguen en tu carpeta del baúl, legibles (elementos: {count}). Para protegerlos, muévelos a un lugar seguro o elimínalos.',
+  'encryption.vaultOnly': 'Al borrar los datos se eliminan tus documentos cifrados de este navegador, pero no estos archivos suyos, que entonces pueden ser las únicas copias: se quedan en tu carpeta del baúl, legibles (elementos: {count}).',
+  'encryption.vaultMayLose': 'Al borrar los datos se eliminan tus documentos cifrados de este navegador, y es posible que lo último que escribiste no esté en tu carpeta del baúl.',
   'encryption.vaultHidden': '{folder} (puede contener archivos ocultos)',
   'encryption.heldTitle': '¿Son estos archivos de una carpeta cifrada?',
   'encryption.heldIntro': 'Estos archivos de tu carpeta del baúl pueden ser de una carpeta cifrada. Golem Docs no puede saberlo, así que no los ha añadido a tus documentos.',

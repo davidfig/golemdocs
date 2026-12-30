@@ -74,6 +74,10 @@ test('when the vault can’t sync, or not in time, what is left isn’t known', 
   assert.equal(await putAway(() => new Promise(() => {}), () => {}, 10), null);
 });
 
+test('when the vault is no longer this account’s (the sign-in ended), what is left isn’t known, rather than nothing', async () => {
+  assert.equal(await putAway(async () => ({ wrongAccount: true }) as never, () => {}), null);
+});
+
 test('a file that isn’t encrypted still waits while a folder is put away: nothing is made of it at each try', async () => {
   const { w, pc, lock } = await unlocked((own) => ({ remove: (p) => (p === FILE ? Promise.reject(new Error('Operation not permitted (os error 1)')) : own.remove(p)) }));
   const open = w.add('open.csv', await fromVaultFile(text('a,b\n'), 'open.csv'));

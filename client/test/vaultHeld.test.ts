@@ -16,7 +16,7 @@ const kept = new Map<string, string>();
 };
 const session = await import('../src/encryption/session.ts');
 const { accountCloud } = await import('../src/desktop/vaultHost.ts');
-const { syncVault } = await import('../src/desktop/vaultSync.ts');
+const { GUEST_ACCOUNT, readableIn, syncVault } = await import('../src/desktop/vaultSync.ts');
 
 const owner = 'u1';
 const text = (s: string) => new TextEncoder().encode(s);
@@ -151,6 +151,14 @@ async function vault({ caseless = false, name = 'Taxes', ordinary = false } = {}
     sync,
     report: () => report,
     memory: () => JSON.parse(memory!) as Record<string, unknown>,
+    /** Another account, with nothing in it, signs in on this computer (null: nobody does). `forgotten`: with this browser's memory of the vault gone. */
+    async asOther(who: string | null, forgotten = false) {
+      Object.assign(account, { docs: [], files: new Map(), folders: [] });
+      session.knowFolders([]);
+      session.knowDocuments([]);
+      if (forgotten) memory = null;
+      return (report = await syncVault({ disk, codec, cloud: accountCloud(undefined, who ?? owner), memory: { load: async () => memory, save: async (t) => void (memory = t) }, hash: async (b) => `h:${read(b)}`, account: who ?? GUEST_ACCOUNT }, { run: `r${run}` } as Options));
+    },
     remember: (state: object) => void (memory = JSON.stringify(state)),
     /** Another device encrypts `Taxes`; this one is locked, and hasn't synced since. */
     encryptElsewhere() {
@@ -257,6 +265,61 @@ async function lock(v: Awaited<ReturnType<typeof vault>>) {
   await v.sync({ settle: true });
   session.lock();
 }
+
+for (const forgotten of [false, true]) {
+  test(`files left readable at a sign-out are not made another account’s documents, nor a guest’s${forgotten ? ', with this computer’s memory of the vault gone' : ''}`, async () => {
+    const v = await vault();
+    v.quit();
+    v.put('Taxes/Just made.md', 'new');
+    v.put('Loose.md', 'loose');
+    const before = v.paths();
+    for (const who of ['u2', null]) {
+      assert.equal((await v.asOther(who, forgotten)).wrongAccount, true);
+      assert.deepEqual([account.docs, account.folders, v.paths()], [[], [], before]);
+    }
+  });
+}
+
+test('a guest’s files left readable are held when an account signs in, and not made its documents without asking', async () => {
+  const v = await vault();
+  v.quit();
+  v.put('Taxes/Just made.md', 'new');
+  v.put('Loose.md', 'loose');
+  v.remember({ ...v.memory(), account: GUEST_ACCOUNT });
+  v.files.delete('.golemdocs/state.json');
+  const before = v.paths();
+  await v.asOther('u2');
+  const { held } = v.report();
+  assert.deepEqual([...held!.files, ...held!.locked].sort(), ['Loose.md', 'Plan.md', 'Taxes/Just made.md', 'Taxes/Real name.md']);
+  assert.deepEqual([account.docs, account.folders, v.paths()], [[], [], before]);
+});
+
+test('after a guest clears this browser’s data, the encrypted folder’s files, the only copies by then, are held and asked about', async () => {
+  const v = await vault();
+  v.quit();
+  v.remember({ ...v.memory(), account: GUEST_ACCOUNT });
+  v.files.delete('.golemdocs/state.json');
+  const before = v.paths();
+  await v.asOther(null);
+  assert.ok(v.report().held!.ask.includes('Taxes/Real name.md'));
+  assert.deepEqual([account.docs, account.folders, v.paths()], [[], [], before]);
+});
+
+test('which files are readable ones of encrypted folders is known from the memory alone, whoever is signed in', async () => {
+  const v = await vault();
+  const readable = async () => readableIn(JSON.stringify(v.memory()), await v.disk.scan());
+  v.put('Taxes/Just made.md', 'new');
+  v.put('Loose.md', 'loose');
+  assert.deepEqual(await readable(), { account: owner, any: true, open: ['Taxes/Just made.md', 'Taxes/Real name.md'], other: [] });
+  v.quit();
+  await v.sync();
+  assert.deepEqual(await readable(), { account: owner, any: true, open: [], other: ['Loose.md', 'Taxes/Just made.md'] });
+  v.files.delete('Loose.md');
+  v.files.delete('Taxes/Just made.md');
+  await v.sync();
+  assert.deepEqual(await readable(), { account: owner, any: false, open: [], other: [] });
+  assert.deepEqual(readableIn(null, await v.disk.scan()), { account: null, any: false, open: [], other: [] });
+});
 
 test('after a quit, a new file is held and asked about, until the person says later; then it is only listed, and asked about at the next start', async () => {
   const v = await vault();

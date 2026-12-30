@@ -82,6 +82,8 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultUnreachable': 'O Golem Docs não consegue acessar sua pasta do cofre, então não tem como saber se ela ainda contém arquivos legíveis de uma pasta criptografada: {message}. Se continuar, verifique lá por conta própria.',
   'encryption.vaultGoOn': 'Continuar mesmo assim',
   'encryption.vaultUnsynced': 'O Golem Docs não sincroniza estes itens, então esta pode ser a única cópia: eles continuam na sua pasta do cofre, legíveis (itens: {count}). Para protegê-los, mova-os para um lugar seguro ou apague-os.',
+  'encryption.vaultOnly': 'A limpeza apaga seus documentos criptografados deste navegador, mas não estes arquivos deles, que podem então ser as únicas cópias: eles ficam na sua pasta do cofre, legíveis (itens: {count}).',
+  'encryption.vaultMayLose': 'A limpeza apaga seus documentos criptografados deste navegador, e o que você digitou por último pode não estar na sua pasta do cofre.',
   'encryption.vaultHidden': '{folder} (pode conter arquivos ocultos)',
   'encryption.heldTitle': 'Estes arquivos são de uma pasta criptografada?',
   'encryption.heldIntro': 'Estes arquivos na sua pasta do cofre podem ser de uma pasta criptografada. O Golem Docs não tem como saber, então não os adicionou aos seus documentos.',

@@ -123,7 +123,22 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 - **Never a readable document from an encrypted folder's path:** a file under an encrypted folder that isn't decrypted into the vault is
   left out of the plan, so it is never uploaded as an ordinary document; one made there after the last sync is taken in, encrypted, the
   next time the folder is decrypted into the vault.
-- **Signing out or Clear Local Data** doesn't end it: the files of a folder decrypted into the vault stay on disk, readable.
+- **Signing out and Clear Local Data** end it first, as Lock does (`vaultBeforeLeaving`, `main.ts`), while the session, the key and the vault's memory are
+  still here; only then is the account signed out of. If that fails, the folders are decrypted into the vault again.
+  - **Files that must stay** (they couldn't be saved or removed, the vault doesn't sync them, or they are held) are never deleted. They are named
+    (`leaveReadable`), and the person cancels or goes on. Which they are is read from the vault's memory and the disk (`VaultService.readable`,
+    `readableIn`), so it is known without the account too. If the check couldn't finish, the folder is named as well, as a file may have been moved
+    out of it. If the folder can't be reached, those known to have been there are named.
+  - **It can't get stuck:** putting away stops after a minute, each look after half a minute, and then the person is asked. Offline, signing out fails as it always
+    did, and the folder stays decrypted. After Cancel it doesn't: what could be put away is.
+  - **A guest's Clear Local Data** deletes their encrypted documents, so putting the files away would lose them for good. They stay, as every file in
+    the vault does. What was typed last is saved and synced into them first (`intoVault`), and they are named as perhaps the only copies. At the next start they are held and asked about.
+  - **One at a time** (`oneLeaving`): pressed again it is the same one, and Clear Local Data waits for Sign out, or the other way round.
+  - **Nobody is asked anything** with no trace of an encrypted folder in the vault's memory.
+  - **When nobody can be asked** (the server ended the sign-in, or the page is left to sign in), nothing is put away, as that takes the account and
+    the key: it is as after a quit. A lock then says that it couldn't check the folder. Another account that signs in on this
+    computer never gets the files: the vault stays the first one's (`wrongAccount`), by this computer's memory of it or by `.golemdocs/state.json`. A guest's vault goes to the account that signs
+    in, with what is held in it (`watchOf`).
 - **After a quit or a crash** the files are still there (the shell doesn't let the page finish first). The next start's sync, locked,
   removes the documents' files that were not changed, and tells the person of what stays (`SyncReport.left`, `VaultHooks.leftInVault`); a changed document is kept (not lost, not
   uploaded readable) until the key is entered, then saved and removed, and a document made just before is kept until the folder is
@@ -163,7 +178,7 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   file in it is said to be an ordinary one. A new folder is not guarded only because a held file is in it.
 - **Another vault folder, or none** (Change Folder…, Stop Syncing): folders decrypted into the old one are put away first, as at Lock. While
   a document of theirs is still readable there, the vault folder is not changed, and the person is told, each time they try. Offline, that goes by which of the files
-  known of are still there; when the folder itself can't be reached, they are told so and may go on anyway (`leaveUnreachable`). When no other
+  known of are still there; when the folder itself can't be reached, they are told so and may go on anyway (`leaveUnreachable`, which names those known of). When no other
   folder is picked, they are decrypted into it again.
 - **Limits of holding:** text of an encrypted document that was changed first and then written over an ordinary document's file, with no copy of it held or in its
   place, is uploaded, as any edit of that file (a held file that takes an ordinary one's place and is changed, all while the app is closed, too); so is text pasted into one. A held file that leaves the vault folder and comes back changed after a sync is a new file. A copy
@@ -288,7 +303,7 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 
 - Code: `client/src/encryption/` (`crypto.ts`, `session.ts`, `present.ts`, `convert.ts`, `ui.ts`), `storage/local.ts`, `cloud.ts`,
   `library.ts`, `folderOps.ts`, the Files pane and File › Open; `server/src/sealed.ts`, `documents.ts`, `folders.ts`, `versions.ts`.
-- Tests: `client/test/encryption.test.ts`, `client/test/encryptedFolders.test.ts`, `client/test/encryptionKeys.test.ts`, `client/test/lockedNames.test.ts`, `client/test/sealingRaces.test.ts`, `client/test/vaultEncrypted.test.ts`, `client/test/vaultLocation.test.ts`, `server/test/encryption.test.ts`, `e2e/shell/vault-decrypt.spec.ts`,
+- Tests: `client/test/encryption.test.ts`, `client/test/encryptedFolders.test.ts`, `client/test/encryptionKeys.test.ts`, `client/test/lockedNames.test.ts`, `client/test/sealingRaces.test.ts`, `client/test/vaultEncrypted.test.ts`, `client/test/vaultLocation.test.ts`, `server/test/encryption.test.ts`, `e2e/shell/vault-decrypt.spec.ts`, `e2e/shell/vault-sign-out.spec.ts`,
   `e2e/collab/encrypted-folders.spec.ts`, `e2e/collab/locked-names.spec.ts`, `e2e/shell/locked-media.spec.ts`, `e2e/accessibility/encrypted-folders.spec.ts`.
 
 **Not done yet:** large documents are sealed whole and then chunked, so every save sends every chunk (deterministic encrypted chunks

@@ -279,6 +279,35 @@ function parseState(text: string | null): State | null {
   }
 }
 
+/** What `readableIn` answers. */
+export interface Readable {
+  /** Whose the vault is (null: no sync has remembered anything). */
+  account: string | null;
+  /** Whether anything is remembered that may be such a file, found or not. */
+  any: boolean;
+  /** Files in the folders that were decrypted into the vault at the last sync. */
+  open: string[];
+  /** Files held, or in a place that an encrypted folder has or had, or of encrypted documents that couldn't be put away. */
+  other: string[];
+}
+
+/**
+ * Which of these files are, or may be, readable ones of encrypted folders, going by the vault's memory alone (`text`): no account is needed, nor
+ * whose it is. `files` null: the folder can't be looked at, so the files it is known to have had.
+ */
+export function readableIn(text: string | null, files: readonly { path: string }[] | null): Readable {
+  const state = parseState(text);
+  if (!state) return { account: null, any: false, open: [], other: [] };
+  const single = [...(state.held ?? []).map((h) => h.path), ...(state.refused ?? []), ...(state.untoldFiles ?? []), ...(state.toldFiles ?? [])];
+  const opened = state.decrypted ?? [];
+  const places = (state.guarded ?? []).map((g) => g.path);
+  const paths = files?.map((f) => f.path) ?? [...new Set([...state.entries.map((e) => e.path), ...single])];
+  const keys = new Set(single.map(pathKey));
+  const open = paths.filter((path) => within(path, opened, pathKey));
+  const other = paths.filter((path) => !open.includes(path) && (keys.has(pathKey(path)) || within(path, places, pathKey)));
+  return { account: state.account, any: opened.length + places.length + single.length > 0, open: open.sort(), other: other.sort() };
+}
+
 async function readFolderState(host: VaultHost): Promise<State | null> {
   try {
     return parseState(new TextDecoder().decode(await host.disk.read(STATE_PATH)));

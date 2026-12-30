@@ -82,6 +82,8 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultUnreachable': 'Golem Docs は Vault フォルダーにアクセスできないため、暗号化されたフォルダーの読み取れるファイルが残っているかどうかを確認できません: {message}。続ける場合は、ご自身でフォルダーを確認してください。',
   'encryption.vaultGoOn': 'それでも続ける',
   'encryption.vaultUnsynced': 'Golem Docs は次のものを同期しないため、これが唯一のコピーかもしれません。Vault フォルダーに読み取れる状態で残っています (項目数: {count})。保護するには、安全な場所に移動するか、削除してください。',
+  'encryption.vaultOnly': '消去すると、暗号化されたドキュメントはこのブラウザーから削除されますが、次のファイルは削除されず、これが唯一のコピーになるかもしれません。Vault フォルダーに読み取れる状態で残ります (項目数: {count})。',
+  'encryption.vaultMayLose': '消去すると、暗号化されたドキュメントはこのブラウザーから削除されます。最後に入力した内容は Vault フォルダーに入っていない可能性があります。',
   'encryption.vaultHidden': '{folder} (隠しファイルがある可能性があります)',
   'encryption.heldTitle': 'これらのファイルは暗号化されたフォルダーのものですか？',
   'encryption.heldIntro': 'Vault フォルダーにあるこれらのファイルは、暗号化されたフォルダーのものかもしれません。Golem Docs には判断できないため、ドキュメントには追加していません。',

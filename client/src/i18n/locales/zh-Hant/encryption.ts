@@ -82,6 +82,8 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultUnreachable': 'Golem Docs 無法存取你的保管庫資料夾，因此無法確定其中是否仍有加密資料夾的可讀檔案：{message}。如果繼續，請自行到該資料夾中查看。',
   'encryption.vaultGoOn': '仍要繼續',
   'encryption.vaultUnsynced': 'Golem Docs 不同步以下內容，因此這可能是唯一的副本：它們仍以可讀形式留在保管庫資料夾中（項目數：{count}）。若要保護它們，請將它們移到安全的地方或刪除。',
+  'encryption.vaultOnly': '清除會從此瀏覽器中刪除你的加密文件，但不會刪除它們的以下檔案，這些檔案屆時可能是唯一的副本：它們會以可讀形式留在保管庫資料夾中（項目數：{count}）。',
+  'encryption.vaultMayLose': '清除會從此瀏覽器中刪除你的加密文件，而你最後輸入的內容可能不在保管庫資料夾中。',
   'encryption.vaultHidden': '{folder}（可能包含隱藏檔案）',
   'encryption.heldTitle': '這些檔案屬於加密資料夾嗎？',
   'encryption.heldIntro': '保管庫資料夾中的這些檔案可能屬於某個加密資料夾。Golem Docs 無法確定，因此尚未將它們加入你的文件。',

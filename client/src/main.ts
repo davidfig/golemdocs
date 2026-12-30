@@ -28,7 +28,7 @@ import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLa
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, opens, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption, knowVersionKey, openSealedText, sealTextWith } from './encryption/session.ts';
 import { isSealed, isSealedName, isSealedSize } from '@golemdocs/ops';
-import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion, askAboutHeld, askAboutHeldUnasked, type HeldFiles, leaveUnreachable, showLeftInVault, type VaultNotice } from './encryption/ui.ts';
+import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion, askAboutHeld, askAboutHeldUnasked, type HeldFiles, leaveReadable, leaveUnreachable, showLeftInVault, type VaultNotice } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions, exclusive } from './encryption/convert.ts';
 import { cloudAtLeast, conflictCopyName, downloadHeard, downloadOnce, downloadWaitsUntil, downloadToOpen, STALLED_MS, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost, sealAllLeft } from './library.ts';
 import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
@@ -4427,17 +4427,46 @@ async function afterCheckout(): Promise<void> {
  * Signs out, and removes the account's documents from this browser (they're in the account). If
  * some changes haven't reached the account yet, it says so first, since signing out loses them.
  */
-async function signOut(): Promise<void> {
-  if (await signOutQuietly()) location.replace(location.pathname);
+function signOut(): Promise<void> {
+  return oneLeaving('signOut', async () => {
+    if (await signOutQuietly()) location.replace(location.pathname);
+  });
+}
+
+/** Signing out or clearing this browser's data, while one is under way. */
+let leaving: { kind: 'signOut' | 'clear'; done: Promise<void> } | null = null;
+/** One at a time, as each may take a while and ask: asked for again it is the same one, and the other waits its turn (not once the page is about to go). */
+function oneLeaving(kind: 'signOut' | 'clear', work: () => Promise<void>): Promise<void> {
+  if (leaving?.kind === kind) return leaving.done;
+  const before = leaving?.done.catch(() => {});
+  const run = async (): Promise<void> => {
+    await before;
+    if (!cleared) await work();
+  };
+  const mine = { kind, done: run().finally(() => leaving === mine && (leaving = null)) };
+  leaving = mine;
+  return mine.done;
 }
 
 /** How long signing out waits for names on their way to the account. */
 const NAMES_WAIT_MS = 5000;
 
-/** `signOut` without the reload; false if the user cancelled or the sign-out failed. */
-async function signOutQuietly(): Promise<boolean> {
+/** `signOut` without the reload; false if the user cancelled or the sign-out failed. `vaultSeen`: `vaultBeforeLeaving` is done. */
+async function signOutQuietly(vaultSeen = false): Promise<boolean> {
   const user = signedIn;
   if (!user) return true;
+  const back = vaultSeen ? () => {} : await vaultBeforeLeaving(false);
+  if (!back) {
+    focusInput();
+    return false;
+  }
+  const done = await leaveAccount(user);
+  if (!done) back();
+  return done;
+}
+
+/** The work of `signOutQuietly`, once the vault folder is seen to. */
+async function leaveAccount(user: User): Promise<boolean> {
   saveIfEdited();
   await saving;
   // A lossy file's edits being written as a draft: once there, signing out says it would lose them, and removes them.
@@ -4585,7 +4614,9 @@ async function deleteEntries(entries: readonly LibraryEntry[], folderIds: readon
  * then starts afresh (with the welcome document). Signed in, it signs out first (with the usual
  * warning about changes not yet in the account), so the next person at this browser isn't you.
  */
-async function clearLocalData(): Promise<void> {
+const clearLocalData = (): Promise<void> => oneLeaving('clear', clearLocalDataNow);
+
+async function clearLocalDataNow(): Promise<void> {
   if (account) {
     // Let the open document's last edit reach the account first, so only real leftovers are counted.
     saveIfEdited();
@@ -4612,7 +4643,12 @@ async function clearLocalData(): Promise<void> {
     focusInput();
     return;
   }
-  if (signedIn && !(await signOutQuietly())) return;
+  const back = await vaultBeforeLeaving(true);
+  if (!back) {
+    focusInput();
+    return;
+  }
+  if (signedIn && !(await signOutQuietly(true))) return back();
   cleared = true;
   clearTimeout(session.autosaveTimer);
   try {
@@ -4817,7 +4853,7 @@ async function endInVault(ids: readonly string[]): Promise<VaultNotice> {
       ending = false;
     },
   );
-  return left ?? { folders: [], unsaved: [], unsynced: [], unchecked: names };
+  return left ?? { folders: [], unsaved: [], unsynced: [], unchecked: names.length ? names : [vaultService?.current.root ?? ''] };
 }
 /** `endInVault`, and tells the person of files still readable there. */
 async function endAndTell(ids: readonly string[]): Promise<VaultNotice> {
@@ -4827,37 +4863,120 @@ async function endAndTell(ids: readonly string[]): Promise<VaultNotice> {
   tellLeft(left);
   return left;
 }
-/** What a try to take encrypted folders out of the vault left there, though none counts as decrypted into it any more. */
+/** What a try to take encrypted folders out of the vault left there, though none counts as decrypted into it any more. For the vault folder there is now: another one, or none, starts without (`connectVault`). */
 let stillInVault: VaultNotice | null = null;
+/** How long a look at what is left in the vault may take; the syncs that take folders out of it have a limit of their own (`putAway`). */
+const VAULT_LOOK_MS = 30_000;
 /**
- * Takes every encrypted folder out of the vault before the vault folder is another one, or none. Null when documents of theirs are, or may be,
- * still readable in it, now or since an earlier try; else what decrypts them into it again.
+ * Takes every encrypted folder out of the vault: `endAndTell`, and a look at what an earlier try left. `unreachable`: why the vault folder can't
+ * be looked at (`left` is what was known of it then). `back` decrypts them into it again. `quiet`: the caller tells the person.
  */
-async function putAllAway(): Promise<(() => void) | null> {
+async function takeAllOut(quiet = false): Promise<{ left: VaultNotice; unreachable?: string; back: () => void }> {
   const ids = foldersInVault();
-  let left = await endAndTell(ids);
+  const back = (): void => {
+    if (isUnlocked()) for (const id of ids) setDecryptedInVault(id, true);
+  };
+  let left = await (quiet && ids.length ? endInVault(ids) : endAndTell(ids));
   if (!left.unsaved.length && !left.unchecked?.length && (stillInVault || vaultService?.current.report?.readable)) {
     // (Before the sync, which may find neither the folder nor the account.)
     const known = stillInVault ?? { folders: [], unsaved: vaultService!.current.report?.readable ?? [], unsynced: [] };
-    const report = ids.length ? vaultService!.current.report : await vaultService!.syncAfterCurrent();
+    const report = ids.length ? vaultService!.current.report : await inTime(vaultService!.syncAfterCurrent(), VAULT_LOOK_MS);
     if (report && !report.wrongAccount) left = { folders: [], unsaved: report.readable ?? [], unsynced: [] };
     else {
       // The account can't be reached, or the folder: what is still there of what was known, or, if that can't be seen, the person decides.
-      const there = await vaultService!.stillThere(known.unsaved);
+      const there = await inTime(vaultService!.stillThere(known.unsaved), VAULT_LOOK_MS);
       if (!there) {
         stillInVault = known;
-        return (await leaveUnreachable(vaultService!.current.message || vaultService!.current.root || '')) ? () => {} : null;
+        return { left: known, unreachable: vaultService!.current.message || vaultService!.current.root || '', back };
       }
       left = { ...known, unsaved: there };
     }
     // (Shown again, though they were told of it: it is why the folder is kept.)
-    if (left.unsaved.length || left.unchecked?.length) showLeftInVault(left, (folders) => vaultService?.toldLeft(folders));
+    if (!quiet && (left.unsaved.length || left.unchecked?.length)) showLeftInVault(left, (folders) => vaultService?.toldLeft(folders));
   }
   stillInVault = left.unsaved.length || left.unchecked?.length ? left : null;
-  if (stillInVault) return null;
-  return () => {
-    if (isUnlocked()) for (const id of ids) setDecryptedInVault(id, true);
-  };
+  return { left, back };
+}
+/**
+ * Before the vault folder is another one, or none: `takeAllOut`. Null when documents of an encrypted folder are, or may be, still readable in it, now
+ * or since an earlier try; else what decrypts them into it again.
+ */
+async function putAllAway(): Promise<(() => void) | null> {
+  if (!vaultService?.current.root) return () => {}; // no folder to leave
+  const { left, unreachable, back } = await takeAllOut();
+  if (unreachable !== undefined) return (await leaveUnreachable(unreachable, left.unsaved)) ? () => {} : null;
+  return stillInVault ? null : back;
+}
+/**
+ * What was typed until now is saved, and is in the vault's files, for when those are to be all there is. False when it may not be: a document
+ * couldn't be saved, or not in time, or a file couldn't be written. Once more after a conflict, for the file of the copy that was made of one.
+ */
+async function intoVault(): Promise<boolean> {
+  for (let n = 0; n < 3; n++) {
+    const saved = await inTime(Promise.all(sessions().map((s) => saveIfEdited(s))).then(() => saving).then(() => true, () => false), VAULT_LOOK_MS);
+    // (A save that fails says so to the person, and leaves the document unsaved.)
+    if (!saved || openDocuments().some((doc) => doc.unsavedSince)) return false;
+    const report = await inTime(vaultService!.syncAfterCurrent({ settle: true }), VAULT_LOOK_MS);
+    if (!report || report.blocked || report.errors.length) return false;
+    if (!report.conflicts.length) return true;
+  }
+  return false;
+}
+/**
+ * Before the account is signed out of, or this browser's data is cleared, which end what puts readable files away (the session, the key, the
+ * documents): takes the encrypted folders decrypted into the vault out of it, as Lock does. Files that must stay are named, and the person goes on
+ * or not. Null when they don't; else what decrypts the folders into the vault again, should signing out fail. With nothing of an encrypted
+ * folder in the vault it does nothing.
+ *
+ * `clearing` a guest's data deletes their encrypted documents too, so what is in the vault may be all there will be: it stays, and is named.
+ */
+async function vaultBeforeLeaving(clearing: boolean): Promise<(() => void) | null> {
+  const nothing = (): void => {};
+  const service = vaultService;
+  if (!service?.current.root) return nothing;
+  const before = await inTime(service.readable(), VAULT_LOOK_MS);
+  const ids = foldersInVault();
+  const held = service.current.report?.held?.files ?? []; // (those in copies of shared folders too)
+  // (Without a sync subscription the vault may still be the account's from before.)
+  const theirs = before?.mine || (!!signedIn && before?.account === signedIn.id);
+  if (!ids.length && !held.length && !(theirs && before.any)) return nothing;
+  puttingAway++; // (told here)
+  try {
+    if (clearing && !account) {
+      const saved = await intoVault();
+      const now = await inTime(service.readable(), VAULT_LOOK_MS);
+      const { open = [], other = [], mine } = now ?? before ?? {};
+      if (!saved || !now?.reached || (ids.length && now.account === null)) return (await leaveUnreachable(service.current.message || service.current.root, [...open, ...other], true)) ? nothing : null;
+      if (!open.length && !other.length) return nothing;
+      // (Not a guest's own vault: the sign-in ended, and the documents are in that account.)
+      return (await leaveReadable({ folders: [], unsaved: mine ? [] : open, unsynced: [] }, other, mine ? open : [])) ? nothing : null;
+    }
+    // Offline, signing out fails anyway, and nothing can be put away.
+    if (signedIn && !(await fetch('/api/auth/me', { signal: AbortSignal.timeout(NAMES_WAIT_MS) }).then(() => true, (e: unknown) => !(e instanceof TypeError)))) {
+      reportError(t('app.signOutOffline'));
+      return null;
+    }
+    if (ids.length) say(t('encryption.vaultStopped'), 'info');
+    await inTime(saveEncrypted().catch(() => {}), VAULT_LOOK_MS);
+    // Left by a quit, and not seen to yet: a sync removes what the documents hold.
+    const first = ids.length || !(before?.open.length || !service.current.report) ? null : { report: await inTime(service.syncAfterCurrent(), VAULT_LOOK_MS) };
+    const { left, unreachable, back } = await takeAllOut(true);
+    if (first && (!first.report || first.report.wrongAccount)) left.unchecked = [service.current.root];
+    const after = unreachable === undefined ? await inTime(service.readable(), VAULT_LOOK_MS) : null;
+    if (!after?.reached) {
+      const known = [...new Set([...left.unsaved, ...left.unsynced, ...(after ?? before)?.open ?? [], ...(after ?? before)?.other ?? []])].sort();
+      return (await leaveUnreachable(unreachable ?? (service.current.message || service.current.root), known)) ? nothing : null;
+    }
+    // (With what couldn't be checked, as a file may have been moved out of the folder.)
+    const unsaved = [...new Set([...left.unsaved, ...after.open])].filter((path) => !left.unsynced.includes(path)).sort();
+    const others = [...new Set([...after.other, ...held])].filter((path) => !unsaved.includes(path) && !left.unsynced.includes(path)).sort();
+    if (!unsaved.length && !left.unsynced.length && !others.length && !left.unchecked?.length) return back;
+    if (await leaveReadable({ ...left, unsaved }, others)) return back;
+    service.toldLeft(left.folders);
+    return null;
+  } finally {
+    puttingAway--;
+  }
 }
 /** Asks what files held in the vault folder are (desktop/vaultHeld.ts). */
 const heldFiles: HeldFiles = { answer: (answers) => void vaultService?.answerHeld(answers), putOff: (later) => vaultService?.putOffHeld(later) };
@@ -10245,7 +10364,10 @@ async function connectVault(): Promise<void> {
   if (vaultService && !vaultWatched) {
     vaultWatched = true;
     let last = vaultService.current.state;
-    vaultService.subscribe(({ state, message }) => {
+    let kept = vaultService.current.root;
+    vaultService.subscribe(({ state, message, root }) => {
+      if (root !== kept) stillInVault = null; // it said what was left in the other one
+      kept = root;
       // Said once when a problem starts, not on every retry: the Vault Folder dialog and the save panel keep showing it.
       if ((state === 'access' || state === 'error') && last !== state) notify(t(state === 'access' ? 'vault.problem.access' : 'vault.problem.error', { message: message ?? '' }));
       last = state;

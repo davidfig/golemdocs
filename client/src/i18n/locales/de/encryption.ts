@@ -82,6 +82,8 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultUnreachable': 'Golem Docs kann deinen Tresorordner nicht erreichen und daher nicht feststellen, ob noch lesbare Dateien eines verschlüsselten Ordners darin sind: {message}. Wenn du fortfährst, sieh dort selbst danach.',
   'encryption.vaultGoOn': 'Trotzdem fortfahren',
   'encryption.vaultUnsynced': 'Golem Docs synchronisiert diese nicht, daher ist dies vielleicht die einzige Kopie: Sie liegen noch lesbar in deinem Tresorordner (Elemente: {count}). Um sie zu schützen, verschiebe sie an einen sicheren Ort oder lösche sie.',
+  'encryption.vaultOnly': 'Beim Löschen werden deine verschlüsselten Dokumente aus diesem Browser entfernt, aber nicht diese Dateien davon, die dann vielleicht die einzigen Kopien sind: Sie bleiben lesbar in deinem Tresorordner (Elemente: {count}).',
+  'encryption.vaultMayLose': 'Beim Löschen werden deine verschlüsselten Dokumente aus diesem Browser entfernt, und was du zuletzt getippt hast, ist vielleicht nicht in deinem Tresorordner.',
   'encryption.vaultHidden': '{folder} (enthält vielleicht versteckte Dateien)',
   'encryption.heldTitle': 'Gehören diese Dateien zu einem verschlüsselten Ordner?',
   'encryption.heldIntro': 'Diese Dateien in deinem Tresorordner gehören vielleicht zu einem verschlüsselten Ordner. Golem Docs kann das nicht feststellen und hat sie daher nicht zu deinen Dokumenten hinzugefügt.',

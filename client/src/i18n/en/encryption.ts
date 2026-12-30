@@ -82,6 +82,8 @@ export const encryption = {
   'encryption.vaultUnreachable': 'Golem Docs can’t reach your vault folder, so it can’t tell whether readable files of an encrypted folder are still in it: {message}. If you go on, look for them there yourself.',
   'encryption.vaultGoOn': 'Go On Anyway',
   'encryption.vaultUnsynced': 'Golem Docs doesn’t sync these, so this may be the only copy: they are still in your vault folder, readable (items: {count}). To protect them, move them somewhere safe or delete them.',
+  'encryption.vaultOnly': 'Clearing deletes your encrypted documents from this browser, but not these files of theirs, which may then be the only copies: they stay in your vault folder, readable (items: {count}).',
+  'encryption.vaultMayLose': 'Clearing deletes your encrypted documents from this browser, and what you typed last may not be in your vault folder.',
   'encryption.vaultHidden': '{folder} (may hold hidden files)',
   'encryption.heldTitle': 'Are These Files Part of an Encrypted Folder?',
   'encryption.heldIntro': 'These files in your vault folder may belong to an encrypted folder. Golem Docs can’t tell, so it hasn’t added them to your documents.',

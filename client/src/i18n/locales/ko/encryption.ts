@@ -82,6 +82,8 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultUnreachable': 'Golem Docs가 보관함 폴더에 접근할 수 없어, 암호화된 폴더의 읽을 수 있는 파일이 아직 남아 있는지 알 수 없습니다: {message}. 계속하려면 그곳을 직접 확인하세요.',
   'encryption.vaultGoOn': '그래도 계속',
   'encryption.vaultUnsynced': 'Golem Docs는 다음 항목을 동기화하지 않으므로 이것이 유일한 사본일 수 있습니다. 보관함 폴더에 읽을 수 있는 상태로 남아 있습니다(항목: {count}). 보호하려면 안전한 곳으로 옮기거나 삭제하세요.',
+  'encryption.vaultOnly': '데이터를 지우면 암호화된 문서는 이 브라우저에서 삭제되지만 다음 파일은 삭제되지 않으며, 이것이 유일한 사본이 될 수 있습니다. 보관함 폴더에 읽을 수 있는 상태로 남습니다(항목: {count}).',
+  'encryption.vaultMayLose': '데이터를 지우면 암호화된 문서가 이 브라우저에서 삭제되며, 마지막으로 입력한 내용은 보관함 폴더에 없을 수 있습니다.',
   'encryption.vaultHidden': '{folder}(숨김 파일이 있을 수 있음)',
   'encryption.heldTitle': '이 파일들은 암호화된 폴더의 파일인가요?',
   'encryption.heldIntro': '보관함 폴더에 있는 이 파일들은 암호화된 폴더의 파일일 수 있습니다. Golem Docs가 알 수 없어 문서에 추가하지 않았습니다.',

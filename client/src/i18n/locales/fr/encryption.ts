@@ -82,6 +82,8 @@ export const encryption: Partial<Messages> = {
   'encryption.vaultUnreachable': 'Golem Docs ne peut pas accéder à votre dossier coffre et ne peut donc pas savoir s’il contient encore des fichiers lisibles d’un dossier chiffré : {message}. Si vous continuez, vérifiez-le vous-même.',
   'encryption.vaultGoOn': 'Continuer quand même',
   'encryption.vaultUnsynced': 'Golem Docs ne synchronise pas ces éléments, c’est donc peut-être la seule copie : ils sont encore dans votre dossier coffre, lisibles (éléments : {count}). Pour les protéger, déplacez-les en lieu sûr ou supprimez-les.',
+  'encryption.vaultOnly': 'L’effacement supprime vos documents chiffrés de ce navigateur, mais pas ces fichiers qui en proviennent et qui seront peut-être alors les seules copies : ils restent dans votre dossier coffre, lisibles (éléments : {count}).',
+  'encryption.vaultMayLose': 'L’effacement supprime vos documents chiffrés de ce navigateur, et ce que vous avez saisi en dernier n’est peut-être pas dans votre dossier coffre.',
   'encryption.vaultHidden': '{folder} (contient peut-être des fichiers cachés)',
   'encryption.heldTitle': 'Ces fichiers font-ils partie d’un dossier chiffré ?',
   'encryption.heldIntro': 'Ces fichiers de votre dossier coffre appartiennent peut-être à un dossier chiffré. Golem Docs ne peut pas le savoir et ne les a donc pas ajoutés à vos documents.',

@@ -46,6 +46,7 @@
 - Named cells, print areas and print titles are saved where they are after you insert or delete rows or columns above or beside them.
 - Deleting several rows under formulas that were filled down no longer drops a row from some of their ranges. Inserting or deleting rows also keeps filled ranges right where the end that moves has passed a fixed end (like A7:A$5).
 - In a workbook, undoing a Delete of several ranges at once updates every formula that uses them, and redoing a formula that filled a table’s column fills the column again.
+- Signing out, or File › Clear Local Data, no longer leaves the files of an encrypted folder you decrypted into your vault folder there, readable. They are encrypted and removed first, as when you lock. If some have to stay, Golem Docs names them and asks whether to go on.
 
 ## 0.71.2 - 2026-12-27
 

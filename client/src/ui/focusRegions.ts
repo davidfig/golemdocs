@@ -73,7 +73,8 @@ export function cycleRegions(regions: readonly Region[], active: Element | null,
 /** The first control of an element that can take the focus. */
 export function focusFirst(el: HTMLElement): boolean {
   if (el.hidden || !el.getClientRects().length) return false;
-  const target = el.matches('[tabindex], button, input, a[href]') ? el : el.querySelector<HTMLElement>('[tabindex="0"], button:not([disabled]), input:not([disabled]), a[href], [tabindex="-1"]');
+  const controls = el.matches('[tabindex], button, input, a[href]') ? [el] : [...el.querySelectorAll<HTMLElement>('[tabindex="0"], button:not([disabled]), input:not([disabled]), a[href], [tabindex="-1"]')];
+  const target = controls.find((control) => getComputedStyle(control).visibility !== 'hidden');
   if (!target) return false;
   target.focus({ preventScroll: true });
   return document.activeElement === target;

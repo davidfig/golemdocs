@@ -2235,11 +2235,13 @@ function placeCamera(s: DocumentSession = session): void {
 
 /** A document pane's loading screen and No Document screen, on its viewport. */
 function makeLoadingScreen(viewport: HTMLElement): LoadingScreen {
-  return new LoadingScreen(viewport, (screen) => {
+  const loading = new LoadingScreen(viewport, (screen) => {
     const s = sessions().find((x) => x.editors.loading === screen);
     if (s) activate(s);
     focusInput();
   });
+  loading.onCover = requestRender; // `syncCovered`
+  return loading;
 }
 function makeNothingOpenScreen(viewport: HTMLElement): NothingOpenScreen {
   return new NothingOpenScreen(viewport, {
@@ -7888,6 +7890,7 @@ function render(): void {
   }
   // A pane's having something to show may have changed (Pages for a document with pages, Layers for a picture).
   paneSystem?.refresh();
+  syncCovered();
   commentsPanel.position();
   placeCommentConnector();
   syncPagesPanel();
@@ -12912,6 +12915,26 @@ function updateRuler(): void {
   );
 }
 
+/**
+ * The loading screen covers the active pane's document, in sight. (Out of sight, with another pane filling a narrow window or
+ * maximized, that pane stays as it is: cleared, the window would be blank with nothing to say why.)
+ */
+const documentCovered = (): boolean => loadingScreen.covering && session.viewport.getClientRects().length > 0;
+
+/**
+ * While the loading screen covers the active pane's document, what shows that document beside it (the Overview, Outline, Comments,
+ * Layers and Frames panes, the status bar's facts) is empty too (loadingScreen.css). They are left as they were, so they
+ * are back at once if the other document doesn't come. The keyboard doesn't stay on what is out of sight.
+ */
+function syncCovered(): void {
+  const covered = documentCovered();
+  const { classList } = document.getElementById('workspace')!;
+  if (classList.contains('wm-document-covered') === covered) return;
+  const { activeElement } = document;
+  classList.toggle('wm-document-covered', covered);
+  if (covered && activeElement && getComputedStyle(activeElement).visibility === 'hidden') focusInput();
+}
+
 /** Shows or hides the bar and says what it says, for the kind of document open. */
 function updateFooter(): void {
   const visible = footerShown();
@@ -13269,7 +13292,7 @@ function seeCommentThreads(ids: readonly string[]): void {
 // The line from the thread open in the Comments pane to its text (see ui/commentConnector.ts).
 const commentConnector = new CommentConnector();
 function placeCommentConnector(): void {
-  const open = paneShowing('comments') && !textView.active && !sheetView.active && !slidesView.active ? commentsPanel.openCard() : null;
+  const open = paneShowing('comments') && !documentCovered() && !textView.active && !sheetView.active && !slidesView.active ? commentsPanel.openCard() : null;
   const root = open?.root;
   // Its text is drawn stronger too, even with the caret elsewhere (a comment just posted opens with the caret past its text).
   if (session.selection.lookAtComment('open', root?.id ?? null)) requestRender();
@@ -13549,7 +13572,7 @@ sidePane({
   size: 280,
   available: () => commentsPanel.hasContent,
   home: [{ beside: 'document', edge: 'right' }],
-  view: () => ({ el: commentsPanel.el, title: () => commentsPanel.title(), focus: () => commentsPanel.focus() || focusFirst(commentsPanel.el), setVisible: () => requestRender(), resized: () => commentsPanel.position() }),
+  view: () => ({ el: commentsPanel.el, title: () => (documentCovered() ? t('panes.kind.comments') : commentsPanel.title()), focus: () => commentsPanel.focus() || focusFirst(commentsPanel.el), setVisible: () => requestRender(), resized: () => commentsPanel.position() }),
 });
 sidePane({
   id: 'search',

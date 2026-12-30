@@ -433,7 +433,7 @@ export class CommentsPanel {
   /** A thread with new comments that is open and shown in the pane counts as seen once it has stayed so for `SEEN_AFTER_MS`. */
   private watchSeen(): void {
     const open = this.openCard();
-    const thread = open && this.unreadThreads().has(open.root.id) && shows(this.el) ? open.root.id : null;
+    const thread = open && this.unreadThreads().has(open.root.id) && shows(open.card) ? open.root.id : null;
     if (this.seenWait?.id === thread) return;
     if (this.seenWait) window.clearTimeout(this.seenWait.timer);
     this.seenWait = thread
@@ -441,7 +441,8 @@ export class CommentsPanel {
           id: thread,
           timer: window.setTimeout(() => {
             this.seenWait = null;
-            if (this.openCard()?.root.id === thread && shows(this.el)) this.host.seen(thread);
+            const now = this.openCard();
+            if (now?.root.id === thread && shows(now.card)) this.host.seen(thread);
           }, SEEN_AFTER_MS),
         }
       : null;
@@ -449,8 +450,8 @@ export class CommentsPanel {
 }
 
 /** A comment's text, with its [[wikilinks]] and web addresses as links that `follow` opens. Shared with the hover card (commentMarkers.ts). */
-/** Whether an element is shown (`checkVisibility` is missing before WebKit 17.4, which older Macs' and iPhones' shells use). */
-const shows = (el: HTMLElement): boolean => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.offsetParent !== null);
+/** Whether an element is shown, and not cleared while another document loads (`checkVisibility` is missing before WebKit 17.4, which older Macs' and iPhones' shells use). */
+const shows = (el: HTMLElement): boolean => (typeof el.checkVisibility === 'function' ? el.checkVisibility() : el.offsetParent !== null) && getComputedStyle(el).visibility !== 'hidden';
 
 export function commentText(text: string, follow: (href: string) => void): HTMLElement {
   const p = h('p');

@@ -4,7 +4,7 @@
 import { t } from '../i18n/index.ts';
 import { h } from '../ui/dom.ts';
 import { FORMATS, kindFromName } from '../ui/formats.ts';
-import { LoadingScreen } from '../ui/loadingScreen.ts';
+import { LOADING_DELAY_MS, LoadingScreen } from '../ui/loadingScreen.ts';
 import { printPdf } from '../ui/printPdf.ts';
 import { saveFile } from '../ui/saveFile.ts';
 import { pagesDark } from '../ui/theme.ts';
@@ -27,9 +27,6 @@ export function sayIn(el: HTMLElement, text: string): HTMLElement {
   el.replaceChildren(h('div', { class: 'wm-viewer' }, h('div', { class: 'wm-viewer-view' }, status)));
   return more;
 }
-
-/** How long a load goes on before the loading screen's box shows (its delay in loadingScreen.css). */
-const LOADING_DELAY_MS = 400;
 
 /**
  * The editor's loading screen over `el` while `name` downloads, before the viewer has it. The returned function takes it away and

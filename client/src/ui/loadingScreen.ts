@@ -5,10 +5,17 @@ import { t } from '../i18n/index.ts';
 import { h } from './dom.ts';
 import './loadingScreen.css';
 
+/** How long a load goes on before the loading screen shows (its delay in loadingScreen.css). */
+export const LOADING_DELAY_MS = 400;
+
 export class LoadingScreen {
   private readonly root: HTMLElement;
   private readonly name: HTMLElement;
   private readonly detail: HTMLElement;
+  /** Told when `covering` changes, so what shows the document elsewhere (the Overview, say) can go and come back with it. */
+  onCover: () => void = () => {};
+  private covers = false;
+  private delay = 0;
 
   /** `pressed`: it covers what would have heard a press in its pane, so it says so itself. */
   constructor(parent: HTMLElement, pressed?: (screen: LoadingScreen) => void) {
@@ -28,6 +35,18 @@ export class LoadingScreen {
     return !this.root.hidden;
   }
 
+  /** What was open is out of sight under it: `visible`, and past the moment it waits before it shows. */
+  get covering(): boolean {
+    return this.covers;
+  }
+
+  private cover(on: boolean): void {
+    window.clearTimeout(this.delay);
+    if (on === this.covers) return;
+    this.covers = on;
+    this.onCover();
+  }
+
   /**
    * Covers the editor, saying that `name` is being opened. It shows after a moment, so a quick load just looks like the document
    * arriving; `now` shows it at once, for a load that has already kept the person waiting (the viewer's page downloaded the file first).
@@ -36,6 +55,13 @@ export class LoadingScreen {
   show(name: string, now = false, over = false): void {
     this.name.textContent = name;
     this.detail.textContent = t('app.loading', { name });
+    // Shown already, it doesn't wait again, unless it had covered at once and does no more (its animation starts then).
+    const waits = !this.visible || (this.root.classList.contains('wm-loading-over') && !over);
+    if (now || over) this.cover(true);
+    else if (waits) {
+      this.cover(false);
+      this.delay = window.setTimeout(() => this.cover(true), LOADING_DELAY_MS);
+    }
     this.root.classList.toggle('wm-loading-now', now);
     this.root.classList.toggle('wm-loading-over', over);
     this.root.hidden = false;
@@ -49,6 +75,7 @@ export class LoadingScreen {
   /** Put away, with nothing left in its live region for a screen reader to come back to. */
   hide(): void {
     this.root.hidden = true;
+    this.cover(false);
     this.name.textContent = '';
     this.detail.textContent = '';
   }

@@ -14,7 +14,7 @@
   color: var(--wm-text, #000);
   font: 13px/1.4 var(--wm-font, system-ui, sans-serif);
   /* Starts over each time the screen is shown, as display: none ends it. */
-  animation: wm-loading-appear 0.15s ease-out 400ms both;
+  animation: wm-loading-appear 0.15s ease-out 400ms both; /* LOADING_DELAY_MS in loadingScreen.ts */
 }
 
 .wm-loading[hidden] {
@@ -47,6 +47,14 @@
 
 .wm-loading-over .wm-loading-box {
   animation: wm-loading-appear 0.15s ease-out 400ms both;
+}
+
+/* While it covers a document, the panes beside it that show that document are empty, for the eye, the pointer, the keyboard and a
+   screen reader alike (`syncCovered` in main.ts), and so is what the status bar says of it (at the same height, so nothing moves).
+   Their contents stay as they are, to come back if the other document doesn't come. */
+.wm-document-covered :is(.wm-pages, .wm-outline, .wm-comments, .wm-pane-layers, .wm-pane-frames) > *,
+.wm-document-covered ~ .wm-footer > :not(.wm-footer-mode) {
+  visibility: hidden;
 }
 
 @keyframes wm-loading-appear {

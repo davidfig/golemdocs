@@ -216,6 +216,22 @@ test('locking saves first: the work before locking runs while the keys are still
   assert.equal(session.isUnlocked(), false);
 });
 
+test('Lock pressed again while the first is still at work waits for that one: the work is done once', async () => {
+  const { key } = await encryptedFolder();
+  await session.unlock(key);
+  let runs = 0;
+  const stop = session.onBeforeLock(async () => {
+    runs++;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  await Promise.all([session.lockSession(), session.lockSession()]);
+  assert.deepEqual([runs, session.isUnlocked()], [1, false]);
+  await session.unlock(key);
+  await session.lockSession();
+  stop();
+  assert.deepEqual([runs, session.isUnlocked()], [2, false], 'and a later one locks again');
+});
+
 test('the idle lock: nothing done for the set time locks the session, and anything done starts the count again', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { key } = await encryptedFolder();

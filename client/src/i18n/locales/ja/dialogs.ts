@@ -163,6 +163,8 @@ export const dialogs: Partial<Messages> = {
   'dialogs.sync.vault.choose': 'フォルダを選択…',
   'dialogs.sync.vault.none': 'ドキュメントはまだこのコンピュータにファイルとして保存されていません。',
   'dialogs.sync.vault.problem': '同期されていません: {message}',
+  'dialogs.sync.vault.held': 'まだドキュメントに入っていないファイル: {count}',
+  'dialogs.sync.vault.heldMore': '表示…',
   'dialogs.options.title': 'オプション',
   'dialogs.options.general': '全般',
   'dialogs.options.editing': '編集',

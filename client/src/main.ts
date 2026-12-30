@@ -28,7 +28,7 @@ import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLa
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, opens, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption, knowVersionKey, openSealedText, sealTextWith } from './encryption/session.ts';
 import { isSealed, isSealedName, isSealedSize } from '@golemdocs/ops';
-import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion } from './encryption/ui.ts';
+import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion, askAboutHeld, askAboutHeldUnasked, type HeldFiles, leaveUnreachable, showLeftInVault, type VaultNotice } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions, exclusive } from './encryption/convert.ts';
 import { cloudAtLeast, conflictCopyName, downloadHeard, downloadOnce, downloadWaitsUntil, downloadToOpen, STALLED_MS, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost, sealAllLeft } from './library.ts';
 import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
@@ -168,7 +168,7 @@ import { cleanDocumentName, isXmlName, renamedFileName, retitledFileName, savedF
 import { splitExtension } from './ui/fileIcons.ts';
 import { PropertiesDialog } from './ui/propertiesDialog.ts';
 import { TrashActions } from './ui/trashActions.ts';
-import { VaultDialog } from './ui/vaultDialog.ts';
+import { heldCount, VaultDialog } from './ui/vaultDialog.ts';
 import { copyText, desktopBridge, desktopUpdater, isDesktopApp, linkBridge, openExternal } from './desktop/bridge.ts';
 import { printPdf } from './ui/printPdf.ts';
 import { forgetTexts, vaultMemory } from './desktop/vaultMemory.ts';
@@ -4805,10 +4805,9 @@ onBeforeLock(() => chats.beforeLock((key) => library.entries.some((e) => e.key =
 const lockChats = (): void => chats.lock((key) => library.entries.some((e) => e.key === key && e.locked));
 /**
  * Ends encrypted folders' time in the vault folder (Stop decrypting in vault folder, Lock, the idle timer) before the keys go:
- * `putAway`. Answers which files are still there, readable, if any (by their folders, when that isn't known).
+ * `putAway`. Answers which files are still there, readable, or the folders' names (`unchecked`) when that isn't known.
  */
-async function endInVault(ids: readonly string[]): Promise<string[]> {
-  if (!ids.length) return [];
+async function endInVault(ids: readonly string[]): Promise<VaultNotice> {
   const names = library.folders.filter((f) => ids.includes(f.id)).map((f) => f.name);
   const left = await putAway(
     async () => (vaultService?.current.root ? vaultService.syncAfterCurrent({ settle: true }) : null),
@@ -4818,16 +4817,60 @@ async function endInVault(ids: readonly string[]): Promise<string[]> {
       ending = false;
     },
   );
-  return left ?? names;
+  return left ?? { folders: [], unsaved: [], unsynced: [], unchecked: names };
 }
 /** `endInVault`, and tells the person of files still readable there. */
-async function endAndTell(ids: readonly string[]): Promise<void> {
-  const left = await endInVault(ids);
-  if (left.length) reportError(t('encryption.vaultLeft', { names: left.slice(0, 3).join(', ') + (left.length > 3 ? ', …' : '') }));
+async function endAndTell(ids: readonly string[]): Promise<VaultNotice> {
+  if (!ids.length) return { folders: [], unsaved: [], unsynced: [] };
+  puttingAway++;
+  const left = await endInVault(ids).finally(() => puttingAway--);
+  tellLeft(left);
+  return left;
+}
+/** What a try to take encrypted folders out of the vault left there, though none counts as decrypted into it any more. */
+let stillInVault: VaultNotice | null = null;
+/**
+ * Takes every encrypted folder out of the vault before the vault folder is another one, or none. Null when documents of theirs are, or may be,
+ * still readable in it, now or since an earlier try; else what decrypts them into it again.
+ */
+async function putAllAway(): Promise<(() => void) | null> {
+  const ids = foldersInVault();
+  let left = await endAndTell(ids);
+  if (!left.unsaved.length && !left.unchecked?.length && (stillInVault || vaultService?.current.report?.readable)) {
+    // (Before the sync, which may find neither the folder nor the account.)
+    const known = stillInVault ?? { folders: [], unsaved: vaultService!.current.report?.readable ?? [], unsynced: [] };
+    const report = ids.length ? vaultService!.current.report : await vaultService!.syncAfterCurrent();
+    if (report && !report.wrongAccount) left = { folders: [], unsaved: report.readable ?? [], unsynced: [] };
+    else {
+      // The account can't be reached, or the folder: what is still there of what was known, or, if that can't be seen, the person decides.
+      const there = await vaultService!.stillThere(known.unsaved);
+      if (!there) {
+        stillInVault = known;
+        return (await leaveUnreachable(vaultService!.current.message || vaultService!.current.root || '')) ? () => {} : null;
+      }
+      left = { ...known, unsaved: there };
+    }
+    // (Shown again, though they were told of it: it is why the folder is kept.)
+    if (left.unsaved.length || left.unchecked?.length) showLeftInVault(left, (folders) => vaultService?.toldLeft(folders));
+  }
+  stillInVault = left.unsaved.length || left.unchecked?.length ? left : null;
+  if (stillInVault) return null;
+  return () => {
+    if (isUnlocked()) for (const id of ids) setDecryptedInVault(id, true);
+  };
+}
+/** Asks what files held in the vault folder are (desktop/vaultHeld.ts). */
+const heldFiles: HeldFiles = { answer: (answers) => void vaultService?.answerHeld(answers), putOff: (later) => vaultService?.putOffHeld(later) };
+/** Tells the person of files still readable in the vault folder, or takes that back when none are. They count as told once they have closed that; until then, every sync says it again. */
+function tellLeft(left: VaultNotice | null): void {
+  const some = left && (left.unsaved.length || left.unsynced.length || left.unchecked?.length) && !vaultService?.hasTold(left);
+  showLeftInVault(some ? left : null, (folders) => vaultService?.toldLeft(folders));
 }
 let ending = false;
+/** Folders are being put away: what a sync finds left meanwhile may still go, so it is told at the end. */
+let puttingAway = 0;
 // Before the keys go.
-onBeforeLock(() => endAndTell(foldersInVault()));
+onBeforeLock(async () => void (await endAndTell(foldersInVault())));
 // Again: what was typed while the vault folder was seen to.
 onBeforeLock(saveEncrypted);
 
@@ -4949,7 +4992,7 @@ onSessionChange((open) => {
 const reopenAfterConvert: { pane: string; key: string }[] = [];
 setEncryptionHost({
   vaultRoot: () => vaultService?.desktopRoot ?? null,
-  stopInVault: (folderId) => endAndTell(foldersInVault().filter((id) => id === folderId)),
+  stopInVault: async (folderId) => void (await endAndTell(foldersInVault().filter((id) => id === folderId))),
   convert: () => ({ owner: account?.id, cloud: !!account }),
   folders: () => library.folders,
   entries: () => library.entries,
@@ -9603,8 +9646,8 @@ const chromeHost = createChromeHost({
   vaultFolder: () => {
     const service = vaultService;
     if (!service) return null;
-    const { root, state, message } = service.current;
-    return { path: root, problem: state === 'access' || state === 'error' ? (message ?? '') : null, retry: () => void service.retry(), reveal: () => void service.reveal().catch((e: unknown) => say(e instanceof Error ? e.message : String(e))) };
+    const { root, state, message, report } = service.current;
+    return { path: root, held: heldCount(report), problem: state === 'access' || state === 'error' ? (message ?? '') : null, retry: () => void service.retry(), reveal: () => void service.reveal().catch((e: unknown) => say(e instanceof Error ? e.message : String(e))) };
   },
   showUpdates: () => updateDialog.open(),
   showPageSetup: () => {
@@ -10048,6 +10091,8 @@ const vaultDialog = new VaultDialog({
     return vaultService;
   },
   tell: say,
+  askHeld: (files) => void askAboutHeld(files, heldFiles),
+  putAway: putAllAway,
   focusEditor: focusInput,
 });
 
@@ -10185,6 +10230,9 @@ async function connectVault(): Promise<void> {
     replaced: (pairs) => unread.carryOver(pairs),
     conflicted: (conflicts) => conflicts.forEach(({ name, copy }) => notify(t('app.conflictNotice', { before: name, name: copy }))),
     stillWritten: (name) => reportError(t('vault.stillWritten', { name }), 'info'),
+    held: (files) => askAboutHeldUnasked(files, heldFiles),
+    notEncrypted: (files, message) => reportError(t('encryption.heldFailed', { count: files.length, message: message.replace(/\.$/, '') })),
+    leftInVault: (left) => void (puttingAway || tellLeft(left)),
     openLocalIds: () => openDocuments().flatMap((doc) => (doc.localId ? [doc.localId] : [])),
     inPlace: (files) => library.setVaultEntries(vaultMediaEntries((vaultMedia = files))),
     // The convert worker's script went with a deploy while this page was open: only reloading into the new version brings it back.

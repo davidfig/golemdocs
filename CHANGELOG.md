@@ -30,6 +30,8 @@
 - File › Download All works while encrypted documents are locked. It used to fail. It now asks whether to include them, since they aren’t encrypted in the ZIP, and asks for your key if you say yes. Folders inside an encrypted folder keep their own names in the ZIP, instead of scrambled text.
 - File › Download All gets the documents that are only in your account too, and the newest version of each. If one can’t be read or downloaded, you still get the rest, and it tells you what was left out. Download All in a shared folder does the same.
 - File › Download All shows how far it is, with a Cancel button. A document changed both on this device and in your account goes in twice, this device’s version as a “(conflicted copy)”.
+- Locking an encrypted folder that is decrypted into your vault folder no longer deletes files in it that Golem Docs doesn’t sync, such as a .zip. They stay where they are, readable, and Golem Docs tells you which they are. The same goes for Stop decrypting in vault folder, for opening Golem Docs after it quit with the folder unlocked, and for Decrypt folder….
+- If Golem Docs quits while an encrypted folder is decrypted into your vault folder, new files it finds there when it next opens are no longer added to your account without encryption. The same goes for files moved out of a folder that you have just encrypted on another device. It asks whether they are ordinary files or belong in the encrypted folder. Choose Later to decide in File › Vault Folder…, which also lists files put where a locked folder goes. Changing the vault folder takes decrypted documents out of the old one first.
 
 ## 0.71.2 - 2026-12-27
 

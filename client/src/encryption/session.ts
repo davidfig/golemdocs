@@ -334,7 +334,13 @@ export function onBeforeLock(work: () => Promise<void>): () => void {
 }
 
 /** Locks after the work before locking is done (a failure there does not keep the session open). */
-export async function lockSession(): Promise<void> {
+export function lockSession(): Promise<void> {
+  return (locking ??= lockAfterWork().finally(() => (locking = null)));
+}
+/** The lock on its way, if one is: Lock pressed again, or the idle timer, waits for the same one. */
+let locking: Promise<void> | null = null;
+
+async function lockAfterWork(): Promise<void> {
   if (!isUnlocked()) return lock(); // only versions were open (`unlockVersions`)
   for (const work of [...beforeLock]) await work().catch((error) => console.error('before locking', error));
   lock();

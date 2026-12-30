@@ -184,8 +184,19 @@ export function dialogTitleBar(title: string, onClose: () => void): HTMLElement 
   return bar;
 }
 
-/** A small modal dialog (About, Keyboard Shortcuts). */
-export function showDialog(title: string, body: Node, onClose?: () => void, options: { top?: HTMLElement; className?: string } = {}): void {
+/** For a dialog that comes up on its own: its words are read out with its title, and it can hold the focus itself. */
+function cameUnasked(dialog: HTMLElement): void {
+  const text = dialog.querySelector('.wm-dialog-body')!;
+  text.id = uniqueId('wm-dialog-body');
+  dialog.setAttribute('aria-describedby', text.id);
+  dialog.tabIndex = -1;
+}
+
+/**
+ * A small modal dialog (About, Keyboard Shortcuts). `unasked`: one that comes up on its own, whatever the person was doing. Its words are read
+ * out with its title, and it holds the focus itself, so an Enter meant for something else doesn't close it unread.
+ */
+export function showDialog(title: string, body: Node, onClose?: () => void, options: { top?: HTMLElement; className?: string; unasked?: boolean } = {}): void {
   const dialog = h('dialog', { class: options.className ? `wm-dialog ${options.className}` : 'wm-dialog', attrs: { 'aria-label': title } });
   const done = () => dialog.close();
   const ok = h('button', { class: 'wm-button wm-primary', text: t('menus.dialog.ok') });
@@ -197,9 +208,10 @@ export function showDialog(title: string, body: Node, onClose?: () => void, opti
     dialog.remove();
     onClose?.();
   });
+  if (options.unasked) cameUnasked(dialog);
   document.body.append(dialog);
   dialog.showModal();
-  ok.focus();
+  (options.unasked ? dialog : ok).focus();
 }
 
 /**
@@ -256,18 +268,19 @@ export async function showConfirm(title: string, body: Node, action: string): Pr
  * Asks which of a few things to do: Cancel, then a button for each choice (the last is the main one, unless one says so).
  * Resolves with the choice clicked, or null for Cancel, Escape or the close button. Cancel has the focus, so Enter does nothing
  * that can't be taken back. `options.className` is added to the dialog's (for its width or its body's parts), and
- * `options.role` replaces the dialog's role (`alertdialog` for a warning). Asked from inside another modal dialog, it opens
+ * `options.role` replaces the dialog's role (`alertdialog` for a warning), `options.cancel` is another word for Cancel, and `options.unasked`
+ * is as for `showDialog`. Asked from inside another modal dialog, it opens
  * over it.
  */
 export function showChoice<T>(
   title: string,
   body: Node,
   choices: readonly { label: string; value: T; primary?: boolean }[],
-  options: { className?: string; role?: 'alertdialog' } = {},
+  options: { className?: string; role?: 'alertdialog'; cancel?: string; unasked?: boolean } = {},
 ): Promise<T | null> {
   return new Promise((resolve) => {
     const dialog = h('dialog', { class: options.className ? `wm-dialog ${options.className}` : 'wm-dialog', attrs: { 'aria-label': title, ...(options.role ? { role: options.role } : {}) } });
-    const cancel = h('button', { class: 'wm-button', text: t('menus.dialog.cancel') });
+    const cancel = h('button', { class: 'wm-button', text: options.cancel ?? t('menus.dialog.cancel') });
     const main = choices.findIndex((c) => c.primary);
     let chosen: T | null = null;
     const buttons = choices.map((choice, i) => {
@@ -286,7 +299,8 @@ export function showChoice<T>(
       resolve(chosen);
     });
     document.body.append(dialog);
+    if (options.unasked) cameUnasked(dialog);
     dialog.showModal();
-    cancel.focus(); // Enter shouldn't destroy anything
+    (options.unasked ? dialog : cancel).focus(); // Enter shouldn't destroy anything
   });
 }

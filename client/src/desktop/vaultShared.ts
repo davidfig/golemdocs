@@ -16,7 +16,7 @@
 import { t } from '../i18n/index.ts';
 import { cloudPaths, folderPaths, safeName, type CloudDoc, type CloudFolder, type LocalFile } from './vaultPlan.ts';
 import { conflictCopyName } from '../library.ts';
-import { STATE_PATH, syncVault, type SyncProgress, type SyncReport, type VaultCodec, type VaultDisk, type VaultHost, type VaultMemory } from './vaultSync.ts';
+import { STATE_PATH, syncVault, type SyncOptions, type SyncProgress, type SyncReport, type VaultCodec, type VaultDisk, type VaultHost, type VaultMemory } from './vaultSync.ts';
 
 /** Where shared folders are kept in the vault, unless the account has a folder of its own by that name (then `SHARED_ROOTS[1]`). */
 export const SHARED_ROOTS = ['Shared', 'Shared with me'] as const;
@@ -251,6 +251,8 @@ export interface SharedOptions {
   excluded?(share: VaultShare): string[] | null;
   /** Keeps the choice, made by the default for a share seen the first time (`defaultExcluded`). */
   setExcluded?(share: VaultShare, ids: string[]): void;
+  /** What the vault's own sync was told and found of files that may be an encrypted folder's (vaultHeld.ts), with paths as they are in the vault: one may have been moved into a copy. */
+  watch?: Pick<SyncOptions, 'run' | 'open' | 'unclean' | 'deleted' | 'settle' | 'heldElsewhere' | 'answers' | 'putOff' | 'createIn'>;
   /** Hears where each copy's sync is, with paths as they are in the vault. */
   progress?(progress: SyncProgress): void;
 }
@@ -375,7 +377,10 @@ export async function syncShared(options: SharedOptions): Promise<SharedSyncRepo
         const refused: Refusals = { count: 0 };
         strays.clear();
         const host: VaultHost = { disk: scopedDisk(disk, prefix, keepFile, hidden), memory: copy, cloud: sharedCloud(api, share, tree, refused, noMemory && pass === 0, out.folders), codec: options.codec, hash: options.hash, account: options.account };
-        result = await syncVault(host, { progress: (p) => options.progress?.({ ...p, path: p.path === undefined ? prefix : `${prefix}/${p.path}` }) });
+        const { answers, putOff, ...watch } = options.watch ?? {};
+        const here = (path: string) => (path.startsWith(under(prefix)) ? [path.slice(prefix.length + 1)] : []);
+        const said = { answers: new Map([...(answers ?? [])].flatMap(([path, answer]) => here(path).map((p) => [p, answer] as const))), putOff: putOff?.flatMap(here) };
+        result = await syncVault(host, { ...watch, ...said, progress: (p) => options.progress?.({ ...p, path: p.path === undefined ? prefix : `${prefix}/${p.path}` }) });
         if (!refused.count) break;
       }
       report.kept += strays.size;

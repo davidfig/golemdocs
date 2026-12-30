@@ -107,6 +107,14 @@ export class SyncButton {
     const vault = this.host.vaultFolder?.();
     if (!vault) return;
     panel.append(h('hr'));
+    const showVault = (text: string) => {
+      const button = h('button', { class: 'wm-sync-link', text, attrs: { type: 'button' } });
+      button.addEventListener('click', () => {
+        closePopup();
+        void Promise.resolve(this.host.perform({ kind: 'dialog', name: 'vault' })).catch((e: unknown) => this.host.notify(e instanceof Error ? e.message : String(e)));
+      });
+      return button;
+    };
     if (vault.path) {
       const link = h('button', { class: 'wm-sync-link', text: showInFileManagerLabel(), attrs: { type: 'button' } });
       link.addEventListener('click', () => {
@@ -122,13 +130,9 @@ export class SyncButton {
         });
         panel.append(h('p', { class: 'wm-sync-note', text: t('dialogs.sync.vault.problem', { message: vault.problem }) }), retry);
       }
+      if (vault.held) panel.append(h('p', { class: 'wm-sync-note', text: t('dialogs.sync.vault.held', { count: vault.held }) }), showVault(t('dialogs.sync.vault.heldMore')));
     } else {
-      const choose = h('button', { class: 'wm-sync-link', text: t('dialogs.sync.vault.choose'), attrs: { type: 'button' } });
-      choose.addEventListener('click', () => {
-        closePopup();
-        void Promise.resolve(this.host.perform({ kind: 'dialog', name: 'vault' })).catch((e: unknown) => this.host.notify(e instanceof Error ? e.message : String(e)));
-      });
-      panel.append(h('div', { class: 'wm-sync-title', text: t('dialogs.sync.vault.title') }), h('p', { text: t('dialogs.sync.vault.none') }), choose);
+      panel.append(h('div', { class: 'wm-sync-title', text: t('dialogs.sync.vault.title') }), h('p', { text: t('dialogs.sync.vault.none') }), showVault(t('dialogs.sync.vault.choose')));
     }
   }
 }

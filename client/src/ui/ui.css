@@ -2436,7 +2436,8 @@ html.wm-no-titlerow .wm-chrome:not(:has(> .wm-toolbars:not([hidden]) > .wm-toolb
   margin: 16px 0 4px;
 }
 
-.wm-billing summary {
+.wm-billing summary,
+.wm-vault-folders summary {
   cursor: pointer;
   padding: 2px 0;
 }
@@ -4485,8 +4486,8 @@ body.wm-fullscreen .wm-keys {
 }
 
 /* Encrypted folders (encryption/ui.ts, docs/encrypted-folders.md): the progress while encrypting, and the padlock on a locked folder. */
-/* While encrypting or decrypting: nothing in it takes the focus, so the dialog holds it, without a ring around the whole card. */
-.wm-dialog.wm-encryption-progress:focus-visible {
+/* A dialog that holds the focus itself (one that comes up unasked, or shows progress) has no ring around the whole card. */
+.wm-dialog[tabindex='-1']:focus-visible {
   outline: none;
 }
 .wm-encryption-progress .wm-progress-track {

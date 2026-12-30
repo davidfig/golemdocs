@@ -98,23 +98,81 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 - **Taken out when it ends:** Stop decrypting in vault folder, Lock, or the idle timer (`endInVault` in `main.ts`, `desktop/vaultEnding.ts`, before the keys go) sync
   the vault while the folder is still decrypted into it, so a file changed or made just now reaches its document, encrypted; then the folder
   stops and the vault syncs again, which saves any change into its document, sealed, and removes every document's file (the same path as for
-  a document encrypted since, `syncVault`). Files the vault doesn't sync that are left under the folder go too (`State.decrypted`). Audio and video over 50 MB
-  ([media.md](media.md)) are the exception: no document holds them and the vault has the only copy, so they stay on disk, readable, and are
-  not listed in Files until the folder is decrypted into the vault again.
-  These syncs leave nothing for later (`settle`): a file changed a moment ago that its document changed along with is not waited for, but merged or
-  kept as an encrypted conflicted copy at once, and one written to meanwhile is tried again. What still can't be put away (`SyncReport.readable`), or
-  the folder when the vault can't sync within a minute, is named to the person (`encryption.vaultLeft`).
+  a document encrypted since, `syncVault`).
+- **Only what a document holds is ever removed** (`desktop/vaultRemoval.ts`, the one place for this rule; use it for anything else that takes
+  readable files out of the vault). `removeSaved` removes a file only if a document is linked to it and it still says what that document was
+  last given, read again right before. Every other file may be the only copy, so it stays, readable, and the person is told (`leftIn`):
+  - `unsaved`: documents' files whose changes couldn't be saved (offline, refused, too large, still being written) and
+    files not made documents yet. `putAway` tries these again.
+  - `unsynced`: files the vault doesn't sync: kinds the app doesn't open (a `.zip`), and audio and video over 50 MB
+    ([media.md](media.md)), which are not listed in Files until the folder is decrypted into the vault again. The shell doesn't list hidden names, so a
+    folder that can't be removed with nothing listed in it is named as one that may hold hidden files; hidden files beside listed ones can't be told of
+    (the question before decrypting says they stay).
+- **The person is told in one dialog** (`showLeftInVault`), `unsaved` first, which is still there for someone who was away when the idle timer
+  locked. It waits for any modal dialog to close and for 3 seconds without a key pressed, and holds the focus itself, so typing isn't taken for its
+  buttons; it closes itself once nothing is left. The folders
+  count as untold (`untold` in the vault's state, `SyncReport.left`) until it is closed (`VaultService.toldLeft`): a quit or a lock that took
+  too long doesn't lose it, as each sync reports them again. A folder renamed just before Lock is reported under its old path too, and a
+  document's file that can't be put away wherever it is (a folder renamed on disk leaves its documents in an ordinary one). Files left
+  in another encrypted folder earlier are not told of again.
+- **These syncs leave nothing for later** (`settle`): a file changed a moment ago that its document changed along with is not waited for, but merged or
+  kept as an encrypted conflicted copy at once, and one written to meanwhile is tried again. What still can't be put away is
+  named to the person (`encryption.vaultLeft`, or `vaultLeftSingle` for one in no folder that was decrypted into the vault; an ordinary sync
+  names a file only once it was refused twice in a row, as a passing error goes by itself); when the vault can't sync within a minute, the folder is, as not checked (`encryption.vaultUnchecked`).
   Starting and any conversion sync the vault at once (`VaultService.syncAfterCurrent`).
 - **Never a readable document from an encrypted folder's path:** a file under an encrypted folder that isn't decrypted into the vault is
   left out of the plan, so it is never uploaded as an ordinary document; one made there after the last sync is taken in, encrypted, the
   next time the folder is decrypted into the vault.
 - **Signing out or Clear Local Data** doesn't end it: the files of a folder decrypted into the vault stay on disk, readable.
 - **After a quit or a crash** the files are still there (the shell doesn't let the page finish first). The next start's sync, locked,
-  removes the documents' files that were not changed and the files the vault doesn't sync (not audio and video over 50 MB); a changed document is kept (not lost, not
+  removes the documents' files that were not changed, and tells the person of what stays (`SyncReport.left`, `VaultHooks.leftInVault`); a changed document is kept (not lost, not
   uploaded readable) until the key is entered, then saved and removed, and a document made just before is kept until the folder is
   decrypted into the vault again.
+- **Held files** (`desktop/vaultHeld.ts`). While the app is closed after such an end, files can be moved out of the folder, or the folder
+  renamed, so what is new in the vault may be the folder's. The next sync sees that the end was unclean, and then:
+  - A new file that says the same as an encrypted document's last known file, which is gone from its place, is that document's: it is put
+    away as such, without asking (never an empty file, as they all say the same).
+  - Every other new file is held: not uploaded, not touched. What the account has readable already (a renamed ordinary document, a copy of
+    one) is not. One question (`askAboutHeldUnasked`: it waits like the notice above, and until that one is closed, so never both; no file is in both) names the files as the disk
+    shows them: ordinary documents, or encrypted into a folder (with the key; `VaultCloud.createIn`, remembered before the file is
+    removed as below; in the copy of a shared folder by that copy's own sync, which remembers it with the held file, `made`), or Later. Later or Escape puts them off until the next start (`later`, the page load), which
+    asks once more: nothing stays held without a question. They stay held over restarts, moved or copied, and can be
+    answered at any time in File › Vault Folder, to which the save status links with their number. The dialog doesn't say Up to date meanwhile.
+    More than a dozen are summed up by their top folder, each opening to its files. One that can't be encrypted stays held, with the reason
+    told (`SyncReport.notEncrypted`), and counts as put off.
+  - **What a held file says is not sent under another name:** a file with the same bytes as a held one, or as an encrypted document's file, is held
+    too, even at an ordinary document's place. That document is then left as it is in the account, and is written to its place again if the
+    file turns out to be the encrypted folder's.
+  - **A held file that is gone** and is not found saying the same at one new place may have been moved and changed: every new file in that
+    sync is held and asked about.
+  - **An ordinary document whose file went missing as files came to be held** is not trashed while any that is asked about is (`keptBack`; not for one where a locked folder goes): one of them may be it,
+    renamed and changed. Once they are answered, it goes as in any sync.
+  - **What is an unclean end:** the vault's state had folders decrypted into it, and either another page load decrypted them (`run`, an id
+    each page makes: a quit, a crash, a force quit, a reload, an update; also a state from 0.71.2, which has none), or they ended without the
+    two syncs of `vaultEnding.ts` (`settled`: a lock while offline). A folder deleted from the account while it was decrypted here (`openIds`)
+    ended well, unless a file of a deleted document is not at its place. The Mac sleeping is the same page load, so nothing is asked. `run` and
+    the folders are saved before the first of their files is written.
+  - **Encrypted elsewhere:** a folder that another device encrypts while this vault still has its files as ordinary ones is the same case without a
+    quit. The first sync after goes by the memory of those files: where they were is guarded, whatever the folder is called by now, and if one
+    is nowhere to be found (moved and changed), every new file is held and asked about. With all of them in place, nothing is held up.
+- **Places an encrypted folder has, or had** (`guarded` in the vault's state), are remembered until nothing is left there: a folder left behind
+  when the account's was renamed, or renamed on disk while the app was closed. No file in one is uploaded, and no folder made for it. Paths
+  are compared as the disk compares them (accents in either Unicode form; case, unless the disk tells it apart). Files put there later are held
+  and asked about. Those where a locked folder goes are only listed in the Vault Folder dialog, as they are taken in when the folder is
+  next decrypted into the vault. A place is free again when the folder is decrypted for good, the account has an ordinary folder there, or a
+  file in it is said to be an ordinary one. A new folder is not guarded only because a held file is in it.
+- **Another vault folder, or none** (Change Folder…, Stop Syncing): folders decrypted into the old one are put away first, as at Lock. While
+  a document of theirs is still readable there, the vault folder is not changed, and the person is told, each time they try. Offline, that goes by which of the files
+  known of are still there; when the folder itself can't be reached, they are told so and may go on anyway (`leaveUnreachable`). When no other
+  folder is picked, they are decrypted into it again.
+- **Limits of holding:** text of an encrypted document that was changed first and then written over an ordinary document's file, with no copy of it held or in its
+  place, is uploaded, as any edit of that file (a held file that takes an ordinary one's place and is changed, all while the app is closed, too); so is text pasted into one. A held file that leaves the vault folder and comes back changed after a sync is a new file. A copy
+  of an encrypted document's file is asked about, not removed. The encrypted folder's subfolders are not made again for files encrypted into
+  it from the question. A file held in the copy of a shared folder and then moved out of that copy is not known again. A folder
+  encrypted and renamed on another device while this vault had none of its documents isn't recognised, so a file just put in it here is uploaded.
 - **Limits:** a document encrypted on its own (not in an encrypted folder) is never decrypted into the vault; the folder scan doesn't see
-  names starting with a dot, so a file named so in the folder is left on disk (the agent guide says never to put one there).
+  names starting with a dot, so a file named so in the folder is left on disk (the agent guide says to put none there). The page can't move or lock a file against
+  other programs, so one written in the instant between the last read of a document's file and its removal is lost.
 
 ## Keys and formats (`@golemdocs/ops` `sealed.ts`, `client/src/encryption/crypto.ts`)
 

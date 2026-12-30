@@ -13,7 +13,7 @@ export const GUIDE_PATH = '.golemdocs/AGENTS.md';
 export const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'] as const;
 
 /** Raise when the guide's text changes, so folders get the new one (an older app never overwrites a newer guide). */
-export const GUIDE_VERSION = 3;
+export const GUIDE_VERSION = 4;
 
 const MARKER = /^<!-- golemdocs-guide (\d+) -->/;
 
@@ -96,8 +96,8 @@ parts of the person's other documents, kept up to date as they change:
 - **Encrypted documents and folders are not here**, unless the person decrypts an encrypted folder into this one for a while,
   for you to work on. Its files are then here like any other, and what you change, add, rename or delete in it is encrypted
   before it leaves this computer. A document moved into it is encrypted; one moved out of it stays encrypted. When the person
-  locks Golem Docs everything in it disappears, files that aren't documents included, so finish what you are doing in it
-  first and keep no working files of your own there (names starting with a dot are not cleaned up, so never put any there).
+  locks Golem Docs its documents disappear, so finish what you are doing in it first. Files that aren't documents (a \`.zip\`,
+  a name starting with a dot) stay behind, readable, so keep no working files of your own there.
   A file named \`<name> (encrypted).md\` stands in for an encrypted folder that isn't here.
 - **Deleting a file** sends the document to the trash for 30 days.
 - **If ten or more files vanish at once**, the sync stops and asks the person, because that is usually a drive that isn't

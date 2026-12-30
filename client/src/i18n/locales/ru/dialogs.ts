@@ -172,6 +172,8 @@ export const dialogs: Catalog = {
   'dialogs.sync.vault.choose': 'Выбрать папку…',
   'dialogs.sync.vault.none': 'Ваши документы пока не хранятся как файлы на этом компьютере.',
   'dialogs.sync.vault.problem': 'Не синхронизируется: {message}',
+  'dialogs.sync.vault.held': 'Файлов, которых ещё нет в ваших документах: {count}.',
+  'dialogs.sync.vault.heldMore': 'Показать…',
   'dialogs.options.title': 'Параметры',
   'dialogs.options.general': 'Общие',
   'dialogs.options.editing': 'Правка',

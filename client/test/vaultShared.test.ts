@@ -458,3 +458,78 @@ test('an editor’s file and the owner’s document both changed: the owner’s 
   assert.equal(s.content('Shared/Alice/Project/Notes/Idea (conflicted copy).md'), 'mine');
   assert.ok(s.calls.includes('create Notes/Idea (conflicted copy).md'));
 });
+
+test('a new file in a copy after the app ended with an encrypted folder decrypted into the vault is held, until the person says it is an ordinary one', async () => {
+  const t = setup('editor');
+  await t.sync();
+  const hashOf = (s: string) => hash(text(s));
+  t.put('Shared/Alice/Project/Real name.md', 'a secret, moved here');
+  const report = await t.sync({ watch: { run: 'two', unclean: true } });
+  assert.deepEqual(report.copies.map((c) => c.report.held), [{ files: ['Real name.md'], ask: ['Real name.md'], locked: [] }]);
+  assert.deepEqual(t.calls.filter((c) => c.startsWith('create')), []);
+  // Still held at the next start, put off; and one held elsewhere in the vault is held when it is moved here.
+  await t.sync({ watch: { run: 'three', putOff: ['Shared/Alice/Project/Real name.md'] } });
+  t.put('Shared/Alice/Project/Moved.md', 'held elsewhere');
+  const next = await t.sync({ watch: { run: 'three', heldElsewhere: [{ path: 'Moved.md.old', hash: await hashOf('held elsewhere'), size: 14, mtimeMs: 1 }] } });
+  assert.deepEqual(next.copies.map((c) => c.report.held), [{ files: ['Moved.md', 'Real name.md'], ask: ['Moved.md'], locked: [] }]);
+  assert.deepEqual(t.calls.filter((c) => c.startsWith('create')), []);
+  // (Only what it says counts: a place elsewhere is no place in this copy.)
+  t.put('Shared/Alice/Project/Todo.md', 'an ordinary one');
+  const other = await t.sync({ watch: { run: 'three', heldElsewhere: [{ path: 'Todo.md', hash: await hashOf('something else'), size: 14, mtimeMs: 1 }] } });
+  assert.deepEqual(other.copies.map((c) => c.report.held?.files), [['Moved.md', 'Real name.md']]);
+  await t.sync({ watch: { run: 'three', answers: new Map([['Shared/Alice/Project/Real name.md', 'upload' as const], ['Moved.md', 'upload' as const]]) } });
+  assert.deepEqual(t.calls.filter((c) => c.startsWith('create')), ['create Project/Todo.md', 'create Project/Real name.md'], 'only the one that was answered for');
+});
+
+/** A vault's own sync and then its copies', in the service's order, with a file held in a copy that the person said is an encrypted folder's. */
+async function answeredInCopy() {
+  const { syncVault } = await import('../src/desktop/vaultSync.ts');
+  const t = setup('editor');
+  await t.sync();
+  const path = 'Shared/Alice/Project/New.md';
+  t.put(path, 'new');
+  await t.sync({ watch: { run: 'two', unclean: true } });
+  const made: string[] = [];
+  const createIn = async (folder: string, name: string, bytes: Uint8Array) => ({ id: `e${made.push(`${folder}/${name}: ${read(bytes)}`)}`, updatedAt: 5 });
+  let memory: string | null = null;
+  const cloud = { list: async () => ({ docs: [], folders: [], encrypted: [], encryptedPaths: ['Taxes'], decryptedPaths: [], tops: [{ id: 'F', path: 'Taxes' }] }), createIn, sealed: () => true, makeFolder: async () => {}, removeFolder: async () => {} } as unknown as Parameters<typeof syncVault>[0]['cloud'];
+  const both = async (answers: ReadonlyMap<string, 'upload' | { folder: string }> = new Map()) => {
+    const root = await syncVault({ disk: outsideDisk(t.disk, 'Shared'), memory: { load: async () => memory, save: async (x) => void (memory = x) }, cloud, codec, hash, account: 'me' }, { run: 'two', answers });
+    const { copies } = await t.sync({ watch: { run: 'two', answers, createIn, heldElsewhere: root.watch?.held } });
+    return { root, copy: copies[0]!.report };
+  };
+  return { t, path, made, both };
+}
+
+test('a file held in a copy and said to be an encrypted folder’s is encrypted by the copy’s sync alone, once', async () => {
+  const { t, path, made, both } = await answeredInCopy();
+  const { root, copy } = await both(new Map([[path, { folder: 'F' }]]));
+  assert.deepEqual([made, root.errors, root.notEncrypted, copy.errors, copy.notEncrypted, copy.held], [['F/New.md: new'], [], undefined, [], undefined, undefined]);
+  assert.ok(!t.paths().includes(path));
+});
+
+test('one that can’t be removed once it is encrypted is not encrypted again, nor asked about: it goes when it can', async () => {
+  const { t, path, made, both } = await answeredInCopy();
+  const { remove } = t.disk;
+  t.disk.remove = async () => Promise.reject(new Error('Operation not permitted (os error 1)'));
+  const answers = new Map([[path, { folder: 'F' }]]);
+  const first = await both(answers);
+  assert.deepEqual([made.length, first.copy.errors.length, first.copy.notEncrypted, first.copy.held], [1, 1, undefined, undefined]);
+  await both(answers); // (said again)
+  assert.equal(made.length, 1);
+  t.disk.remove = remove;
+  const last = await both();
+  assert.deepEqual([made.length, last.copy.errors, last.copy.held, t.paths().includes(path)], [1, [], undefined, false]);
+});
+
+test('one that changes before it can be removed is asked about as it is now', async () => {
+  const { t, path, made, both } = await answeredInCopy();
+  const { remove } = t.disk;
+  t.disk.remove = async () => Promise.reject(new Error('Operation not permitted (os error 1)'));
+  await both(new Map([[path, { folder: 'F' }]]));
+  t.disk.remove = remove;
+  t.put(path, 'new, and more');
+  const { copy } = await both();
+  assert.deepEqual([made.length, copy.held?.ask, t.paths().includes(path)], [1, ['New.md'], true]);
+  assert.deepEqual(t.calls.filter((c) => c.startsWith('create')), []);
+});

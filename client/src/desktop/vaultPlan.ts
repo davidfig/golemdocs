@@ -21,6 +21,8 @@ export interface LocalFile {
 /** A changed file, as the last sync saw it, timed by this computer's clock and only over the time between syncs that followed each other. */
 export interface Watched {
   hash: string;
+  /** The file's size; missing from one an older page looked at. */
+  size?: number;
   mtimeMs: number;
   /** When that sync looked. */
   at: number;

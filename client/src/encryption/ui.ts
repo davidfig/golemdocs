@@ -10,7 +10,8 @@ import type { Folder } from '../folders.ts';
 import { t } from '../i18n/index.ts';
 import type { LibraryEntry } from '../sync.ts';
 import { announce } from '../ui/announce.ts';
-import { h } from '../ui/dom.ts';
+import { h, modalOpen } from '../ui/dom.ts';
+import { choiceButton } from '../ui/dropdown.ts';
 import { dialogTitleBar, passwordField, showChoice, showDialog, showForm } from '../ui/popup.ts';
 import { progressBar } from '../ui/progressToast.ts';
 import type { PopupItem } from '../ui/popupMenu.ts';
@@ -18,6 +19,8 @@ import { convertEach, decryptDocument, decryptFolder, encryptDocument, encryptFo
 import { KeyError } from './crypto.ts';
 import { confirmKeys, createKey, currentKey, decryptedInVault, hasEncrypted, isEncryptedFolder, isUnlocked, lock, lockSession, setDecryptedInVault, unlock, unlockVersions } from './session.ts';
 import { syncedService } from '../desktop/vaultLocation.ts';
+import type { HeldAnswer } from '../desktop/vaultHeld.ts';
+import type { Left } from '../desktop/vaultRemoval.ts';
 
 /** The hidden username a password manager files the key under. */
 const keyUser = () => h('input', { attrs: { type: 'text', name: 'username', autocomplete: 'username', value: t('encryption.keyUser'), hidden: '', 'aria-hidden': 'true', tabindex: '-1' } });
@@ -146,7 +149,10 @@ export interface EncryptionHost {
 }
 
 let host: EncryptionHost | null = null;
-export const setEncryptionHost = (next: EncryptionHost): void => void (host = next);
+export function setEncryptionHost(next: EncryptionHost): void {
+  host = next;
+  watchTyping();
+}
 
 /**
  * A small dialog saying how far a conversion has gone, with the shared progress bar; closed when it is done. Modal, so nothing is moved or
@@ -358,6 +364,228 @@ export async function decryptIntoVault(folder: Folder): Promise<boolean> {
   setDecryptedInVault(folder.id, true);
   announce(t('encryption.vaultStarted', { name: folder.name }));
   return true;
+}
+
+/** What `showLeftInVault` tells. */
+export interface VaultNotice extends Left {
+  /** The names of folders that may have files left, as the vault folder couldn't be looked at (or not in time). */
+  unchecked?: readonly string[];
+}
+
+/** The most files named in each list of `showLeftInVault`; the rest are only counted. */
+const MOST_NAMED = 10;
+
+function leftList(message: string, paths: readonly string[]): HTMLElement[] {
+  if (!paths.length) return [];
+  const names = paths.slice(0, MOST_NAMED).map((path) => (path.endsWith('/') ? t('encryption.vaultHidden', { folder: path.slice(0, -1) }) : path));
+  return [h('p', { text: message }), h('ul', {}, ...[...names, ...(paths.length > MOST_NAMED ? ['…'] : [])].map((text) => h('li', { text })))];
+}
+
+/** How long no key has to have been pressed before the notice opens: it takes the keyboard from whoever is typing. */
+const QUIET_MS = 3000;
+let lastKey = 0;
+let composing = false;
+/** A composition with no key pressed for this long has ended without saying so (its field went, say). */
+const COMPOSING_MS = 60_000;
+/** Watches for typing, from the page's start: some may be under way when the notice comes. */
+function watchTyping(): void {
+  window.addEventListener('keydown', (e) => ((lastKey = Date.now()), (composing = e.isComposing)), true);
+  window.addEventListener('compositionstart', () => ((lastKey = Date.now()), (composing = true)), true);
+  window.addEventListener('compositionend', () => ((lastKey = Date.now()), (composing = false)), true);
+}
+
+let notice: VaultNotice | null = null;
+/** The open dialog's words; null while it is not open. */
+let noticeBody: HTMLElement | null = null;
+let noticeTimer = 0;
+
+/**
+ * Tells the person which files of an encrypted folder are still in the vault folder, readable (desktop/vaultRemoval.ts), documents first. In a
+ * dialog, so it is still there for someone who was away when the folder locked: one at a time, with the latest, and not before another modal
+ * dialog (the key being typed, say) is closed and they have stopped typing. Null: nothing is left any more, so it closes, or never opens.
+ * `seen`: the person closed it, having been told of these (`Left.folders`).
+ */
+export function showLeftInVault(next: VaultNotice | null, seen: (folders: readonly string[]) => void): void {
+  // (What was found before is still so when a folder couldn't be checked now.)
+  notice = next?.unchecked && notice ? { ...notice, unchecked: next.unchecked } : next;
+  window.clearTimeout(noticeTimer);
+  if (!notice) {
+    const dialog = noticeBody?.closest('dialog');
+    noticeBody = null; // (so closing it isn't taken for the person's)
+    dialog?.close();
+  } else if (!noticeBody) openNotice(seen);
+  else {
+    // Only when they changed: a screen reader would lose its place.
+    const words = h('div', {}, ...noticeWords(notice));
+    if (words.innerHTML !== noticeBody.innerHTML) noticeBody.replaceChildren(...words.childNodes);
+  }
+}
+
+function noticeWords({ folders, unsaved, unsynced, unchecked = [] }: VaultNotice): HTMLElement[] {
+  // (Told of by themselves: in no folder that was decrypted into the vault, so there is none to decrypt again.)
+  const single = unsaved.filter((path) => folders.includes(path));
+  const inFolders = unsaved.filter((path) => !folders.includes(path));
+  return [
+    ...leftList(t('encryption.vaultLeft', { count: inFolders.length }), inFolders),
+    ...leftList(t('encryption.vaultLeftSingle', { count: single.length }), single),
+    ...(unchecked.length ? [h('p', { text: t('encryption.vaultUnchecked', { names: unchecked.join(', ') }) })] : []),
+    // (No sync comes when the vault folder is no longer in use.)
+    ...(unchecked.length && host?.vaultRoot?.() ? [h('p', { text: t('encryption.vaultCheckedAgain') })] : []),
+    ...leftList(t('encryption.vaultUnsynced', { count: unsynced.length }), unsynced),
+  ];
+}
+
+/** Whether to leave the vault folder though it can't be reached (`message` says why), so readable files may still be in it. */
+export async function leaveUnreachable(message: string): Promise<boolean> {
+  const body = h('p', { text: t('encryption.vaultUnreachable', { message: message.replace(/\.$/, '') }) });
+  return !!(await showChoice(t('encryption.vaultNoticeTitle'), body, [{ label: t('encryption.vaultGoOn'), value: true }], { className: 'wm-vault-dialog' }));
+}
+
+/** Whether something that comes up unasked has to wait: another modal dialog is open (the key being typed, say), or the person is typing. */
+const busy = (): boolean => modalOpen() || Date.now() - lastKey < (composing ? COMPOSING_MS : QUIET_MS);
+
+function openNotice(seen: (folders: readonly string[]) => void): void {
+  if (busy()) {
+    noticeTimer = window.setTimeout(() => openNotice(seen), 300);
+    return;
+  }
+  const body = (noticeBody = h('div', {}, ...noticeWords(notice!)));
+  showDialog(
+    t('encryption.vaultNoticeTitle'),
+    body,
+    () => {
+      if (noticeBody !== body) return;
+      const { folders } = notice!;
+      notice = noticeBody = null;
+      seen(folders);
+    },
+    { unasked: true },
+  );
+}
+
+/** What becomes of the held files that `askAboutHeld` asks about (desktop/vaultService.ts). */
+export interface HeldFiles {
+  answer(answers: ReadonlyMap<string, HeldAnswer>): void;
+  putOff(files: readonly string[]): void;
+}
+
+let askingAboutHeld = false;
+/** The files that wait to be asked about unasked, the latest a sync found; null while none do. */
+let heldWaiting: readonly string[] | null = null;
+
+/**
+ * Asks what files in the vault folder are that may be readable ones of an encrypted folder (docs/encrypted-folders.md, "Held files"): ordinary
+ * documents, or the encrypted folder's. For the checked ones; the rest are asked about again. Later, or closing it, leaves them held.
+ */
+export async function askAboutHeld(files: readonly string[], to: HeldFiles, unasked = false): Promise<void> {
+  if (askingAboutHeld || !files.length) return;
+  askingAboutHeld = true;
+  heldWaiting = null;
+  try {
+    let left = files;
+    while (left.length) {
+      const said = await heldQuestion(left, unasked);
+      if (!said) break;
+      if (said.answer !== 'upload' && !(await ensureKey())) continue;
+      if (said.files.length) to.answer(new Map(said.files.map((path) => [path, said.answer])));
+      left = left.filter((path) => !said.files.includes(path));
+    }
+    to.putOff(left);
+  } finally {
+    askingAboutHeld = false;
+  }
+}
+
+/** `askAboutHeld`, coming up on its own: once no other modal dialog is open and the person has stopped typing, and after the notice of what is left (`showLeftInVault`). */
+export function askAboutHeldUnasked(files: readonly string[], to: HeldFiles): void {
+  const waiting = heldWaiting !== null;
+  if (askingAboutHeld) return;
+  heldWaiting = files;
+  const look = (): void => {
+    if (!heldWaiting) return; // asked meanwhile, from the Vault Folder dialog
+    if (notice || busy()) window.setTimeout(look, 300);
+    else void askAboutHeld(heldWaiting, to, true);
+  };
+  if (!waiting) look();
+}
+
+/** The most files listed one by one; more are summed up by the folder they are in, each of which opens to its files. */
+const MOST_LISTED = 12;
+
+/** The files to be asked about, each with a checkbox that puts it in `chosen` or takes it out. */
+function heldList(files: readonly string[], chosen: Set<string>): HTMLElement {
+  const checkbox = (label: string, checked: boolean, change: (on: boolean) => void) => {
+    const box = h('input', { attrs: { type: 'checkbox' } });
+    box.checked = checked;
+    box.addEventListener('change', () => change(box.checked));
+    return { box, row: h('label', { class: 'wm-find-case' }, box, label) };
+  };
+  const choose = (path: string, on: boolean) => void (on ? chosen.add(path) : chosen.delete(path));
+  const list = (label: string, items: Node[]) => h('ul', { class: 'wm-vault-folders', attrs: { 'aria-label': label } }, ...items.map((item) => h('li', {}, item)));
+  if (files.length <= MOST_LISTED) return list(t('encryption.heldList'), files.map((path) => checkbox(path, true, (on) => choose(path, on)).row));
+  const groups = new Map<string, string[]>();
+  for (const path of files) {
+    const folder = path.includes('/') ? path.slice(0, path.indexOf('/')) : '';
+    const inside = groups.get(folder);
+    if (inside) inside.push(path);
+    else groups.set(folder, [path]);
+  }
+  return list(
+    t('encryption.heldList'),
+    [...groups].map(([folder, inside]) => {
+      const name = folder || t('encryption.heldTop');
+      const boxes = new Map<string, HTMLInputElement>();
+      const all = checkbox(t('encryption.heldGroup', { folder: name, count: inside.length }), true, (on) => {
+        for (const path of inside) choose(path, on);
+        for (const box of boxes.values()) box.checked = on;
+      });
+      const details = h('details', {}, h('summary', { text: t('encryption.heldShow', { folder: name }) }));
+      // Filled when it is first opened: there may be thousands.
+      details.addEventListener('toggle', () => {
+        if (boxes.size) return;
+        const rows = inside.map((path) => {
+          const { box, row } = checkbox(path, chosen.has(path), (on) => {
+            choose(path, on);
+            const count = inside.filter((p) => chosen.has(p)).length;
+            all.box.checked = count === inside.length;
+            all.box.indeterminate = count > 0 && count < inside.length;
+          });
+          boxes.set(path, box);
+          return row;
+        });
+        details.append(list(name, rows));
+      });
+      return h('div', {}, all.row, details);
+    }),
+  );
+}
+
+async function heldQuestion(files: readonly string[], unasked: boolean): Promise<{ files: string[]; answer: HeldAnswer } | null> {
+  const encrypted = () => (host?.folders() ?? []).filter((f) => f.encrypted && !isEncryptedFolder(f.parentId));
+  if (!encrypted().length) await host?.refresh(); // (just started: the library may not be listed yet)
+  const folders = encrypted();
+  // (Another may have opened while the library was listed, or between two questions.)
+  if (unasked) while (modalOpen() || notice) await new Promise((resolve) => window.setTimeout(resolve, 300));
+  const chosen = new Set(files);
+  const nameOf = (id: string) => folders.find((f) => f.id === id)?.name ?? '';
+  const folder = choiceButton({ label: t('encryption.heldFolder'), groups: () => [{ values: folders.map((f) => f.id) }], name: nameOf, fill: true }, (id) => folder.set(id));
+  if (folders.length) folder.set(folders[0]!.id);
+  const body = h(
+    'div',
+    { class: 'wm-vault-choice' },
+    h('p', { text: t('encryption.heldIntro') }),
+    heldList(files, chosen),
+    h('p', { class: 'wm-hint', text: t('encryption.heldHow') }),
+    ...(folders.length > 1 ? [h('div', { class: 'wm-form-field' }, h('span', { text: t('encryption.heldFolder') }), folder.el)] : []),
+  );
+  const encrypt = folders.length > 1 ? t('encryption.heldEncryptChosen') : t('encryption.heldEncrypt', { name: folders[0]?.name ?? '' });
+  const said = await showChoice<'upload' | 'encrypt'>(
+    t('encryption.heldTitle'),
+    body,
+    [{ label: t('encryption.heldUpload'), value: 'upload' }, ...(folders.length ? [{ label: encrypt, value: 'encrypt' as const, primary: true }] : [])],
+    { className: 'wm-vault-dialog', cancel: t('encryption.heldLater'), unasked },
+  );
+  return said && { files: files.filter((path) => chosen.has(path)), answer: said === 'upload' ? 'upload' : { folder: folder.value } };
 }
 
 /** Stop decrypting in vault folder: its files are taken out of the vault (any change made there is saved first, sealed). */

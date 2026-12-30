@@ -354,24 +354,21 @@ test('the app quit with a folder decrypted into the vault: the next start, locke
   assert.deepEqual(paths(), ['Taxes (encrypted).md', 'Taxes/Just made.md'], 'one made just before waits for the key');
 });
 
-// The files a quit left in the vault, moved or renamed before the next start: still to be fixed (on top of the unsent files work in vaultSync.ts).
-const FIX_4 = { todo: 'files left in the vault by a quit' };
-
-test('the same, with a file moved out of the folder before the next start: it is not made a readable document', FIX_4, async () => {
+test('the same, with a file moved out of the folder before the next start: it is not made a readable document', async () => {
   const { sync, move } = await leftInVault();
   move('Taxes/Real name.md', 'Real name.md');
   await sync();
   assert.deepEqual(account.posted, []);
 });
 
-test('the same, with the folder renamed on disk before the next start: what is in it is not made a readable document', FIX_4, async () => {
+test('the same, with the folder renamed on disk before the next start: what is in it is not made a readable document', async () => {
   const { sync, move } = await leftInVault();
   move('Taxes/Real name.md', 'Taxes old/Real name.md');
   await sync();
   assert.deepEqual(account.posted, []);
 });
 
-test('the same, with the folder renamed in the account before the next start: a file just made in it is not made a readable document', FIX_4, async () => {
+test('the same, with the folder renamed in the account before the next start: a file just made in it is not made a readable document', async () => {
   const { sync, files } = await leftInVault();
   files.set('Taxes/Just made.md', { bytes: text('new'), mtimeMs: 99 });
   account.folders[0]!.name = 'Taxes 2026';

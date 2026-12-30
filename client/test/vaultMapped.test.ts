@@ -268,10 +268,10 @@ test('in an encrypted folder: there while it is decrypted, saved under its own n
   w.put('Secret/left.bin', BINARY);
   w.set({ decrypted: [], locked: true });
   assert.deepEqual(await pc.sync(), ['locked']);
-  assert.deepEqual(w.disk(), { 'Secret/config.env.txt': 'KEY=two\r\n' }, 'the edit waits; what no document holds goes, as before');
+  assert.deepEqual(w.disk(), { 'Secret/config.env.txt': 'KEY=two\r\n', 'Secret/left.bin': BINARY }, 'the edit waits; what no document holds stays');
   w.set({ locked: false });
   await pc.settle();
-  assert.deepEqual(w.disk(), {});
+  assert.deepEqual(w.disk(), { 'Secret/left.bin': BINARY });
   assert.deepEqual([w.docs.get(id)!.name, read(w.docs.get(id)!.bytes)], ['config.env', 'KEY=two\r\n']);
 });
 

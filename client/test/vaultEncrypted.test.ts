@@ -80,13 +80,14 @@ function world() {
   /** Whether the encrypted documents are decrypted into the vault (as an encrypted folder decrypted into it for the session is). */
   let shown = false;
   let notes: { path: string; text: string }[] = [];
+  let folders: { id: string; name: string; parentId: string | null }[] = [];
   let paths: { encryptedPaths: string[]; decryptedPaths: string[] } = { encryptedPaths: [], decryptedPaths: [] };
   const cloud: VaultCloud = {
     async list() {
       const all = [...docs.values()];
       return {
         docs: all.filter((d) => !d.encrypted || shown).map((d) => ({ id: d.id, name: d.name, folderId: null, createdAt: 1, updatedAt: d.updatedAt })),
-        folders: [],
+        folders,
         encrypted: all.filter((d) => d.encrypted && !shown).map((d) => d.id),
         notes,
         ...paths,
@@ -154,15 +155,16 @@ function world() {
     calls,
     add,
     /** Syncs until no file is waited for (vaultMerge.test.ts has the waiting). */
-    sync: async (allowMassDelete = false) => {
+    sync: async (allowMassDelete = false, told: string[] = []) => {
       for (; ; time += 30_000) {
-        const report = await syncVault(host, { allowMassDelete });
+        const report = await syncVault(host, { allowMassDelete, told });
         if (!report.waiting) return report;
       }
     },
     encrypt: (id: string) => void (docs.get(id)!.encrypted = true),
     setLocked: (value: boolean) => void (locked = value),
     setShown: (value: boolean) => void (shown = value),
+    setFolders: (next: typeof folders) => void (folders = next),
     setNotes: (next: { path: string; text: string }[]) => void (notes = next),
     setPaths: (next: { encryptedPaths: string[]; decryptedPaths: string[] }) => void (paths = next),
     put: (path: string, content: string) => void files.set(path, { bytes: text(content), mtimeMs: ++diskClock }),
@@ -268,7 +270,7 @@ test('decrypted into the vault: the file is there, changes made to it go back (s
   assert.ok(!w.calls.some((c) => c.startsWith('create') || c.startsWith('trash')));
 });
 
-test('when a folder stops being decrypted into the vault, files the vault does not sync go too; a new file there is never made readable', async () => {
+test('when a folder stops being decrypted into the vault, files the vault does not sync stay and are named; a new file there is never made readable', async () => {
   const w = world();
   w.add('Kept.md', 'kept');
   w.setPaths({ encryptedPaths: [], decryptedPaths: ['Taxes'] });
@@ -277,10 +279,14 @@ test('when a folder stops being decrypted into the vault, files the vault does n
   w.put('Taxes/data.zip', 'binary');
   w.put('Taxes/Late.md', 'written just before locking');
   w.setPaths({ encryptedPaths: ['Taxes'], decryptedPaths: [] });
-  await w.sync();
-  assert.deepEqual(w.paths(), ['Kept.md', 'Taxes/Late.md'], 'the zip is removed; the document is kept (not lost), not uploaded');
+  const report = await w.sync();
+  assert.deepEqual(w.paths(), ['Kept.md', 'Taxes/Late.md', 'Taxes/data.zip'], 'the only copy of the zip stays; the document is kept (not lost), not uploaded');
+  assert.deepEqual(report.left, { folders: ['Taxes'], unsaved: ['Taxes/Late.md'], unsynced: ['Taxes/data.zip'] });
   assert.ok(!w.calls.some((c) => c.startsWith('create')), 'nothing under an encrypted folder is made a readable document');
-  await w.sync();
+  const next = await w.sync();
+  assert.deepEqual(next.left, report.left, 'still named by the next sync, as the person has not been told');
+  assert.equal((await w.sync(false, ['Taxes'])).left, undefined, 'told');
+  assert.equal((await w.sync()).left, undefined, 'and not again');
   assert.ok(!w.calls.some((c) => c.startsWith('create')));
   // When the folder is decrypted into the vault again, it is taken in (encrypted, by the host).
   w.setPaths({ encryptedPaths: [], decryptedPaths: ['Taxes'] });
@@ -299,9 +305,42 @@ test('audio and video too big for the account are kept when their folder stops b
   for (let i = 0; i < 2; i++) {
     const report = await w.sync();
     assert.deepEqual(report.inPlace, [], 'what a locked folder holds is not shown');
-    assert.deepEqual(w.paths(), ['Kept.md', 'Taxes/call.mp4'], 'the only copy of the recording stays; the zip goes');
+    assert.deepEqual(w.paths(), ['Kept.md', 'Taxes/call.mp4', 'Taxes/data.zip'], 'the only copies stay');
+    assert.deepEqual(report.left?.unsynced, ['Taxes/call.mp4', 'Taxes/data.zip'], 'and are named');
   }
   w.setPaths({ encryptedPaths: [], decryptedPaths: ['Taxes'] });
   assert.deepEqual((await w.sync()).inPlace?.map((f) => f.path), ['Taxes/call.mp4']);
   assert.deepEqual(w.calls, [], 'never uploaded');
+});
+
+test('a folder decrypted for good, or moved in the app, while it is decrypted into the vault loses no file the vault does not sync', async () => {
+  const w = world();
+  w.setPaths({ encryptedPaths: [], decryptedPaths: ['Taxes'] });
+  w.put('Taxes/data.zip', 'binary');
+  await w.sync();
+  w.setPaths({ encryptedPaths: [], decryptedPaths: ['Taxes 2027'] });
+  const moved = await w.sync();
+  assert.deepEqual([w.paths(), moved.left?.unsynced], [['Taxes/data.zip'], ['Taxes/data.zip']]);
+  w.setPaths({ encryptedPaths: [], decryptedPaths: ['Taxes'] });
+  await w.sync();
+  w.setPaths({ encryptedPaths: [], decryptedPaths: [] });
+  w.setFolders([{ id: 'taxes', name: 'Taxes', parentId: null }]);
+  const report = await w.sync();
+  assert.deepEqual([w.paths(), report.left], [['Taxes/data.zip'], undefined], 'an ordinary folder now: nothing to say');
+});
+
+test('files left in one encrypted folder earlier are not told of again when another ends', async () => {
+  const w = world();
+  w.setPaths({ encryptedPaths: ['B'], decryptedPaths: ['A'] });
+  w.put('A/old.zip', 'binary');
+  await w.sync();
+  w.setPaths({ encryptedPaths: ['A', 'B'], decryptedPaths: [] });
+  w.put('A/Old.md', 'not saved');
+  assert.deepEqual((await w.sync()).left?.folders, ['A']);
+  await w.sync(false, ['A']);
+  w.setPaths({ encryptedPaths: ['A'], decryptedPaths: ['B'] });
+  w.put('B/new.zip', 'binary');
+  await w.sync();
+  w.setPaths({ encryptedPaths: ['A', 'B'], decryptedPaths: [] });
+  assert.deepEqual((await w.sync()).left, { folders: ['B'], unsaved: [], unsynced: ['B/new.zip'] });
 });

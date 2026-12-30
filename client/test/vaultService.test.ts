@@ -122,3 +122,14 @@ test('on a phone, a file iCloud Drive took off the device meanwhile is not one t
   assert.equal(await said('.golemdocs/state.json'), missing);
   assert.equal(listings, 1, 'the folder is not listed for each of the files a first sync writes');
 });
+
+test('which files are still in the folder is known offline too, and not when the folder can’t be reached', async () => {
+  let reached = true;
+  const service = new VaultService(bridge(async () => {
+    if (!reached) throw 'No such file or directory (os error 2)';
+    return [{ path: 'Taxes/A.md', size: 1, mtimeMs: 1 }];
+  }), () => null, undefined, codec);
+  assert.deepEqual(await service.stillThere(['Taxes/A.md', 'Taxes/B.md']), ['Taxes/A.md']);
+  reached = false;
+  assert.equal(await service.stillThere(['Taxes/A.md']), null);
+});

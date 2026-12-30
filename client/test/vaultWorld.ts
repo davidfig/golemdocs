@@ -156,14 +156,14 @@ export function world(options: { caseless?: boolean } = {}) {
         report: null as SyncReport | null,
         /** The texts this computer keeps to merge from. */
         baseTexts: () => [...baseFiles.values()].map(read).sort(),
-        async sync(options: { settle?: boolean } = {}): Promise<string[]> {
+        async sync(options: { settle?: boolean; told?: readonly string[] } = {}): Promise<string[]> {
           for (let looks = 1; ; looks++, now += 30_000) {
             const errors = await pc.look(options);
             if (timed || !pc.report!.waiting || looks > 5) return errors;
           }
         },
         /** One look at the folder. */
-        async look(options: { settle?: boolean } = {}): Promise<string[]> {
+        async look(options: { settle?: boolean; told?: readonly string[] } = {}): Promise<string[]> {
           const codec: VaultHost['codec'] = { toFile: (b, name) => toVaultFile(b, name), fromFile: fromVaultFile, keepsLayout: ConvertWorker.prototype.keepsLayout, merges: vaultMerges, merge: mergeVaultFiles, kept: vaultKeeps, ...(pc.old ? {} : { mapped: vaultMaps }) };
           const hash = async (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
           const report = await syncVault({ account: 'u1', hash, codec, now: () => now, disk: own, cloud, memory: { load: async () => memory, save: async (t) => (stopped ? Promise.reject(new SyncAbandoned()) : void (memory = t)), ...(bases && { baseKeys: async () => [...baseFiles.keys()], base: async (h: string) => baseFiles.get(h) ?? null, keepBase: async (h: string, b: Uint8Array) => void baseFiles.set(h, b), dropBases: async (hs: readonly string[]) => hs.forEach((h) => baseFiles.delete(h)) }) } }, { ...options, progress: (p) => void paths.push(p.phase === 'compare' ? p.path : undefined) });

@@ -76,7 +76,7 @@ export function guestCloud(): VaultCloud {
       folders = await openNames(shown.folders);
       // This browser keeps no creation time; with all equal, documents are ordered by id, which never changes.
       const docs = (await openNames(shown.docs)).map((d) => ({ id: d.id, name: d.name, folderId: d.folderId ?? null, createdAt: 0, updatedAt: d.updatedAt }));
-      return { docs, folders, encrypted: shown.encrypted, notes: shown.notes, encryptedPaths: shown.encryptedPaths, decryptedPaths: shown.decryptedPaths };
+      return { docs, folders, encrypted: shown.encrypted, notes: shown.notes, encryptedPaths: shown.encryptedPaths, decryptedPaths: shown.decryptedPaths, tops: shown.tops };
     },
     download: async (id) => new Uint8Array((await stored(id)).bytes),
     async replace(id, bytes, expected) {
@@ -90,6 +90,11 @@ export function guestCloud(): VaultCloud {
     async create(directory, name, bytes) {
       const folderId = await folderFor(directory);
       const info = await saveSaved({ name, bytes, ...(folderId !== null && { folderId }) });
+      return { id: info.id, updatedAt: info.updatedAt };
+    },
+    async createIn(folderId, name, bytes) {
+      const info = await saveSaved({ name, bytes, folderId, wrappedKey: await newKey() });
+      sealed.add(info.id);
       return { id: info.id, updatedAt: info.updatedAt };
     },
     async createCopy(id, bytes) {

@@ -166,6 +166,8 @@ export const dialogs: Partial<Messages> = {
   'dialogs.sync.vault.choose': 'Elegir una carpeta…',
   'dialogs.sync.vault.none': 'Tus documentos aún no se guardan como archivos en este ordenador.',
   'dialogs.sync.vault.problem': 'Sin sincronizar: {message}',
+  'dialogs.sync.vault.held': 'Archivos que aún no están en tus documentos: {count}.',
+  'dialogs.sync.vault.heldMore': 'Mostrarlos…',
   'dialogs.options.title': 'Opciones',
   'dialogs.options.general': 'General',
   'dialogs.options.editing': 'Edición',

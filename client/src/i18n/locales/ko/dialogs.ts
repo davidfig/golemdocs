@@ -163,6 +163,8 @@ export const dialogs: Partial<Messages> = {
   'dialogs.sync.vault.choose': '폴더 선택…',
   'dialogs.sync.vault.none': '문서가 아직 이 컴퓨터에 파일로 저장되지 않았습니다.',
   'dialogs.sync.vault.problem': '동기화되지 않음: {message}',
+  'dialogs.sync.vault.held': '아직 문서에 없는 파일: {count}',
+  'dialogs.sync.vault.heldMore': '표시…',
   'dialogs.options.title': '옵션',
   'dialogs.options.general': '일반',
   'dialogs.options.editing': '편집',

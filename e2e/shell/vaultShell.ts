@@ -57,6 +57,8 @@ export async function vaultShell(page: Page, files: Record<string, string>, opti
           case 'vault_remove':
             delete window.__vault[path];
             return null;
+          case 'vault_remove_folder':
+            return !Object.keys(window.__vault).some((p) => p.startsWith(`${path}/`));
           case 'link_pending':
             return window.__links.splice(0);
           case 'vault_reveal_item':

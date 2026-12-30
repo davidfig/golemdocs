@@ -41,6 +41,7 @@ export function asOnDisk(cloud: VaultCloud, spelling: () => Promise<FolderSpelli
       ...(listing.notes && { notes: listing.notes.map((n) => ({ ...n, path: follow(n.path) })) }),
       ...(listing.encryptedPaths && { encryptedPaths: listing.encryptedPaths.map(follow) }),
       ...(listing.decryptedPaths && { decryptedPaths: listing.decryptedPaths.map(follow) }),
+      ...(listing.tops && { tops: listing.tops.map((top) => ({ ...top, path: follow(top.path) })) }),
     };
   }
 

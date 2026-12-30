@@ -10,6 +10,8 @@ import { desktopBridge, type DesktopBridge } from './bridge.ts';
 import { ConvertWorker, startConvertWorker } from './convertClient.ts';
 import { realHost, sharedApi } from './vaultHost.ts';
 import { forgetTexts, vaultMemory } from './vaultMemory.ts';
+import type { HeldAnswer } from './vaultHeld.ts';
+import type { Left } from './vaultRemoval.ts';
 import { watched, type Listing } from './vaultSeen.ts';
 import { excludedFolders, keepsCopy, outsideDisk, setExcludedFolders, sharedRoot, syncShared, type MemoryFor, type SharedSyncReport } from './vaultShared.ts';
 import { syncVault, TELL_WAITING_MS, type SyncProgress, type SyncReport, type VaultCodec, type VaultHost } from './vaultSync.ts';
@@ -43,6 +45,12 @@ export interface VaultHooks {
   conflicted?(conflicts: SyncReport['conflicts']): void;
   /** A file that changed while its document did is never left alone, so the two still aren't put together. Told once. */
   stillWritten?(name: string): void;
+  /** Files of an encrypted folder no longer decrypted into the vault are still there, readable (the app quit before it was locked, say). After every sync until `toldLeft`, null once a sync is sure that nothing is, but not one that locking runs: `putAway` answers that. */
+  leftInVault?(left: Left | null): void;
+  /** Files that may be readable ones of an encrypted folder were held: what they are is to be asked (`answerHeld`, `putOffHeld`). After every sync until then. */
+  held?(files: readonly string[]): void;
+  /** Files that couldn't be encrypted into the folder the person said, and why. They stay held, and aren't asked about again on their own until the next start. */
+  notEncrypted?(files: readonly string[], message: string): void;
   /** This browser's ids for the documents open in an editor: the sync leaves their copies to `changed`. */
   openLocalIds?(): string[];
   /** The vault's audio and video too big for the account (see `SyncReport.inPlace`), after every sync, in the folder `root`. */
@@ -317,6 +325,9 @@ export class VaultService {
 
   /** The folder at `root` is no longer the vault: a sync of it that is running changes nothing more, and the texts kept to merge from go. */
   private async leave(root: string): Promise<void> {
+    this.told.clear();
+    this.answers.clear();
+    this.puttingOff.clear();
     this.letGo();
     await forgetTexts(root).catch(() => undefined); // (storage is blocked: nothing could be kept there either)
   }
@@ -366,6 +377,17 @@ export class VaultService {
     return { files, folders: folders ?? [] };
   }
 
+  /** Which of these files are in the folder now, however the account is; null when the folder can't be reached. */
+  async stillThere(paths: readonly string[]): Promise<string[] | null> {
+    try {
+      await this.bridge.check();
+      const there = new Set((await this.bridge.scan()).map((f) => f.path));
+      return paths.filter((path) => there.has(path));
+    } catch {
+      return null;
+    }
+  }
+
   /** A listing as text, which changes when anything in it does. */
   private fingerprint({ files, folders }: Listing): string {
     return [...files.map((f) => `${f.path}|${f.size}|${f.mtimeMs}`), ...folders.map((f) => `${f}/`)].join('\n');
@@ -401,6 +423,40 @@ export class VaultService {
   async syncAfterCurrent(options: { settle?: boolean } = {}): Promise<SyncReport | null> {
     while (this.running) await new Promise((resolve) => setTimeout(resolve, 200));
     return this.syncNow(options);
+  }
+
+  /** The folders whose left files the person has been told of, until a sync has remembered it. */
+  private told = new Set<string>();
+
+  /** The person has seen what is left in these folders (`Left.folders`): it is not told again. */
+  toldLeft(folders: readonly string[]): void {
+    if (!folders.length) return;
+    for (const folder of folders) this.told.add(folder);
+    this.lastAccountLook = 0; // remembered at the next look, not in a minute
+  }
+
+  /** This page load, in the vault's state: with an encrypted folder decrypted into the vault by another one, the app ended before it was locked. */
+  private readonly run = crypto.randomUUID();
+  /** What the person said of held files (`SyncReport.held`), and those they put off, until a sync has done it. */
+  private answers = new Map<string, HeldAnswer>();
+  private puttingOff = new Set<string>();
+
+  /** The person said what these held files are: the next sync, now, adds them. */
+  answerHeld(answers: ReadonlyMap<string, HeldAnswer>): Promise<SyncReport | null> {
+    for (const [path, answer] of answers) this.answers.set(path, answer);
+    return this.syncAfterCurrent();
+  }
+
+  /** The person will say what these held files are later: they stay held, and are not asked about again on their own. */
+  putOffHeld(files: readonly string[]): void {
+    if (!files.length) return;
+    for (const path of files) this.puttingOff.add(path);
+    this.lastAccountLook = 0; // remembered at the next look, not in a minute
+  }
+
+  /** Whether the person was told of all this while the sync that found it ran (the next one remembers it). */
+  hasTold(left: Left): boolean {
+    return left.folders.length > 0 && left.folders.every((folder) => this.told.has(folder));
   }
 
   /** The vault folder's path, or null while there is none (or the folder is fixed, as a phone's iCloud Drive one is). */
@@ -454,14 +510,26 @@ export class VaultService {
       if (!current()) return null;
       if (copies) real.disk = outsideDisk(real.disk, copies);
       const host = abandonableHost(real, gone);
-      const report = await syncVault(host, { ...options, progress: (p) => current() && this.progress(p) });
+      const told = [...this.told];
+      const [answers, putOff] = [new Map(this.answers), [...this.puttingOff]];
+      const report = await syncVault(host, { ...options, told, run: this.run, answers, putOff, progress: (p) => current() && this.progress(p) });
       if (!current()) return null;
+      if (!report.wrongAccount) {
+        for (const folder of told) this.told.delete(folder);
+        for (const [path, answer] of answers) if (this.answers.get(path) === answer) this.answers.delete(path);
+        for (const path of putOff) this.puttingOff.delete(path);
+      }
       let shared: SharedSyncReport | null = null;
       if (account && !report.wrongAccount && !report.blocked) {
         try {
-          shared = await syncShared({ disk: abandonable(seen.disk, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders, progress: (p) => current() && this.progress(p) });
+          shared = await syncShared({ disk: abandonable(seen.disk, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders, watch: { run: this.run, settle: options.settle, open: report.watch?.open, unclean: report.watch?.unclean, deleted: report.watch?.deleted, createIn: real.cloud.createIn, heldElsewhere: report.watch?.held, answers, putOff }, progress: (p) => current() && this.progress(p) });
           for (const { label, report: copy } of shared.copies) {
             report.conflicts.push(...copy.conflicts);
+            if (copy.held) {
+              const [files, ask] = [copy.held.files, copy.held.ask].map((paths) => paths.map((path) => `${shared!.root}/${label}/${path}`));
+              report.held = { files: [...(report.held?.files ?? []), ...files!], ask: [...(report.held?.ask ?? []), ...ask!], locked: report.held?.locked ?? [] };
+            }
+            if (copy.notEncrypted) (report.notEncrypted ??= []).push(...copy.notEncrypted.map((f) => ({ ...f, path: `${shared!.root}/${label}/${f.path}` })));
             if (copy.waiting) (report.waiting ??= []).push(...copy.waiting);
             report.errors.push(...copy.errors.map((e) => ({ ...e, message: `${shared!.root}/${label}: ${e.message}` })));
             for (const key of ['downloaded', 'uploaded', 'created', 'renamed', 'movedHere', 'deletedHere', 'trashed', 'foldersRemoved', 'foldersMade', 'foldersMoved'] as const) report[key] += copy[key];
@@ -492,6 +560,15 @@ export class VaultService {
       if (report.replaced) this.hooks.replaced?.(report.replaced);
       if (changes > 0) this.hooks.changed(report.touched);
       if (report.conflicts.length) this.hooks.conflicted?.(report.conflicts);
+      if (!options.settle && !report.wrongAccount && (report.left || !report.leftUnsure)) this.hooks.leftInVault?.(report.left ?? null);
+      if (report.notEncrypted) {
+        const files = report.notEncrypted.map((f) => f.path);
+        this.putOffHeld(files);
+        this.hooks.notEncrypted?.(files, report.notEncrypted[0]!.message);
+      }
+      // (Put off while this sync ran: the next one remembers it.)
+      const ask = (report.held?.ask ?? []).filter((path) => !this.puttingOff.has(path) && !this.answers.has(path));
+      if (ask.length && !options.settle) this.hooks.held?.(ask);
       const long = new Set((report.waiting ?? []).filter((w) => w.waited >= TELL_WAITING_MS).map((w) => w.name));
       for (const name of long) if (!this.toldWaiting.has(name)) this.hooks.stillWritten?.(name);
       this.toldWaiting = long;

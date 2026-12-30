@@ -13,6 +13,8 @@ import { asOnDisk, diskIgnoresCase } from './vaultFolderCase.ts';
 import { CACHE_BYTES, knownMapped, nameFromFile, placeMapped, type MappedMemory } from './vaultMapped.ts';
 import { followChanges, followMoves, MOST_NEW } from './vaultFollow.ts';
 import { cloudPaths, folderMoves, folderPaths, foldersOf, mayBeRenamed, needsHash, orderMoves, pathKey, planVault, safeName, vanishedFolders, type CloudDoc, type CloudFile, type CloudFolder, type LocalFile, type ManifestEntry, type VaultAction, type VaultPlan, type Watched } from './vaultPlan.ts';
+import { allFound, guards, heldLookup, newFolderOf, within, type Held, type HeldAnswer, type HeldFile, type Watch } from './vaultHeld.ts';
+import { isUnder, leftIn, removeSaved, type Left } from './vaultRemoval.ts';
 
 /** Files that are taken out and written again under one save of the memory (`letGo`). */
 const REWRITE_AT_ONCE = 100;
@@ -69,9 +71,9 @@ export interface VaultCloud {
   /**
    * The documents and folders the vault keeps. Encrypted ones are left out (vaultEncrypted.ts): `encrypted` names the documents, so a file
    * the vault still has for one is taken out; `notes` are written in place of encrypted folders; `encryptedPaths` are where those folders
-   * would be, so a folder of that name on disk is not made in the account.
+   * would be, so a folder of that name on disk is not made in the account; `tops` are they and those decrypted into the vault, by id.
    */
-  list(): Promise<{ docs: CloudDoc[]; folders: CloudFolder[]; encrypted?: string[]; notes?: { path: string; text: string }[]; encryptedPaths?: string[]; decryptedPaths?: string[] }>;
+  list(): Promise<{ docs: CloudDoc[]; folders: CloudFolder[]; encrypted?: string[]; notes?: { path: string; text: string }[]; encryptedPaths?: string[]; decryptedPaths?: string[]; tops?: { id: string; path: string }[] }>;
   download(id: string): Promise<Uint8Array>;
   /** Replaces a document's bytes. With `expected`, the version these were made from, it fails if the account has another by now. */
   replace(id: string, bytes: Uint8Array, expected?: number): Promise<{ updatedAt: number }>;
@@ -86,6 +88,8 @@ export interface VaultCloud {
   version?(id: string): number | undefined;
   /** Whether a document is encrypted in the account: then no readable text of it is kept in the vault's memory. */
   sealed?(id: string): boolean;
+  /** Makes an encrypted document in the encrypted folder with this id, listed or not. Fails while it is locked. */
+  createIn?(folderId: string, name: string, bytes: Uint8Array): Promise<{ id: string; updatedAt: number }>;
   /** Makes a document in the folder named by `directory` (made if missing). */
   create(directory: string[], name: string, bytes: Uint8Array): Promise<{ id: string; updatedAt: number }>;
   /**
@@ -156,7 +160,7 @@ export interface VaultHost {
   account: string;
 }
 
-interface State {
+interface State extends Watch {
   version: 1;
   account: string;
   entries: ManifestEntry[];
@@ -169,11 +173,18 @@ interface State {
   mirrored?: boolean;
   /** The notes written in place of encrypted folders (see `VaultCloud.list`), so one no longer wanted is removed. */
   notes?: string[];
-  /**
-   * The encrypted folders decrypted into the vault at the last sync (their vault paths): when one no longer is, whatever is left under it
-   * (files the vault doesn't sync) is removed, here or at the first sync after a quit or a crash.
-   */
+  /** The encrypted folders decrypted into the vault at the last sync (their vault paths). */
   decrypted?: string[];
+  /**
+   * Those that no longer are, with files left in them (`SyncReport.left`) that the person hasn't been told of yet: kept here, so a sync that
+   * nobody waited for, or a quit before they were told, doesn't end it.
+   */
+  untold?: string[];
+  /** Files of encrypted documents that still can't be put away (`held` in `syncVault`), in none of those folders, that the person hasn't been told of yet; and those they have. */
+  untoldFiles?: string[];
+  toldFiles?: string[];
+  /** Files of encrypted documents that the last sync tried to put away and couldn't. */
+  refused?: string[];
   /** What is remembered about documents whose names the vault doesn't know (vaultMapped.ts). */
   mapped?: MappedMemory;
 }
@@ -223,7 +234,17 @@ export interface SyncReport {
   conflicts: { name: string; copy: string }[];
   /** Files that changed while their documents did, and are still being written (for how long, in ms, that has gone on): the next sync is to look at them again soon. Missing when there are none. */
   waiting?: { name: string; waited: number }[];
-  /** Files of encrypted folders not decrypted into the vault, and of other encrypted documents, that could not be put away: they are still there, readable. Missing when there are none. */
+  /** What is still there, readable, of encrypted folders no longer decrypted into the vault, and of other encrypted documents, until the person has been told (`told`). Missing when nothing is. */
+  left?: Left;
+  /** More may be left than `left` says: the folders couldn't be looked at, or a file was refused for the first time and may go at the next sync. */
+  leftUnsure?: boolean;
+  /** Files that may be readable ones of an encrypted folder, so they were not sent (vaultHeld.ts). Missing when there are none. */
+  held?: Held;
+  /** For the copies of shared folders (vaultShared.ts), whose own syncs come next: the app had ended with an encrypted folder still decrypted into the vault, one is now, and the files held here before or now. */
+  watch?: { unclean: boolean; open: boolean; deleted: boolean; held: readonly HeldFile[] };
+  /** Files the person said are an encrypted folder's that couldn't be encrypted into it, and why: they stay held. */
+  notEncrypted?: { path: string; message: string }[];
+  /** Files of encrypted folders that aren't decrypted into the vault that are still there, readable, whether the person was told or not. Missing when there are none. */
   readable?: string[];
   /** Documents the account lists but has no file for (paths they would have): not copied. */
   missing: string[];
@@ -277,7 +298,29 @@ function adoptable(entries: ManifestEntry[], account: string, listed: ReadonlySe
   return [];
 }
 
-export async function syncVault(host: VaultHost, options: { allowMassDelete?: boolean; settle?: boolean; progress?: (progress: SyncProgress) => void } = {}): Promise<SyncReport> {
+export interface SyncOptions {
+  allowMassDelete?: boolean;
+  settle?: boolean;
+  /** The `folders` of a `left` that the person has been told of. */
+  told?: readonly string[];
+  /** This page load, by any name of its own (`Watch.run`). */
+  run?: string;
+  /** For a copy of a shared folder, whose listing doesn't say so: a folder is decrypted into the vault now, or was when the app ended. */
+  open?: boolean;
+  unclean?: boolean;
+  /** Nor why none is any more: it was deleted from the account, not locked. */
+  deleted?: boolean;
+  /** Files held elsewhere in the vault, one of which may have been moved here. */
+  heldElsewhere?: readonly HeldFile[];
+  /** What the person said of held files, and the ones they put off, by path. */
+  answers?: ReadonlyMap<string, HeldAnswer>;
+  putOff?: readonly string[];
+  /** For a copy of a shared folder: makes a document in the person's own encrypted folder (`VaultCloud.createIn`). */
+  createIn?: VaultCloud['createIn'];
+  progress?: (progress: SyncProgress) => void;
+}
+
+export async function syncVault(host: VaultHost, options: SyncOptions = {}): Promise<SyncReport> {
   const report: SyncReport = { accountDocs: 0, folderFiles: 0, downloaded: 0, uploaded: 0, linked: 0, created: 0, renamed: 0, movedHere: 0, deletedHere: 0, trashed: 0, foldersRemoved: 0, foldersMade: 0, foldersMoved: 0, skipped: 0, errors: [], touched: [], conflicts: [], missing: [] };
   const { disk, codec } = host;
 
@@ -291,7 +334,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   if (refuses(remembered) || refuses(folderState)) return { ...report, wrongAccount: true };
   // This computer's memory, or (once, with none) the manifest an older version kept in the folder.
   const saved = remembered ?? folderState;
-  const state: State = saved && saved.account === host.account ? { ...saved } : { version: 1, account: host.account, entries: [] };
+  const state: State = saved && saved.account === host.account ? { ...saved } : { version: 1, account: host.account, entries: [], ...(saved && watchOf(saved)) };
 
   const before: State = { ...state };
 
@@ -358,12 +401,12 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
   function beingWritten(was: ManifestEntry, name: string, hash: string): { waits: boolean; watched: Watched } {
     const now = host.now?.() ?? Date.now();
     const before = was.watched;
-    const mtimeMs = scanned.find((f) => f.path === was.path)?.mtimeMs ?? 0;
+    const { mtimeMs = 0, size } = scanned.find((f) => f.path === was.path) ?? {};
     const passed = before ? Math.min(Math.max(now - before.at, 0), LOOK_MS) : 0;
     const quiet = before?.hash === hash && before.mtimeMs === mtimeMs ? before.quiet + passed : 0;
     const read = accountHashes.get(was.id);
     const theirs = read ? { updatedAt: versions.get(was.id)!, hash: read } : before?.theirs;
-    const watched: Watched = { hash, mtimeMs, at: now, quiet, ...(theirs && { theirs }) };
+    const watched: Watched = { hash, size, mtimeMs, at: now, quiet, ...(theirs && { theirs }) };
     if (atOnce(was.id) || quiet >= (was.cloudUpdatedAt === STILL_TO_COME ? QUIET_AGAIN_MS : QUIET_MS)) return { waits: false, watched };
     return { waits: true, watched: waitFor(was, name, { ...watched, waited: before?.waited === undefined ? 0 : before.waited + passed }) };
   }
@@ -403,19 +446,157 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     return (await host.hash(both)) === hash ? { theirs, merged: null, apart: false } : { theirs: both, merged, apart: false };
   }
 
+  const hashes = new Map<string, string>();
+  const hashAt = async (path: string): Promise<string> => {
+    if (!hashes.has(path)) {
+      reading(path);
+      hashes.set(path, await host.hash(await disk.read(path)));
+    }
+    return hashes.get(path)!;
+  };
+
+  // Whether the encrypted folders decrypted into the vault at the last sync ended as they should (vaultEnding.ts). If not (a quit, a crash, a
+  // restart, a lock while the account couldn't be reached), a file that is new since may be one of theirs, so every new one is held.
+  const encryptedPaths = listing.encryptedPaths ?? [];
+  const decryptedNow = listing.decryptedPaths ?? [];
+  const ordinaryFolders = new Map([...folderPaths(listing.folders)].filter(([id]) => !listing.tops?.some((top) => top.id === id)));
+  const ordinary = new Set(ordinaryFolders.values());
+  const were = state.decrypted ?? [];
+  const wasOpen = were.length > 0 || !!state.open;
+  const isOpen = decryptedNow.length > 0 || !!options.open;
+  // (A folder renamed in the account meanwhile is still decrypted, at another path, and one decrypted for good is an ordinary one.)
+  const gone = were.filter((dir) => !decryptedNow.includes(dir) && !ordinary.has(dir));
+  // (Nor did one that was deleted from the account end badly: that is done in the app, or on another device, and its place stays guarded.)
+  const tops = listing.tops ?? [];
+  const openNow = tops.filter((top) => decryptedNow.includes(top.path)).map((top) => top.id);
+  const deleted = !!options.deleted || !!state.openIds?.some((id) => !tops.some((top) => top.id === id) && !listing.folders.some((f) => f.id === id));
+  const endedNow = state.openIds ? tops.some((top) => state.openIds!.includes(top.id) && !openNow.includes(top.id)) : were.length ? gone.some((dir) => encryptedPaths.includes(dir)) || (gone.length > 0 && decryptedNow.length < were.length) : !isOpen && !options.deleted;
+  let unclean = !!options.unclean || (wasOpen && (state.run !== options.run || (endedNow && !(options.settle && state.settled))));
+  // Remembered before any of their files is written: the app may end during this sync.
+  if (decryptedNow.some((dir) => !were.includes(dir)) || (options.open && !state.open)) {
+    before.decrypted = [...new Set([...were, ...decryptedNow])];
+    before.openIds = [...new Set([...(state.openIds ?? []), ...openNow])];
+    if (options.open) before.open = true;
+    if (!wasOpen) before.run = options.run;
+    await host.memory.save(JSON.stringify(before));
+  }
+  Object.assign(state, { run: isOpen ? options.run : undefined, openIds: openNow.length ? openNow : undefined, open: options.open || undefined, settled: (isOpen && options.settle) || undefined } satisfies Watch);
+
+  // The places encrypted folders have on this disk, or had while something is still there. Compared as the disk compares names, which is only
+  // looked into when it matters.
+  const onDisk = new Set([...foldersOf(scanned.map((f) => f.path)), ...(diskFolders ?? [])]);
+  // A document encrypted since the last sync (on another device, say) had its file here as an ordinary one: so where its folder was is such a
+  // place too, whatever that is called by now.
+  const sealedSince = [...new Set(state.entries.filter((e) => listing.encrypted?.includes(e.id)).flatMap((e) => newFolderOf(e.path, ordinary) ?? []))];
+  const places = [...tops, ...sealedSince.map((path) => ({ path })), ...encryptedPaths.map((path) => ({ path })), ...(state.guarded ?? []), ...were.map((path) => ({ path }))];
+  const spelledOtherwise = [...onDisk].some((dir) => places.some(({ path }) => pathKey(path) === pathKey(dir) && path !== dir));
+  const key = spelledOtherwise && !(await diskIgnoresCase((path) => disk.read(path), scanned, STATE_PATH)) ? (path: string) => path.normalize('NFC') : pathKey;
+  let guarded = guards([...(state.guarded ?? []), ...[...were, ...sealedSince].map((path) => ({ path }))], tops, onDisk, ordinaryFolders, key);
+  const sameAsAny = (path: string, dirs: readonly string[]) => dirs.some((dir) => key(dir) === key(path));
+  // Said to be an ordinary document: then so is the place it is at (what else is held there is still asked about).
+  const accepted = new Set([...(options.answers ?? [])].filter(([path, answer]) => answer === 'upload' && !within(path, encryptedPaths, key)).map(([path]) => path));
+  guarded = guarded.filter((g) => sameAsAny(g.path, encryptedPaths) || ![...accepted].some((path) => within(path, [g.path], key)));
+
   // Encrypted documents (docs/encrypted-folders.md) are never in the vault. A file it still has for one (encrypted since) is taken out here,
   // before the plan, which would otherwise take its document for deleted and, had the file been edited, make it a readable document again:
   // an edit made to the file since the last sync is saved into the document first, sealed. While that can't be done (it is locked, or the
   // file is still being written), the file and the memory of it stay, out of the plan, until it can.
   const sealedIds = new Set(listing.encrypted ?? []);
   const held: ManifestEntry[] = [];
+  /** Of those, the ones whose changes couldn't be saved, or whose file couldn't be removed: not only being written. */
+  const refused = new Set<string>();
   const outOfPlan = new Set<string>();
   const takenOut = new Set<string>();
+  // Held files the person said are an encrypted folder's: each is made a document there, which is remembered, and only then goes.
+  // (In a copy of a shared folder the document is none of that folder's, so it is remembered with the held file: `HeldFile.made`.)
+  const mine = !!cloud.createIn;
+  const createIn = cloud.createIn ?? options.createIn;
+  const hereNow = new Set(scanned.map((f) => f.path));
+  const setMade = (path: string, file: HeldFile): void => void (state.held = [...(state.held ?? []).filter((h) => h.path !== path), file]);
+  /** Encrypted already, but not gone yet. */
+  const stillToGo = new Set<string>();
+  for (const { made, ...file } of (state.held ?? []).filter((h) => h.made !== undefined && hereNow.has(h.path))) {
+    const { path } = file;
+    try {
+      if (!(await still(path, made!))) {
+        setMade(path, file); // changed since: it is held as any other
+        continue;
+      }
+      await removeSaved(host, { path, hash: made! });
+      takenOut.add(path);
+      outOfPlan.add(path);
+      report.deletedHere++;
+    } catch (error) {
+      unlessAbandoned(error);
+      stillToGo.add(path);
+      report.errors.push({ action: { kind: 'create', path }, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  for (const [path, answer] of options.answers ?? []) {
+    // (Only of the files this sync sees: the vault's own sync and those of the copies get the same answers, each by its own paths.)
+    if (answer === 'upload' || !createIn || !hereNow.has(path) || takenOut.has(path) || stillToGo.has(path)) continue;
+    let encrypted = false;
+    try {
+      const bytes = await disk.read(path);
+      const made = await createIn(answer.folder, baseName(path), await codec.fromFile(bytes, baseName(path)));
+      encrypted = true;
+      report.created++;
+      const entry: ManifestEntry = { id: made.id, path, hash: await host.hash(bytes), size: bytes.byteLength, mtimeMs: scanned.find((f) => f.path === path)?.mtimeMs ?? 0, cloudUpdatedAt: made.updatedAt };
+      if (mine) {
+        outOfPlan.add(path);
+        held.push(entry);
+        // (Were it at an ordinary document's place, that one's file is written there again.)
+        before.entries = [...before.entries.filter((e) => e.path !== path), entry];
+        await host.memory.save(JSON.stringify(before));
+      } else {
+        setMade(path, { path, hash: entry.hash, size: entry.size, mtimeMs: entry.mtimeMs, made: entry.hash });
+        before.held = state.held;
+        await host.memory.save(JSON.stringify(before));
+      }
+      state.entries = state.entries.filter((e) => e.path !== path);
+      await removeSaved(host, entry);
+      if (mine) held.pop();
+      outOfPlan.add(path);
+      takenOut.add(path);
+      report.deletedHere++;
+    } catch (error) {
+      unlessAbandoned(error);
+      const message = error instanceof Error ? error.message : String(error);
+      if (held.some((e) => e.path === path)) refused.add(path); // encrypted, but its file is still there
+      else if (!encrypted) (report.notEncrypted ??= []).push({ path, message });
+      report.errors.push({ action: { kind: 'create', path }, message });
+    }
+  }
+  // One whose file is gone from its place, and is found elsewhere saying the same: moved there while the app was closed, or just before the
+  // folder was locked. It goes from there. (Not an empty one: any empty file says the same.)
+  // (Not a file that was held at its place already: that one isn't it.)
+  const linkedPaths = new Set([...state.entries.map((e) => e.path), ...(state.held ?? []).map((h) => h.path)]);
+  const there = new Set(local.map((f) => f.path));
+  /** Where each such file was. */
+  const movedFrom = new Map<string, string>();
+  for (const entry of state.entries.filter((e) => sealedIds.has(e.id) && e.size > 0 && !there.has(e.path))) {
+    const alike = local.filter((f) => f.size === entry.size && !linkedPaths.has(f.path) && !takenOut.has(f.path)).sort((a, b) => Number(baseName(b.path) === baseName(entry.path)) - Number(baseName(a.path) === baseName(entry.path)));
+    for (const { path } of alike) {
+      if ((await hashAt(path).catch(unlessAbandoned)) !== entry.hash) continue;
+      linkedPaths.add(path);
+      movedFrom.set(path, entry.path);
+      state.entries = state.entries.map((e) => (e.id === entry.id ? { ...entry, path } : e));
+      break;
+    }
+  }
+  // One that is nowhere to be found may have been moved and changed: any new file may be it.
+  const scannedPaths = new Set(scanned.map((f) => f.path));
+  if (state.entries.some((e) => sealedIds.has(e.id) && !scannedPaths.has(e.path))) unclean = true;
+  /** What the encrypted documents' files say: no other file that says it is sent readable. */
+  const secret = new Map(state.entries.filter((e) => sealedIds.has(e.id) && e.size > 0).map((e) => [e.hash, e.size]));
+  // (And what a change that waits for the key said at the last look: the file may have been moved since.)
+  for (const { id, watched } of state.entries) if (sealedIds.has(id) && watched?.size) secret.set(watched.hash, watched.size);
   for (let entry of state.entries.filter((e) => sealedIds.has(e.id))) {
     reading(entry.path);
     try {
       if (local.some((f) => f.path === entry.path)) {
         const bytes = await disk.read(entry.path);
+        if (bytes.byteLength) secret.set(await host.hash(bytes), bytes.byteLength);
         if ((await host.hash(bytes)) !== entry.hash) {
           const name = entry.name ?? baseName(entry.path);
           // One whose file is no longer text (vaultMapped.ts) becomes that file, as nothing readable may stay here; its text is kept as a version.
@@ -452,13 +633,13 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
           before.entries = before.entries.map((e) => (e.id === sent.id ? sent : e));
           await host.memory.save(JSON.stringify(before));
         }
-        if (!(await still(entry.path, entry.hash))) throw new Error(`${entry.path} changed meanwhile`);
-        await disk.remove(entry.path);
+        await removeSaved(host, entry);
         takenOut.add(entry.path);
         report.deletedHere++;
       }
     } catch (error) {
       held.push(entry);
+      refused.add(entry.path);
       outOfPlan.add(entry.path);
       report.errors.push({ action: { kind: 'deleteLocal', id: entry.id, path: entry.path }, message: error instanceof Error ? error.message : String(error) });
       continue;
@@ -484,36 +665,112 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     outOfPlan.add(path);
   }
   state.notes = written.length ? written : undefined;
-  const encryptedPaths = listing.encryptedPaths ?? [];
-  const under = (path: string, dirs: readonly string[]) => dirs.some((dir) => path.startsWith(`${dir}/`));
-  // A file under an encrypted folder that isn't decrypted into the vault is never made a readable document: it is left out of the plan
-  // (one made there just before a quit is taken in, encrypted, the next time the folder is decrypted into the vault).
-  for (const file of local) if (under(file.path, encryptedPaths)) outOfPlan.add(file.path);
-  // A folder no longer decrypted into the vault: the files left under it that the vault doesn't sync (no document holds them) are
-  // readable too, and go. Documents' files went above, or are held until their changes can be saved.
-  // Audio and video too big for the account stay: the vault has the only copy, so taking one out would lose it.
-  const decryptedNow = listing.decryptedPaths ?? [];
-  const ended = (state.decrypted ?? []).filter((dir) => !decryptedNow.includes(dir));
-  // What is left of them, readable.
-  const readableStill = [...held.map((e) => e.path), ...local.filter((f) => under(f.path, encryptedPaths) && !takenOut.has(f.path) && !notes.has(f.path)).map((f) => f.path)];
-  for (const file of scanned) {
-    if (!under(file.path, ended) || notes.has(file.path) || codec.kept(baseName(file.path))) continue;
-    await disk.remove(file.path).then(() => void report.deletedHere++, () => void readableStill.push(file.path));
+  // Folders new on this disk.
+  const knownFolders = new Set([...(before.folders ?? []), ...(state.folders ?? []), ...ordinary, ...guarded.filter((g) => g.id).map((g) => g.path), ...decryptedNow]);
+  /** Folders this sync removed from the disk. */
+  const removedFolders = new Set<string>();
+  for (const path of takenOut) {
+    const dir = newFolderOf(path, knownFolders);
+    if (dir === undefined) continue;
+    // The encrypted folder itself, renamed here: the file is in the same place in it, and it is gone from where it was.
+    const from = movedFrom.get(path);
+    const rest = path.slice(dir.length);
+    if (from?.endsWith(rest) && from.length > rest.length && !onDisk.has(from.slice(0, -rest.length)) && !within(path, [...guarded.map((g) => g.path), ...encryptedPaths, ...decryptedNow], key)) guarded.push({ path: dir });
+    // What is left of it empty goes.
+    for (const inside of [...foldersOf([path])].filter((d) => d.length >= dir.length).sort((a, b) => b.length - a.length)) {
+      if (!(await disk.removeFolder?.(inside).catch(unlessAbandoned))) break;
+      removedFolders.add(inside);
+    }
   }
-  if (readableStill.length) report.readable = [...new Set(readableStill)];
+  // A file under an encrypted folder that isn't decrypted into the vault, or where one was, is never made a readable document: it is left out
+  // of the plan (one made there just before a quit is taken in, encrypted, the next time the folder is decrypted into the vault).
+  const guardedPaths = [...encryptedPaths, ...guarded.map((g) => g.path).filter((path) => !sameAsAny(path, decryptedNow))];
+  const heldNow: HeldFile[] = [];
+  const heldWere = state.held ?? [];
+  const wasHeld = heldLookup(heldWere, options.heldElsewhere ?? [], key);
+  const heldAt = new Map(heldWere.map((h) => [h.path, h]));
+  /** What a file is, without reading one that is as it was. */
+  const hashOf = async (file: LocalFile): Promise<string | null> => {
+    const same = heldAt.get(file.path);
+    return (same?.size === file.size && same.mtimeMs === file.mtimeMs ? same.hash : null) ?? (await hashAt(file.path).catch(unlessAbandoned));
+  };
+  const placesNow = new Set(scanned.map((f) => key(f.path)));
+  const puttingOff = new Set(options.putOff);
+  const thisRun = options.run ?? '';
+  let newlyHeld = false;
+  /** Those that the person is, or can be, asked about: not one where a locked folder goes, nor one that is encrypted already and only has to go. */
+  const askable = () => heldNow.filter((h) => h.made === undefined && !within(h.path, encryptedPaths, key));
+  /** Ordinary documents left as they are while such files are held. */
+  const leftDocs = new Set<string>();
+  const hold = (file: LocalFile, hash: string | null): void => {
+    const was = wasHeld({ ...file, hash });
+    // (A copy of one counts as new, and is asked about though that one was put off; one that was only moved isn't.)
+    const known = was && (key(was.path) === key(file.path) || !placesNow.has(key(was.path))) ? was : undefined;
+    if (!known) newlyHeld = true;
+    const later = puttingOff.has(file.path) ? thisRun : known?.later;
+    heldNow.push({ path: file.path, hash, size: file.size, mtimeMs: file.mtimeMs, ...(later !== undefined && { later }), ...(known?.made !== undefined && known.made === hash && { made: known.made }) });
+  };
+  const inAccount = new Set(all.map((c) => c.id));
+  const linkOf = new Map(state.entries.map((e) => [e.path, e]));
+  // An encrypted folder that was decrypted here was deleted, and a file of a deleted document is not at its place: it may be any new one, too.
+  if (deleted && state.entries.some((e) => !inAccount.has(e.id) && !sealedIds.has(e.id) && !placesNow.has(key(e.path)))) unclean = true;
+  // A held file that is gone, and found nowhere: it may have been moved and changed, so any new file may be it.
+  const goneHeld = heldWere.filter((h) => !placesNow.has(key(h.path)) && !takenOut.has(h.path));
+  if (goneHeld.length && !unclean) {
+    const goneSizes = new Set(goneHeld.map((h) => h.size));
+    const found = new Map<string, number>();
+    for (const file of local) {
+      if (outOfPlan.has(file.path) || linkOf.has(file.path) || heldAt.has(file.path) || !goneSizes.has(file.size)) continue;
+      const hash = await hashAt(file.path).catch(unlessAbandoned);
+      if (hash !== null) found.set(hash, (found.get(hash) ?? 0) + 1);
+    }
+    if (!allFound(goneHeld, found, new Set([...secret.keys(), ...heldWere.filter((h) => placesNow.has(key(h.path))).map((h) => h.hash)]))) unclean = true;
+  }
+  // (What an ordinary document says too, the account has readable already.)
+  const readableHashes = new Set(state.entries.filter((e) => !sealedIds.has(e.id) && inAccount.has(e.id)).map((e) => e.hash));
+  for (const hash of readableHashes) secret.delete(hash);
+  const secretSizes = new Set([...secret.values(), ...heldWere.map((h) => h.size), ...(options.heldElsewhere ?? []).map((h) => h.size)].filter((size) => size > 0));
+  const missingWith = new Map(state.entries.filter((e) => !placesNow.has(key(e.path))).map((e) => [e.hash, e.id]));
+  // Those at places that are held first: what they say now, no other file is sent with.
+  const atHeld = new Set(local.filter((f) => heldAt.has(f.path) || within(f.path, guardedPaths, key)));
+  for (const file of [...atHeld, ...local.filter((f) => !atHeld.has(f))]) {
+    if (outOfPlan.has(file.path)) continue;
+    const link = linkOf.get(file.path);
+    let hash: string | null = null;
+    // (A changed one whose document is gone from the account would be made a new document, so it counts as new.)
+    if (link && !inAccount.has(link.id) && ((file.size === link.size && file.mtimeMs === link.mtimeMs) || (await hashOf(file)) === link.hash)) continue;
+    if (link && inAccount.has(link.id)) {
+      // An ordinary document's file that now says what an encrypted one's did, or a held one: it is not sent as that document. The document is left
+      // as it is, until the person has said which it is.
+      if ((file.size === link.size && file.mtimeMs === link.mtimeMs) || accepted.has(file.path) || !(heldAt.has(file.path) || secretSizes.has(file.size))) continue;
+      hash = await hashOf(file);
+      if (hash === link.hash || !((hash !== null && secret.has(hash)) || wasHeld({ ...file, hash }))) continue;
+      leftDocs.add(link.id);
+    } else if (within(file.path, guardedPaths, key)) {
+      if (accepted.has(file.path)) continue;
+      hash = await hashOf(file);
+      // An ordinary document's file moved there: the document is left as it is, not taken for deleted.
+      const moved = file.size > 0 && hash !== null ? missingWith.get(hash) : undefined;
+      if (moved !== undefined) leftDocs.add(moved);
+    } else {
+      if (accepted.has(file.path) || !secret.size || !secretSizes.has(file.size)) continue;
+      hash = await hashOf(file);
+      if (hash === null || !secret.has(hash)) continue;
+    }
+    outOfPlan.add(file.path);
+    hold(file, hash);
+    if (hash !== null && file.size > 0 && !readableHashes.has(hash)) secret.set(hash, file.size), secretSizes.add(file.size);
+  }
+  for (const id of leftDocs) heldBack.add(id);
+  // A folder no longer decrypted into the vault: its documents' files went above, or are held until their changes can be saved. The files left
+  // under it that the vault doesn't sync are the only copies there are, so they stay (vaultRemoval.ts) and are reported below.
+  const untold = (state.untold ?? []).filter((dir) => !options.told?.includes(dir));
+  const ended = [...new Set([...untold, ...(state.decrypted ?? [])])].filter((dir) => !decryptedNow.includes(dir) && !ordinary.has(dir));
   state.decrypted = decryptedNow.length ? decryptedNow : undefined;
   local = local.filter((f) => !outOfPlan.has(f.path));
   // Not listed from inside an encrypted folder that isn't decrypted into the vault: what it holds is not shown while it is locked.
-  report.inPlace = inPlace.filter((f) => !under(f.path, encryptedPaths));
+  report.inPlace = inPlace.filter((f) => !within(f.path, encryptedPaths, key));
 
-  const hashes = new Map<string, string>();
-  const hashAt = async (path: string): Promise<string> => {
-    if (!hashes.has(path)) {
-      reading(path);
-      hashes.set(path, await host.hash(await disk.read(path)));
-    }
-    return hashes.get(path)!;
-  };
   /** What documents looked at are on disk, so writing them needs no second download; not without end. */
   const accountFiles = new Map<string, Uint8Array>();
   let accountBytes = 0;
@@ -555,7 +812,7 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     return writtenHashes.get(path)!;
   };
   /** Files that stay as they are, out of the plan: nothing may be written over them. */
-  const leftAlone = new Set([...inPlacePaths, ...held.map((e) => e.path).filter((path) => scanned.some((f) => f.path === path))]);
+  const leftAlone = new Set([...inPlacePaths, ...held.map((e) => e.path).filter((path) => scannedPaths.has(path)), ...heldNow.map((h) => h.path)]);
   const removedHere = new Set<string>(); // files this sync deleted or moved away
   /** Links the documents that another computer has moved already to their files where they are now (vaultFollow.ts). */
   const readable = (path: string) => hashAt(path).catch(() => null); // (reported by the plan's own work on it, if it has any)
@@ -637,6 +894,59 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
 
   const plan = planVault({ local, manifest: planned(), cloud: kept.filter((c) => !heldBack.has(c.id)), hashes, allowMassDelete: options.allowMassDelete });
   if (plan.blocked) report.blocked = plan.blocked;
+  // New files that may be an encrypted folder's (`unclean`), or were held before, are held. Not what the account has readable already: a copy
+  // of an ordinary document, or the document itself, renamed.
+  if (unclean || deleted || heldWere.length || options.heldElsewhere?.length) {
+    const said = new Set(state.entries.filter((e) => inAccount.has(e.id)).map((e) => e.hash));
+    const linked = new Set(state.entries.map((e) => e.path));
+    const stop = new Set<VaultAction>();
+    for (const action of plan.actions) {
+      if (!(action.kind === 'create' || (action.kind === 'upload' && action.unlinked)) || accepted.has(action.path) || within(action.path, decryptedNow, key)) continue;
+      const file = localByPath.get(action.path)!;
+      const hash = await hashOf(file);
+      // (An encrypted folder that was decrypted here was deleted: a changed file of a deleted document may be its.)
+      const doubt = unclean || (deleted && linked.has(file.path));
+      if (!wasHeld({ ...file, hash }) && (!doubt || (hash !== null && file.size > 0 && said.has(hash)))) continue;
+      if (action.kind === 'upload' && hash !== null && (await accountHash(action.id)) === hash) continue;
+      stop.add(action);
+      hold(file, hash);
+    }
+    // Nor is what a held file says sent as an ordinary document, new or not.
+    const nowHeld = new Set(heldNow.filter((h) => h.size > 0 && !said.has(h.hash!)).map((h) => h.hash));
+    for (const action of plan.actions) {
+      if ((action.kind !== 'upload' && action.kind !== 'create') || stop.has(action) || accepted.has(action.path) || within(action.path, decryptedNow, key)) continue;
+      const file = localByPath.get(action.path);
+      const hash = file && (await hashOf(file));
+      if (!hash || !nowHeld.has(hash)) continue;
+      stop.add(action);
+      if (action.kind === 'upload') {
+        for (const other of plan.actions) if ('id' in other && other.id === action.id) stop.add(other);
+        leftDocs.add(action.id);
+        leftAlone.add(action.path);
+      }
+      hold(file, hash);
+    }
+    plan.actions = plan.actions.filter((action) => !stop.has(action));
+  }
+  // An ordinary document whose file is gone may be one of these, renamed and changed: it is trashed, or not, once the person has said.
+  const asked = askable();
+  const keptBack = asked.length ? plan.actions.filter((a) => a.kind === 'deleteCloud' && (newlyHeld || unclean || state.keptBack?.includes(a.id))) : [];
+  plan.actions = plan.actions.filter((action) => !keptBack.includes(action));
+  for (const a of keptBack) leftDocs.add((a as { id: string }).id);
+  state.keptBack = leftDocs.size ? [...leftDocs] : undefined;
+  /** Folders with a held file in them: not made in the account, as one may be an encrypted folder that was renamed here. */
+  const holding = new Set(foldersOf(heldNow.map((h) => h.path)));
+  report.watch = { unclean, open: isOpen, deleted: deleted && !isOpen, held: [...heldNow, ...heldWere] };
+  state.held = heldNow.length ? heldNow : undefined;
+  // Remembered before anything else is done: were the app to end now, what is held might not be known again (a file moved and changed meanwhile).
+  if (newlyHeld) {
+    Object.assign(before, { held: state.held, keptBack: state.keptBack } satisfies Watch);
+    await host.memory.save(JSON.stringify(before));
+  }
+  if (heldNow.some((h) => h.made === undefined)) {
+    const locked = new Set(heldNow.map((f) => f.path).filter((path) => within(path, encryptedPaths, key)));
+    report.held = { files: asked.map((f) => f.path).sort(), ask: asked.filter((f) => f.later !== thisRun).map((f) => f.path).sort(), locked: [...locked].sort() };
+  }
 
   const entries = new Map(state.entries.map((e) => [e.id, e]));
   const remoteById = new Map(kept.map((c) => [c.id, c]));
@@ -897,7 +1207,8 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
         report.foldersMade++;
         return;
       case 'removeLocalFolder':
-        if (!(await disk.removeFolder!(action.path))) leftHere.add(action.path);
+        if (await disk.removeFolder!(action.path)) removedFolders.add(action.path);
+        else leftHere.add(action.path);
         return;
       case 'moveFolder':
         // Not done here (see `VaultCloud.moveFolder`): its documents are moved one by one instead.
@@ -1061,7 +1372,6 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
 
   // Folders moved or renamed in the vault are moved in the account whole, before their documents, so the folder stays the same one
   // (its shares and links with it) and what is in it moves at once. Each document's own rename then finds it already in place.
-  const onDisk = new Set([...foldersOf(scanned.map((f) => f.path)), ...(diskFolders ?? [])]);
   const renames = plan.actions.filter((a): a is Extract<VaultAction, { kind: 'renameCloud' }> => a.kind === 'renameCloud');
   if (cloud.moveFolder && renames.length) {
     for (const move of folderMoves(renames, new Set(folderPaths(listing.folders).values()), onDisk)) {
@@ -1176,8 +1486,8 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     }
     // A name the account would spell differently (`a:b` is `a_b` there) would be made again on every sync: such a folder is left out.
     const spelledAlike = (path: string) => path.split('/').every((name) => safeName(name) === name);
-    // Nor is a folder where an encrypted folder would be: it is the one the vault had before it was encrypted (its files are gone).
-    const encrypted = (path: string) => encryptedPaths.some((e) => path === e || path.startsWith(`${e}/`));
+    // Nor is a folder where an encrypted folder would be, or was: it is the one the vault had before it was encrypted (its files are gone).
+    const encrypted = (path: string) => holding.has(path) || within(`${path}/`, guardedPaths, key);
     for (const path of [...onDisk].filter((p) => !remembered.has(p) && !inAccount.has(p) && spelledAlike(p) && !encrypted(p)).sort((a, b) => depth(a) - depth(b))) {
       if (await attempt({ kind: 'makeFolder', path, where: 'cloud' })) inAccount.add(path);
     }
@@ -1210,6 +1520,34 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     state.mapped = mapped.memory;
   }
   state.entries = [...entries.values(), ...held];
+  // What is still readable.
+  // A document's file is told of wherever it is: a folder renamed on disk leaves its documents, encrypted, in an ordinary one.
+  const heldPaths = held.map((e) => e.path);
+  const toldFiles = heldPaths.filter((path) => state.toldFiles?.includes(path) || options.told?.includes(path) || isUnder(path, options.told ?? []));
+  // (Refused once, it may go at the next sync: a passing error, or a file written to as it was removed.)
+  const unsaid = heldPaths.filter((path) => !toldFiles.includes(path));
+  const readableStill = [...heldPaths, ...(report.held?.locked ?? [])];
+  if (readableStill.length) report.readable = readableStill.sort();
+  const stillThere = new Set(unsaid.filter((path) => options.settle || ended.length || (refused.has(path) && state.refused?.includes(path)) || state.untoldFiles?.includes(path)));
+  const outside = [...stillThere].filter((path) => !within(path, ended, key));
+  let unsynced: string[] = [];
+  if (ended.length) {
+    // As the folder is now: a file may have been made there while this sync ran.
+    const now = ((await disk.scan().catch(unlessAbandoned)) ?? scanned.filter((f) => !takenOut.has(f.path))).filter((f) => !notes.has(f.path));
+    const syncs = (f: LocalFile) => codec.kept(baseName(f.path)) && !playsInPlace(baseName(f.path), f.size);
+    for (const path of leftIn(ended.filter((dir) => sameAsAny(dir, encryptedPaths)), now, syncs).unsaved) stillThere.add(path);
+    unsynced = leftIn(ended, now, syncs, [...leftHere]).unsynced;
+  }
+  if (stillThere.size || unsynced.length) report.left = { folders: [...ended, ...outside], unsaved: [...stillThere].sort(), unsynced };
+  // Folders that hold only what the shell doesn't list are known by being removed in vain (`leftHere`), once the account's are listed again.
+  const notCompared = !!diskFolders && !mirrored && ended.length > 0;
+  if (notCompared || unsaid.some((path) => refused.has(path) && !stillThere.has(path))) report.leftUnsure = true;
+  state.untold = (report.left || notCompared) && ended.length ? ended : undefined;
+  state.untoldFiles = outside.length ? outside : undefined;
+  state.toldFiles = toldFiles.length ? toldFiles : undefined;
+  state.refused = refused.size ? [...refused] : undefined;
+  guarded = guarded.filter((g) => !removedFolders.has(g.path));
+  state.guarded = guarded.length ? guarded : undefined;
   const filesNow = [...scanned.map((f) => f.path).filter((path) => !removedHere.has(path)), ...state.entries.map((e) => e.path)];
   if (mirrored) state.mirrored = true;
   // Not compared this time (the account could not be listed): what was remembered stays, so no folder is taken for new or removed.
@@ -1242,6 +1580,9 @@ export async function syncVault(host: VaultHost, options: { allowMassDelete?: bo
     }
   }
 }
+
+/** What of a vault's state is kept when the person's account takes it over: which files may be an encrypted folder's. */
+const watchOf = ({ decrypted, run, openIds, open, guarded, held }: State): Partial<State> => ({ decrypted, run, openIds, open, guarded, held });
 
 /** For a step the sync can do without: goes on without it, unless the sync was let go of. */
 function unlessAbandoned(error: unknown): null {

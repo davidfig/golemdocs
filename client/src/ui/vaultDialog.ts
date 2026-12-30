@@ -9,8 +9,19 @@ import { dialogTitleBar } from './popup.ts';
 export interface VaultHost {
   service: VaultService | null;
   tell(text: string): void;
+  /** Asks what these held files are (encryption/ui.ts `askAboutHeld`). */
+  askHeld(files: readonly string[]): void;
+  /** Before the folder is changed or let go of: takes the files of encrypted folders decrypted into it out. Null when some are still there, so it is kept; else what decrypts them into it again. */
+  putAway(): Promise<(() => void) | null>;
   focusEditor(): void;
 }
+
+/** The most files named; the rest are only counted, in the status line. */
+const MOST_NAMED = 10;
+const named = (paths: readonly string[]): string => paths.slice(0, MOST_NAMED).join(', ') + (paths.length > MOST_NAMED ? ', …' : '');
+
+/** How many of the vault's files aren't in the documents, as they are held or where a locked encrypted folder goes. */
+export const heldCount = (report: VaultStatus['report']): number => (report?.held?.files.length ?? 0) + (report?.held?.locked.length ?? 0);
 
 const isMac = (): boolean => /Mac/.test(navigator.platform);
 
@@ -29,6 +40,11 @@ export class VaultDialog {
     const detail = h('p', { class: 'wm-history-note' });
     const skipped = h('p', { class: 'wm-history-note' });
     const problems = h('p', { class: 'wm-history-note' });
+    // Files that aren't in the documents: they may be an encrypted folder's, or are where a locked one goes (desktop/vaultHeld.ts).
+    const held = h('p', { class: 'wm-history-note' });
+    const heldButton = h('button', { class: 'wm-button', text: t('vault.held.choose'), attrs: { type: 'button' } });
+    const heldRow = h('div', { class: 'wm-vault-agents' }, held, heldButton);
+    const locked = h('p', { class: 'wm-history-note' });
     const choose = h('button', { class: 'wm-button', attrs: { type: 'button' } });
     const stop = h('button', { class: 'wm-button wm-danger', text: t('vault.stop'), attrs: { type: 'button' } });
     const retry = h('button', { class: 'wm-button', text: t('vault.tryAgain'), attrs: { type: 'button' } });
@@ -64,7 +80,7 @@ export class VaultDialog {
           void showAgents(service.current.root);
         });
     });
-    const body = h('div', { class: 'wm-dialog-body wm-history-body' }, intro, folder, status, detail, skipped, problems, agentsRow);
+    const body = h('div', { class: 'wm-dialog-body wm-history-body' }, intro, folder, status, detail, skipped, problems, heldRow, locked, agentsRow);
     const dialog = h(
       'dialog',
       { class: 'wm-dialog wm-history', attrs: { 'aria-label': t('vault.title') } },
@@ -94,8 +110,10 @@ export class VaultDialog {
           return t(s.message === ICLOUD_DOWNLOADING ? 'vault.status.downloading' : 'vault.status.waiting');
         case 'syncing':
           return progressText(s);
-        case 'idle':
-          return t('vault.status.idle', { when: new Date(s.lastSync ?? Date.now()).toLocaleTimeString(getLocale(), { timeStyle: 'short' }) });
+        case 'idle': {
+          const count = heldCount(s.report);
+          return t(count ? 'vault.status.held' : 'vault.status.idle', { count, when: new Date(s.lastSync ?? Date.now()).toLocaleTimeString(getLocale(), { timeStyle: 'short' }) });
+        }
         case 'offline':
           return t('vault.status.offline');
         case 'error':
@@ -137,6 +155,10 @@ export class VaultDialog {
         .map((e) => `${'path' in e.action ? e.action.path : 'to' in e.action ? e.action.to : ''}: ${e.message}`)
         .join('\n');
       problems.style.whiteSpace = 'pre-wrap';
+      heldRow.hidden = !r?.held?.files.length;
+      held.textContent = t('vault.held', { names: named(r?.held?.files ?? []) });
+      locked.hidden = !r?.held?.locked.length;
+      locked.textContent = t('vault.locked', { names: named(r?.held?.locked ?? []) });
       const skippedCount = s.report?.skipped ?? 0;
       skipped.textContent = skippedCount ? t(service.signedIn ? 'vault.skipped' : 'vault.skippedLocal', { count: skippedCount }) : '';
       choose.textContent = s.root ? t('vault.change') : t('vault.choose');
@@ -154,8 +176,21 @@ export class VaultDialog {
     // The wait on a step grows while nothing changes, so draw again.
     const tick = setInterval(() => service.current.state === 'syncing' && render(service.current), 5000);
     render(service.current);
-    choose.addEventListener('click', () => void service.choose().catch((error: unknown) => this.host.tell((error as Error).message)));
-    stop.addEventListener('click', () => void service.forget());
+    /** Leaves the folder once nothing of an encrypted folder is readable in it; else this closes, as the person is told what is. */
+    const leave = async (then: () => Promise<unknown>): Promise<void> => {
+      choose.disabled = stop.disabled = true;
+      const back = await this.host.putAway().finally(() => (choose.disabled = stop.disabled = false));
+      if (!back) return dialog.close();
+      const root = service.current.root;
+      try {
+        await then();
+      } finally {
+        if (root && service.current.root === root) back(); // (no other folder was picked)
+      }
+    };
+    choose.addEventListener('click', () => void leave(() => service.choose()).catch((error: unknown) => this.host.tell((error as Error).message)));
+    stop.addEventListener('click', () => void leave(() => service.forget()));
+    heldButton.addEventListener('click', () => this.host.askHeld(service.current.report?.held?.files ?? []));
     syncNow.addEventListener('click', () => void service.syncNow());
     retry.addEventListener('click', () => void service.retry());
     privacy.addEventListener('click', () => void service.openPrivacy().catch((error: unknown) => this.host.tell(error instanceof Error ? error.message : String(error))));

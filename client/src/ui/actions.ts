@@ -800,8 +800,8 @@ export interface ChromeHost {
   renameDocument(name: string): string | null;
   /** What gives the document open now a new name later, whichever is the open one by then (the title, typed in and then left for another pane). */
   documentRenamer(): (name: string) => void;
-  /** The vault folder (desktop app), or null in a browser: where it is (null while none is chosen) and a way to show it in the file manager. */
-  vaultFolder?(): { path: string | null; problem?: string | null; reveal(): void; retry(): void } | null;
+  /** The vault folder (desktop app), or null in a browser: where it is (null while none is chosen), how many of its files are held (desktop/vaultHeld.ts), and a way to show it in the file manager. */
+  vaultFolder?(): { path: string | null; problem?: string | null; held?: number; reveal(): void; retry(): void } | null;
   /** File › Copy Link to Note (desktop app): copy a `golemdocs://` link to the open document, at the heading the caret is under. */
   copyNoteLink?(): void;
   /** Whether File › Show in Finder applies: the desktop app keeps a vault folder on this computer (not a phone's iCloud one). */

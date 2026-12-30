@@ -38,8 +38,10 @@ export interface WithoutEncrypted<D, F> {
   notes: VaultNote[];
   /** The vault paths the encrypted folders left out would have: a folder of that name on disk is not made in the account from it. */
   encryptedPaths: string[];
-  /** The vault paths of the encrypted folders decrypted into it now: when one stops, whatever is left there is removed. */
+  /** The vault paths of the encrypted folders decrypted into it now: when one stops, its documents' files are removed, and no others (vaultRemoval.ts). */
   decryptedPaths: string[];
+  /** The encrypted folders, left out or decrypted into the vault (each the one that was encrypted), with their vault paths. */
+  tops: { id: string; path: string }[];
   /** The encrypted documents kept in because their folder is decrypted into the vault, with that folder (the one that was encrypted). */
   decryptedDocs: { id: string; top: string }[];
 }
@@ -87,6 +89,7 @@ export function withoutEncrypted<D extends DocLike, F extends FolderLike>(
     notes,
     encryptedPaths: tops.map(pathOf),
     decryptedPaths: shownTops.map(pathOf),
+    tops: [...tops, ...shownTops].map((f) => ({ id: f.id, path: pathOf(f) })),
     decryptedDocs: docs.filter((d) => d.encrypted && inShown(d.folderId)).map((d) => ({ id: d.id, top: topOf(byId.get(d.folderId!)!) })),
   };
 }

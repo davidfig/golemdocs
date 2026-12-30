@@ -100,7 +100,7 @@ export interface AppHooks {
   /** File ▸ Vault Folder (desktop app): choose the folder that keeps a copy of the documents. */
   showVault(): void;
   /** The vault folder (desktop app), or null in a browser. */
-  vaultFolder(): { path: string | null; problem?: string | null; reveal(): void; retry(): void } | null;
+  vaultFolder(): { path: string | null; problem?: string | null; held?: number; reveal(): void; retry(): void } | null;
   /** File › Copy Link to Note (desktop app). */
   copyNoteLink(): void;
   /** File › Show in Finder (desktop app): whether the vault keeps files here, and showing the open document's file. */

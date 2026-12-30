@@ -163,6 +163,8 @@ export const dialogs: Partial<Messages> = {
   'dialogs.sync.vault.choose': '選擇資料夾…',
   'dialogs.sync.vault.none': '您的文件尚未作為檔案儲存在此電腦上。',
   'dialogs.sync.vault.problem': '未同步：{message}',
+  'dialogs.sync.vault.held': '其中尚未進入你的文件的檔案：{count}。',
+  'dialogs.sync.vault.heldMore': '顯示…',
   'dialogs.options.title': '選項',
   'dialogs.options.general': '一般',
   'dialogs.options.editing': '編輯',

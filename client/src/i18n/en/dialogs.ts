@@ -164,6 +164,8 @@ export const dialogs = {
   'dialogs.sync.vault.choose': 'Choose a folder…',
   'dialogs.sync.vault.none': 'Your documents aren’t kept as files on this computer yet.',
   'dialogs.sync.vault.problem': 'Not syncing: {message}',
+  'dialogs.sync.vault.held': 'Files in it that aren’t in your documents yet: {count}.',
+  'dialogs.sync.vault.heldMore': 'Show Them…',
   'dialogs.options.title': 'Options',
   'dialogs.options.general': 'General',
   'dialogs.options.editing': 'Editing',

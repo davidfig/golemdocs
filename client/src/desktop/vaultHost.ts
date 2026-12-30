@@ -105,7 +105,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       for (const folder of every) if (folder.encrypted) sealedFolders.add(folder.id);
       accountDocs.clear();
       for (const doc of all) accountDocs.set(doc.id, doc);
-      return { docs, folders, encrypted: shown.encrypted, notes: shown.notes, encryptedPaths: shown.encryptedPaths, decryptedPaths: shown.decryptedPaths };
+      return { docs, folders, encrypted: shown.encrypted, notes: shown.notes, encryptedPaths: shown.encryptedPaths, decryptedPaths: shown.decryptedPaths, tops: shown.tops };
     },
     async download(id) {
       const stored = new Uint8Array(await downloadOnce({ id, updatedAt: listed.get(id)?.updatedAt })); // (an open of it meanwhile waits for the same download)
@@ -134,6 +134,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       const folderId = await folderFor(directory);
       return make(folderId, name, given, !!folderId && sealedFolders.has(folderId));
     },
+    createIn: (folderId, name, given) => make(folderId, name, given, true),
     async createCopy(id, given) {
       const doc = accountDocs.get(id);
       const name = conflictCopyName(listed.get(id)?.name ?? (await openSealedName(doc?.name ?? '')));

@@ -967,7 +967,8 @@ test('a download that has stalled is not joined: the document is asked for again
   const answer = globalThis.fetch;
   const now = performance.now.bind(performance);
   let stalled = 0;
-  globalThis.fetch = ((...args: Parameters<typeof fetch>) => (stalled++ ? answer(...args) : new Promise(() => {}))) as typeof fetch;
+  let giveUp = (_: Error): void => {};
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) => (stalled++ ? answer(...args) : new Promise((_, reject) => (giveUp = reject)))) as typeof fetch;
   try {
     const first = downloadOnce({ id: 'c1', updatedAt: 5 });
     first.catch(() => {});
@@ -976,5 +977,6 @@ test('a download that has stalled is not joined: the document is asked for again
     assert.deepEqual([...new Uint8Array(await downloadOnce({ id: 'c1', updatedAt: 5 }))], [9, 9, 9]);
   } finally {
     performance.now = now;
+    giveUp(new Error('stalled')); // its five-minute limit would keep the test process running
   }
 });

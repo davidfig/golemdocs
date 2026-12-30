@@ -10,9 +10,9 @@
 import type { User } from './auth.ts';
 import { CloudError, isDeleted, isDeletedDocument, listDocuments, listFolders, listShared, listSharedFolders, type CloudDocument, type SharedFolder } from './cloud.ts';
 import type { Folder } from './folders.ts';
-import { deleteSavedIfUnchanged, listLocalFolders, listSaved, ownedBy, type SavedInfo } from './storage/local.ts';
+import { deleteSavedIfUnchanged, listLocalFolders, listSaved, noteEncryptedThere, ownedBy, type SavedInfo } from './storage/local.ts';
 import { t } from './i18n/index.ts';
-import { presentSealed } from './encryption/present.ts';
+import { presentSealed, type AccountList } from './encryption/present.ts';
 
 export type SyncState =
   /** Only in this browser: signed out, or not uploaded yet. */
@@ -48,6 +48,8 @@ export interface LibraryEntry {
   /** Encrypted (docs/encrypted-folders.md), and whether it is locked: shown as "Encrypted document" until the key is entered. */
   encrypted?: boolean;
   locked?: boolean;
+  /** Its name isn't shown for now, as it may turn out to be encrypted: the account is being asked, and no list of its documents was kept (encryption/present.ts). */
+  unsure?: boolean;
 }
 
 /**
@@ -329,8 +331,8 @@ function notDeleted(saved: readonly SavedInfo[], user: User | null): SavedInfo[]
 }
 
 /** The entries for these copies and the account's list, as they show (encrypted names opened): a listing's, with the copies read again. */
-export async function presentEntries(local: SavedInfo[], cloud: CloudDocument[] | null, folders: Folder[] | null): Promise<LibraryEntry[]> {
-  return (await presentSealed({ entries: mergeLibrary(local, cloud), local, cloud, folders })).entries;
+export async function presentEntries(local: SavedInfo[], cloud: CloudDocument[] | null, folders: Folder[] | null, list: AccountList = 'known'): Promise<LibraryEntry[]> {
+  return (await presentSealed({ entries: mergeLibrary(local, cloud), local, cloud, folders }, list)).entries;
 }
 
 /** What this browser has for `user` (null: signed out): instant, and all there is offline. */
@@ -340,7 +342,7 @@ export async function loadLocalLibrary(user: User | null): Promise<{ entries: Li
   // Signed in, the folders are the account's; otherwise they are this browser's.
   const folders = user ? [...(cached?.folders ?? []), ...[...madeFolders.values()].filter((m) => !cached?.folders.some((f) => f.id === m.id))].filter((f) => !isDeleted(f.id)) : await listLocalFolders().catch(() => []);
   const cloud = cached ? cached.cloud.filter((d) => !isDeletedDocument(d)) : null;
-  return presentSealed({ entries: mergeLibrary(local, cloud), local, cloud, shared: cached?.shared ?? [], folders });
+  return presentSealed({ entries: mergeLibrary(local, cloud), local, cloud, shared: cached?.shared ?? [], folders }, user && !cached ? 'asking' : 'known');
 }
 
 /**
@@ -367,13 +369,14 @@ export async function loadLibrary(user: User | null, identity: User | null = use
   } catch (error) {
     const signedOut = error instanceof CloudError && error.status === 401;
     const problem = signedOut ? t('app.signedOutProblem') : t('app.cloudUnreachable', { message: (error as Error).message });
-    return presentSealed({ entries: mergeLibrary(local, null), local, cloud: null, cloudProblem: problem, offline: error instanceof TypeError, signedOut, shared: [], sharedFolders: null, folders: null });
+    return presentSealed({ entries: mergeLibrary(local, null), local, cloud: null, cloudProblem: problem, offline: error instanceof TypeError, signedOut, shared: [], sharedFolders: null, folders: null }, 'unreachable');
   }
 
   // Decided from copies read before the account was asked: one saved to meanwhile is kept.
   const gone: SavedInfo[] = [];
   for (const l of deletedElsewhere(local, cloud)) if (await deleteSavedIfUnchanged(l).catch(() => false)) gone.push(l);
-  const kept = gone.length ? local.filter((l) => !gone.includes(l)) : local;
+  // One whose document was encrypted on another device is still readable: that is noted on it, for when the list isn't there to say so.
+  const kept = await noteEncryptedThere(gone.length ? local.filter((l) => !gone.includes(l)) : local, cloud).catch(() => local.filter((l) => !gone.includes(l)));
   // Not worth failing the dashboard over.
   const shared = await sharedRequest;
   // If they can't be listed this time, say so: the documents would otherwise all fall back to the top level.

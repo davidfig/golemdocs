@@ -7,6 +7,7 @@
 //
 //   golemdocs.journal.<document>.<session>      { page, startedAt, base }
 //   golemdocs.journal.<document>.<session>.<n>  the operations of edit n, or null for a barrier: what can't be replayed
+//   golemdocs.journal.<document>.<session>.sealed  all of the above, sealed, once the document is encrypted (`sealJournals`)
 
 import { isOperation, type Operation } from '@golemdocs/ops';
 
@@ -224,6 +225,7 @@ export function readJournals(store: JournalStore, doc: string): StoredJournal[] 
   for (const key of allKeys(store)) {
     if (!key.startsWith(prefix)) continue;
     const [session, number] = key.slice(prefix.length).split('.');
+    if (number === 'sealed') continue; // (see `readSealedJournals`)
     if (number === undefined) {
       try {
         heads.set(session, JSON.parse(store.getItem(key)!) as Head);
@@ -262,6 +264,59 @@ export function readJournals(store: JournalStore, doc: string): StoredJournal[] 
   return journals.sort((a, b) => a.startedAt - b.startedAt);
 }
 
+/** The text of a sealed journal, and the wrapped key it opens with. */
+interface SealedJournal {
+  key: string;
+  text: string;
+}
+
+/**
+ * Seals the journals that a page which is gone left of documents that are encrypted by now, and so are text of theirs left readable. `keyOf`: the
+ * wrapped key of such a document, or null for one whose journals stay as they are. `using`: whether a journal's page still writes it. One
+ * that can't be stored sealed stays as it is.
+ */
+export async function sealJournals(store: JournalStore, keyOf: (doc: string) => Promise<string | null>, using: (doc: string, page: string) => boolean, seal: (key: string, text: string) => Promise<string>): Promise<void> {
+  for (const doc of journalDocuments(store)) {
+    for (const { session, page } of readJournals(store, doc)) {
+      if (using(doc, page)) continue;
+      const key = await keyOf(doc);
+      if (!key) break;
+      const head = sessionKey(doc, session);
+      const kept = allKeys(store).filter((k) => (k === head || k.startsWith(`${head}.`)) && k !== `${head}.sealed`);
+      const text = await seal(key, JSON.stringify(kept.map((k) => [k, store.getItem(k)])));
+      if (store.getItem(head) === null) continue; // done with meanwhile
+      try {
+        store.setItem(`${head}.sealed`, JSON.stringify({ key, text } satisfies SealedJournal));
+      } catch {
+        continue; // storage full
+      }
+      for (const k of kept) store.removeItem(k);
+    }
+  }
+}
+
+/** The sealed journals of a document, opened: as `readJournals` reads the others. One whose key isn't open is left out, and stays. */
+export async function readSealedJournals(store: JournalStore, doc: string, open: (key: string, text: string) => Promise<string>): Promise<StoredJournal[]> {
+  const opened = new Map<string, string>();
+  for (const key of allKeys(store)) {
+    if (!key.startsWith(`${PREFIX}${doc}.`) || !key.endsWith('.sealed')) continue;
+    if (store.getItem(key.slice(0, -'.sealed'.length)) !== null) continue; // cut short while it was sealed: it is still there as it was
+    try {
+      const sealed = JSON.parse(store.getItem(key)!) as SealedJournal;
+      for (const [k, value] of JSON.parse(await open(sealed.key, sealed.text)) as [string, string][]) opened.set(k, value);
+    } catch {
+      // Locked, or damaged.
+    }
+  }
+  const keys = [...opened.keys()];
+  return readJournals({ length: keys.length, key: (i) => keys[i] ?? null, getItem: (k) => opened.get(k) ?? null, setItem: () => {}, removeItem: () => {} }, doc);
+}
+
+/** Takes every journal of a document out of the store. */
+export function removeJournals(store: JournalStore, doc: string): void {
+  for (const key of allKeys(store)) if (key.startsWith(`${PREFIX}${doc}.`)) store.removeItem(key);
+}
+
 /** Takes a session's journal of a document out of the store, whichever keys it has left. */
 export function removeJournal(store: JournalStore, doc: string, session: string): void {
   const key = sessionKey(doc, session);
@@ -272,7 +327,7 @@ export function removeJournal(store: JournalStore, doc: string, session: string)
 export function journalDocuments(store: JournalStore): Set<string> {
   const documents = new Set<string>();
   for (const key of allKeys(store)) {
-    const doc = /^(.+)\.[0-9a-f-]{36}(?:\.\d+)?$/.exec(key.slice(PREFIX.length))?.[1];
+    const doc = /^(.+)\.[0-9a-f-]{36}(?:\.(?:\d+|sealed))?$/.exec(key.slice(PREFIX.length))?.[1];
     if (doc) documents.add(doc);
   }
   return documents;

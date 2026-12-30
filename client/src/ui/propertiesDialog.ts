@@ -45,6 +45,10 @@ export class PropertiesDialog {
 
   constructor(private readonly host: { send(command: WireCommand): void; focusEditor(): void }) {}
 
+  close(): void {
+    this.dialog?.close();
+  }
+
   open(): void {
     if (this.dialog) return;
     this.fields.clear();

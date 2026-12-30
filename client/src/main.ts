@@ -11,9 +11,9 @@ import { createChromeHost } from './chromeHost.ts';
 import { CloudError, createInSharedFolder, deleteDocuments, downloadCloudVersion, downloadDocument, downloadIndex, folderViewUrl, listCloudVersions, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
 import { CHUNK_MIN_FILE, chunkBytes } from './storage/chunker.ts';
 import { archiveFiles, zipDocuments, type ArchiveDoc } from './storage/archive.ts';
-import { gatherDocuments, isEncryptedEntry, keptFolderNames, whileWanted, type Gathered, type GatheredDocument } from './storage/archiveGather.ts';
+import { gatherDocuments, isEncryptedEntry as isEncryptedInArchive, keptFolderNames, whileWanted, type Gathered, type GatheredDocument } from './storage/archiveGather.ts';
 import { ConvertWorker, startConvertWorker } from './desktop/convertClient.ts';
-import { EditJournal, hasJournal, holdPage, journalDocuments, journalsSupported, letPageGo, otherPages, pageId, planRecovery, readJournals, removeJournal, type RecoveryPlan } from './storage/editJournal.ts';
+import { EditJournal, hasJournal, holdPage, journalDocuments, journalsSupported, letPageGo, otherPages, pageId, planRecovery, readJournals, readSealedJournals, removeJournal, removeJournals, sealJournals, type RecoveryPlan } from './storage/editJournal.ts';
 import { droppedFromFiles, pickedFolder, takeDropped, type Dropped } from './storage/droppedFiles.ts';
 import { incomingBridge, watchIncoming } from './desktop/incoming.ts';
 import { importFiles, readZipFiles, sameBytes, type ZipContents } from './storage/zipImport.ts';
@@ -26,11 +26,11 @@ import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
 import { navGo, navTargets } from './navHistory.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
-import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, opens, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
+import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, opens, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption, knowVersionKey, openSealedText, sealTextWith } from './encryption/session.ts';
 import { isSealed, isSealedName, isSealedSize } from '@golemdocs/ops';
 import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion } from './encryption/ui.ts';
-import { finishEncrypting, finishVersions } from './encryption/convert.ts';
-import { cloudAtLeast, conflictCopyName, downloadHeard, downloadOnce, downloadWaitsUntil, downloadToOpen, STALLED_MS, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
+import { finishEncrypting, finishVersions, exclusive } from './encryption/convert.ts';
+import { cloudAtLeast, conflictCopyName, downloadHeard, downloadOnce, downloadWaitsUntil, downloadToOpen, STALLED_MS, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost, sealAllLeft } from './library.ts';
 import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
 import { MAX_SHOWN, RecentDocs, resolve as resolveRecent, type RecentIds } from './recentDocs.ts';
 import {
@@ -1155,7 +1155,7 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
   void Promise.resolve(ask.stored).then((stored) => (doc.stored ??= stored));
   session.viewKey = ask.key;
-  if (ask.key) rememberNavName(ask.key, name);
+  if (ask.key && !encrypted) rememberNavName(ask.key, name);
   paneSessions.set(session.id, session);
   if (ask.newDrawing) session.newDrawingSince = ask.newDrawing;
   if (options.none) nothingOpenScreen.show();
@@ -1762,6 +1762,16 @@ async function migrateText(doc: OpenDocument, name: string, options: { localId?:
   }
 }
 
+/**
+ * The room of an open document ended for good, as it does when the document is encrypted on another device: if that is why, the library is listed
+ * again now, so its name doesn't stay on screen here while locked. (Otherwise it is left alone: one deleted there keeps its copy here for now.)
+ */
+async function encryptedElsewhere(localId: string): Promise<void> {
+  const cloudId = (await getSavedInfo(localId).catch(() => null))?.cloudId;
+  const listed = cloudId && (await listDocuments().catch(() => [])).find((d) => d.id === cloudId);
+  if (listed && listed.encrypted) await library.refresh();
+}
+
 /** Where the document stands in its room changed (from the layout worker for a document, from the text editor's own room for a text file). */
 function roomStateChanged(state: RoomState, s: DocumentSession = session): void {
   const doc = s.doc;
@@ -1789,7 +1799,10 @@ function roomStateChanged(state: RoomState, s: DocumentSession = session): void 
   if (was && was.mode !== 'solo' && state.mode === 'solo') void resumeAfterRoom(doc);
   if (state.mode === 'offline') {
     if (shown) notify(t('app.roomLost'));
-    if (was?.mode !== 'offline') rejoinWhenBack(doc);
+    if (was?.mode !== 'offline') {
+      rejoinWhenBack(doc);
+      if (!doc.shared && !doc.encrypted && doc.localId) void encryptedElsewhere(doc.localId);
+    }
   }
   // Watching, with changes made here that the account doesn't have: kept as a copy, and the holder's version opened instead.
   if (state.watching && !was?.watching && doc.localId) {
@@ -2318,9 +2331,23 @@ function rememberNavName(doc: string, name: string): void {
   }
 }
 
+/** Everything a document of the library may have been opened as. */
+const sourcesOf = (e: LibraryEntry): string[] => [...(e.local ? [`local:${e.local.id}`] : []), ...(e.cloud ? [`cloud:${e.cloud.id}`] : [])];
+
+/** The names of encrypted documents opened before (from before they were encrypted, say) aren't kept: the lists have them from the library, while unlocked. */
+function forgetNavNames(): void {
+  const secret = library.entries.filter(isEncryptedEntry).flatMap(sourcesOf).filter((doc) => navNames.delete(doc));
+  if (!secret.length) return;
+  try {
+    sessionStorage.setItem(NAV_NAMES_KEY, JSON.stringify(Object.fromEntries(navNames)));
+  } catch {
+    // Storage unavailable: there is nothing there either.
+  }
+}
+
 /** What Go Back's and Go Forward's lists call the document a history step shows: its name in the library, else as it opened. */
 function navLabel(doc: string): string {
-  const entry = library.entries.find((e) => sourceOf(e) === doc);
+  const entry = library.entries.find((e) => sourceOf(e) === doc || sourcesOf(e).includes(doc));
   return entry?.name ?? navNames.get(doc) ?? doc.replace(/^[a-z]+:/, '');
 }
 
@@ -2590,7 +2617,22 @@ function saveNow(s: DocumentSession = session): Promise<string | null> {
 async function keptEdits(info: SavedInfo): Promise<RecoveryPlan | null> {
   if (!journalsSupported() || !hasJournal(localStorage, info.id)) return null;
   const others = await otherPages();
-  return others && planRecovery(info, readJournals(localStorage, info.id), others);
+  if (!others) return null;
+  // Those of a document encrypted since are sealed (`sealLeftJournals`).
+  const sealed = await readSealedJournals(localStorage, info.id, (key, text) => (knowVersionKey(key), openSealedText(text)));
+  return planRecovery(info, [...readJournals(localStorage, info.id), ...sealed].sort((a, b) => a.startedAt - b.startedAt), others);
+}
+
+/** What was kept of edits to a document that is encrypted by now, and that no page has open, is its text, readable: it is sealed, to go back in when it is opened. */
+async function sealLeftJournals(): Promise<void> {
+  if (!journalsSupported() || !journalDocuments(localStorage).size) return;
+  const others = await otherPages();
+  if (!others) return;
+  const keyOf = async (id: string) => {
+    const info = await getSavedInfo(id);
+    return info?.encrypted && info.wrappedKey && (await opens(info.wrappedKey)) ? info.wrappedKey : null;
+  };
+  await sealJournals(localStorage, keyOf, (id, page) => others.has(page) || (page === pageId && sessions().some((s) => s.doc.localId === id)), sealTextWith);
 }
 
 /** A saved copy has just been opened: its journal starts from it, and what was kept from before goes back in. */
@@ -2627,7 +2669,8 @@ async function keepKeptEdits(info: SavedInfo, plan: RecoveryPlan): Promise<void>
     const source = storedSource(stored.info.name, stored.bytes);
     const bytes = await worker.journalCopy(source, plan.conflict);
     // Beside the original, wherever it is now (not at the top level).
-    const copy = await saveSaved({ name: conflictCopyName(info.name), bytes, owner: account?.id, folderId: stored.info.folderId ?? undefined });
+    // (Of an encrypted document, with its key: never readable, wherever it goes.)
+    const copy = await saveSaved({ name: conflictCopyName(info.name), bytes, owner: account?.id, folderId: stored.info.folderId ?? undefined, wrappedKey: stored.info.wrappedKey ?? stored.info.encryptedThere });
     library.putLocal(copy);
     if (account) uploads.add(copy.id);
     for (const journalSession of plan.conflicted) removeJournal(localStorage, info.id, journalSession);
@@ -2645,7 +2688,7 @@ async function sweepJournals(): Promise<void> {
   const saved = new Set((await listSaved()).map((info) => info.id));
   for (const id of documents) {
     if (saved.has(id)) continue;
-    for (const { session: journalSession } of readJournals(localStorage, id)) removeJournal(localStorage, id, journalSession);
+    removeJournals(localStorage, id);
   }
 }
 
@@ -3765,7 +3808,7 @@ async function downloadEverything(): Promise<void> {
     looking.close();
   }
   // In the ZIP an encrypted document is a readable file, so it goes in only if the person says so; then their key is asked for, once.
-  const count = library.entries.filter(isEncryptedEntry).length;
+  const count = library.entries.filter(isEncryptedInArchive).length;
   let encrypted = false;
   if (count) {
     const choice = await showChoice(t('app.downloadAllEncryptedTitle'), h('p', { text: t('app.downloadAllEncrypted', { count }) }), [
@@ -4185,7 +4228,7 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
       const folderId = created ? (doc.newFolder ?? undefined) : undefined;
       // A renamed document breaks the links to it, unless they are written again once it is saved.
       const was = created ? undefined : library.entries.find((e) => e.local?.id === doc.localId);
-      const linksAfter = was && was.name !== name ? keepLinks({ kind: 'rename', key: was.key, name }) : null;
+      const linksAfter = was && !was.locked && !was.unsure && was.name !== name ? keepLinks({ kind: 'rename', key: was.key, name }) : null;
       const seq = marked ? (await marked).seq : 0;
       const absorbed = doc.absorbing;
       const journal = doc.journal && marked ? { session: doc.journal.session, seq, ...(absorbed && { absorbed }) } : undefined;
@@ -4200,9 +4243,10 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
         return doc.localId;
       }
       const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: await bytes, owner, folderId, ...(created && doc.newKey && { wrappedKey: doc.newKey }), journal, undo, blank: doc.sharedOnce ? undefined : blank });
-      if (journal) {
-        doc.journal!.saved(info.id, info.updatedAt, seq);
-        for (const journalSession of absorbed ?? []) removeJournal(localStorage, info.id, journalSession);
+      if (journal) doc.journal?.saved(info.id, info.updatedAt, seq);
+      // (Whether or not this one keeps a journal, which an encrypted document doesn't: they would be put in again.)
+      if (absorbed && marked) {
+        for (const journalSession of absorbed) removeJournal(localStorage, info.id, journalSession);
         doc.absorbing = undefined;
       }
       linksAfter?.();
@@ -4258,7 +4302,12 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
       return info.id;
     } catch (e) {
       if (!doc.unsavedSince) doc.unsavedSince = performance.now(); // still unsaved: the next edit tries again
-      if (doc === shown().doc) reportError((e as DOMException).name === 'QuotaExceededError' ? t('textEditor.quota') : t('app.saveFailed', { message: (e as Error).message }));
+      // Tried again and again until it is saved (`endJournal`): said once.
+      const ending = endingJournal.get(doc);
+      if (doc === shown().doc && !ending?.told) {
+        if (ending) ending.told = true;
+        reportError((e as DOMException).name === 'QuotaExceededError' ? t('textEditor.quota') : t('app.saveFailed', { message: (e as Error).message }));
+      }
       return null;
     }
   });
@@ -4619,7 +4668,7 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
     // Encrypted, and locked (as reloading leaves it): it opens once unlocked, as from the list (docs/encrypted-folders.md).
     const sealed = await getSaved(id, { sealed: true }).catch(() => null);
     if (!latest()) return;
-    if (sealed?.info.encrypted && !isUnlocked()) {
+    if ((sealed?.info.encrypted || sealed?.info.encryptedThere) && !isUnlocked()) {
       openSource('none', 'replace', { pane });
       // Unless something else was opened meanwhile.
       if ((await showUnlock()) && new URLSearchParams(location.search).get('doc') === 'none') openSource(`local:${id}`, 'replace', { ...ask, again: undefined }); // in place of nothing now
@@ -4747,9 +4796,13 @@ setLinkKeeper(keepLinks);
 // --- Encrypted folders (docs/encrypted-folders.md) --------------------------------------------
 // The session's keys live in encryption/session.ts. Locking (Lock, or the idle timer) saves the open encrypted document while the keys
 // are still here, then closes it; the library is listed again either way, to hide or show what is inside.
-onBeforeLock(async () => {
-  if (session.doc.encrypted) await saveNow();
-});
+const saveEncrypted = async (): Promise<void> => {
+  for (const s of sessions()) if (s.doc.encrypted) await saveNow(s);
+};
+onBeforeLock(saveEncrypted);
+onBeforeLock(() => chats.beforeLock((key) => library.entries.some((e) => e.key === key && isEncryptedEntry(e))));
+/** Chats that are locked don't stay in the chat panel. */
+const lockChats = (): void => chats.lock((key) => library.entries.some((e) => e.key === key && e.locked));
 /**
  * Ends encrypted folders' time in the vault folder (Stop decrypting in vault folder, Lock, the idle timer) before the keys go:
  * `putAway`. Answers which files are still there, readable, if any (by their folders, when that isn't known).
@@ -4775,19 +4828,125 @@ async function endAndTell(ids: readonly string[]): Promise<void> {
 let ending = false;
 // Before the keys go.
 onBeforeLock(() => endAndTell(foldersInVault()));
+// Again: what was typed while the vault folder was seen to.
+onBeforeLock(saveEncrypted);
+
+/** Whether a document of the library is known to be encrypted, here or in the account (its copy here may not be sealed yet: `SavedInfo.encryptedThere`). */
+function isEncryptedEntry(e: LibraryEntry): boolean {
+  return !!(e.local?.encrypted || e.cloud?.encrypted || e.local?.encryptedThere);
+}
+
+/** While locked, nothing encrypted stays open, in any pane. One that couldn't be saved does: its text would be lost. */
+function closeEncrypted(): void {
+  const was = session.id;
+  for (const s of sessions()) {
+    const { doc } = s;
+    if (doc.none || doc.unsavedSince || !(doc.encrypted || (doc.inPlace && s.viewKey && library.hidden(s.viewKey)))) continue;
+    const close = () => {
+      if (!isUnlocked() && paneSessions.get(s.id)?.doc === doc) openSource('none', 'replace', { pane: s.id, notice: t('encryption.locked') });
+    };
+    activate(s, { focus: false, quiet: true });
+    // (The other pane's sound is being edited: this one is covered now, and closed once it can be.)
+    if (s !== session) s.editors.loading?.show(t('encryption.lockedDocument'));
+    whenActive(s, 'locked', close);
+  }
+  giveBack(was);
+}
+
+/**
+ * An open document that turns out to be encrypted (on another device, or from another pane) is one from here on: no readable journal is kept
+ * of it, and while locked it is closed, once what was typed is saved to the copy here.
+ */
+library.subscribe(() => {
+  forgetNavNames();
+  for (const s of sessions()) {
+    const { doc } = s;
+    if ((doc.encrypted && !doc.journal) || doc.shared || doc.none || !doc.localId) continue;
+    const entry = library.entries.find((e) => e.local?.id === doc.localId);
+    if (!entry || !isEncryptedEntry(entry)) continue;
+    doc.encrypted = true;
+    void endJournal(doc);
+  }
+});
+
+/** How long after a save that left something unsaved the next is tried: what was typed while it was made, or, longer each time, one that failed. */
+const JOURNAL_RETRY_MS = 250;
+const JOURNAL_RETRY_MAX_MS = 15_000;
+/** The documents that is done for, and whether the person has been told that it can't be saved. */
+const endingJournal = new WeakMap<OpenDocument, { told: boolean }>();
+/** Saves an open document until all of it is saved, so that its readable journal can go, and while locked closes it then. */
+async function endJournal(doc: OpenDocument): Promise<void> {
+  if (endingJournal.has(doc)) return;
+  endingJournal.set(doc, { told: false });
+  try {
+    for (let wait = JOURNAL_RETRY_MS; !cleared; ) {
+      const s = sessionShowing(doc);
+      if (!s) return; // left: that saved it, or left the journal to be sealed (`sealLeftJournals`)
+      const saved = await saveNow(s);
+      if (!doc.unsavedSince) {
+        doc.journal?.clear();
+        doc.journal = null;
+        if (!isUnlocked()) closeEncrypted();
+        return;
+      }
+      wait = saved === null ? Math.min(wait * 2, JOURNAL_RETRY_MAX_MS) : JOURNAL_RETRY_MS;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  } finally {
+    endingJournal.delete(doc);
+  }
+}
+
+/** Copies here of documents encrypted on another device, still readable, are sealed as soon as their key is open; what they have that the account hasn't goes then. */
+let sealing = false;
+/** This unlock's look at every copy here has been made: at those in the trash, and those an earlier version left readable, too (`sealAllLeft`). */
+let sealedAll = false;
+async function sealCopies(): Promise<void> {
+  if (sealing || !isUnlocked() || (sealedAll && !library.local.some((l) => l.encryptedThere))) return;
+  sealing = true;
+  try {
+    sealedAll = true;
+    const sealed = await exclusive(() => sealAllLeft(account?.id));
+    await sealLeftJournals().catch((error) => console.error('sealing kept edits', error));
+    if (!sealed.length) return;
+    for (const info of sealed) {
+      if (!hasUnsentChanges(info)) continue;
+      uploads.failures.delete(info.id);
+      uploads.add(info.id);
+    }
+    await library.refresh();
+    if (account) void flushUploads();
+  } finally {
+    sealing = false;
+  }
+}
+library.subscribe(() => void sealCopies().catch((error) => console.error('sealing copies', error)));
 // Starting syncs the vault now, rather than at its next look (stopping syncs in `endInVault`).
 onVaultChange(() => {
   if (!ending) void vaultService?.syncAfterCurrent();
 });
 onSessionChange((open) => {
-  if (!open && session.doc.encrypted && !session.doc.none) openSource('none', 'replace');
+  if (!open) {
+    sealedAll = false;
+    // At once, whatever the account takes to answer: every list, then what is open.
+    library.lock();
+    trashStore.lock(t('encryption.lockedDocument'));
+    forgetNavNames();
+    propertiesDialog.close(); // (Version History hides its names itself)
+    lockChats();
+    if (pictureDetour && library.entries.some((e) => e.locked && sourcesOf(e).includes(pictureDetour!.source))) {
+      pictureDetour.name = t('encryption.lockedDocument');
+      pictureDetourBar.update(t('picture.detour.message', { name: pictureDetour.name }));
+    }
+    closeEncrypted();
+  }
   // File › Unlock and Lock show by the session's state; the library lists again to hide or show what is inside.
   chrome.refresh();
   void library.refresh().then(() => chrome.refresh());
 });
-// Encrypting and decrypting documents and folders (encryption/convert.ts): the open document among them is saved and closed while it is
-// converted, and opened again after.
-let reopenAfterConvert: string | null = null;
+// Encrypting and decrypting documents and folders (encryption/convert.ts): the open documents among them, in every pane, are saved and
+// closed while they are converted, and opened again after.
+const reopenAfterConvert: { pane: string; key: string }[] = [];
 setEncryptionHost({
   vaultRoot: () => vaultService?.desktopRoot ?? null,
   stopInVault: (folderId) => endAndTell(foldersInVault().filter((id) => id === folderId)),
@@ -4795,20 +4954,43 @@ setEncryptionHost({
   folders: () => library.folders,
   entries: () => library.entries,
   before: async (entries) => {
-    const ids = openDocumentIds();
-    const open = entries.find((e) => (ids.localId !== null && e.local?.id === ids.localId) || (ids.cloudId !== null && e.cloud?.id === ids.cloudId));
-    if (!open) return;
-    await saveNow();
-    reopenAfterConvert = open.key;
-    openSource('none', 'replace');
+    const was = session.id;
+    for (const s of sessions()) {
+      const { doc } = s;
+      const ids = documentIds(doc);
+      const open = entries.find((e) => (ids.localId !== null && e.local?.id === ids.localId) || (ids.cloudId !== null && e.cloud?.id === ids.cloudId));
+      if (!open) continue;
+      await saveNow(s);
+      // One that couldn't be saved stays open, or its text would be lost: saved later, it goes into the converted document (convert.ts).
+      if (doc.unsavedSince || s.doc !== doc || !paneSessions.has(s.id)) continue;
+      activate(s, { focus: false, quiet: true });
+      if (s !== session) continue; // (sound is being edited in the other pane)
+      reopenAfterConvert.push({ pane: s.id, key: open.key });
+      openSource('none', 'replace', { pane: s.id });
+    }
+    giveBack(was);
   },
   refresh: () => library.refresh(),
   after: () => {
-    const key = reopenAfterConvert;
-    reopenAfterConvert = null;
-    const entry = key ? library.entries.find((e) => e.key === key) : undefined;
-    if (entry) libraryHost.open(entry);
+    // The pane with the keyboard last, so that it has it from then on.
+    const was = session.id;
+    void (async () => {
+      for (const { pane, key } of reopenAfterConvert.splice(0).sort((a, b) => Number(a.pane === was) - Number(b.pane === was))) {
+        const entry = library.entries.find((e) => e.key === key);
+        if (!entry || !paneSessions.get(pane)?.doc.none) continue;
+        const ready = nextDocumentReady(5_000);
+        libraryHost.open(entry, { pane });
+        if (pane === was) continue;
+        await ready;
+        if (session.id === pane) giveBack(was);
+      }
+    })();
     chrome.refresh();
+    // What a conversion left to be sent, or couldn't convert until it is sent (convert.ts `ChangedElsewhere`).
+    if (account) {
+      queueUnsent();
+      void flushUploads();
+    }
     // The vault takes what was encrypted out, or what was decrypted in, now rather than at its next look at the account.
     void vaultService?.syncAfterCurrent();
   },
@@ -4823,7 +5005,12 @@ library.subscribe(() => {
     void finishEncrypting(library.folders, library.entries, { owner: account?.id, cloud: !!account })
       .then((did) => {
         if (!did) return;
-        void library.refresh();
+        // A copy sealed here that differs from the account's text waited for this: it goes up now, not at the next edit.
+        void library.refresh().then(() => {
+          if (!account) return;
+          queueUnsent();
+          void flushUploads();
+        });
         void vaultService?.syncAfterCurrent();
       })
       .catch((error) => console.error('finishing encryption', error));
@@ -9762,11 +9949,15 @@ async function besideCopy(from: SavedInfo, cloudId: string | null): Promise<{ wr
 }
 
 /** Makes a new document from a kept version and opens it; the document the version is of stays as it is. */
-async function openVersion(entry: HistoryEntry): Promise<string> {
-  const target = historyTarget();
-  if (!target) throw new Error(t('history.gone'));
-  const name = restoredName(session.doc.name || t('app.newDocumentName'), entry.version, getLocale());
+async function openVersion(target: HistoryTarget, entry: HistoryEntry): Promise<string> {
+  // Encrypted on another device since the list of versions was opened, the document was put away behind it: its copy here has its name.
+  const named = async () => {
+    const showing = target.localId ? session.doc.localId === target.localId : session.doc.shared?.id === target.cloudId;
+    const name = showing ? session.doc.name : target.localId && (await getSavedName(target.localId).catch(() => null));
+    return restoredName(name || t('app.newDocumentName'), entry.version, getLocale());
+  };
   if (entry.source === 'account') {
+    const name = await named();
     const made = await restoreFromAccount(target, entry, name);
     await refreshLibrary();
     void openCloud(made.id);
@@ -9782,7 +9973,9 @@ async function openVersion(entry: HistoryEntry): Promise<string> {
     });
   });
   if (!bytes) throw new Error(t('history.gone'));
-  const info = await saveSaved({ name, bytes, owner: account?.id, ...(await besideEncrypted(target)) });
+  const beside = await besideEncrypted(target); // (asks for the key, which the name may need)
+  const name = await named();
+  const info = await saveSaved({ name, bytes, owner: account?.id, ...beside });
   library.putLocal(info);
   if (account) scheduleUpload(info.id);
   openSource(`local:${info.id}`);
@@ -9813,10 +10006,10 @@ const trashDeps: TrashDeps = {
     Promise.all(
       (await listTrashedSaved())
         .filter(({ info }) => info.owner === undefined || info.owner === account?.id)
-        .map(async ({ info, deletedAt }): Promise<TrashItem> => ({ source: 'device', id: info.id, name: await shownName(info.name, info.wrappedKey), size: info.size, deletedAt, purgeAt: deletedAt + TRASH_MS })),
+        .map(async ({ info, deletedAt }): Promise<TrashItem> => ({ source: 'device', id: info.id, name: info.encryptedThere && !(await opens(info.encryptedThere)) ? t('encryption.lockedDocument') : await shownName(info.name, info.wrappedKey), encrypted: !!(info.encrypted || info.encryptedThere), size: info.size, deletedAt, purgeAt: deletedAt + TRASH_MS })),
     ),
   listAccount: async () =>
-    Promise.all((await listTrash()).map(async (d): Promise<TrashItem> => ({ source: 'account', id: d.id, name: await shownName(d.name, d.wrappedKey), size: d.size, deletedAt: d.deletedAt, purgeAt: d.purgeAt }))),
+    Promise.all((await listTrash()).map(async (d): Promise<TrashItem> => ({ source: 'account', id: d.id, name: await shownName(d.name, d.wrappedKey), encrypted: !!d.encrypted, size: d.size, deletedAt: d.deletedAt, purgeAt: d.purgeAt }))),
   async restore(item) {
     if (item.source === 'account') {
       await restoreFromTrash(item.id);
@@ -11351,7 +11544,12 @@ function vaultMediaEntries(files: readonly { path: string; size: number; mtimeMs
   const byPath = new Map(library.folders.map((f) => [folderPath(library.folders, f.id).map((p) => p.name.toLowerCase()).join('/'), f.id]));
   return files.map((file) => {
     const slash = file.path.lastIndexOf('/');
-    const folder = slash < 0 ? null : (byPath.get(file.path.slice(0, slash).toLowerCase()) ?? null);
+    let folder = slash < 0 ? null : (byPath.get(file.path.slice(0, slash).toLowerCase()) ?? null);
+    // Its folder's name can't be told while it is locked: it is somewhere in the encrypted folder above it, never at the top level.
+    for (let at = slash; folder === null && at > 0; at = file.path.lastIndexOf('/', at - 1)) {
+      const above = byPath.get(file.path.slice(0, at).toLowerCase());
+      if (above && isEncryptedFolder(above)) folder = above;
+    }
     return { key: `vault:${file.path}`, name: file.path.slice(slash + 1), size: file.size, updatedAt: file.mtimeMs, local: null, cloud: null, state: 'local-only', folderId: folder, vault: { path: file.path } };
   });
 }
@@ -11861,7 +12059,7 @@ async function checkConversations(): Promise<void> {
   try {
     for (const entry of library.entries) {
       const local = entry.local;
-      if (!local || local.conversation !== undefined || local.encrypted || !/\.md$/i.test(entry.name) || conversationChecked.has(local.id)) continue;
+      if (!local || local.conversation !== undefined || local.encrypted || local.encryptedThere || !/\.md$/i.test(entry.name) || conversationChecked.has(local.id)) continue;
       conversationChecked.add(local.id);
       const bytes = await storedBytes(entry).catch(() => null);
       if (!bytes) continue;
@@ -11981,6 +12179,7 @@ Object.assign(window, {
 // The list of chats follows the library (a new chat's first save, another device's chat arriving).
 library.subscribe(() => {
   chats.refresh();
+  if (!isUnlocked()) lockChats();
   void checkConversations();
 });
 

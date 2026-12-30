@@ -64,7 +64,7 @@ const MAX_STALLS = 3;
 class Stalled extends Error {}
 
 /** Whether a document is encrypted, or in an encrypted folder (one its encryption hasn't reached yet, whose folders' names are hidden all the same). */
-export const isEncryptedEntry = (entry: LibraryEntry): boolean => !!(entry.encrypted || entry.local?.encrypted || entry.cloud?.encrypted) || isEncryptedFolder(entry.folderId);
+export const isEncryptedEntry = (entry: LibraryEntry): boolean => !!(entry.encrypted || entry.local?.encrypted || entry.local?.encryptedThere || entry.cloud?.encrypted) || isEncryptedFolder(entry.folderId);
 
 /** What `work` gives; rejects as soon as `signal` stops it or, with `heard`, once nothing has come of it for `ms`. (The work itself goes on, unheeded.) */
 export function whileWanted<T>(work: Promise<T>, signal: AbortSignal, heard?: () => number | null, ms: number = STALLED_MS): Promise<T> {

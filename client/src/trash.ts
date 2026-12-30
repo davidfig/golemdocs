@@ -9,6 +9,8 @@ export interface TrashItem {
   source: TrashSource;
   id: string;
   name: string;
+  /** An encrypted document's. */
+  encrypted?: boolean;
   size: number;
   deletedAt: number;
   /** When it will be deleted for good. */
@@ -133,6 +135,14 @@ export class TrashStore {
       this.changed();
     });
     return this.listing;
+  }
+
+  /** The session locked: the names of encrypted documents go at once (`name` in their place), whatever listing it again takes. */
+  lock(name: string): void {
+    if (!this.loaded) return;
+    this.items = this.items.map((item) => (item.encrypted ? { ...item, name } : item));
+    this.changed();
+    void this.refresh();
   }
 
   /** Brings one back; it leaves the list at once. Fails with why. */

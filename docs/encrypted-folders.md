@@ -164,9 +164,40 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 - **Conversion** (`encryption/convert.ts`): a document's file, name and every version, here and in the account; a folder's subfolders and
   documents, one at a time, with progress. Conversions run one at a time (`exclusive`). A folder's encryption cut short is finished while
   unlocked, a moment after the library lists it (`finishEncrypting`, from `main.ts`); until then, uploads of what is left readable in it wait
-  in this browser (`sendToCloud`, `library.ts`).
+  in this browser (`sendToCloud`, `library.ts`). What is open of it, in any pane, is saved and closed first and opened again after (`before`,
+  `setEncryptionHost` in `main.ts`). Converting in the account takes seconds, and the copy here can still be saved or renamed meanwhile (another tab, or
+  a conversion the page finishes by itself), so the converted copy is only written over the one it was made from (`store`). Otherwise the newer copy is
+  turned as it is and stays to be sent, over the converted version rather than beside it (`basedOnConverted`). The copy is noted as encrypted as soon
+  as the account's is, so one left behind (locked meanwhile, say) is sealed at the next unlock; one moved to this browser's trash is sealed there (`sealDeleted`).
+- **Changed here and in the account:** a conversion says which version its text is based on, so the account refuses it (`ChangedElsewhere`), the rest of a
+  folder goes on, and it can be converted once its upload has put the two together. In an encrypted folder the account takes no such upload, so there the
+  account's own text is encrypted, and the copy here goes beside it as an encrypted conflicted copy.
 - **Sealing checks, not shapes:** `sealFileWith` and `sealNameWith` keep something as it is only if it is sealed with that item's key and
   opens with it (while locked, if it names the key); a readable file starting `GDE1`, or a name starting `gde1.`, is sealed like any other.
+- **A copy here from before a document was encrypted elsewhere** is still readable. The first list that says the document is encrypted marks the copy
+  with the document's wrapped key (`SavedInfo.encryptedThere`, `noteEncryptedThere` in `local.ts`) and drops its thumbnail and search index. A marked
+  copy is treated as encrypted everywhere: shown as locked, not opened, searched or uploaded while its key isn't open. At the next unlock it is sealed
+  with that key, versions too (`sealAllLeft`, `library.ts`, called by `sealCopies`, `main.ts`), and stays as much in step with the account as it was. The
+  mark goes last, so sealing that was cut short goes on at the next unlock. Nothing is deleted. Changes in it that the account hasn't got then go as an
+  encrypted conflicted copy, or as a new encrypted document if the account's was deleted (its trash says that it was encrypted). Decrypted elsewhere
+  before that, the copy is an ordinary one again.
+- **What can't be told yet** (`untold`, `present.ts`): with no list kept from before, a copy that came from the account shows a neutral name until the
+  account answers (and isn't offered to be renamed). If the account is out of reach, or hasn't answered in 10 seconds (`ASKING_MS`, `libraryStore.ts`), it shows as locked, but only for someone known here to encrypt anything; anyone else sees
+  their documents. A document encrypted elsewhere since the list this browser last saw can't be known until the next list.
+- **Locking** first does what needs the keys (`onBeforeLock`: saving what is open, ending folders' time in the vault, and up to 5 seconds for a chat's
+  reply to stop); names still show until that is done. Then the keys go, and everything hides at once (`onSessionChange`, `main.ts`), without waiting for the account: `LibraryStore.lock` shows the documents and folders it has
+  as locked (a folder keeps its stored name in `Folder.sealedName`), the trash too, and the names Go Back kept are forgotten. Every encrypted document
+  open in any pane is saved before the keys go, then closed; one that couldn't be saved stays open rather than lose its text. An encrypted chat's
+  reply still coming is stopped and saved, and the chat put away. A document whose room ends (as encrypting it elsewhere does) asks for the list right away.
+- **A write is only good for the form the copy had when it was made ready.** Sealing takes a while, so a copy can be sealed, opened or given another
+  key while a save of it is on its way, and `updatedAt` doesn't tell (sealing keeps it). `sealed` (`local.ts`) says which form it saw, and `commit`
+  writes nothing over a copy in another: the save is made ready again from what it was given. `rebaseSaved`, a kept version, its name, a synced base
+  and a search index check the same. Before 0.71.3 such a save left a copy marked encrypted with a readable file and name, which nothing could
+  open: `isTorn` knows it by its name (`mayBeTorn`, once it was renamed, by its size, which no sealed file has). It opens as it is once its key is open, is sealed again at the next unlock, and is never sent as it is.
+- **Edits kept for the next start** ([edit-journal.md](edit-journal.md)) are readable text. An encrypted document keeps none. One open here when it turns out to be encrypted
+  is saved until all of it is, then its journal goes and, while locked, it closes (`endJournal`, `main.ts`). One left by a page that went away is sealed at
+  the next unlock with the document's key (`sealJournals`, `editJournal.ts`), and goes back in when the document is opened.
+- **This browser's trash**: a marked or damaged (`isTorn`) copy in it is sealed there at the next unlock (`sealTrashed`, `local.ts`).
 - **A readable copy of a document encrypted elsewhere** that has changes of its own (another device, offline) is encrypted here with a key
   of its own and sent as an encrypted conflicted copy (`keepEncrypted`, `library.ts`); while locked it stays here, unsent.
 - **A document made from a version** of an encrypted one is encrypted too, with the same item key and in the same folder, whether the account
@@ -199,8 +230,8 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 
 - Code: `client/src/encryption/` (`crypto.ts`, `session.ts`, `present.ts`, `convert.ts`, `ui.ts`), `storage/local.ts`, `cloud.ts`,
   `library.ts`, `folderOps.ts`, the Files pane and File › Open; `server/src/sealed.ts`, `documents.ts`, `folders.ts`, `versions.ts`.
-- Tests: `client/test/encryption.test.ts`, `client/test/encryptedFolders.test.ts`, `client/test/encryptionKeys.test.ts`, `client/test/vaultEncrypted.test.ts`, `client/test/vaultLocation.test.ts`, `server/test/encryption.test.ts`, `e2e/shell/vault-decrypt.spec.ts`,
-  `e2e/collab/encrypted-folders.spec.ts`, `e2e/accessibility/encrypted-folders.spec.ts`.
+- Tests: `client/test/encryption.test.ts`, `client/test/encryptedFolders.test.ts`, `client/test/encryptionKeys.test.ts`, `client/test/lockedNames.test.ts`, `client/test/sealingRaces.test.ts`, `client/test/vaultEncrypted.test.ts`, `client/test/vaultLocation.test.ts`, `server/test/encryption.test.ts`, `e2e/shell/vault-decrypt.spec.ts`,
+  `e2e/collab/encrypted-folders.spec.ts`, `e2e/collab/locked-names.spec.ts`, `e2e/shell/locked-media.spec.ts`, `e2e/accessibility/encrypted-folders.spec.ts`.
 
 **Not done yet:** large documents are sealed whole and then chunked, so every save sends every chunk (deterministic encrypted chunks
 fix this); the idle time is not in Options;

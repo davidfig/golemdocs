@@ -16,8 +16,8 @@ export interface VersionHistoryHost {
   target(): HistoryTarget | null;
   /** Whether the person may save, open or change versions (a viewer of a shared document may only look). */
   canEdit(): boolean;
-  /** Makes a new document from a version and opens it. Resolves with its name; throws (with a message for the person) if it could not. */
-  openVersion(entry: HistoryEntry): Promise<string>;
+  /** Makes a new document from a version of `target` (which may have been put away since) and opens it. Resolves with its name; throws (with a message for the person) if it could not. */
+  openVersion(target: HistoryTarget, entry: HistoryEntry): Promise<string>;
   /** Says something short to the person (the status bar and a toast): that something went wrong, unless it is `info`. */
   tell(text: string, kind?: ToastKind): void;
   focusEditor(): void;
@@ -120,7 +120,7 @@ export class VersionHistoryDialog {
         if (busy()) return;
         setBusy(true);
         open.disabled = true;
-        this.host.openVersion(entry).then(
+        this.host.openVersion(target, entry).then(
           (name) => {
             this.host.tell(t('history.opened', { name }), 'info');
             this.dialog?.close();

@@ -3,6 +3,7 @@
 // coming while another chat is shown, Stop, failures, the state with no model set up, and the keyboard.
 
 import type { Page } from '@playwright/test';
+import { newPerson, saveNewKey, unlockWith } from '../collab/helpers';
 import { expect, test } from '../fixtures';
 
 interface FakeShell {
@@ -1353,6 +1354,49 @@ test('several chat panes each show a chat of their own; the Chats pane opens a c
   await expect(picnic).toBeVisible();
   await expect(hall).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.chatView.states().map((s) => s.turns.length).sort())).toEqual([0, 2, 2]);
+});
+
+test('an encrypted chat is put away when it locks: the reply still coming is stopped and kept, and what was typed stays', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const { page, app, context } = await newPerson(browser, 'locked-chat');
+  await shell(page, { providers: [LOCAL], routes: [TITLE], replies: [[delta('Secret start')], [delta('Secret more')]], hold: true });
+  await app.goto('?doc=welcome');
+  await app.menu('File', 'New Chat');
+  const panel = page.getByRole('complementary', { name: /^Chat: / });
+  const box = panel.getByRole('textbox', { name: 'Message' });
+  await expect(panel.getByRole('button', { name: 'Model' })).toContainText('qwen3-4b');
+  await box.fill('Plan the surprise');
+  await box.press('Enter');
+  await expect(page.locator('.wm-chat-streaming')).toContainText('Secret start');
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.turns.length)).toBe(2);
+  // Its folder is encrypted, with the chat open.
+  const row = (name: RegExp) => page.getByRole('treeitem', { name });
+  if (!(await page.locator('.wm-files').isVisible())) await app.menu('Window', 'Files Sidebar');
+  await row(/^AI/).first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Encrypt folder…' }).click();
+  await page.getByRole('dialog', { name: 'Encrypt “AI”?' }).getByRole('button', { name: 'Encrypt' }).click();
+  const key = await saveNewKey(page);
+  await expect(page.locator('dialog[open]')).toHaveCount(0, { timeout: 15_000 });
+  await box.fill('And then?');
+  await box.press('Enter');
+  await expect(page.locator('.wm-chat-streaming')).toContainText('Secret more');
+  await box.fill('not sent yet');
+  await app.run('file.lockEncrypted');
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.turns.length), { timeout: 10_000 }).toBe(0);
+  await expect(panel).not.toContainText(/surprise|Secret/);
+  await expect(page.getByRole('complementary', { name: 'Chat: New chat' })).toBeVisible();
+  await expect(box).toHaveValue('not sent yet');
+  // Unlocked, the chat has what came of the reply.
+  await app.run('file.unlockEncrypted');
+  await unlockWith(page, key);
+  for (const name of [/^AI/, /^Conversations/]) {
+    await expect(row(name).first()).toBeVisible();
+    if ((await row(name).first().getAttribute('aria-expanded')) === 'false') await row(name).first().click();
+  }
+  await row(/^Plan the surprise/).first().click();
+  await expect.poll(() => page.evaluate(() => window.chatView.state()!.turns.map((t) => t.text)), { timeout: 15_000 }).toEqual(['Plan the surprise', 'Secret start', 'And then?', 'Secret more']);
+  await context.close();
 });
 
 test('in a browser, the chat is not offered', async ({ app }) => {

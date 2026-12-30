@@ -1163,7 +1163,9 @@ export class Dashboard {
       this.renaming = id;
       this.render();
     });
-    if (!entry.locked) actions.prepend(rename);
+    // Its name is not shown while it is locked, or not known yet.
+    const renamable = !entry.locked && !entry.unsure;
+    if (renamable) actions.prepend(rename);
     const card = h('article', { class: 'wm-card' }, open, badges, actions);
     // The same commands, in the same order, as a document's menu in the Files pane (filesPanel.ts, fileItems).
     this.cardMenu(card, () => [
@@ -1176,7 +1178,7 @@ export class Dashboard {
       ...(share ? [{ label: t('panels.dashboard.share'), run: () => share!.click() }] : []),
       ...this.markItems(entry),
       'separator',
-      ...(entry.locked ? [] : [{ label: menuText(t('chrome.file.rename')), run: () => rename.click() }]),
+      ...(renamable ? [{ label: menuText(t('chrome.file.rename')), run: () => rename.click() }] : []),
       { label: t('panels.dashboard.move'), run: () => move.click() },
       // Encrypt… or Decrypt… (a locked document opens by being unlocked, so Open stands for Unlock…).
       ...(entry.locked ? [] : documentItems(entry)),

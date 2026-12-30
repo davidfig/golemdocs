@@ -5,7 +5,7 @@
 // the session ends (Lock, the idle timer, or the page going away). Every encrypted item (a document, or a folder whose name is sealed) has its
 // own item key, stored wrapped next to it; whatever is sealed says which key opens it, and the key is unwrapped the first time it is needed.
 
-import { isSealedName, sealedKeyId, sealedNameKeyId, wrappedKeyId } from '@golemdocs/ops';
+import { fromBase64Url, isSealedName, sealedKeyId, sealedNameKeyId, toBase64Url, wrappedKeyId } from '@golemdocs/ops';
 import { newItemKey, newPersonalKey, openFile, openName, openPersonalKey, sealFile, sealName, unwrapItemKey, type ItemKeys, type PersonalKey } from './crypto.ts';
 
 /** What the session needs to know of a folder. */
@@ -387,6 +387,14 @@ async function sealedWith(key: string, named: string | null, open: (keys: ItemKe
 export async function sealFileWith(key: string, bytes: Uint8Array): Promise<Uint8Array> {
   if (await sealedWith(key, sealedKeyId(bytes), (keys) => openFile(keys, bytes))) return bytes;
   return sealFile(await keysOf(key), bytes);
+}
+
+/** Seals text of any length (a name's is short) with an item key, to be kept where only text can be. */
+export const sealTextWith = async (key: string, text: string): Promise<string> => toBase64Url(await sealFile(await keysOf(key), new TextEncoder().encode(text)));
+
+/** Opens what `sealTextWith` sealed. Throws `LockedError` while its key isn't open. */
+export async function openSealedText(sealed: string): Promise<string> {
+  return new TextDecoder().decode(await openSealedFile(fromBase64Url(sealed) ?? new Uint8Array(0)));
 }
 
 /** Seals a name with an item key (as it is, if it is sealed with that key already). */

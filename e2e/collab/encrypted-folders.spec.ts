@@ -543,7 +543,7 @@ test('a version of a document in an encrypted folder opens as a new document bes
   await context.close();
 });
 
-test('a version kept here of a document encrypted on another device meanwhile opens as an encrypted document, beside it', async ({ browser }) => {
+const versionOfEncryptedElsewhere = (putAway: boolean) => async ({ browser }: { browser: Browser }) => {
   const person = await newPerson(browser, 'encrypted-version-elsewhere');
   const { page, app, context } = person;
   await app.blank();
@@ -575,6 +575,8 @@ test('a version kept here of a document encrypted on another device meanwhile op
   expect(moved.ok(), await moved.text()).toBe(true);
 
   await context.setOffline(false);
+  // Locked here, the document is put away behind the dialog once this device hears of it.
+  if (putAway) await expect(page).not.toHaveTitle(/Document1/, { timeout: 30_000 });
   await history.locator('.wm-history-row', { hasText: 'On this device' }).first().getByRole('button', { name: /^Open as New Document/ }).click();
   await unlockWith(page, key);
   await expect.poll(async () => (await cloudDocs(page)).length, { timeout: 30_000 }).toBeGreaterThan(1);
@@ -584,7 +586,9 @@ test('a version kept here of a document encrypted on another device meanwhile op
   expect(docs.map((d) => d.folderId)).toEqual(docs.map(() => folder.id));
   await other.close();
   await context.close();
-});
+};
+test('a version kept here of a document encrypted on another device meanwhile opens as an encrypted document, beside it', versionOfEncryptedElsewhere(false));
+test('the same, once the document was put away behind the list of versions', versionOfEncryptedElsewhere(true));
 
 test('a version kept here opens as a new document although its document was deleted on another device meanwhile', async ({ browser }) => {
   const { page, app, context } = await newPerson(browser, 'version-of-deleted');

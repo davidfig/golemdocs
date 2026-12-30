@@ -37,6 +37,10 @@ export interface ChatPane {
   openChat(key: string, text?: string, beside?: boolean): Promise<void>;
   /** The library changed: names and the list follow. */
   refresh(): void;
+  /** The session is about to lock: replies still coming in chats that are encrypted (by key) are stopped and saved. */
+  beforeLock(encrypted: (key: string) => boolean): Promise<void>;
+  /** The session locked: chats that are (`locked`, by key) are put away. */
+  lock(locked: (key: string) => boolean): void;
   /** The chat pane last used, for the automation API and the tests. */
   state(): ReturnType<ChatController['state']> | null;
   /** Every chat pane's chat, in no set order. */
@@ -247,6 +251,12 @@ export function chatPane(app: ChatPaneApp): ChatPane {
     refresh() {
       for (const chat of panels.values()) chat.refresh();
       drawList();
+    },
+    async beforeLock(encrypted) {
+      await Promise.all([...panels.values()].map((chat) => chat.beforeLock(encrypted)));
+    },
+    lock(locked) {
+      for (const chat of panels.values()) chat.lock(locked);
     },
     state: () => lastPanel()?.state() ?? null,
     states: () => [...panels.values()].map((chat) => chat.state()),

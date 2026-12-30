@@ -54,6 +54,7 @@ export const encryption: Partial<Messages> = {
   'encryption.encryptedDone': 'Criptografado.',
   'encryption.decryptedDone': 'Descriptografado.',
   'encryption.failed': 'Não foi possível terminar: {message}. Tente de novo: o que já foi feito continua feito.',
+  'encryption.changedElsewhere': '“{name}” também foi alterado em outro dispositivo, e antes é preciso juntar essas alterações às suas',
   'encryption.checkFailed': 'O Golem Docs não consegue verificar se você já tem uma chave, porque sua conta não pode ser acessada. Tente de novo quando estiver online.',
   'encryption.conflictLocked': 'Este documento foi criptografado em outro dispositivo. Desbloqueie seus documentos criptografados para manter as alterações feitas aqui: até lá, elas ficam neste navegador.',
   'encryption.finishPending': 'Este documento está em uma pasta criptografada, mas ainda não foi criptografado, então só é enviado depois disso, o que acontece enquanto seus documentos criptografados estão desbloqueados. Enquanto isso, as alterações ficam neste navegador.',

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Operation } from '@golemdocs/ops';
-import { EditJournal, MAX_ENTRY_CHARS, MAX_JOURNAL_CHARS, hasJournal, journalDocuments, planRecovery, readJournals, removeJournal, type JournalStore, type StoredJournal } from '../src/storage/editJournal.ts';
+import { EditJournal, MAX_ENTRY_CHARS, MAX_JOURNAL_CHARS, hasJournal, journalDocuments, planRecovery, readJournals, readSealedJournals, removeJournal, removeJournals, sealJournals, type JournalStore, type StoredJournal } from '../src/storage/editJournal.ts';
 
 const DOC = '11111111-1111-4111-8111-111111111111';
 const S1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -221,4 +221,64 @@ test('open: a cut is only reported when it is past what the copy holds', () => {
   assert.deepEqual(past.discard, [S1]);
   const held = planRecovery({ updatedAt: 200, journal: { session: S1, seq: 5 } }, [stored({ batches: [], numbers: [1], cut: true })], NONE);
   assert.equal(held.cut, false);
+});
+
+// --- Of a document encrypted since (docs/encrypted-folders.md) ---
+
+/** Stands for sealing: nothing of the text can be read in it. */
+const seal = async (key: string, text: string) => `${key}:${Buffer.from(text).toString('hex')}`;
+const unseal = async (key: string, sealed: string) => {
+  if (!sealed.startsWith(`${key}:`)) throw new Error('locked');
+  return Buffer.from(sealed.slice(key.length + 1), 'hex').toString();
+};
+const gone = () => false;
+
+test('a journal left of a document encrypted since is sealed, and replays as it would have', async () => {
+  const store = memory();
+  const journal = new EditJournal(store, S1, 'gone page');
+  journal.attach(DOC, 100);
+  const long = 'secret words '.repeat(5000).slice(0, MAX_ENTRY_CHARS - 200);
+  journal.add(1, type('secret'));
+  journal.add(2, type(long));
+  journal.barrier(3);
+  const before = readJournals(store, DOC);
+  await sealJournals(store, async () => 'k', gone, seal);
+  assert.ok(![...store.map.values()].some((v) => v.includes('secret')));
+  assert.deepEqual(readJournals(store, DOC), []);
+  assert.ok(hasJournal(store, DOC));
+  assert.deepEqual([...journalDocuments(store)], [DOC]);
+  const opened = await readSealedJournals(store, DOC, unseal);
+  assert.deepEqual(opened, before);
+  assert.deepEqual(planRecovery({ updatedAt: 100 }, opened, new Set()), planRecovery({ updatedAt: 100 }, before, new Set()));
+  removeJournal(store, DOC, S1);
+  assert.equal(store.map.size, 0);
+});
+
+test('a journal is left as it is while its document is not encrypted, its page is open, or there is no room; and a sealed one while locked', async () => {
+  const store = memory(2000);
+  const journal = new EditJournal(store, S1, 'page');
+  journal.attach(DOC, 100);
+  journal.add(1, type('a'));
+  const was = new Map(store.map);
+  await sealJournals(store, async () => null, gone, seal);
+  assert.deepEqual(store.map, was);
+  await sealJournals(store, async () => 'k', (_doc, page) => page === 'page', seal);
+  assert.deepEqual(store.map, was);
+  await sealJournals(store, async () => 'k', gone, async () => 'x'.repeat(5000));
+  assert.deepEqual(store.map, was);
+  await sealJournals(store, async () => 'k', gone, seal);
+  assert.notDeepEqual(store.map, was);
+  assert.deepEqual(await readSealedJournals(store, DOC, async () => Promise.reject(new Error('locked'))), []);
+  assert.equal((await readSealedJournals(store, DOC, unseal)).length, 1);
+  removeJournals(store, DOC);
+  assert.equal(store.map.size, 0);
+});
+
+test('a journal taken in by a save while it is being sealed does not come back', async () => {
+  const store = memory();
+  const journal = new EditJournal(store, S1, 'gone page');
+  journal.attach(DOC, 100);
+  journal.add(1, type('a'));
+  await sealJournals(store, async () => 'k', gone, async (key, text) => (removeJournal(store, DOC, S1), seal(key, text)));
+  assert.equal(store.map.size, 0);
 });

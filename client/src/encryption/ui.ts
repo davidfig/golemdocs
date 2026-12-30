@@ -14,7 +14,7 @@ import { h } from '../ui/dom.ts';
 import { dialogTitleBar, passwordField, showChoice, showDialog, showForm } from '../ui/popup.ts';
 import { progressBar } from '../ui/progressToast.ts';
 import type { PopupItem } from '../ui/popupMenu.ts';
-import { decryptDocument, decryptFolder, encryptDocument, encryptFolder, entriesIn, exclusive, learnEncrypted, purgeReadableTrash, readableTrashIn, type ConvertHost } from './convert.ts';
+import { convertEach, decryptDocument, decryptFolder, encryptDocument, encryptFolder, entriesIn, exclusive, learnEncrypted, purgeReadableTrash, readableTrashIn, type ConvertHost } from './convert.ts';
 import { KeyError } from './crypto.ts';
 import { confirmKeys, createKey, currentKey, decryptedInVault, hasEncrypted, isEncryptedFolder, isUnlocked, lock, lockSession, setDecryptedInVault, unlock, unlockVersions } from './session.ts';
 import { syncedService } from '../desktop/vaultLocation.ts';
@@ -202,12 +202,7 @@ export async function encryptDocuments(entries: readonly LibraryEntry[], ask = t
   if (ask && !(await showChoice(title, h('p', { text: t('encryption.encryptIntro') }), [{ label: t('encryption.encryptButton'), value: true, primary: true }]))) return false;
   if (!(await ensureKey())) return false;
   const convert = host.convert();
-  const done = await converting('encrypt', null, entries, async (progress) => {
-    for (let i = 0; i < entries.length; i++) {
-      progress(i, entries.length);
-      await encryptDocument(entries[i]!, convert);
-    }
-  });
+  const done = await converting('encrypt', null, entries, (progress) => convertEach(entries, (entry) => encryptDocument(entry, convert), progress));
   if (done) announce(t('encryption.encryptedDone'));
   return done;
 }
@@ -219,12 +214,7 @@ export async function decryptDocuments(entries: readonly LibraryEntry[], ask = t
   if (ask && !(await showChoice(title, h('p', { text: t('encryption.decryptIntro') }), [{ label: t('encryption.decryptButton'), value: true, primary: true }]))) return false;
   if (!isUnlocked() && !(await showUnlock())) return false;
   const convert = host.convert();
-  const done = await converting('decrypt', null, entries, async (progress) => {
-    for (let i = 0; i < entries.length; i++) {
-      progress(i, entries.length);
-      await decryptDocument(entries[i]!, convert);
-    }
-  });
+  const done = await converting('decrypt', null, entries, (progress) => convertEach(entries, (entry) => decryptDocument(entry, convert), progress));
   if (done) announce(t('encryption.decryptedDone'));
   return done;
 }

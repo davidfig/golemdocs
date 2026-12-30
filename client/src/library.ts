@@ -5,12 +5,12 @@
 // paragraphs (formats/merge.ts), and otherwise becomes a separate "(conflicted copy)" document.
 
 import { takeOwnChange, uploaded, wroteFromOutside } from './unread.ts';
-import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, createChunked, createDocument, createDocuments, downloadDocument, listDocuments, moveDocuments, saveChunked, saveCloudVersion, saveDocument, uploadThumbnail, type ChunkSource, type CloudDocument } from './cloud.ts';
+import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, createChunked, createDocument, createDocuments, downloadDocument, listDocuments, listTrash, moveDocuments, saveChunked, saveCloudVersion, saveDocument, uploadThumbnail, type ChunkSource, type CloudDocument } from './cloud.ts';
 import { CHUNK_ALGO } from './storage/chunker.ts';
 import type { Manifest } from './storage/chunker.ts';
 import { inTurn } from './moveTurns.ts';
-import { decryptSaved, getSavedInfo, convertLocalVersions, getChunks, getSaved, getSavedManifest, getSyncedBase, getThumbnail, keepVersion, listSaved, markSynced, openInfo, rebaseSaved, saveFromCloudIfNewer, saveFromCloudIfSent, saveFromCloudOver, saveSavedOver, setSavedFolder, type SavedInfo } from './storage/local.ts';
-import { isSealed, sealedKeyId } from '@golemdocs/ops';
+import { decryptSaved, deleteSearchIndexes, getSavedInfo, isTorn, listTrashedSaved, mayBeTorn, noteTrashed, convertLocalVersions, getChunks, getSaved, getSavedManifest, getSyncedBase, getThumbnail, keepVersion, listSaved, markSynced, noteEncrypted, openInfo, rebaseSaved, saveFromCloudIfNewer, saveFromCloudIfSent, saveFromCloudOver, saveSavedOver, sealedWhole, sealSaved, sealTorn, sealTrashed, setSavedFolder, type SavedInfo } from './storage/local.ts';
+import { isSealed, sealedKeyId, wrappedKeyId } from '@golemdocs/ops';
 import { encryptedDocumentKey, isEncryptedFolder, isUnlocked, knowOrdinary, LockedError, newKey, opens, openSealedFile, openSealedName, sealFileWith, sealNameWith, wrappedFor } from './encryption/session.ts';
 import { madeInAccount, makingInAccount } from './sync.ts';
 import { cutName } from './desktop/vaultPlan.ts';
@@ -193,6 +193,7 @@ export async function uploadToCloud(localId: string, retry = true, host: MergeHo
 
 async function sendToCloud(localId: string, retry: boolean, host: MergeHost, merges: number, mine: boolean): Promise<Uploaded> {
   const { info, bytes, manifest, source, known, create } = await sendable(localId);
+  if (await sealedFirst(info, bytes)) return sendToCloud(localId, retry, host, merges, mine);
   // Listed as an ordinary document now: a sealed file would go in over it, for a copy that has its latest version, and no other device
   // could open it.
   if (info.encrypted && info.cloudId && merges > 0 && !encryptedDocumentKey(info.cloudId) && (await followDecrypted(localId, info.cloudId))) return sendToCloud(localId, retry, host, merges, mine);
@@ -210,7 +211,13 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
   } catch (error) {
     if (!info.cloudId || !(error instanceof CloudError)) throw error;
     if (error.status === 404) {
-      // The cloud copy was deleted elsewhere: start a new one.
+      // The cloud copy was deleted elsewhere: start a new one. If it was encrypted before that, and this copy is from before, the account's
+      // trash still says so: the new one is encrypted too. (When that can't be asked, this fails, to be tried again: it never goes readable on a guess.)
+      const key = info.encrypted ? undefined : (await listTrash()).find((d) => d.id === info.cloudId)?.wrappedKey;
+      if (key) {
+        await noteEncrypted(info, key);
+        return sendToCloud(localId, retry, host, merges, mine);
+      }
       doc = await create(info.name);
     } else if (error.status === 409 && retry && (await getSaved(localId, { sealed: true }))?.info.cloudUpdatedAt !== info.cloudUpdatedAt) {
       // Another tab uploaded this copy meanwhile, so the cloud moved on from here: go again from there.
@@ -253,6 +260,16 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
 }
 
 /**
+ * A copy still readable, of a document that is encrypted (on another device since the copy was made, say), is sealed before anything of it goes
+ * to the account, and waits here, unsent, while it can't be. Whether it was: it is another file now.
+ */
+async function sealedFirst(info: SavedInfo, bytes: Uint8Array | null): Promise<boolean> {
+  if (info.encrypted ? !isTorn(info) && (!bytes || isSealed(bytes)) : !info.encryptedThere) return false;
+  if (!(await (info.encrypted ? sealAgain(info.id) : sealLeft(info.id)))) throw new Error(t('encryption.conflictLocked'));
+  return true;
+}
+
+/**
  * Keeps what this browser's copy has that the account doesn't as a new "(conflicted copy)" document in the account, and counts the copy
  * here as sent, so the account's version replaces it when it is next opened. For a document someone else is editing (this one only
  * watches it): what was changed here before is kept, but never sent over theirs. Null if there was nothing to keep.
@@ -260,6 +277,7 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
 export async function keepAsConflictCopy(localId: string): Promise<CloudDocument | null> {
   const { info, bytes, manifest, source, create } = await sendable(localId);
   if (!info.cloudId || info.updatedAt <= (info.cloudSyncedAt ?? 0)) return null;
+  if (await sealedFirst(info, bytes)) return keepAsConflictCopy(localId);
   // The same as the account's: nothing to keep, only to count as sent.
   if (await sameAsCloud(info.cloudId, bytes, manifest, source)) {
     await markSynced(localId, { cloudId: info.cloudId, syncedAt: info.updatedAt, cloudUpdatedAt: info.cloudUpdatedAt });
@@ -319,7 +337,7 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
     if (await getSavedManifest(id)) continue;
     const saved = await getSaved(id, { sealed: true });
     // An encrypted document goes the single way too: a batch is for ordinary ones (the server refuses it in one).
-    if (!saved || saved.info.cloudId || saved.info.encrypted) continue;
+    if (!saved || saved.info.cloudId || saved.info.encrypted || saved.info.encryptedThere) continue;
     const bytes = new Uint8Array(saved.bytes);
     // Bigger than a batch: sent on its own, the ordinary way (which says if it is too big).
     if (bytes.byteLength > BATCH_MAX_BYTES) continue;
@@ -465,12 +483,14 @@ async function turnedThere(linked: SavedInfo | undefined, bytes: Uint8Array, wra
 
 /** Seals every version the copy here keeps with `key`, or opens them (convert.ts). One that can't be turned stays as it is, with the key it needs, and keeps none of the others back. */
 async function turnVersions(id: string, key?: string): Promise<void> {
-  const turn = async (old: Uint8Array, name: string | null) => {
-    const bytes = isSealed(old) ? await openSealedFile(old) : old;
-    const opened = name === null ? null : await openSealedName(name);
-    return key ? { bytes: await sealFileWith(key, bytes), name: opened === null ? null : await sealNameWith(key, opened) } : { bytes, name: opened };
-  };
-  await convertLocalVersions(id, (old, name) => turn(old, name).catch(() => null)).catch(() => undefined);
+  await convertLocalVersions(id, (old, name) => turned(old, name, key).catch(() => null)).catch(() => undefined);
+}
+
+/** A version's file and name sealed with `key`, or opened. */
+async function turned(old: Uint8Array, name: string | null, key?: string): Promise<{ bytes: Uint8Array; name: string | null }> {
+  const bytes = isSealed(old) ? await openSealedFile(old) : old;
+  const opened = name === null ? null : await openSealedName(name);
+  return key ? { bytes: await sealFileWith(key, bytes), name: opened === null ? null : await sealNameWith(key, opened) } : { bytes, name: opened };
 }
 
 /** Once the copy here (it was `linked`) has become an encrypted or an ordinary one, or has another key: the versions it keeps go the same way. */
@@ -610,6 +630,77 @@ async function keepEncrypted(localId: string, host: MergeHost): Promise<Uploaded
   await versionsFollow(saved.info, now);
   // Sent again, now sealed: the account's copy has moved on, so it goes as a conflicted copy (no merge: one of them is sealed).
   return uploadToCloud(localId, false, host, 0);
+}
+
+/**
+ * Seals this browser's copy of a document that was encrypted on another device (`SavedInfo.encryptedThere`): its file, its name and the versions
+ * kept of it. Nothing is deleted or lost: changes the account hasn't got stay unsent changes, for its upload to send (sealed). Cut short, it goes on
+ * from there the next time. False, having changed nothing, while the document's key isn't open.
+ */
+export async function sealLeft(id: string): Promise<boolean> {
+  for (;;) {
+    const info = await getSavedInfo(id);
+    if (info && isTorn(info) && !(await sealAgain(id))) return false;
+    if (!info?.encryptedThere) return !!info?.encrypted;
+    if (!(await opens(info.encrypted ? info.wrappedKey : info.encryptedThere))) return false;
+    if (!info.encrypted) {
+      const saved = await getSaved(id, { sealed: true });
+      if (!saved) return false;
+      // Null when it is saved or renamed meanwhile: that is sealed then.
+      if (saved.info.encrypted || !saved.info.encryptedThere || !(await sealSaved(saved.info, saved.bytes))) continue;
+    }
+    const now = await getSavedInfo(id);
+    if (!now?.encrypted) continue;
+    await sealVersions(id, now.wrappedKey!);
+    // An index of its text may be kept under the account's id too.
+    await deleteSearchIndexes([id, ...(now.cloudId ? [now.cloudId] : [])]);
+    await sealedWhole(id);
+    return true;
+  }
+}
+
+/** Seals the versions kept here that are readable. (One that can't be opened was sealed with an earlier key: it stays as it is. Any other that fails leaves this to be finished later.) */
+const sealVersions = (id: string, key: string): Promise<void> => convertLocalVersions(id, (old, name) => (isSealed(old) ? turned(old, name, key).catch(() => null) : turned(old, name, key)));
+
+/** Seals a copy that is marked encrypted and readable all the same (`isTorn`), as it is, with the key it has. False, having changed nothing, while that isn't open. */
+async function sealAgain(id: string): Promise<boolean> {
+  for (;;) {
+    const saved = await getSaved(id, { sealed: true });
+    const key = saved?.info.encrypted ? saved.info.wrappedKey : undefined;
+    if (!saved || !key || !(await opens(key))) return false;
+    // Sealed after all, with another key than it says: left as it is.
+    const file = new Uint8Array(saved.bytes);
+    if (isSealed(file) && sealedKeyId(file) !== wrappedKeyId(key)) return false;
+    if (isSealed(file) && !isTorn(saved.info)) return true; // nothing is wrong with it (any more)
+    if (!(await sealTorn(saved.info, saved.bytes))) continue; // saved or renamed meanwhile
+    await sealVersions(id, key);
+    return true;
+  }
+}
+
+/** Seals the copy `id` in this browser's trash, whose document has just been encrypted with `key`; while that isn't open, at the next unlock. False when it isn't there. */
+export async function sealDeleted(id: string, key: string): Promise<boolean> {
+  if (!(await noteTrashed(id, key))) return false;
+  if (await opens(key)) await sealTrashed(id, sealVersions);
+  return true;
+}
+
+/** `sealLeft` for every copy here that is left so, `owner`'s or (undefined) this browser's own, those in this browser's trash too. Answers those it sealed (not the trash's). One that fails keeps none of the others back. */
+export async function sealAllLeft(owner: string | undefined): Promise<SavedInfo[]> {
+  const sealed: SavedInfo[] = [];
+  for (const info of await listSaved()) {
+    if (!isUnlocked()) break;
+    const damaged = mayBeTorn(info);
+    if (!(info.encryptedThere || damaged) || info.owner !== owner) continue;
+    const seal = async () => ((damaged && (await sealAgain(info.id))) || !!info.encryptedThere) && sealLeft(info.id);
+    if (await seal().catch((error) => (console.error('sealing a copy', error), false))) sealed.push(info);
+  }
+  for (const { info } of await listTrashedSaved()) {
+    if (!isUnlocked()) break;
+    if (!(info.encryptedThere || mayBeTorn(info)) || info.owner !== owner || !(await opens(info.encrypted ? info.wrappedKey : info.encryptedThere))) continue;
+    await sealTrashed(info.id, sealVersions).catch((error) => console.error('sealing a deleted copy', error));
+  }
+  return sealed;
 }
 
 /**

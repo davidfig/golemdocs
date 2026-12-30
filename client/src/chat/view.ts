@@ -631,6 +631,24 @@ export class ChatController {
     }
   }
 
+  /** The session is about to lock: an encrypted chat's reply still coming is stopped, and what came of it saved, while its key is here. */
+  async beforeLock(encrypted: (key: string) => boolean): Promise<void> {
+    // (Those going on in a chat no pane shows now, too.)
+    const sessions = [...new Set([this.session, ...live])].filter((s) => s.key && encrypted(s.key));
+    for (const s of sessions) if (s.streaming) this.halt(s);
+    for (const until = performance.now() + 5000; sessions.some((s) => s.streaming) && performance.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 50));
+    await Promise.all(sessions.map((s) => s.saving));
+  }
+
+  /** The session locked: a chat that is encrypted is put away, as an open document is. What was typed and not sent stays. */
+  lock(locked: (key: string) => boolean): void {
+    if (!this.session.key || this.session.streaming || !locked(this.session.key)) return;
+    const typed = this.input.value;
+    this.show(this.blank());
+    this.input.value = typed;
+    this.fit();
+  }
+
   focus(): void {
     this.input.focus();
   }

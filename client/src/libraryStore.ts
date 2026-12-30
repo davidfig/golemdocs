@@ -9,7 +9,8 @@
 
 import type { User } from './auth.ts';
 import type { CloudDocument, SharedFolder } from './cloud.ts';
-import { openNames, presentNow } from './encryption/present.ts';
+import { lockedFolder, openNames, presentFolder, presentNow, type AccountList } from './encryption/present.ts';
+import { isEncryptedFolder, isUnlocked } from './encryption/session.ts';
 import type { Folder } from './folders.ts';
 import { listSaved, type SavedInfo } from './storage/local.ts';
 import { loadLibrary, loadLocalLibrary, localCopies, mergeLibrary, presentEntries, type LibraryEntry } from './sync.ts';
@@ -25,6 +26,8 @@ export interface LibraryHost {
 
 /** How long `refreshSoon` waits, so a burst of saves makes one listing. */
 const REFRESH_DELAY_MS = 3000;
+/** How long names wait for the account to say which of its documents are encrypted (`LibraryEntry.unsure`): past it, it counts as out of reach. */
+const ASKING_MS = 10_000;
 
 export class LibraryStore {
   private entryList: LibraryEntry[] = [];
@@ -36,6 +39,8 @@ export class LibraryStore {
   private sharedFolderList: SharedFolder[] = [];
   /** Whether the account's list is known (signed in and reached, or cached), so a copy missing from it means something. */
   private cloudKnown = false;
+  /** The same, for what can't be told of a copy here without it (encryption/present.ts). */
+  private accountList: AccountList = 'known';
   private problemText: string | null = null;
   /** Bumped by every change and listing: a listing that answers after a newer one, or after a change shown here, is dropped. */
   private generation = 0;
@@ -47,6 +52,7 @@ export class LibraryStore {
   /** Whether anything has been listed yet (the first refresh shows what this browser has before asking the account). */
   private listed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private asking: ReturnType<typeof setTimeout> | undefined;
   private readonly listeners = new Set<() => void>();
   /** `local` and `cloud`, read off the entries once per change. */
   private derived: { local: SavedInfo[]; cloud: CloudDocument[] } | null = null;
@@ -54,7 +60,9 @@ export class LibraryStore {
   constructor(private readonly host: LibraryHost) {}
 
   get entries(): LibraryEntry[] {
-    return (this.joined ??= this.vaultList.length ? [...this.entryList, ...this.vaultList] : this.entryList);
+    // While locked, one of an encrypted folder's is left out: it is there, readable, only until the folder's time in the vault is ended.
+    const vault = isUnlocked() ? this.vaultList : this.vaultList.filter((e) => !isEncryptedFolder(e.folderId));
+    return (this.joined ??= vault.length ? [...this.entryList, ...vault] : this.entryList);
   }
 
   /** The vault's files on this computer only (after each vault sync): shown with the rest, never sent anywhere. */
@@ -64,6 +72,11 @@ export class LibraryStore {
     this.vaultList = entries;
     this.joined = null;
     for (const listener of [...this.listeners]) listener();
+  }
+
+  /** Whether a file of the vault's (by its entry's key) is left out while locked. */
+  hidden(key: string): boolean {
+    return !isUnlocked() && this.vaultList.some((e) => e.key === key && isEncryptedFolder(e.folderId));
   }
 
   get folders(): Folder[] {
@@ -102,12 +115,19 @@ export class LibraryStore {
     return this.derived;
   }
 
-  /** Calls `listener` after every change. Returns how to stop. */
+  /** The session locked: no encrypted name shows from this moment on, whatever the account takes to answer (docs/encrypted-folders.md). */
+  lock(): void {
+    // (A listing on its way was read, and its names opened, while the keys were here.)
+    this.generation++;
+    this.set({ entries: this.present(mergeLibrary(this.local, this.cloudKnown ? this.cloud : null)), folders: this.folderList.map(lockedFolder) });
+  }
+
   /** Nothing in the list changed, but how it shows did (AI turned on or off shows chats as chats or as notes): draws it again. */
   redraw(): void {
     for (const listener of [...this.listeners]) listener();
   }
 
+  /** Calls `listener` after every change. Returns how to stop. */
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -144,7 +164,7 @@ export class LibraryStore {
   }
 
   private present(merged: LibraryEntry[]): LibraryEntry[] {
-    const { entries, unopened } = presentNow(merged, this.entryList);
+    const { entries, unopened } = presentNow(merged, this.entryList, this.accountList);
     if (unopened.length) void openNames(unopened).then((any) => any && this.show(this.local, this.cloud));
     return entries;
   }
@@ -223,7 +243,15 @@ export class LibraryStore {
       const start = await loadLocalLibrary(account);
       if (generation !== this.generation) return overtaken();
       this.cloudKnown = start.cloud !== null;
+      this.accountList = account && !this.cloudKnown ? 'asking' : 'known';
       this.set({ entries: start.entries, folders: start.folders, shared: start.shared });
+      clearTimeout(this.asking);
+      if (this.accountList === 'asking')
+        this.asking = setTimeout(() => {
+          if (this.accountList !== 'asking') return;
+          this.accountList = 'unreachable';
+          this.show(this.local, this.cloud);
+        }, ASKING_MS);
     }
     const localBefore = this.localChanges;
     const library = await loadLibrary(account, this.host.signedIn());
@@ -249,14 +277,17 @@ export class LibraryStore {
     this.problemText = library.cloudProblem;
     // Unreachable, the account's list as last known stays (its copies here still show).
     if (library.cloud !== null || !account) this.cloudKnown = library.cloud !== null;
+    this.accountList = account && !this.cloudKnown ? 'unreachable' : 'known';
     const unreachable = library.cloud === null && account && this.cloudKnown;
-    const entries = unreachable ? this.present(mergeLibrary(local, this.cloud)) : fresh ? await presentEntries(fresh, library.cloud, library.folders) : library.entries;
+    const entries = unreachable ? this.present(mergeLibrary(local, this.cloud)) : fresh ? await presentEntries(fresh, library.cloud, library.folders, this.accountList) : library.entries;
+    // Not listed this time: those shown, with their names opened or hidden as the session is now.
+    const folders = library.folders ?? (await Promise.all(this.folderList.map(presentFolder)));
     if (generation !== this.generation) {
       report();
       return overtaken();
     }
     // Unless they couldn't be listed: what is shown is better than none.
-    this.set({ entries, ...(library.folders && { folders: library.folders }), ...(!library.cloudProblem && { shared: library.shared }), ...(library.sharedFolders && { sharedFolders: library.sharedFolders }) });
+    this.set({ entries, folders, ...(!library.cloudProblem && { shared: library.shared }), ...(library.sharedFolders && { sharedFolders: library.sharedFolders }) });
     report();
   }
 

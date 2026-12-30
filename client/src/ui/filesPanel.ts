@@ -1115,9 +1115,9 @@ export class FilesPanel {
     this.render();
   }
 
-  /** Whether a document is renamed here: not a file in the vault only, someone else's, or a locked one. */
+  /** Whether a document is renamed here: not a file in the vault only, someone else's, a locked one, or one whose name isn't known yet. */
   private canRename(entry: LibraryEntry): boolean {
-    return !entry.vault && !isSharedWithMe(entry) && !entry.locked;
+    return !entry.vault && !isSharedWithMe(entry) && !entry.locked && !entry.unsure;
   }
 
   /** The document of a row, as it is listed now: its key changes when opening it makes a copy here. */

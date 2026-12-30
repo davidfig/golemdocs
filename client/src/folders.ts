@@ -16,6 +16,8 @@ export interface Folder {
   wrappedKey?: string;
   /** Shown, not stored: encrypted and locked, with a padlock (see encryption/present.ts). */
   locked?: boolean;
+  /** Its name as stored, sealed, when `name` is that name opened, or a placeholder for it: to show it the other way when the session locks or unlocks. */
+  sealedName?: string;
 }
 
 /** What says where a document is: the cloud's record when it has one, else this browser's; a file in the vault only (audio or video too big for the account) is where its path puts it. */

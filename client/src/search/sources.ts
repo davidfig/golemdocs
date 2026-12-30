@@ -54,6 +54,7 @@ export function searchableShared(doc: CloudDocument, deps: SourceDeps): Searchab
 export function searchableDocuments(entries: readonly LibraryEntry[], shared: readonly CloudDocument[], deps: SourceDeps): SearchableDocument[] {
   const own = new Set(entries.flatMap((e) => (e.cloud ? [e.cloud.id] : [])));
   // An encrypted folder's documents are left out: their index would be kept in this browser, readable (docs/encrypted-folders.md).
-  const searchable = entries.filter((e) => !e.local?.encrypted && !e.cloud?.encrypted);
+  // So is one encrypted on another device whose copy here isn't sealed yet, and one that may be, until the account says (encryption/present.ts).
+  const searchable = entries.filter((e) => !e.encrypted && !e.unsure && !e.local?.encrypted && !e.cloud?.encrypted && !e.local?.encryptedThere);
   return [...searchable.map((e) => searchableEntry(e, deps)), ...shared.filter((d) => !own.has(d.id)).map((d) => searchableShared(d, deps))];
 }

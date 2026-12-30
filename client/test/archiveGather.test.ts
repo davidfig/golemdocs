@@ -54,6 +54,13 @@ async function gatherDocuments(entries: LibraryEntry[], from: GatherSources, enc
 
 const texts = (docs: readonly { name: string; bytes: ArrayBuffer | Uint8Array }[]) => docs.map((d) => `${d.name}=${new TextDecoder().decode(d.bytes)}`);
 
+test('a readable copy of a document encrypted on another device is left out with the encrypted ones', async () => {
+  const copy = entry('Real name', 'synced');
+  copy.local!.encryptedThere = 'key';
+  const got = await gatherDocuments([entry('a', 'local-only'), copy], sources({ 'here:a': doc('a'), 'here:Real name': doc('Real name') }), false);
+  assert.deepEqual([texts(got!.docs), got!.encrypted], [['a=a'], 1]);
+});
+
 test('a locked document is counted, never named, and the rest are read', async () => {
   const locked = entry('Encrypted document', 'synced', { encrypted: true, locked: true });
   const got = await gatherDocuments([entry('a', 'local-only'), locked, entry('b', 'local-only')], sources({ 'here:a': doc('a'), 'here:Encrypted document': new LockedError(), 'here:b': doc('b') }), true);

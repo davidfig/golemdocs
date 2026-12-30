@@ -86,7 +86,7 @@ export class Thumbnails {
     const entry = this.entryFor.get(thumb);
     // An encrypted document shows no picture of its page, locked or not (docs/encrypted-folders.md): one kept from before it was
     // encrypted would show what it says.
-    if (!entry || entry.encrypted || entry.local?.encrypted || entry.cloud?.encrypted) return;
+    if (!entry || entry.encrypted || entry.unsure || entry.local?.encrypted || entry.cloud?.encrypted) return;
     const generation = this.generation;
     const cloudUrl = entry.cloud ? thumbnailUrl(entry.cloud) : null;
     let src: string | null = prefersCloud(entry) ? cloudUrl : null;

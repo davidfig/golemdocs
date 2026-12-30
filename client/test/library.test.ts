@@ -46,6 +46,7 @@ function stubServer() {
       return json({ ...meta, updatedAt: cloudVersion });
     }
     if (method === 'GET' && url === '/api/shared') return json([{ id: 's1', name: 'Theirs.docx', role: 'viewer', size: 1, createdAt: 1, updatedAt: 1, thumbAt: null, owner: { name: 'O', email: 'o@example.com' } }]);
+    if (method === 'GET' && url === '/api/trash') return json([]);
     if (method === 'GET' && url === '/api/documents') return json(cloudHas ? [meta] : []);
     if (method === 'GET' && url === '/api/documents/c1') return new Response(cloudBytes.slice());
     if (method === 'PUT' && url === '/api/documents/c1/thumbnail') return json({ ...meta, thumbAt: 7 });
@@ -117,7 +118,8 @@ test('a cloud copy deleted elsewhere is recreated; signed-out uploads fail with 
   cloudHas = false;
   calls = [];
   await uploadToCloud(doc.id);
-  assert.deepEqual(calls.map((c) => c.method), ['PUT', 'POST']);
+  // (The trash is asked whether it was encrypted before it was deleted: lockedNames.test.ts.)
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url.split('?')[0]}`), ['PUT /api/documents/c1', 'GET /api/trash', 'POST /api/documents']);
 
   signedIn = false;
   await assert.rejects(uploadToCloud(doc.id), (e: unknown) => e instanceof CloudError && e.status === 401);

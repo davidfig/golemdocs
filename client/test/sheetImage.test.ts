@@ -89,7 +89,8 @@ test('a mapped workbook edits without touching its image, and saves as the read 
   assert.equal(back.strings.get(again.grid.columns[0]!.value(1)), 'edited');
   assert.equal(again.rowSizes.size(1), 40);
   assert.equal(KIND, 'sheet');
-  assert.ok(SCHEMA >= 1);
+  // An image a version before column and row formats were read right made is not used: the file is read again.
+  assert.ok(SCHEMA >= 4);
 });
 
 test('a sheet not read yet stays unread through the image, and reads from the file when asked', async () => {

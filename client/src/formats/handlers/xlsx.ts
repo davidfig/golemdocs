@@ -37,8 +37,9 @@ export async function workbookIndexed(bytes: Uint8Array): Promise<{ rows: string
 function activeRows(book: Workbook): string[][] {
   const sheet = book.sheets[book.activeSheet];
   if (!sheet || !isWorksheet(sheet)) return [];
-  const rows = Math.min(sheet.grid.rows, MAX_ROWS_AS_DOCUMENT);
-  const cols = Math.min(sheet.grid.cols, MAX_COLUMNS_AS_DOCUMENT);
+  const filled = sheet.grid.filledExtent();
+  const rows = Math.min(filled.rows, MAX_ROWS_AS_DOCUMENT);
+  const cols = Math.min(filled.cols, MAX_COLUMNS_AS_DOCUMENT);
   const out: string[][] = Array.from({ length: rows }, () => Array<string>(cols).fill(''));
   for (let c = 0; c < cols; c++) {
     sheet.grid.columns[c]?.forEach(0, rows, (row, kind, value, style) => {

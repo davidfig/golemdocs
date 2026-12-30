@@ -61,16 +61,32 @@ export function lockedRange(book: Workbook, sheet: Worksheet, r: CellRange): boo
   const c1 = Math.min(r.c1, MAX_COLUMNS - 1);
   const r1 = Math.min(r.r1, MAX_ROWS - 1);
   const dataEnd = Math.min(r1, grid.rows - 1);
+  /** The empty cells of rows `from` to r1: whether a row's own style locks one, and whether any take their column's instead. */
+  const emptyRows = (from: number) => {
+    let own = 0;
+    let locked = false;
+    const see = (style: number | undefined) => {
+      if (style === undefined) return;
+      own++;
+      locked ||= lockedStyle(book, style);
+    };
+    if (r1 - from < sheet.rowStyles.size) for (let row = from; row <= r1; row++) see(sheet.rowStyles.get(row));
+    else for (const [row, style] of sheet.rowStyles) if (row >= from && row <= r1) see(style);
+    return { locked, columns: own < r1 - from + 1 };
+  };
+  const past = r1 > dataEnd ? emptyRows(Math.max(dataEnd + 1, r.r0)) : { locked: false, columns: false };
+  if (past.locked) return true;
+  const beside = c1 >= grid.cols ? emptyRows(r.r0) : past;
+  if (beside.locked) return true;
   for (let c = r.c0; c <= c1; c++) {
     if (c >= grid.cols) {
       // Columns past the data: empty, so their column's style or a styled row's.
-      if (lockedStyle(book, sheet.colStyles.get(c) ?? 0)) return true;
+      if (beside.columns && lockedStyle(book, sheet.colStyles.get(c) ?? 0)) return true;
       continue;
     }
     for (let row = r.r0; row <= dataEnd; row++) if (lockedCell(book, sheet, row, c)) return true;
-    if (r1 > dataEnd && lockedStyle(book, sheet.colStyles.get(c) ?? 0)) return true;
+    if (past.columns && lockedStyle(book, sheet.colStyles.get(c) ?? 0)) return true;
   }
-  for (const [row, style] of sheet.rowStyles) if (row > Math.max(dataEnd, r.r0 - 1) && row <= r1 && lockedStyle(book, style)) return true;
   return false;
 }
 

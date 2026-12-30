@@ -131,7 +131,7 @@ function paintCells(book: Workbook, sheet: Worksheet, r0: number, r1: number, c0
   const cells: CellPaint[] = [];
   const merges = sheet.merges.filter((m) => m.r0 < r1 && m.r1 >= r0 && m.c0 < c1 && m.c1 >= c0);
   const merged = (row: number, col: number) => merges.some((m) => row >= m.r0 && row <= m.r1 && col >= m.c0 && col <= m.c1);
-  const empty = (row: number, col: number) => col < 0 || col >= MAX_COLUMNS || (grid.columns[col]?.kind(row) ?? Kind.Empty) === Kind.Empty;
+  const empty = (row: number, col: number) => col < 0 || col >= MAX_COLUMNS || !grid.filled(row, col);
 
   for (let col = c0; col < c1 && col < Math.max(grid.cols, c0 + 1); col++) {
     const column = grid.columns[col];
@@ -157,12 +157,13 @@ function paintCells(book: Workbook, sheet: Worksheet, r0: number, r1: number, c0
       cells.push(paint);
     });
   }
-  // Empty cells of rows and columns styled as a whole (a filled header row, a shaded column).
+  // Empty cells of rows and columns styled as a whole (a filled header row, a shaded column); one held for a look of its own
+  // (made plain in a shaded column) is not one of them.
   if (sheet.rowStyles.size || sheet.colStyles.size) {
     const have = new Set(cells.map((c) => c.row * MAX_COLUMNS + c.col));
     for (let row = r0; row < r1; row++) {
       for (let col = c0; col < c1; col++) {
-        if (have.has(row * MAX_COLUMNS + col) || !empty(row, col)) continue;
+        if (have.has(row * MAX_COLUMNS + col) || (grid.columns[col]?.kind(row) ?? Kind.Empty) !== Kind.Empty) continue;
         const styleIndex = sheet.rowStyles.get(row) ?? sheet.colStyles.get(col);
         if (styleIndex === undefined || !paintsEmpty(cache.style(styleIndex))) continue;
         cells.push({ row, col, text: '', style: styleIndex, type: 'text', spillLeft: 0, spillRight: 0 });
@@ -172,7 +173,7 @@ function paintCells(book: Workbook, sheet: Worksheet, r0: number, r1: number, c0
   for (const n of sheet.notes) {
     if (n.row < r0 || n.row >= r1 || n.col < c0 || n.col >= c1) continue;
     let cell = cells.find((c) => c.row === n.row && c.col === n.col);
-    if (!cell) cells.push((cell = { row: n.row, col: n.col, text: '', style: sheet.rowStyles.get(n.row) ?? sheet.colStyles.get(n.col) ?? 0, type: 'text', spillLeft: 0, spillRight: 0 }));
+    if (!cell) cells.push((cell = { row: n.row, col: n.col, text: '', style: sheet.styleAt(n.row, n.col), type: 'text', spillLeft: 0, spillRight: 0 }));
     cell.note = true;
   }
   if (sheet.tables.length) applyTables(book, sheet, cells, r0, r1, c0, c1, cache);
@@ -194,7 +195,7 @@ function applyTables(book: Workbook, sheet: Worksheet, cells: CellPaint[], r0: n
         if (!paint) continue;
         let cell = at.get(row * MAX_COLUMNS + col);
         if (!cell) {
-          cell = { row, col, text: '', style: sheet.rowStyles.get(row) ?? sheet.colStyles.get(col) ?? 0, type: 'text', spillLeft: 0, spillRight: 0 };
+          cell = { row, col, text: '', style: sheet.styleAt(row, col), type: 'text', spillLeft: 0, spillRight: 0 };
           cells.push(cell);
           at.set(row * MAX_COLUMNS + col, cell);
         }
@@ -221,7 +222,7 @@ function applyPivots(book: Workbook, sheet: Worksheet, cells: CellPaint[], r0: n
         let cell = at.get(row * MAX_COLUMNS + col);
         if (!cell) {
           if (paint.fill === undefined && paint.top === undefined && paint.bottom === undefined) continue;
-          cell = { row, col, text: '', style: sheet.rowStyles.get(row) ?? sheet.colStyles.get(col) ?? 0, type: 'text', spillLeft: 0, spillRight: 0 };
+          cell = { row, col, text: '', style: sheet.styleAt(row, col), type: 'text', spillLeft: 0, spillRight: 0 };
           cells.push(cell);
           at.set(row * MAX_COLUMNS + col, cell);
         }
@@ -249,7 +250,7 @@ function applyConditional(book: Workbook, sheet: Worksheet, cells: CellPaint[], 
           let paint = at.get(k);
           if (!paint) {
             if (!o.dxfs.length && o.fill === undefined) continue;
-            const base = sheet.rowStyles.get(row) ?? sheet.colStyles.get(col) ?? 0;
+            const base = sheet.styleAt(row, col);
             paint = { row, col, text: '', style: base, type: 'text', spillLeft: 0, spillRight: 0 };
             cells.push(paint);
             at.set(k, paint);

@@ -123,13 +123,14 @@ export function writeDelimitedSheet(book: Workbook, format: DelimitedFormat): { 
   const sheet = book.sheets[book.activeSheet];
   if (!sheet || !isWorksheet(sheet)) return { bytes: new Uint8Array(0), lossy: book.sheets.length > 1 };
   const grid = sheet.grid;
-  const rows: string[][] = Array.from({ length: grid.rows }, () => Array<string>(grid.cols).fill(''));
+  const filled = grid.filledExtent();
+  const rows: string[][] = Array.from({ length: filled.rows }, () => Array<string>(filled.cols).fill(''));
   let formulas = false;
-  for (let c = 0; c < grid.cols; c++) {
+  for (let c = 0; c < filled.cols; c++) {
     const column = grid.columns[c];
     if (!column) continue;
     if (column.formulas.length) formulas = true;
-    column.forEach(0, grid.rows, (row, kind, value, style) => {
+    column.forEach(0, filled.rows, (row, kind, value, style) => {
       if (kind === Kind.Empty || kind === Kind.Blank) return;
       rows[row][c] = displayText(book, kind, value, style, 32767).text;
     });

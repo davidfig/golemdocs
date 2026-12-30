@@ -11,8 +11,8 @@ import { printNames, setPrintNames } from './print.ts';
 import { applyChoice, gridValue, newPivot, refreshPivot, setPivotField } from './pivot.ts';
 import { rangeName } from './refs.ts';
 import { changeKind, newChart, withData } from './charts/make.ts';
-import { Column, Kind, MAX_COLUMNS, MAX_ROWS, columnName } from './model/column.ts';
-import type { ColumnState, FormulaRun, Grid } from './model/column.ts';
+import { Column, Kind, MAX_COLUMNS, MAX_ROWS, columnName, sameState } from './model/column.ts';
+import type { ChangedChunks, ColumnState, Grid } from './model/column.ts';
 import { Sizes } from './model/sizes.ts';
 import { Workbook, isWorksheet } from './model/workbook.ts';
 import type { AnySheet, DefinedName } from './model/workbook.ts';
@@ -81,8 +81,8 @@ interface BookSnapshot {
   sheet?: SheetSnapshot;
   /** The defined names, for an edit that changes some (Solver's model, the print area and titles). */
   names?: DefinedName[];
-  /** Every column's formulas and the defined names, for an edit that moves references throughout the workbook. */
-  formulas?: { columns: [Column, FormulaRun[]][]; names: DefinedName[]; charts: [Worksheet, Worksheet['charts'], Worksheet['sparklines']][] };
+  /** Every column's formulas (by sheet and place: undo and redo may put another Column there) and the defined names, for an edit that moves references throughout the workbook. */
+  formulas?: { columns: [Worksheet, number, Column['formulas']][]; names: DefinedName[]; charts: [Worksheet, Worksheet['charts'], Worksheet['sparklines']][] };
 }
 
 interface Step {
@@ -119,6 +119,7 @@ export class History {
     if (changed.message && !changed.ranges.length && !changed.info) return changed;
     if (op.kind === 'activeSheet') return changed;
     const after = snapshot(book, sheetIndex, op);
+    if (formats(op)) onlyChanged(before.sheet, after.sheet);
     const id = ++this.steps;
     this.undoStack.push({ id, op, sheet: sheetIndex, before, after });
     changed.step = id;
@@ -241,6 +242,24 @@ export function contentsWritten(op: EditOp, grid?: Grid): CellRange[] | null {
   }
 }
 
+/** Edits of how whole rows and columns may look: they can make cells in any column, where the two cross (`planEmpty`). */
+const formats = (op: EditOp): boolean => op.kind === 'format' || op.kind === 'clear' || op.kind === 'link';
+
+/** Such an edit of a few cells changes only their columns: no row's or column's style, and no cell elsewhere. */
+const ofCells = (ranges: CellRange[]): boolean => ranges.every((r) => !isWhole(r) && cellsIn(r) <= FEW_CELLS);
+
+/** Keeps of a step's snapshots the columns it changed or made (which undo takes away again). */
+function onlyChanged(before?: SheetSnapshot, after?: SheetSnapshot): void {
+  if (!before || !after) return;
+  for (const [c, state] of after.columns) {
+    const was = before.columns.get(c) ?? null;
+    if (sameState(was, state)) {
+      before.columns.delete(c);
+      after.columns.delete(c);
+    } else before.columns.set(c, was);
+  }
+}
+
 /** The columns an edit's cells are in: 'all' for an edit that moves structure, 'cells' for one that may change any cell. */
 function columnsOf(op: EditOp): number[] | 'all' | 'cells' | null {
   switch (op.kind) {
@@ -250,12 +269,12 @@ function columnsOf(op: EditOp): number[] | 'all' | 'cells' | null {
       const r = rangeOf(op)!;
       return range(r.c0, Math.min(MAX_COLUMNS - 1, r.c1));
     }
-    case 'clear':
-      return [...new Set(op.ranges.flatMap((r) => range(r.c0, r.c1)))];
     case 'format':
-      return [...new Set(op.ranges.flatMap((r) => range(r.c0, Math.min(r.c1, r.c0 + 4096))))];
-    case 'link':
-      return range(op.range.c0, Math.min(op.range.c1, op.range.c0 + 4096));
+    case 'clear':
+    case 'link': {
+      const ranges = op.kind === 'link' ? [op.range] : op.ranges;
+      return ofCells(ranges) ? [...new Set(ranges.flatMap((r) => range(r.c0, r.c1)))] : 'cells';
+    }
     case 'replace':
       return op.cells ? [...new Set(op.cells.map((c) => c.col))] : 'cells';
     case 'sort':
@@ -294,8 +313,8 @@ const movesReferences = (op: EditOp): boolean =>
 function snapshot(book: Workbook, index: number, op: EditOp): BookSnapshot {
   const out: BookSnapshot = {};
   if (movesReferences(op)) {
-    const columns: [Column, FormulaRun[]][] = [];
-    for (const sheet of book.sheets) if (isWorksheet(sheet)) for (const column of sheet.grid.columns) if (column?.formulas.length) columns.push([column, column.formulas.map((f) => ({ ...f }))]);
+    const columns: [Worksheet, number, Column['formulas']][] = [];
+    for (const sheet of book.sheets) if (isWorksheet(sheet)) sheet.grid.columns.forEach((column, c) => column?.formulas.length && columns.push([sheet, c, column.formulas]));
     out.formulas = { columns, names: book.names.map((n) => ({ ...n })), charts: book.sheets.filter(isWorksheet).map((s): [Worksheet, Worksheet['charts'], Worksheet['sparklines']] => [s, s.charts, s.sparklines]) };
   }
   if (op.kind === 'solverModel' || op.kind === 'pageSetup' || op.kind === 'printArea' || op.kind === 'addLive' || op.kind === 'stopLive') out.names = book.names.map((n) => ({ ...n }));
@@ -351,7 +370,8 @@ const copySizes = (s: SizesState): SizesState => ({ defaultSize: s.defaultSize, 
 function restore(book: Workbook, snap: BookSnapshot): void {
   if (snap.names) book.names = snap.names.map((n) => ({ ...n }));
   if (snap.formulas) {
-    for (const [column, runs] of snap.formulas.columns) column.formulas = runs.map((f) => ({ ...f }));
+    // The edited sheet's own columns may be elsewhere until its snapshot is restored below, which has their formulas too.
+    for (const [sheet, c, runs] of snap.formulas.columns) if (sheet !== snap.sheet?.sheet || !snap.sheet.columnList) sheet.grid.column(c).formulas = runs;
     book.names = snap.formulas.names.map((n) => ({ ...n }));
     for (const [sheet, charts, sparklines] of snap.formulas.charts) {
       sheet.charts = charts;
@@ -447,10 +467,10 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
           // The table keeps a calculated column's formula, for rows inserted into it later (and for Excel).
           if (calculated && table) sheet.tables = sheet.tables.map((t) => (t === table ? withCalculated(t, c - t.range.c0, text) : t));
           const implied = formulaFormat(parsed.text);
-          for (let r = r0; r <= r1; r++) grid.set(r, c, Kind.Blank, 0, implied ? impliedStyle(book, column.style(r), implied) : column.style(r));
+          for (let r = r0; r <= r1; r++) grid.set(r, c, Kind.Blank, 0, implied ? impliedStyle(book, sheet.styleAt(r, c), implied) : sheet.styleAt(r, c));
           continue;
         }
-        for (let r = r0; r <= r1; r++) setValue(book, grid, r, c, parsed);
+        for (let r = r0; r <= r1; r++) setValue(book, sheet, r, c, parsed);
       }
       return { ranges: [{ r0, c0, r1, c1 }] };
     }
@@ -466,34 +486,30 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
           const parsed = parseInput(text, book.date1904);
           if (parsed.kind === 'formula') {
             grid.column(c).setFormula(r, { text: toFileFormula(parsed.text), originRow: r, originCol: c, kind: 'normal', shared: -1, dynamic: true });
-            grid.set(r, c, Kind.Blank, 0, grid.column(c).style(r));
-          } else setValue(book, grid, r, c, parsed, formats);
+            grid.set(r, c, Kind.Blank, 0, sheet.styleAt(r, c));
+          } else setValue(book, sheet, r, c, parsed, formats);
         }),
       );
       const filled = rangeOf(op)!;
       return { ranges: [filled], select: filled };
     }
     case 'clear': {
-      for (const r of op.ranges) {
+      // Formats too many to clear one by one stay, all of them, and it says so; what the cells hold is cleared whatever it takes.
+      const refused = op.what === 'contents' ? undefined : formatCells(book, sheet, op.ranges, { clear: true }).message;
+      if (refused && op.what === 'formats') return { ranges: [], message: refused };
+      for (const r of op.what === 'formats' ? [] : op.ranges) {
         for (let c = r.c0; c <= Math.min(r.c1, grid.cols - 1); c++) {
           const column = grid.columns[c];
           if (!column) continue;
-          const cells: [number, number, number][] = [];
-          column.forEach(r.r0, Math.min(r.r1 + 1, MAX_ROWS), (row, kind, _value, style) => cells.push([row, kind, style]));
-          for (const [row, , style] of cells) {
-            if (op.what === 'formats') {
-              column.set(row, column.kind(row), column.value(row), 0);
-              continue;
-            }
-            if (op.what === 'contents' && style) column.set(row, Kind.Blank, 0, style);
-            else column.set(row, Kind.Empty, 0, 0);
-          }
-          if (op.what !== 'formats') column.setFormulas(r.r0, Math.min(r.r1, MAX_ROWS - 1), null);
+          const cells: [number, number][] = [];
+          column.forEach(r.r0, Math.min(r.r1 + 1, MAX_ROWS), (row, _kind, _value, style) => cells.push([row, style]));
+          for (const [row, style] of cells) sheet.setEmpty(row, c, style);
+          column.setFormulas(r.r0, Math.min(r.r1, MAX_ROWS - 1), null);
         }
         if (op.what === 'all') sheet.merges = sheet.merges.filter((m) => !(m.r0 >= r.r0 && m.r1 <= r.r1 && m.c0 >= r.c0 && m.c1 <= r.c1));
       }
       grid.measure();
-      return { ranges: op.ranges };
+      return { ranges: op.ranges, ...(refused && { message: refused }) };
     }
     case 'format':
       return formatCells(book, sheet, op.ranges, op.change);
@@ -660,7 +676,7 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
       for (const [row, col, value] of op.cells) {
         grid.column(col).setFormula(row, null);
         const parsed = parseInput(String(value), book.date1904);
-        if (parsed.kind !== 'formula') setValue(book, grid, row, col, parsed);
+        if (parsed.kind !== 'formula') setValue(book, sheet, row, col, parsed);
       }
       return { ranges: op.cells.map(([r, c]) => ({ r0: r, c0: c, r1: r, c1: c })) };
     case 'scenarios':
@@ -675,7 +691,7 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
         grid.column(i.col).setFormula(i.row, null);
         const parsed = parseInput(i.value, book.date1904);
         if (parsed.kind === 'formula') continue;
-        setValue(book, grid, i.row, i.col, parsed);
+        setValue(book, sheet, i.row, i.col, parsed);
       }
       sheet.scenarios = { ...s, current: op.index, show: op.index };
       return { ranges: scenario.inputs.map((i) => ({ r0: i.row, c0: i.col, r1: i.row, c1: i.col })) };
@@ -708,7 +724,7 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
       for (let col = results.c0; col <= results.c1; col++) {
         const column = sheet.grid.column(col);
         column.setFormulas(results.r0, results.r1, null);
-        for (let row = results.r0; row <= results.r1; row++) sheet.grid.set(row, col, Kind.Number, 0, column.style(row));
+        for (let row = results.r0; row <= results.r1; row++) sheet.grid.set(row, col, Kind.Number, 0, sheet.styleAt(row, col));
       }
       sheet.grid.column(results.c0).setFormula(results.r0, dataTableRun({ range: results, rowInput: op.rowInput, colInput: op.colInput }));
       return { ranges: [results] };
@@ -726,15 +742,18 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
       sheet.drawingsChanged = true;
       return { ranges: [] };
     case 'link': {
+      // A link looks like one (Excel's Hyperlink style: blue, underlined). First, as it may be refused.
+      if (op.link) {
+        const { message } = formatCells(book, sheet, [op.range], { color: 0x0563c1, underline: true });
+        if (message) return { ranges: [], message };
+      }
       sheet.links = setLink(sheet.links, op.range, op.link);
       if (op.link && op.text !== undefined) {
         const parsed = parseInput(op.text, book.date1904);
-        setValue(book, grid, op.range.r0, op.range.c0, parsed.kind === 'formula' ? { kind: Kind.String, text: op.text } : parsed);
+        setValue(book, sheet, op.range.r0, op.range.c0, parsed.kind === 'formula' ? { kind: Kind.String, text: op.text } : parsed);
       }
-      // A link looks like one (Excel's Hyperlink style: blue, underlined); taken away, the cells that still look like a link
-      // lose that look, and those given a look of their own since keep it.
-      if (op.link) formatCells(book, sheet, [op.range], { color: 0x0563c1, underline: true });
-      else {
+      // Taken away, the cells that still look like a link lose that look, and those given a look of their own since keep it.
+      if (!op.link) {
         const linkLike: CellRange[] = [];
         for (let r = op.range.r0; r <= Math.min(op.range.r1, op.range.r0 + 4096); r++)
           for (let c = op.range.c0; c <= Math.min(op.range.c1, op.range.c0 + 256); c++) {
@@ -765,7 +784,7 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
       return { ranges: [{ ...t }], select: { ...t } };
     }
     case 'insertRows':
-      moveReferences(book, { sheet: index, axis: 'row', at: op.at, n: op.count }, () => insertRows(sheet, op.at, op.count));
+      moveReferences(book, { sheet: index, axis: 'row', at: op.at, n: op.count }, () => insertRows(book, sheet, op.at, op.count));
       fillCalculated(sheet, op.at, op.count);
       return { ranges: [{ r0: op.at, c0: 0, r1: MAX_ROWS - 1, c1: MAX_COLUMNS - 1 }], info: undefined };
     case 'deleteRows':
@@ -802,8 +821,7 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
         if (!column) continue;
         for (let r = m.r0; r <= m.r1; r++) {
           if (r === m.r0 && c === m.c0) continue;
-          const style = column.style(r);
-          if (column.kind(r) !== Kind.Empty) column.set(r, style ? Kind.Blank : Kind.Empty, 0, style);
+          if (column.kind(r) !== Kind.Empty) sheet.setEmpty(r, c, column.style(r));
           if (column.formulaAt(r)) column.setFormula(r, null);
         }
       }
@@ -875,7 +893,7 @@ function sortRows(book: Workbook, sheet: Worksheet, op: Extract<EditOp, { kind: 
     if (!column) continue;
     const cells = rows.map((row) => {
       const run = column.formulaAt(row);
-      return { kind: column.kind(row), value: column.value(row), style: column.style(row), formula: run ? { run, text: row === run.originRow && c === run.originCol ? run.text : shiftFormula(run.text, row - run.originRow, c - run.originCol) } : null };
+      return { kind: column.kind(row), value: column.value(row), style: sheet.styleAt(row, c), formula: run ? { run, text: row === run.originRow && c === run.originCol ? run.text : shiftFormula(run.text, row - run.originRow, c - run.originCol) } : null };
     });
     const byRow = new Map(rows.map((row, i) => [row, cells[i]]));
     const kept = column.formulas.filter((f) => f.last < first || f.first > r.r1);
@@ -888,7 +906,8 @@ function sortRows(book: Workbook, sheet: Worksheet, op: Extract<EditOp, { kind: 
     order.forEach((source, i) => {
       const target = rows[i];
       const cell = byRow.get(source)!;
-      column.set(target, cell.kind, cell.value, cell.style);
+      if (cell.kind === Kind.Empty) sheet.setEmpty(target, c, cell.style);
+      else column.set(target, cell.kind, cell.value, cell.style);
       if (cell.formula) {
         const { run, text } = cell.formula;
         kept.push({ ...run, text: shiftFormula(text, target - source, 0), first: target, last: target, originRow: target, originCol: c, kind: run.kind === 'shared' ? 'normal' : run.kind, shared: -1 });
@@ -910,7 +929,7 @@ function fillCalculated(sheet: Worksheet, at: number, count: number): void {
       const c = table.range.c0 + i;
       const column = sheet.grid.column(c);
       column.setFormulas(at, at + count - 1, { text: shiftFormula(formula, at - d0, 0), originRow: at, originCol: c, kind: count > 1 ? 'shared' : 'normal', shared: -1, dynamic: true });
-      for (let r = at; r < at + count; r++) sheet.grid.set(r, c, Kind.Blank, 0, column.style(r));
+      for (let r = at; r < at + count; r++) sheet.grid.set(r, c, Kind.Blank, 0, sheet.styleAt(r, c));
     }
   }
 }
@@ -1014,11 +1033,11 @@ function createTable(book: Workbook, sheet: Worksheet, range: CellRange): Change
     let name = kind === Kind.Empty || kind === Kind.Blank ? '' : displayText(book, kind, column!.value(r.r0), column!.style(r.r0)).text.trim();
     if (!name) {
       name = `Column${c - r.c0 + 1}`;
-      sheet.grid.set(r.r0, c, Kind.String, book.strings.add(name), column?.style(r.r0) ?? 0);
+      sheet.grid.set(r.r0, c, Kind.String, book.strings.add(name), sheet.styleAt(r.r0, c));
     }
     let unique = name;
     for (let k = 2; names.some((x) => x.toLowerCase() === unique.toLowerCase()); k++) unique = `${name}${k}`;
-    if (unique !== name) sheet.grid.set(r.r0, c, Kind.String, book.strings.add(unique), column?.style(r.r0) ?? 0);
+    if (unique !== name) sheet.grid.set(r.r0, c, Kind.String, book.strings.add(unique), sheet.styleAt(r.r0, c));
     names.push(unique);
   }
   sheet.tables = [...sheet.tables, newTable(id, `Table${n}`, r, names)];
@@ -1070,57 +1089,245 @@ function replaceText(book: Workbook, sheet: Worksheet, op: Extract<EditOp, { kin
       const column = grid.column(col);
       column.setFormula(row, { text: toFileFormula(parsed.text), originRow: row, originCol: col, kind: 'normal', shared: -1, dynamic: true });
       grid.set(row, col, Kind.Blank, 0, column.style(row));
-    } else setValue(book, grid, row, col, parsed);
+    } else setValue(book, sheet, row, col, parsed);
   }
   return { ranges: changes.map(({ row, col }) => ({ r0: row, c0: col, r1: row, c1: col })), count: changes.length };
 }
 
+const cellsIn = (r: CellRange): number => (r.r1 - r.r0 + 1) * (r.c1 - r.c0 + 1);
+
+const isWhole = (r: CellRange): boolean => (r.r0 === 0 && r.r1 >= MAX_ROWS - 1) || (r.c0 === 0 && r.c1 >= MAX_COLUMNS - 1);
+
+/** Whether a format would go on too many cells one by one (whole rows and columns do not). */
+const tooMany = (ranges: CellRange[]): boolean => ranges.some((r) => !isWhole(r) && cellsIn(r) > MAX_FILL);
+
 /**
  * Applies a style change to ranges of cells. A range of whole columns (or rows) changes the columns' (rows') own style and
- * the cells in them that hold something, as Excel does, rather than a million empty cells.
+ * the cells in them that hold something, as Excel does, rather than a million empty cells (`planEmpty`).
  */
 function formatCells(book: Workbook, sheet: Worksheet, ranges: CellRange[], change: StyleChange): Changed {
   const grid = sheet.grid;
   const styles = book.styles;
   const cache = new Map<string, number>();
-  const restyled = (style: number, edges: Edges, value: number | null): number => {
+  const restyled: Restyled = (style, edges, value = null) => {
     // Most cells share a few styles: each (style, edges) pair is worked out once.
     const key = `${style}:${+edges.top}${+edges.bottom}${+edges.left}${+edges.right}:${change.decimals ? value : ''}`;
     let out = cache.get(key);
     if (out === undefined) cache.set(key, (out = restyle(styles, style, change, edges, value)));
     return out;
   };
+  const refused: Changed = { ranges: [], message: 'too many cells' };
+  if (!change.clear && tooMany(ranges)) return refused;
+  // Refused at a later range, the earlier ones are taken back: all of a format is made, or none.
+  const kept = ranges.length > 1 && !ofCells(ranges) ? { columns: Array.from(grid.columns, (c) => c?.snapshot()), extent: [grid.rows, grid.cols], rowStyles: sheet.rowStyles, colStyles: sheet.colStyles } : null;
   for (const r of ranges) {
-    const wholeColumns = r.r0 === 0 && r.r1 >= MAX_ROWS - 1;
-    const wholeRows = r.c0 === 0 && r.c1 >= MAX_COLUMNS - 1;
     const edgesOf = (row: number, col: number): Edges => ({ top: row === r.r0, bottom: row === r.r1, left: col === r.c0, right: col === r.c1 });
-    if (wholeColumns || wholeRows) {
-      if (wholeColumns) for (let c = r.c0; c <= Math.min(r.c1, MAX_COLUMNS - 1); c++) sheet.colStyles.set(c, restyled(sheet.colStyles.get(c) ?? 0, edgesOf(r.r0, c), null));
-      if (wholeRows && !wholeColumns) for (let row = r.r0; row <= r.r1; row++) sheet.rowStyles.set(row, restyled(sheet.rowStyles.get(row) ?? 0, edgesOf(row, r.c0), null));
-      for (let c = r.c0; c <= Math.min(r.c1, grid.cols - 1); c++) {
-        const column = grid.columns[c];
-        if (!column) continue;
-        const cells: [number, Kind, number, number][] = [];
-        column.forEach(r.r0, Math.min(r.r1 + 1, MAX_ROWS), (row, kind, value, style) => cells.push([row, kind, value, style]));
-        for (const [row, kind, value, style] of cells) column.set(row, kind, value, restyled(style, edgesOf(row, c), kind === Kind.Number ? value : null));
+    if (isWhole(r) || change.clear) {
+      // Only the cells that hold something, and the empty ones their row's or column's style would leave wrong.
+      const formatEmpty = planEmpty(sheet, r, !!change.border, restyled);
+      if (!formatEmpty) {
+        if (kept) {
+          grid.columns.length = kept.columns.length;
+          kept.columns.forEach((state, c) => (state ? grid.columns[c]!.restore(state) : (grid.columns[c] = undefined)));
+          [grid.rows, grid.cols] = kept.extent;
+          sheet.rowStyles = kept.rowStyles;
+          sheet.colStyles = kept.colStyles;
+        }
+        return refused;
       }
+      // The first and last columns may get an edge of an outline that the others don't.
+      const inner: ChangedChunks = new Map();
+      for (let c = r.c0; c <= Math.min(r.c1, grid.cols - 1); c++) {
+        const done = c === r.c0 || c === r.c1 ? new Map() : inner;
+        grid.columns[c]?.restyle(r.r0, Math.min(r.r1 + 1, MAX_ROWS), done, (row, kind, value, style) => restyled(style, edgesOf(row, c), kind === Kind.Number ? value : null));
+      }
+      formatEmpty();
       continue;
     }
-    if ((r.r1 - r.r0 + 1) * (r.c1 - r.c0 + 1) > MAX_FILL) return { ranges: [], message: 'too many cells' };
     for (let c = r.c0; c <= r.c1; c++) {
       const column = grid.column(c);
       for (let row = r.r0; row <= r.r1; row++) {
         const kind = column.kind(row);
         const value = column.value(row);
         // An empty cell takes its row's or column's style before the change, as Excel does.
-        const style = kind === Kind.Empty ? (sheet.rowStyles.get(row) ?? sheet.colStyles.get(c) ?? 0) : column.style(row);
-        const next = restyled(style, edgesOf(row, c), kind === Kind.Number ? value : null);
-        if (kind === Kind.Empty && next === 0) continue;
-        grid.set(row, c, kind === Kind.Empty ? Kind.Blank : kind, value, next);
+        const next = restyled(sheet.styleAt(row, c), edgesOf(row, c), kind === Kind.Number ? value : null);
+        if (kind === Kind.Empty) sheet.setEmpty(row, c, next);
+        else grid.set(row, c, kind, value, next);
       }
     }
   }
   return { ranges: ranges.map((r) => ({ ...r })) };
+}
+
+/** What a style becomes with the change being made, at these edges of the range. */
+type Restyled = (style: number, edges: Edges, value?: number | null) => number;
+
+/** Columns that look alike in every row before and after a format: the same style, and the same place in its range. */
+interface ColumnClass extends Pick<Edges, 'left' | 'right'> {
+  style: number;
+  inside: boolean;
+  cols: number[];
+}
+
+/** Rows that look alike, likewise. `rows` is null for the rows with no style of their own, too many to list. */
+interface RowClass extends Pick<Edges, 'top' | 'bottom'> {
+  own: number | undefined;
+  inside: boolean;
+  count: number;
+  rows: number[] | null;
+}
+
+/** How a class of rows gets its look: a style of the row's own (or none), and the columns whose cells are held as they differ. */
+interface RowPlan {
+  style: number | undefined;
+  held: [cols: number[], style: number][];
+  cells: number;
+}
+
+/** Cells and row styles a format may take without looking for a way with fewer. */
+const FEW = 100_000;
+
+/** Cells cleared one by one, without looking for a better way. */
+const FEW_CELLS = 10_000;
+
+/**
+ * The most cells a format may hold for their look. In memory they cost little (columns alike share them); a saved workbook
+ * says each of them, and takes about 13 bytes for each once it is opened again.
+ */
+const MAX_HELD = 16_000_000;
+
+/**
+ * Changes the look of a range's empty cells: whole columns, whole rows, or (to clear them) any range. An empty cell looks like
+ * its row, then its column, and a file has no way to say which was formatted last; so where that would show the wrong one,
+ * the cell is held with its look, as Excel does. After it, every empty cell looks like the change made to what it looked
+ * like before.
+ *
+ * The same look can be said in several ways: rows 2 to the last filled are a million rows with a style, or every column
+ * with one and row 1 without. So the looks wanted are worked out first, for the few kinds of rows and columns there are, and
+ * then said in a way that takes few cells. Returns what makes the change, having changed nothing yet; or null where even
+ * the cheapest way holds more than `MAX_HELD` (half a million rows across a hundred columns, each with a format of its own).
+ */
+function planEmpty(sheet: Worksheet, r: CellRange, border: boolean, restyled: Restyled): (() => void) | null {
+  const oldRows = sheet.rowStyles;
+  const oldCols = sheet.colStyles;
+  const wholeRows = r.c0 === 0 && r.c1 >= MAX_COLUMNS - 1;
+  const wholeColumns = r.r0 === 0 && r.r1 >= MAX_ROWS - 1;
+  const clearing = !wholeRows && !wholeColumns;
+  // Nothing shows on empty cells, so there is nothing to clear; a few cells are simply cleared.
+  if (clearing && !oldRows.size && !oldCols.size) return () => {};
+  if (clearing && cellsIn(r) <= FEW_CELLS) {
+    return () => {
+      for (let c = r.c0; c <= r.c1; c++) for (let row = r.r0; row <= r.r1; row++) if ((sheet.grid.columns[c]?.kind(row) ?? Kind.Empty) === Kind.Empty) sheet.setEmpty(row, c, 0);
+    };
+  }
+
+  // The kinds of columns and rows. An outline's edge along the sheet's own last row or column is left out: a cell there
+  // would only make the sheet a million rows long.
+  const columnClasses = new Map<string, ColumnClass>();
+  for (let c = 0; c < MAX_COLUMNS; c++) {
+    const inside = c >= r.c0 && c <= r.c1;
+    const at = { style: oldCols.get(c) ?? 0, inside, left: border && c === r.c0, right: border && c === r.c1 && c < MAX_COLUMNS - 1 };
+    const key = `${at.style},${+at.inside},${+at.left},${+at.right}`;
+    const known = columnClasses.get(key);
+    if (known) known.cols.push(c);
+    else columnClasses.set(key, { ...at, cols: [c] });
+  }
+  const columns = [...columnClasses.values()];
+  const rowClasses = new Map<string, RowClass>();
+  const addRow = (row: number, own: number | undefined) => {
+    const at = { own, inside: row >= r.r0 && row <= r.r1, top: border && row === r.r0, bottom: border && row === r.r1 && row < MAX_ROWS - 1 };
+    const key = `${own},${+at.inside},${+at.top},${+at.bottom}`;
+    const known = rowClasses.get(key);
+    if (known) (known.rows!.push(row), known.count++);
+    else rowClasses.set(key, { ...at, count: 1, rows: [row] });
+  };
+  for (const [row, own] of oldRows) addRow(row, own);
+  const edgeRows = new Set(border ? [r.r0, r.r1].filter((row) => !oldRows.has(row)) : []);
+  for (const row of edgeRows) addRow(row, undefined);
+  let inside = r.r1 - r.r0 + 1;
+  for (const k of rowClasses.values()) if (k.inside) inside -= k.count;
+  const listed = [...rowClasses.values()].reduce((n, k) => n + k.count, 0);
+  const plain = { own: undefined, top: false, bottom: false, rows: null };
+  const unstyled: RowClass[] = [
+    { ...plain, inside: true, count: inside },
+    { ...plain, inside: false, count: MAX_ROWS - listed - inside },
+  ];
+  const rows = [...rowClasses.values(), ...unstyled.filter((k) => k.count > 0)];
+
+  /** How a kind of row looks in each kind of column, after the change. */
+  const looks = (k: RowClass): number[] =>
+    columns.map((c) => {
+      const before = k.own ?? c.style;
+      return k.inside && c.inside ? restyled(before, { top: k.top, bottom: k.bottom, left: c.left, right: c.right }) : before;
+    });
+  const wanted = new Map(rows.map((k) => [k, looks(k)]));
+
+  /** The cheapest way to give a kind of row its look over these column styles. `weight`: how many cells a row's own style is worth. */
+  const planRow = (k: RowClass, over: number[], weight: number): RowPlan => {
+    const want = wanted.get(k)!;
+    const counts = new Map<number, number>();
+    want.forEach((style, i) => counts.set(style, (counts.get(style) ?? 0) + columns[i].cols.length));
+    // A row keeps the style it has when no other is shared by more of its cells.
+    let most = k.own !== undefined && counts.has(k.own) ? k.own : want[0];
+    for (const [style, n] of counts) if (n > counts.get(most)!) most = style;
+    const plan = (style: number | undefined): RowPlan => {
+      const held = want.flatMap((look, i): RowPlan['held'] => (look === (style ?? over[i]) ? [] : [[columns[i].cols, look]]));
+      return { style, held, cells: held.reduce((n, [cols]) => n + cols.length, 0) };
+    };
+    const [none, own] = [plan(undefined), plan(most)];
+    // A row formatted as a row says so, even where its columns say the same (a column inserted later is then in it too).
+    if (own.cells === none.cells && !clearing && (k.own !== undefined || (k.inside && wholeRows && !wholeColumns))) return own;
+    return own.cells + weight < none.cells ? own : none;
+  };
+  const planAll = (over: number[], weight: number) => {
+    const plans = new Map(rows.map((k) => [k, planRow(k, over, weight)]));
+    let cost = 0;
+    for (const [k, p] of plans) cost += k.count * (p.cells + (p.style === undefined ? 0 : 1));
+    return { over, plans, cost };
+  };
+  // The columns' styles: the columns formatted, or else what the most rows look like, the other rows then being the exceptions.
+  const usual = looks({ ...plain, inside: wholeColumns, count: 0 });
+  const largest = wanted.get(rows.reduce((a, b) => (b.count > a.count ? b : a)))!;
+  let best = planAll(usual, 64);
+  for (const weight of [64, 1]) {
+    if (best.cost <= (weight === 64 ? FEW : MAX_FILL)) break;
+    for (const over of [usual, largest]) {
+      const other = planAll(over, weight);
+      if (other.cost < best.cost) best = other;
+    }
+  }
+  let held = 0;
+  for (const [k, p] of best.plans) held += k.count * p.cells;
+  if (held > MAX_HELD) return null;
+
+  return () => {
+    sheet.colStyles = new Map();
+    best.over.forEach((style, i) => style && columns[i].cols.forEach((c) => sheet.colStyles.set(c, style)));
+    sheet.rowStyles = new Map(oldRows);
+    for (const [k, plan] of best.plans) {
+      if (!k.rows && plan.style === undefined && !plan.held.length) continue;
+      const list = k.rows ? Int32Array.from(k.rows).sort() : new Int32Array(k.count);
+      if (!k.rows) {
+        const [first, last] = k.inside ? [r.r0, r.r1] : [0, MAX_ROWS - 1];
+        for (let row = first, i = 0; row <= last; row++) if ((k.inside || row < r.r0 || row > r.r1) && !oldRows.has(row) && !edgeRows.has(row)) list[i++] = row;
+      }
+      for (const row of list) {
+        // A row's default style is kept only where it hides a column's.
+        if (plan.style || (plan.style === 0 && sheet.colStyles.size)) sheet.rowStyles.set(row, plan.style);
+        else sheet.rowStyles.delete(row);
+      }
+      for (const [cols, style] of plan.held) sheet.grid.hold(list, cols, style);
+    }
+  };
+}
+
+/** The style the most of a sheet's columns have. */
+function commonStyle(colStyles: Map<number, number>): number {
+  const counts = new Map<number, number>([[0, MAX_COLUMNS - colStyles.size]]);
+  for (const style of colStyles.values()) counts.set(style, (counts.get(style) ?? 0) + 1);
+  let common = 0;
+  for (const [style, n] of counts) if (n > counts.get(common)!) common = style;
+  return common;
 }
 
 /** Moves cells (`move`) and every reference to them, in formulas anywhere in the workbook and in defined names. */
@@ -1161,13 +1368,14 @@ function impliedStyle(book: Workbook, style: number, format: string): number {
 
 /** Puts a value typed or pasted into a cell, giving a General cell the format the typing implied. */
 /** `formats`: styles with a typed value's number format, by the style and format, kept across the cells of one edit. */
-function setValue(book: Workbook, grid: Grid, r: number, c: number, parsed: Exclude<ReturnType<typeof parseInput>, { kind: 'formula' }>, formats?: Map<string, number>): void {
+function setValue(book: Workbook, sheet: Worksheet, r: number, c: number, parsed: Exclude<ReturnType<typeof parseInput>, { kind: 'formula' }>, formats?: Map<string, number>): void {
+  const grid = sheet.grid;
   const column = grid.column(c);
   if (column.formulaAt(r)) column.setFormula(r, null);
-  let style = column.style(r);
+  let style = sheet.styleAt(r, c);
   switch (parsed.kind) {
     case Kind.Empty:
-      grid.set(r, c, style ? Kind.Blank : Kind.Empty, 0, style);
+      sheet.setEmpty(r, c, style);
       return;
     case Kind.Number:
       if (parsed.format) {
@@ -1205,10 +1413,43 @@ function shiftKeys<T>(map: Map<number, T>, at: number, n: number, limit: number,
   return out;
 }
 
-function insertRows(sheet: Worksheet, at: number, n: number): void {
+/** Column styles after an insert or delete. When every column has one (the whole sheet formatted, or rows down to its end), the
+ * new columns have what most have. */
+function shiftColumnStyles(colStyles: Map<number, number>, at: number, n: number): Map<number, number> {
+  const out = shiftKeys(colStyles, at, n, MAX_COLUMNS);
+  if (colStyles.size === MAX_COLUMNS) {
+    const common = commonStyle(colStyles);
+    for (let c = 0; c < MAX_COLUMNS; c++) if (!out.has(c)) out.set(c, common);
+  }
+  return out;
+}
+
+/**
+ * New rows next to one that has less of a look than every column has (the header above rows filled to the sheet's end, whose
+ * fill the columns then hold: `planEmpty`) look like that row, not like the rows below it.
+ */
+function plainRows(book: Workbook, sheet: Worksheet, at: number, n: number): void {
+  const beside = at > 0 ? at - 1 : at + n;
+  const own = sheet.rowStyles.get(beside);
+  if (own === undefined || sheet.colStyles.size < MAX_COLUMNS) return;
+  const less = (style: number, than: number): boolean => {
+    const [a, b] = [book.styles.format(style), book.styles.format(than)];
+    const part = (x: unknown, y: unknown) => !x || JSON.stringify(x) === JSON.stringify(y);
+    return style !== than && part(a.numFmt, b.numFmt) && part(a.font, b.font) && part(a.fill, b.fill) && part(a.border, b.border) && part(a.alignment, b.alignment) && part(a.protection, b.protection);
+  };
+  if (!less(own, commonStyle(sheet.colStyles))) return;
+  for (let row = at; row < at + n; row++) sheet.rowStyles.set(row, own);
+  for (let c = 0; c < sheet.grid.cols; c++) {
+    const style = sheet.styleAt(beside, c);
+    if (style !== own && less(style, sheet.colStyles.get(c) ?? 0)) for (let row = at; row < at + n; row++) sheet.setEmpty(row, c, style);
+  }
+}
+
+function insertRows(book: Workbook, sheet: Worksheet, at: number, n: number): void {
   sheet.grid.insertRows(at, n);
   sheet.rowSizes.insert(at, n);
   sheet.rowStyles = shiftKeys(sheet.rowStyles, at, n, MAX_ROWS);
+  plainRows(book, sheet, at, n);
   sheet.rowOutline = shiftKeys(sheet.rowOutline, at, n, MAX_ROWS);
   sheet.rowAttrs = shiftKeys(sheet.rowAttrs, at, n, MAX_ROWS);
   sheet.cellAttrs = shiftKeys(sheet.cellAttrs, at, n, MAX_ROWS, keyRow, (k, d) => cellKey(keyRow(k) + d, keyCol(k)));
@@ -1233,7 +1474,7 @@ function insertColumns(sheet: Worksheet, at: number, n: number): void {
   sheet.grid.insertColumns(at, n);
   moveFormulaOrigins(sheet.grid, at, n);
   sheet.colSizes.insert(at, n);
-  sheet.colStyles = shiftKeys(sheet.colStyles, at, n, MAX_COLUMNS);
+  sheet.colStyles = shiftColumnStyles(sheet.colStyles, at, n);
   sheet.colOutline = shiftKeys(sheet.colOutline, at, n, MAX_COLUMNS);
   sheet.cellAttrs = shiftKeys(sheet.cellAttrs, at, n, MAX_COLUMNS, keyCol, (k, d) => cellKey(keyRow(k), keyCol(k) + d));
   sheet.merges = sheet.merges.flatMap((m) => (m.c1 < at ? [m] : m.c0 >= at ? [{ ...m, c0: m.c0 + n, c1: m.c1 + n }] : [{ ...m, c1: m.c1 + n }])).filter((m) => m.c1 < MAX_COLUMNS);
@@ -1243,7 +1484,7 @@ function deleteColumns(sheet: Worksheet, at: number, n: number): void {
   sheet.grid.deleteColumns(at, n);
   moveFormulaOrigins(sheet.grid, at + n, -n);
   sheet.colSizes.remove(at, n);
-  sheet.colStyles = shiftKeys(sheet.colStyles, at, -n, MAX_COLUMNS);
+  sheet.colStyles = shiftColumnStyles(sheet.colStyles, at, -n);
   sheet.colOutline = shiftKeys(sheet.colOutline, at, -n, MAX_COLUMNS);
   sheet.cellAttrs = shiftKeys(sheet.cellAttrs, at, -n, MAX_COLUMNS, keyCol, (k, d) => cellKey(keyRow(k), keyCol(k) + d));
   sheet.merges = sheet.merges.flatMap((m) => {
@@ -1255,7 +1496,7 @@ function deleteColumns(sheet: Worksheet, at: number, n: number): void {
 
 /** Formula runs whose first cell's column moved keep pointing at it. */
 function moveFormulaOrigins(grid: Grid, from: number, n: number): void {
-  for (const column of grid.columns) for (const run of column?.formulas ?? []) if (run.originCol >= from) run.originCol += n;
+  for (const column of grid.columns) if (column?.formulas.some((run) => run.originCol >= from)) column.formulas = column.formulas.map((run) => (run.originCol >= from ? { ...run, originCol: run.originCol + n } : run));
 }
 
 // --- Sheets ---

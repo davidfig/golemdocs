@@ -5,7 +5,7 @@
 
 import { child, el, elements, parseXml, serializeXml } from '@golemdocs/docx';
 import type { XmlElement } from '@golemdocs/docx';
-import { charsToPoints, pointsToChars } from '../model/worksheet.ts';
+import { DEFAULT_COLUMN_WIDTH, charsToPoints, pointsToChars } from '../model/worksheet.ts';
 import type { Worksheet } from '../model/worksheet.ts';
 import { cellName, parseCell, parseRange, rangeName } from '../refs.ts';
 import { conditionalElement, readConditional } from '../conditional.ts';
@@ -39,13 +39,19 @@ export function parseAround(prefix: Uint8Array, suffix: Uint8Array): XmlElement 
   return root;
 }
 
+/** The default column width `<sheetFormatPr>` says, in points. */
+function defaultWidth(format: XmlElement): number {
+  const { defaultColWidth, baseColWidth } = format.attrs;
+  if (defaultColWidth) return charsToPoints(+defaultColWidth);
+  return charsToPoints(baseColWidth ? Math.ceil((+baseColWidth * 7 + 5) / 8) * 8 / 7 : DEFAULT_COLUMN_WIDTH);
+}
+
 /** Reads what the model holds from the XML around the cells. */
 export function readAround(sheet: Worksheet, root: XmlElement): void {
   const format = child(root, 'sheetFormatPr');
   if (format) {
     if (format.attrs.defaultRowHeight) sheet.rowSizes.setDefault(+format.attrs.defaultRowHeight);
-    if (format.attrs.defaultColWidth) sheet.colSizes.setDefault(charsToPoints(+format.attrs.defaultColWidth));
-    else if (format.attrs.baseColWidth) sheet.colSizes.setDefault(charsToPoints(Math.ceil((+format.attrs.baseColWidth * 7 + 5) / 8) * 8 / 7));
+    sheet.colSizes.setDefault(defaultWidth(format));
   }
   for (const col of elements(child(root, 'cols') ?? el('x'))) {
     const min = +(col.attrs.min ?? 1) - 1;
@@ -55,10 +61,12 @@ export function readAround(sheet: Worksheet, root: XmlElement): void {
     for (let c = min; c <= max; c++) {
       if (col.attrs.width !== undefined && (col.attrs.customWidth === '1' || col.attrs.customWidth === 'true' || !all)) {
         if (all) {
-          sheet.colSizes.setDefault(charsToPoints(+col.attrs.width));
-          break;
+          if (c === min) sheet.colSizes.setDefault(charsToPoints(+col.attrs.width));
+        } else {
+          const width = charsToPoints(+col.attrs.width);
+          // A column written for its style alone says the default width: that is not a width of its own.
+          if (col.attrs.customWidth || width !== sheet.colSizes.default) sheet.colSizes.set(c, width);
         }
-        sheet.colSizes.set(c, charsToPoints(+col.attrs.width));
       }
       if (col.attrs.hidden === '1' || col.attrs.hidden === 'true') sheet.colSizes.setHidden(c, true);
       if (col.attrs.style && col.attrs.style !== '0') sheet.colStyles.set(c, +col.attrs.style);
@@ -126,6 +134,8 @@ export function writeAround(sheet: Worksheet, root: XmlElement): { head: string;
   set('sheetViews', views);
   const format = child(root, 'sheetFormatPr') ?? el('sheetFormatPr', {});
   format.attrs.defaultRowHeight = String(sheet.rowSizes.default);
+  // A width Excel gave every column in one <col> is the default here: said as one, it is there however <cols> is written.
+  if (sheet.colSizes.default !== defaultWidth(format)) format.attrs.defaultColWidth = String(pointsToChars(sheet.colSizes.default));
   const depth = (map: Map<number, { level: number }>) => Math.max(0, ...[...map.values()].map((o) => o.level));
   if (depth(sheet.rowOutline)) format.attrs.outlineLevelRow = String(depth(sheet.rowOutline));
   else delete format.attrs.outlineLevelRow;

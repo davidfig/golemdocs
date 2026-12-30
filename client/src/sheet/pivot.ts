@@ -11,6 +11,7 @@ import { BLANK } from './formula/values.ts';
 import type { Scalar } from './formula/values.ts';
 import { isWorksheet } from './model/workbook.ts';
 import type { Workbook } from './model/workbook.ts';
+import { cellKey } from './model/worksheet.ts';
 import type { Worksheet } from './model/worksheet.ts';
 import { Kind } from './model/column.ts';
 import { restyle } from './format/styleChange.ts';
@@ -373,22 +374,48 @@ export function refreshPivot(book: Workbook, sheet: Worksheet, index: number): {
       if (kind !== Kind.Empty && kind !== Kind.Blank) return { range: null, message: 'pivotOverlap' };
     }
   }
+  // Where a formatted row and column cross, the cell itself says which came last: read before the cells are emptied. Its
+  // number format is kept only if it is the row's or column's, not one a data field gave it.
+  const looks = new Map<number, number>();
+  if (sheet.rowStyles.size && sheet.colStyles.size) {
+    const crossing = (r: number, c: number) => {
+      const lines = [sheet.rowStyles.get(r), sheet.colStyles.get(c)];
+      if (r < 0 || lines.includes(undefined)) return;
+      const style = sheet.styleAt(r, c);
+      const format = book.styles.format(style);
+      const formats = lines.map((s) => book.styles.format(s!)?.numFmt ?? 0);
+      looks.set(cellKey(r, c), !format || formats.includes(format.numFmt) ? style : book.styles.internFormat({ ...format, numFmt: formats[0] }));
+    };
+    for (let r = old.r0 - above; r <= old.r1; r++) for (let c = old.c0; c <= Math.max(old.c1, old.c0 + 1); c++) crossing(r, c);
+    for (const cell of layout.cells) crossing(at.r0 + cell.row, at.c0 + cell.col);
+  }
+  const lookAt = (r: number, c: number) => looks.get(cellKey(r, c)) ?? sheet.emptyStyle(r, c);
   for (let c = old.c0; c <= Math.max(old.c1, old.c0 + 1); c++) {
     const column = grid.columns[c];
     if (!column) continue;
     for (let r = Math.max(0, old.r0 - above); r <= old.r1; r++) {
       if (column.formulaAt(r)) column.setFormula(r, null);
-      grid.set(r, c, Kind.Empty, 0, 0);
+      sheet.setEmpty(r, c, lookAt(r, c));
     }
   }
   // Values in the data field's own number format, when it has one.
-  const formats = p.dataFields.map((d) => (d.numFmtId ? restyle(book.styles, 0, { numFmt: book.styles.formatCode(d.numFmtId) }, { top: false, bottom: false, left: false, right: false }, null) : 0));
+  const formats = new Map<string, number>();
+  const formatted = (base: number, numFmtId: number): number => {
+    const key = `${base}:${numFmtId}`;
+    let style = formats.get(key);
+    if (style === undefined) formats.set(key, (style = restyle(book.styles, base, { numFmt: book.styles.formatCode(numFmtId) }, { top: false, bottom: false, left: false, right: false }, null)));
+    return style;
+  };
   for (const cell of layout.cells) {
     const r = at.r0 + cell.row;
     const c = at.c0 + cell.col;
     if (r < 0) continue;
-    if (typeof cell.value === 'number') grid.set(r, c, Kind.Number, cell.value, formats[cell.data ?? 0] ?? 0);
-    else grid.set(r, c, Kind.String, book.strings.add(cell.value), 0);
+    // Each takes its column's or row's look, and its data field's number format.
+    const base = lookAt(r, c);
+    const numFmtId = typeof cell.value === 'number' ? p.dataFields[cell.data ?? 0]?.numFmtId : 0;
+    const style = numFmtId ? formatted(base, numFmtId) : base;
+    if (typeof cell.value === 'number') grid.set(r, c, Kind.Number, cell.value, style);
+    else grid.set(r, c, Kind.String, book.strings.add(cell.value), style);
   }
   const fields = p.fields.map((f, i) => ({ ...f, items: layout.items[i] ?? f.items }));
   const cache = { ...p.cache, fields: p.cache.fields.map((f, i) => ({ ...f, shared: layout.shared[i], summary: layout.summaries[i] })) };

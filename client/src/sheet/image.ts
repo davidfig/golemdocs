@@ -20,7 +20,6 @@ import { OpcPackage } from '@golemdocs/docx';
 import { Image, ImageWriter, openImage } from '../image/container.ts';
 import type { Fingerprint } from '../image/container.ts';
 import { Chunk, Column, MAX_COLUMNS, MAX_ROWS } from './model/column.ts';
-import type { FormulaRun } from './model/column.ts';
 import { Sizes } from './model/sizes.ts';
 import { StringPool } from './model/strings.ts';
 import { StyleTable } from './model/styles.ts';
@@ -31,7 +30,7 @@ import { Worksheet } from './model/worksheet.ts';
 import type { CellRange, Pane, SheetState } from './model/worksheet.ts';
 
 export const KIND = 'sheet';
-export const SCHEMA = 3;
+export const SCHEMA = 4;
 
 /** Fields per chunk in the chunk table. */
 const FIELDS = 9;
@@ -43,7 +42,7 @@ interface SheetJson {
   kind?: 'chartsheet' | 'dialogsheet' | 'macrosheet';
   rows: number;
   cols: number;
-  formulas: [number, FormulaRun[]][];
+  formulas: [number, Column['formulas']][];
   rowStyles: [number, number][];
   colStyles: [number, number][];
   rowOutline: [number, { level: number; collapsed: boolean }][];
@@ -97,16 +96,20 @@ export function workbookImage(book: Workbook, source: Fingerprint): Uint8Array {
   const table: number[] = [];
   const parts = { rows: [] as Uint16Array[], kinds: [] as Uint8Array[], values: [] as Float64Array[], styles: [] as Uint32Array[] };
   const at = { rows: 0, kinds: 0, values: 0, styles: 0 };
+  // Columns alike share chunks (a look held down many of them): each is written once.
+  const written = new Map<Chunk, [number, number, number, number]>();
   const sheets: SheetJson[] = book.sheets.map((sheet, s) => {
     if (!isWorksheet(sheet)) return { ...emptySheet(sheet), kind: sheet.kind };
-    const formulas: [number, FormulaRun[]][] = [];
+    const formulas: [number, Column['formulas']][] = [];
     sheet.grid.columns.forEach((column, c) => {
       if (!column) return;
       if (column.formulas.length) formulas.push([c, column.formulas]);
       for (const { chunk } of column.chunks()) {
         const length = chunk.dense ? chunk.count : chunk.n;
-        table.push(s, c, chunk.count, chunk.n, chunk.dense ? 1 : 0, at.rows, at.kinds, at.values, at.styles);
-        if (!chunk.n) continue;
+        const known = written.get(chunk);
+        table.push(s, c, chunk.count, chunk.n, chunk.dense ? 1 : 0, ...(known ?? [at.rows, at.kinds, at.values, at.styles]));
+        if (!chunk.n || known) continue;
+        written.set(chunk, [at.rows, at.kinds, at.values, at.styles]);
         if (!chunk.dense) {
           parts.rows.push(chunk.rows!.subarray(0, length));
           at.rows += length;

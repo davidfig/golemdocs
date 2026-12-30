@@ -42,7 +42,7 @@ export function goalSeek(engine: Engine, sheet: Worksheet, sheetIndex: number, t
   if (column?.formulaAt(changing.row)) return { found: false, value: 0, result: null, message: 'goalSeekChanging' };
   const kind = column?.kind(changing.row) ?? Kind.Empty;
   const raw = column?.value(changing.row) ?? 0;
-  const style = column?.style(changing.row) ?? sheet.rowStyles.get(changing.row) ?? sheet.colStyles.get(changing.col) ?? 0;
+  const style = sheet.styleAt(changing.row, changing.col);
   const box = { sheet: sheetIndex, r0: changing.row, c0: changing.col, r1: changing.row, c1: changing.col };
   let tries = 0;
   let best = { x: kind === Kind.Number ? raw : 0, f: NaN };

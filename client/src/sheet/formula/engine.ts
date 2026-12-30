@@ -434,8 +434,9 @@ export class Engine implements Host {
 
   /** Empties the cells an earlier spill filled that a new one (or none) no longer does. */
   private clearSpill(old: Spill, keep: RangeRef | null): void {
-    const grid = this.worksheet(old.sheet)?.grid;
-    if (!grid || old.blocked) return;
+    const sheet = this.worksheet(old.sheet);
+    if (!sheet || old.blocked) return;
+    const { grid } = sheet;
     const anchor = cellKeyOf(old.sheet, old.row, old.col);
     for (let r = old.range.r0; r <= old.range.r1; r++) {
       for (let c = old.range.c0; c <= old.range.c1; c++) {
@@ -444,11 +445,7 @@ export class Engine implements Host {
         const k = cellKeyOf(old.sheet, r, c);
         if (this.spilledBy.get(k) !== anchor) continue;
         this.spilledBy.delete(k);
-        const column = grid.columns[c];
-        if (column) {
-          const style = column.style(r);
-          column.set(r, style ? Kind.Blank : Kind.Empty, 0, style);
-        }
+        if (grid.columns[c]) sheet.setEmpty(r, c, sheet.styleAt(r, c));
       }
     }
     this.changedDuring.push({ sheet: old.sheet, r0: old.range.r0, c0: old.range.c0, r1: old.range.r1, c1: old.range.c1 });
@@ -463,9 +460,9 @@ export class Engine implements Host {
 
   /** Stores a value as the grid holds it (a blank result is 0, as Excel shows it). Data tables store theirs so too. */
   write(sheet: number, row: number, col: number, v: Scalar): void {
-    const grid = this.worksheet(sheet)!.grid;
-    const column = grid.column(col);
-    const style = column.style(row);
+    const target = this.worksheet(sheet)!;
+    const { grid } = target;
+    const style = target.styleAt(row, col);
     if (typeof v === 'number') grid.set(row, col, Kind.Number, v, style);
     else if (typeof v === 'string') grid.set(row, col, Kind.String, this.intern(v), style);
     else if (typeof v === 'boolean') grid.set(row, col, Kind.Boolean, v ? 1 : 0, style);

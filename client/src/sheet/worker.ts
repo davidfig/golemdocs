@@ -17,6 +17,7 @@ import { parseRange, rangeName } from './refs.ts';
 import { quoteSheet } from './formula/move.ts';
 import type { CellRange } from './model/worksheet.ts';
 import { currentRegion } from './edit.ts';
+import { usedExtent } from './region.ts';
 import { chartScene } from './charts/scene.ts';
 import { sparklineScene } from './charts/sparklineScene.ts';
 import { tableFilter } from './tables.ts';
@@ -106,8 +107,7 @@ export function info(b: Workbook): BookInfo {
         name: sheet.name,
         state: sheet.state,
         grid: true,
-        rows: sheet.grid.rows,
-        cols: sheet.grid.cols,
+        ...usedExtent(b, sheet),
         rowSizes: sheet.rowSizes.state(),
         colSizes: sheet.colSizes.state(),
         pane: sheet.pane,
@@ -124,7 +124,7 @@ export function info(b: Workbook): BookInfo {
         pivotButtons: sheet.pivots.length
           ? sheet.pivots.flatMap((p, pivot) => {
               const look = pivotLookOf(b, p);
-              return look ? pivotButtons(p, look).map((x) => ({ ...x, pivot, style: cellStyleAt(sheet, x.row, x.col), fields: x.fields.map((field) => ({ field, name: p.cache.fields[field]?.name ?? '' })) })) : [];
+              return look ? pivotButtons(p, look).map((x) => ({ ...x, pivot, style: sheet.styleAt(x.row, x.col), fields: x.fields.map((field) => ({ field, name: p.cache.fields[field]?.name ?? '' })) })) : [];
             })
           : undefined,
         protection: isProtected(sheet.protection) ? { password: hasPassword(sheet.protection) } : undefined,
@@ -274,15 +274,8 @@ async function recalculate(sheet: number, changed: Changed): Promise<void> {
 function headerStyles(sheet: Worksheet, range: CellRange): [number, number][] {
   const out: [number, number][] = [];
   const row = range.r0;
-  for (let col = range.c0; col <= Math.min(range.c1, range.c0 + 4096); col++) out.push([col, cellStyleAt(sheet, row, col)]);
+  for (let col = range.c0; col <= Math.min(range.c1, range.c0 + 4096); col++) out.push([col, sheet.styleAt(row, col)]);
   return out;
-}
-
-/** The style a cell is drawn with: its own, or its row's or column's when it is empty. */
-function cellStyleAt(sheet: Worksheet, row: number, col: number): number {
-  const column = sheet.grid.columns[col];
-  const kind = column?.kind(row) ?? Kind.Empty;
-  return kind === Kind.Empty ? (sheet.rowStyles.get(row) ?? sheet.colStyles.get(col) ?? 0) : (column?.style(row) ?? 0);
 }
 
 function cellContent(sheet: Worksheet, row: number, col: number): CellContent {
@@ -292,8 +285,7 @@ function cellContent(sheet: Worksheet, row: number, col: number): CellContent {
   const style = column?.style(row) ?? 0;
   const run = column?.formulaAt(row);
   const display = displayText(book!, kind, value, style, 255).text;
-  const shown = kind === Kind.Empty ? (sheet.rowStyles.get(row) ?? sheet.colStyles.get(col) ?? 0) : style;
-  const cellLook = look(book!.styles, book!.theme, shown);
+  const cellLook = look(book!.styles, book!.theme, sheet.styleAt(row, col));
   const locked = isProtected(sheet.protection) && lockedCell(book!, sheet, row, col) && { locked: true };
   const number = kind === Kind.Number && { number: value };
   if (run) {
@@ -308,7 +300,7 @@ function cellContent(sheet: Worksheet, row: number, col: number): CellContent {
 
 /** Where Ctrl+arrow goes from a cell: the edge of the block of filled cells it is in, or the next filled cell, or the sheet's edge. */
 function jump(sheet: Worksheet, row: number, col: number, dRow: number, dCol: number): { row: number; col: number } {
-  const filled = (r: number, c: number) => r >= 0 && c >= 0 && r < MAX_ROWS && c < MAX_COLUMNS && (sheet.grid.columns[c]?.kind(r) ?? Kind.Empty) !== Kind.Empty;
+  const filled = (r: number, c: number) => r >= 0 && c >= 0 && r < MAX_ROWS && c < MAX_COLUMNS && sheet.grid.filled(r, c);
   const limitRow = dRow > 0 ? MAX_ROWS - 1 : 0;
   const limitCol = dCol > 0 ? MAX_COLUMNS - 1 : 0;
   let r = row;

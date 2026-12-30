@@ -77,7 +77,9 @@ styles in a range, not on its cells.
    engine. A rule that matches lays its differential format on top; colour scales and data bars need the range's minimum,
    maximum or percentiles, computed once per rule and kept until a value in the range changes.
 4. **Empty cells** take the row's style if the row has one (`<row s customFormat>`), else the column's (`<col style>`), else
-   the default. A whole column or row formatted in Excel is one entry, not a million cells.
+   the default. A whole column or row formatted in Excel is one entry, not a million cells. A cell filled later takes that
+   style as its own (`Worksheet.styleAt`, which everything that fills a cell asks). One emptied is held only if it looks
+   different from its row or column (`Worksheet.setEmpty`): a plain cell in a formatted column is `Blank` with style 0.
 
 **The style table** (one per workbook, in the worker):
 
@@ -102,6 +104,27 @@ room (a checkerboard).
 memoised as `(oldStyle, command) → newStyle`. A range with three distinct styles costs three lookups and a rewrite of the
 runs. Undo keeps the old runs (copy-on-write chunks). Formatting a whole column or row sets the column's or row's style and
 maps the cells already in it, as Excel does.
+
+**Where a formatted row and column cross, the later one wins.** A file has no field for which came last (the row always
+beats the column), so `planEmpty` (`edit.ts`) holds the crossing cell with its look wherever the row's style would show
+the wrong one, as Excel does. The rule it keeps: after a format, every empty cell looks like the change made to what it
+looked like before. The same looks can be said in more than one way (rows 2 to the end filled are a million rows with a
+style, or every column with one and row 1 without), so it works out the looks for the few kinds of rows and columns there
+are and picks a way with few cells. It is all worked out before anything changes. Where even the cheapest way holds over
+`MAX_HELD` cells (half a million rows across a hundred columns of different formats), the format is refused whole; Clear All
+then still clears the contents. A cell never gets a look nobody gave it. Columns that look alike share the chunks held down
+them (`Column.changeChunks`), in memory, in undo and in the memory image; only the saved file says each cell. A large box
+cleared in formatted columns works the same way. A row inserted beside one with less of a look than every column has (the
+header above rows filled to the end) looks like that row (`plainRows`).
+
+**Undo of a format** keeps only the columns it changed or made (`onlyChanged`), by place and never by `Column` object: undo
+and redo may have put another there since. Snapshots share a column's chunks and its list of formulas, so neither is ever
+changed in place: an edit puts a new list, and new runs, in `Column.formulas`.
+
+**A cell held only for its look is not data.** `Grid.rows` and `Grid.cols` count it (the file must hold it); whatever reads
+contents asks `Grid.filled` or `Grid.filledExtent` instead (copy, CSV, live blocks, a sort's or table's block, Ctrl+arrow,
+text running over). Printing and the sheet's size on screen use `usedExtent` (`sheet/region.ts`): values, and empty cells
+with a fill or border that their row or column does not have.
 
 **Text inside a cell** with mixed formatting (one word bold) is a rich string: the string pool entry carries runs (offset,
 font part id), as in `sharedStrings.xml`. Plain strings carry nothing.
@@ -645,7 +668,7 @@ categories, with a sample of the active cell (`CellContent.number`); `format/for
 en-US code and reads a code back into them (codes from files are normalized first, so `\$#,##0.00` and `[$€-407]` are
 recognized), and a code its choices cannot make is Custom, kept as written. A change is one `format` edit (`format/styleChange.ts`: `restyle` makes the
 style a cell's style becomes, interned, so most cells share a few); whole columns and rows change the column's or row's own
-style and the cells in it that hold something, never a million empty cells. Sort (`sort` edit, `sortRegion` in `sheet/region.ts`: a whole-column
+style and the cells in it that hold something, never a million empty cells (and the cells where formatted rows and columns cross; see 1a). Sort (`sort` edit, `sortRegion` in `sheet/region.ts`: a whole-column
 selection grows sideways to its block, and protection and live ranges are checked over that block; Excel's
 order and header guess; formulas move with their rows, their relative references as if copied). Replace and Replace All in
 the find bar (`replace` edit: the contents as typed, entered again as if typed). Double-clicking a column header's edge

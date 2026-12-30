@@ -132,6 +132,58 @@ test('cells are formatted with the app’s formatting commands and Format › Nu
   await expect.poll(async () => (await state(page)).content.display).toBe('$0.25');
 });
 
+test('a format on a whole column or row is kept for cells filled later, the later one wins where they cross, and it is saved', async ({ app, page }) => {
+  await open(app, page);
+  const go = async (row: number, col: number) => {
+    await clickCell(page, row, col);
+    await expect.poll(async () => (await state(page)).active).toEqual({ row, col });
+  };
+  // The column, by its header, then currency; an empty column, so nothing in it holds the format.
+  const header = await page.evaluate(() => {
+    const e = (window as unknown as { sheetEditor: { columnEdge(c: number): { y: number }; pointOf(r: number, c: number): { x: number } } }).sheetEditor;
+    return { x: e.pointOf(0, 6).x, y: e.columnEdge(6).y };
+  });
+  const canvas = (await page.locator('#canvas').boundingBox())!;
+  await page.mouse.click(canvas.x + header.x, canvas.y + header.y);
+  await expect.poll(async () => (await state(page)).active).toEqual({ row: 0, col: 6 });
+  await app.menu('Format', 'Number Format', 'Currency');
+  await go(8, 6);
+  await page.keyboard.type('1234.5');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await state(page)).content.display).toBe('$1,234.50');
+  // Bold on a whole row (Shift+Space): the toolbar shows it on an empty cell of the row, and the crossing cell has both.
+  await clickCell(page, 12, 5);
+  await page.keyboard.press('Shift+Space');
+  await page.keyboard.press(`${MOD}+b`);
+  await go(12, 7);
+  await expect(page.getByRole('button', { name: 'Bold' }).first()).toHaveAttribute('aria-pressed', 'true');
+  await go(12, 6);
+  await page.keyboard.type('5');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await state(page)).content).toMatchObject({ display: '$5.00', look: { bold: true } });
+  // The value undone and done again keeps the format.
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(async () => (await state(page)).content.input).toBe('');
+  await page.keyboard.press(`${MOD}+Shift+z`);
+  await expect.poll(async () => (await state(page)).content.display).toBe('$5.00');
+
+  const file = await app.download(() => app.menu('File', 'Download'));
+  const xml = readZip(file.bytes).find((p) => p.name === 'xl/worksheets/sheet1.xml')!.bytes.toString('utf8');
+  expect(xml).toMatch(/<col min="7" max="7" [^>]*style="\d+"/);
+  expect(xml).toMatch(/<row r="13" s="\d+" customFormat="1"/);
+  await app.goto('?doc=welcome');
+  await dropFile(page, { name: 'again.xlsx', buffer: Buffer.from(file.bytes), mimeType: 'application/octet-stream' });
+  await waitForOpen(app, 'again.xlsx');
+  await expect.poll(async () => (await state(page)).loaded, { timeout: 20_000 }).toBe(true);
+  await go(16, 6);
+  await page.keyboard.type('7');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await state(page)).content.display).toBe('$7.00');
+});
+
 test('Format › Format Cells sets a number format from its categories, and right-clicking a column header offers the number formats', async ({ app, page }) => {
   await open(app, page);
   await clickCell(page, 1, 5);

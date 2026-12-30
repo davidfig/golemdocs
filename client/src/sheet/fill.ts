@@ -97,7 +97,7 @@ export function fillRange(book: Workbook, sheet: Worksheet, source: CellRange, t
       cells.push({
         kind: column?.kind(row) ?? Kind.Empty,
         value: column?.value(row) ?? 0,
-        style: column?.style(row) ?? 0,
+        style: sheet.styleAt(row, col),
         formula: run ? { run, text: row === run.originRow && col === run.originCol ? run.text : shiftFormula(run.text, row - run.originRow, col - run.originCol) } : null,
       });
     }
@@ -121,9 +121,8 @@ export function fillRange(book: Workbook, sheet: Worksheet, source: CellRange, t
         else runs.push({ text, first: row, last: row, originRow: row, originCol: col, kind: 'normal', shared: -1, ...(cell.formula.run.dynamic && { dynamic: true }) });
         placed.set(col, runs);
         grid.set(row, col, Kind.Blank, 0, cell.style);
-      } else {
-        grid.set(row, col, cell.kind === Kind.Empty && cell.style ? Kind.Blank : cell.kind, cell.value, cell.style);
-      }
+      } else if (cell.kind === Kind.Empty) sheet.setEmpty(row, col, cell.style);
+      else grid.set(row, col, cell.kind, cell.value, cell.style);
     }
     // The filled cells' old formulas go; the new ones come in.
     const columns = down ? [line] : range.length ? Array.from({ length: range[1] - range[0] + 1 }, (_, k) => range[0] + k).filter((c) => c < span[0] || c > span[1]) : [];

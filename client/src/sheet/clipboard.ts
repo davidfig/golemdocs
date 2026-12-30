@@ -13,8 +13,9 @@ export const MAX_COPY_CELLS = 2_000_000;
 const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export function copyRange(book: Workbook, sheet: Worksheet, range: CellRange): { text: string; html: string } {
-  const r1 = Math.min(range.r1, Math.max(range.r0, sheet.grid.rows - 1), MAX_ROWS - 1);
-  const c1 = Math.min(range.c1, Math.max(range.c0, sheet.grid.cols - 1), MAX_COLUMNS - 1);
+  const filled = sheet.grid.filledExtent();
+  const r1 = Math.min(range.r1, Math.max(range.r0, filled.rows - 1), MAX_ROWS - 1);
+  const c1 = Math.min(range.c1, Math.max(range.c0, filled.cols - 1), MAX_COLUMNS - 1);
   if ((r1 - range.r0 + 1) * (c1 - range.c0 + 1) > MAX_COPY_CELLS) throw new Error('tooManyToCopy');
   const rows: string[][] = Array.from({ length: r1 - range.r0 + 1 }, () => Array<string>(c1 - range.c0 + 1).fill(''));
   for (let c = range.c0; c <= c1; c++) {

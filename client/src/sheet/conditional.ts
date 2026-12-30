@@ -335,9 +335,10 @@ export class ConditionalPainter {
     if (s) return s;
     const numbers: number[] = [];
     const counts = new Map<string, number>();
+    const filled = this.sheet.grid.filledExtent();
     for (const r of format.ranges) {
-      for (let row = r.r0; row <= Math.min(r.r1, this.sheet.grid.rows - 1); row++) {
-        for (let col = r.c0; col <= Math.min(r.c1, this.sheet.grid.cols - 1); col++) {
+      for (let row = r.r0; row <= Math.min(r.r1, filled.rows - 1); row++) {
+        for (let col = r.c0; col <= Math.min(r.c1, filled.cols - 1); col++) {
           const v = this.engine.value(this.sheetIndex, row, col);
           if (typeof v === 'number') numbers.push(v);
           if (v !== BLANK) counts.set(valueKey(v), (counts.get(valueKey(v)) ?? 0) + 1);

@@ -8,7 +8,7 @@ import { el, elements } from '@golemdocs/docx';
 import type { XmlElement } from '@golemdocs/docx';
 import type { DefinedName, Workbook } from './model/workbook.ts';
 import type { CellRange, Worksheet } from './model/worksheet.ts';
-import { Kind } from './model/column.ts';
+import { usedExtent } from './region.ts';
 import { parseRange, rangeName } from './refs.ts';
 
 /** Paper sizes in points (width, height), by Excel's `paperSize` numbers (the common ones; others print on Letter). */
@@ -211,21 +211,10 @@ export interface PrintLayout {
 }
 
 /** The cells in use: the last row and column with a value (or a fill or border: a formatted empty cell prints too). */
-function usedRange(sheet: Worksheet): CellRange | null {
-  const grid = sheet.grid;
-  let r1 = -1;
-  let c1 = -1;
-  let r0 = Infinity;
-  let c0 = Infinity;
-  for (let c = 0; c < grid.cols; c++) {
-    grid.columns[c]?.forEach(0, grid.rows, (row, kind) => {
-      if (kind === Kind.Empty) return;
-      r0 = Math.min(r0, row);
-      c0 = Math.min(c0, c);
-      r1 = Math.max(r1, row);
-      c1 = Math.max(c1, c);
-    });
-  }
+function usedRange(book: Workbook, sheet: Worksheet): CellRange | null {
+  const used = usedExtent(book, sheet);
+  let r1 = used.rows - 1;
+  let c1 = used.cols - 1;
   // Charts, pictures and shapes print too: the cells they reach count as in use.
   for (const chart of [...sheet.charts, ...sheet.drawings]) {
     const { from, to, size } = chart.anchor;
@@ -266,7 +255,7 @@ export function printLayout(book: Workbook, sheet: Worksheet, index: number, set
   const [pw, ph] = PAPER[setup.paperSize] ?? PAPER[1];
   const [width, height] = setup.orientation === 'landscape' ? [ph, pw] : [pw, ph];
   const names = printNames(book.names, index);
-  const area = names.area ?? usedRange(sheet);
+  const area = names.area ?? usedRange(book, sheet);
   const empty: PrintLayout = { width, height, scale: 1, pages: [], titleRows: names.titleRows, titleCols: names.titleCols, setup };
   if (!area) return empty;
   const m = setup.margins;

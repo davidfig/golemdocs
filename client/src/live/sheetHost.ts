@@ -88,9 +88,9 @@ function blockedAt(book: Workbook, sheetIndex: number, sheet: Worksheet, self: S
  * either are taken out, since the cells are the source's now. */
 function fill(book: Workbook, sheet: Worksheet, old: CellRange, next: CellRange, rows: string[][], values?: (LiveNumber | null)[][]): void {
   const { r0, c0 } = next;
-  const styleAt = (r: number, c: number): number => sheet.grid.columns[c]?.style(r) ?? 0;
+  const styleAt = (r: number, c: number): number => sheet.styleAt(r, c);
   // What the old result filled and the new one does not is cleared (its formatting stays, as Excel's Clear Contents).
-  for (let r = old.r0; r <= old.r1; r++) for (let c = old.c0; c <= old.c1; c++) if (r > next.r1 || c > next.c1) sheet.grid.set(r, c, Kind.Empty, 0, styleAt(r, c));
+  for (let r = old.r0; r <= old.r1; r++) for (let c = old.c0; c <= old.c1; c++) if (r > next.r1 || c > next.c1) sheet.setEmpty(r, c, styleAt(r, c));
   for (const x of [old, next]) for (let c = x.c0; c <= x.c1; c++) if (sheet.grid.columns[c]?.formulas.length) sheet.grid.columns[c]!.setFormulas(x.r0, x.r1, null);
   for (let r = next.r0; r <= next.r1; r++) {
     for (let c = next.c0; c <= next.c1; c++) {
@@ -99,7 +99,7 @@ function fill(book: Workbook, sheet: Worksheet, old: CellRange, next: CellRange,
       const value = values?.[r - r0]?.[c - c0];
       const number = numberOf(text);
       if (value) sheet.grid.set(r, c, Kind.Number, value.n, withFormat(book, styleAt(r, c), value.format));
-      else if (!text) sheet.grid.set(r, c, Kind.Empty, 0, styleAt(r, c));
+      else if (!text) sheet.setEmpty(r, c, styleAt(r, c));
       else if (number !== null) sheet.grid.set(r, c, Kind.Number, number, styleAt(r, c));
       else sheet.grid.set(r, c, Kind.String, book.strings.add(text), styleAt(r, c));
     }

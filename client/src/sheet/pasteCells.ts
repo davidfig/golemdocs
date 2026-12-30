@@ -40,7 +40,7 @@ export function pasteCells(book: Workbook, fromSheet: number, source: CellRange,
       row.push({
         kind: column?.kind(r) ?? Kind.Empty,
         value: column?.value(r) ?? 0,
-        style: column?.style(r) ?? 0,
+        style: from.styleAt(r, c),
         formula: run ? { text: r === run.originRow && c === run.originCol ? run.text : shiftFormula(run.text, r - run.originRow, c - run.originCol), dynamic: !!run.dynamic } : null,
       });
     }
@@ -49,15 +49,18 @@ export function pasteCells(book: Workbook, fromSheet: number, source: CellRange,
   const range = pasteTarget(source, at, transpose);
   const grid = target.grid;
   const placed = new Map<number, FormulaRun[]>();
+  if (!transpose && (what === 'all' || what === 'formats')) pasteWholeStyles(from, source, target, range);
   for (let r = range.r0; r <= range.r1; r++) {
     for (let c = range.c0; c <= range.c1; c++) {
       const i = transpose ? c - range.c0 : r - range.r0;
       const j = transpose ? r - range.r0 : c - range.c0;
       const cell = cells[i][j];
-      const column = grid.column(c);
-      const style = what === 'values' || what === 'formulas' ? column.style(r) : cell.style;
+      const style = what === 'values' || what === 'formulas' ? target.styleAt(r, c) : cell.style;
       if (what === 'formats') {
-        grid.set(r, c, column.kind(r) === Kind.Empty && style ? Kind.Blank : column.kind(r), column.value(r), style);
+        const column = grid.columns[c];
+        const kind = column?.kind(r) ?? Kind.Empty;
+        if (kind === Kind.Empty) target.setEmpty(r, c, style);
+        else grid.set(r, c, kind, column!.value(r), style);
         continue;
       }
       const formula = what !== 'values' && cell.formula;
@@ -68,17 +71,31 @@ export function pasteCells(book: Workbook, fromSheet: number, source: CellRange,
         runs.push({ text, first: r, last: r, originRow: r, originCol: c, kind: 'normal', shared: -1, ...(formula.dynamic && { dynamic: true }) });
         placed.set(c, runs);
       }
-      const kind = cell.kind === Kind.Empty && style ? Kind.Blank : cell.kind;
-      grid.set(r, c, kind, cell.value, style);
+      if (cell.kind === Kind.Empty && !formula) target.setEmpty(r, c, style);
+      else grid.set(r, c, cell.kind === Kind.Empty ? Kind.Blank : cell.kind, cell.value, style);
     }
   }
   if (what !== 'formats') {
     for (let c = range.c0; c <= range.c1; c++) {
-      const column = grid.column(c);
-      column.setFormulas(range.r0, range.r1, null);
       const runs = placed.get(c);
+      const column = grid.columns[c];
+      if (!column) continue;
+      column.setFormulas(range.r0, range.r1, null);
       if (runs) column.formulas = joinRuns([...column.formulas, ...runs].sort((a, b) => a.first - b.first));
     }
   }
   return range;
+}
+
+/** Whole columns (or rows) pasted with their looks bring the columns' (rows') own styles, so their empty cells need none. */
+function pasteWholeStyles(from: Worksheet, source: CellRange, target: Worksheet, range: CellRange): void {
+  const whole = (r: CellRange, rows: boolean) => (rows ? r.c0 === 0 && r.c1 >= MAX_COLUMNS - 1 : r.r0 === 0 && r.r1 >= MAX_ROWS - 1);
+  for (const rows of [false, true]) {
+    if (!whole(source, rows) || !whole(range, rows)) continue;
+    const [read, write] = rows ? [from.rowStyles, target.rowStyles] : [from.colStyles, target.colStyles];
+    const [first, to, last] = rows ? [source.r0, range.r0, range.r1] : [source.c0, range.c0, range.c1];
+    // Read before writing: the source and the target may overlap.
+    const styles = Array.from({ length: last - to + 1 }, (_, i) => read.get(first + i));
+    styles.forEach((style, i) => (style === undefined ? write.delete(to + i) : write.set(to + i, style)));
+  }
 }

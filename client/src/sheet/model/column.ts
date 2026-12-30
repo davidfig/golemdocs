@@ -233,7 +233,17 @@ export interface FormulaRun {
 
 export interface ColumnState {
   segments: Chunk[];
-  formulas: FormulaRun[];
+  formulas: readonly Readonly<FormulaRun>[];
+}
+
+/** What a change made of each chunk, by the chunk and where it starts (`Column.changeChunks`). */
+export type ChangedChunks = Map<Chunk, Map<number, Chunk>>;
+
+/** Whether two states of a column hold the same cells and formulas (what an edit leaves alone keeps its chunks and runs). */
+export function sameState(a: ColumnState | null, b: ColumnState | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.segments.length !== b.segments.length || a.formulas.length !== b.formulas.length) return false;
+  return a.segments.every((chunk, i) => chunk === b.segments[i]) && (a.formulas === b.formulas || a.formulas.every((run, i) => run === b.formulas[i]));
 }
 
 export class Column {
@@ -243,7 +253,12 @@ export class Column {
   private starts: Int32Array | null = null;
   /** The segment found last: reading and drawing go row by row. */
   private hint = 0;
-  formulas: FormulaRun[] = [];
+  /** The last snapshot, while nothing has changed since: a column no edit touches costs undo a reference. */
+  private saved: ColumnState | null = null;
+  /** Counts the changes of its cells, for what is worked out from them and kept (`usedExtent`). */
+  changes = 0;
+  /** The formulas, in order. Shared with undo's snapshots, so a change puts a new list (and new runs) here, never changes one. */
+  formulas: readonly Readonly<FormulaRun>[] = [];
 
   constructor(segments?: Chunk[]) {
     this.segments = segments ?? Array.from({ length: MAX_ROWS / CHUNK_ROWS }, () => EMPTY);
@@ -296,11 +311,68 @@ export class Column {
   set(row: number, kind: Kind, value: number, style: number): void {
     const s = this.locate(row);
     let chunk = this.segments[s];
+    this.saved = null;
+    this.changes++;
     if (chunk.frozen || chunk === EMPTY) {
       if (kind === Kind.Empty && chunk.find(row - this.starts![s]) < 0) return;
       chunk = this.segments[s] = chunk === EMPTY ? new Chunk(chunk.count) : chunk.clone();
     }
     chunk.set(row - this.starts![s], kind, value, style);
+  }
+
+  /**
+   * Puts in place of each chunk with rows in [r0, r1) what `change` makes of it (itself, when nothing changes). Columns that
+   * are alike share their chunks: the same chunk at the same place is changed once and shared again (`done`, one for each
+   * change), so a look held down thirty columns takes the memory of one.
+   */
+  private changeChunks(r0: number, r1: number, done: ChangedChunks, change: (chunk: Chunk, start: number) => Chunk): void {
+    const starts = this.index();
+    for (let s = this.locate(r0); s < this.segments.length && starts[s] < r1; s++) {
+      const chunk = this.segments[s];
+      let at = done.get(chunk);
+      if (!at) done.set(chunk, (at = new Map()));
+      let next = at.get(starts[s]);
+      if (!next) at.set(starts[s], (next = change(chunk, starts[s])));
+      if (next === chunk) continue;
+      next.frozen = true;
+      this.segments[s] = next;
+      this.saved = null;
+      this.changes++;
+    }
+  }
+
+  /** Gives each cell in rows [r0, r1) the style `of` says. */
+  restyle(r0: number, r1: number, done: ChangedChunks, of: (row: number, kind: Kind, value: number, style: number) => number): void {
+    this.changeChunks(r0, r1, done, (chunk, start) => {
+      let next = chunk;
+      chunk.forEach(Math.max(0, r0 - start), Math.min(chunk.count, r1 - start), (o, kind, value, style) => {
+        const to = of(start + o, kind, value, style);
+        if (to === style) return;
+        if (next === chunk) next = chunk.clone();
+        next.set(o, kind, value, to);
+      });
+      return next;
+    });
+  }
+
+  /** Holds the empty ones of these rows' cells (ascending) with a style. */
+  hold(rows: Int32Array, style: number, done: ChangedChunks): void {
+    this.changeChunks(rows[0], rows[rows.length - 1] + 1, done, (chunk, start) => {
+      let lo = 0;
+      let hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (rows[mid] < start) lo = mid + 1;
+        else hi = mid;
+      }
+      let next = chunk;
+      for (let i = lo; i < rows.length && rows[i] < start + chunk.count; i++) {
+        if (chunk.find(rows[i] - start) >= 0) continue;
+        if (next === chunk) next = chunk.clone();
+        next.set(rows[i] - start, Kind.Blank, 0, style);
+      }
+      return next;
+    });
   }
 
   /** Calls `fn` for each cell in rows [r0, r1), in order. */
@@ -321,21 +393,25 @@ export class Column {
     for (let s = this.locate(r0); s < this.segments.length && starts[s] < r1; s++) yield { chunk: this.segments[s], start: starts[s] };
   }
 
-  /** One past the last row holding a cell (0 when empty). */
-  extent(): number {
+  /** One past the last row holding a cell (one that `counts`, when given); 0 when there is none. */
+  extent(counts?: (row: number, kind: Kind, style: number) => boolean): number {
     const starts = this.index();
     for (let s = this.segments.length - 1; s >= 0; s--) {
-      const chunk = this.segments[s];
-      if (chunk.n === 0) continue;
-      let last = -1;
-      chunk.forEach(0, chunk.count, (o) => (last = o));
-      return starts[s] + last + 1;
+      const { n, rows, kinds, styles } = this.segments[s];
+      if (n === 0) continue;
+      for (let i = (rows ? n : kinds.length) - 1; i >= 0; i--) {
+        if (kinds[i] === Kind.Empty) continue;
+        const row = starts[s] + (rows ? rows[i] : i);
+        if (!counts || counts(row, kinds[i] as Kind, styles[i])) return row + 1;
+      }
     }
     return 0;
   }
 
   /** Inserts `n` empty rows at `at`; the last `n` rows of the sheet fall off. */
   insertRows(at: number, n: number): void {
+    this.saved = null;
+    this.changes++;
     const [head, tail] = this.cut(at);
     const added: Chunk[] = [];
     for (let left = n; left > 0; left -= CHUNK_ROWS) added.push(new Chunk(Math.min(CHUNK_ROWS, left)));
@@ -343,12 +419,13 @@ export class Column {
     this.starts = null;
     this.segments = this.cut(MAX_ROWS)[0];
     this.normalize();
-    for (const run of this.formulas) shiftRun(run, at, n);
-    this.formulas = splitRuns(this.formulas, at, n);
+    this.formulas = splitRuns(this.formulas.map((run) => shiftRun(run, at, n)), at, n);
   }
 
   /** Deletes rows [at, at + n); empty rows come in at the end. */
   deleteRows(at: number, n: number): void {
+    this.saved = null;
+    this.changes++;
     const [head, rest] = this.cut(at);
     this.segments = [...head, ...rest];
     this.starts = null;
@@ -371,15 +448,19 @@ export class Column {
 
   /** Freezes every chunk and returns the column as it is now, for undo or the memory image. */
   snapshot(): ColumnState {
+    if (this.saved?.formulas === this.formulas) return this.saved;
     for (const chunk of this.segments) chunk.frozen = true;
-    return { segments: this.segments.slice(), formulas: this.formulas.map((f) => ({ ...f })) };
+    this.adding = [];
+    return (this.saved = { segments: this.segments.slice(), formulas: this.formulas });
   }
 
   restore(state: ColumnState): void {
     this.segments = state.segments.slice();
-    this.formulas = state.formulas.map((f) => ({ ...f }));
+    this.formulas = state.formulas;
     this.starts = null;
     this.hint = 0;
+    this.saved = state;
+    this.changes++;
   }
 
   /** The formula run covering `row`, if any. */
@@ -396,15 +477,17 @@ export class Column {
     return undefined;
   }
 
+  /** The list `addFormula` made and may add to, until a snapshot shares it. */
+  private adding: Readonly<FormulaRun>[] = [];
+
   /** Adds a formula in `row` (rows come in order when reading), joining the run above it when it continues the same shared formula. */
   addFormula(row: number, run: Omit<FormulaRun, 'first' | 'last'>): void {
     const last = this.formulas[this.formulas.length - 1];
     if (last && last.last < row) {
-      if (run.shared >= 0 && last.shared === run.shared && last.last === row - 1) {
-        last.last = row;
-        return;
-      }
-      this.formulas.push({ ...run, first: row, last: row });
+      // Reading a file adds a million of them: to the list itself, once it is this column's own.
+      if (this.formulas !== this.adding) this.formulas = this.adding = this.formulas.slice();
+      if (run.shared >= 0 && last.shared === run.shared && last.last === row - 1) this.adding[this.adding.length - 1] = { ...last, last: row };
+      else this.adding.push({ ...run, first: row, last: row });
       return;
     }
     this.setFormula(row, run);
@@ -417,7 +500,8 @@ export class Column {
 
   /** Puts one run over rows first..last (or removes the formulas there, with null), splitting the runs it overlaps. */
   setFormulas(first: number, last: number, run: Omit<FormulaRun, 'first' | 'last'> | null): void {
-    const kept: FormulaRun[] = [];
+    if (!run && !this.formulas.some((f) => f.last >= first && f.first <= last)) return;
+    const kept: Readonly<FormulaRun>[] = [];
     for (const f of this.formulas) {
       if (f.last < first || f.first > last) kept.push(f);
       else {
@@ -466,19 +550,15 @@ const EMPTY = new Chunk(CHUNK_ROWS);
 EMPTY.frozen = true;
 
 /** Moves a run (and its origin) down by `n` if it is at or below `at`. */
-function shiftRun(run: FormulaRun, at: number, n: number): void {
-  if (run.originRow >= at) run.originRow += n;
-  if (run.first >= at) {
-    run.first += n;
-    run.last += n;
-  } else if (run.last >= at) {
-    run.last += n;
-  }
+function shiftRun(run: Readonly<FormulaRun>, at: number, n: number): Readonly<FormulaRun> {
+  if (run.originRow < at && run.last < at) return run;
+  const by = (row: number) => (row >= at ? row + n : row);
+  return { ...run, originRow: by(run.originRow), first: by(run.first), last: by(run.last) };
 }
 
 /** After an insert of `n` rows at `at`, a run that spanned it is two runs with the new rows between. */
-function splitRuns(runs: FormulaRun[], at: number, n: number): FormulaRun[] {
-  const out: FormulaRun[] = [];
+function splitRuns(runs: readonly Readonly<FormulaRun>[], at: number, n: number): Readonly<FormulaRun>[] {
+  const out: Readonly<FormulaRun>[] = [];
   for (const run of runs) {
     if (run.first < at && run.last >= at + n) {
       out.push({ ...run, last: at - 1 }, { ...run, first: at + n });
@@ -501,10 +581,37 @@ export class Grid {
     return (this.columns[col] ??= new Column());
   }
 
+  /** Whether a cell holds a value or a formula (a cell held only for its look does not count). */
+  filled(row: number, col: number): boolean {
+    const column = this.columns[col];
+    if (!column) return false;
+    const kind = column.kind(row);
+    return kind > Kind.Blank || (kind === Kind.Blank && !!column.formulaAt(row));
+  }
+
+  /** One past the last row and column holding a value or a formula: cells held only for their look do not count. */
+  filledExtent(): { rows: number; cols: number } {
+    let rows = 0;
+    let cols = 0;
+    this.columns.forEach((column, c) => {
+      const extent = column?.extent((row, kind) => kind > Kind.Blank || !!column.formulaAt(row)) ?? 0;
+      if (extent) cols = c + 1;
+      rows = Math.max(rows, extent);
+    });
+    return { rows, cols };
+  }
+
   /** Sets a cell, keeping the extent. */
   set(row: number, col: number, kind: Kind, value: number, style: number): void {
     this.column(col).set(row, kind, value, style);
     if (kind !== Kind.Empty && row >= this.rows) this.rows = row + 1;
+  }
+
+  /** Holds the empty ones of these rows' cells (ascending) in some columns with a style. */
+  hold(rows: Int32Array, cols: number[], style: number): void {
+    const done: ChangedChunks = new Map();
+    for (const c of cols) this.column(c).hold(rows, style, done);
+    this.rows = Math.max(this.rows, rows[rows.length - 1] + 1);
   }
 
   insertRows(at: number, n: number): void {

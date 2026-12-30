@@ -16,7 +16,7 @@ import type { SparklineGroup } from '../sparklines.ts';
 import type { PivotTable } from '../pivot.ts';
 import type { SheetLink } from '../links.ts';
 import type { SheetDrawing } from '../drawings.ts';
-import { Grid, MAX_COLUMNS, MAX_ROWS } from './column.ts';
+import { Grid, Kind, MAX_COLUMNS, MAX_ROWS } from './column.ts';
 import { Sizes } from './sizes.ts';
 
 /** A rectangle of cells, 0-based and inclusive. */
@@ -110,6 +110,26 @@ export class Worksheet {
     /** The file's `sheetId`, kept so references to it (in defined names' local sheet ids, pivot caches) stay right. */
     public sheetId: number,
   ) {}
+
+  /** The style of a cell that holds nothing: its row's, else its column's, else the default. */
+  emptyStyle(row: number, col: number): number {
+    return this.rowStyles.get(row) ?? this.colStyles.get(col) ?? 0;
+  }
+
+  /** The style a cell looks like and keeps when it is filled: its own, or `emptyStyle` when it holds nothing. */
+  styleAt(row: number, col: number): number {
+    const column = this.grid.columns[col];
+    const own = column?.style(row) ?? 0;
+    // Asked for every cell of a paste or a recalculation: a sheet with no row or column styles needs no second look.
+    if (own || (!this.rowStyles.size && !this.colStyles.size)) return own;
+    return (column?.kind(row) ?? Kind.Empty) === Kind.Empty ? this.emptyStyle(row, col) : 0;
+  }
+
+  /** Leaves a cell without a value, looking like `style`: a cell is held for it only when its row or column does not look so. */
+  setEmpty(row: number, col: number, style: number): void {
+    if (style === this.emptyStyle(row, col)) this.grid.columns[col]?.set(row, Kind.Empty, 0, 0);
+    else this.grid.set(row, col, Kind.Blank, 0, style);
+  }
 }
 
 /** The key of a cell in the per-cell maps. */

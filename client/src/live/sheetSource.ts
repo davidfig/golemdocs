@@ -54,8 +54,9 @@ async function place(book: Workbook, fragment: string): Promise<Place | Extract<
   const wanted = fragment.trim();
   if (!wanted) {
     const sheet = await sheetAt(book, active);
-    if (!sheet || !sheet.grid.rows) return { kind: 'error', code: 'empty' };
-    return { sheet: active, range: { r0: 0, c0: 0, r1: sheet.grid.rows - 1, c1: Math.max(sheet.grid.cols - 1, 0) }, header: 'guess' };
+    const filled = sheet?.grid.filledExtent();
+    if (!filled?.rows) return { kind: 'error', code: 'empty' };
+    return { sheet: active, range: { r0: 0, c0: 0, r1: filled.rows - 1, c1: filled.cols - 1 }, header: 'guess' };
   }
   const tableName = /^table:/i.test(wanted) ? wanted.slice(6) : wanted;
   // Tables are read with their sheet, so every sheet is read to look for one.

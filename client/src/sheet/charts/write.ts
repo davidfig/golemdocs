@@ -1,7 +1,7 @@
 // Writing a sheet's charts (docs/spreadsheets.md, M6). Each chart's anchor goes into its drawing part, and each series'
 // references into its chart part, and a title, legend or kind changed here is changed in the XML (`syncChart`), everything
 // else in the parts kept as it was. A chart made here (`generate`) has its part written whole from the model (`chartXml`). A new chart gets a chart part and an anchor, and the sheet a
-// drawing part if it had none; a chart taken away takes its anchor, part and relationship with it.
+// drawing part if it had none; a chart taken away takes its anchor and relationship with it, and its part is set aside.
 
 import { contentTypeForExtension } from '@golemdocs/docx';
 import { allIds, writeDrawings } from '../drawings.ts';
@@ -126,6 +126,9 @@ function anchorElement(c: SheetChart, id: number): XmlElement {
 /** The chart an anchor holds (its relationship id), if it holds one. */
 const chartIdOf = (a: XmlElement): string | undefined => kid(kid(kid(kid(a, 'graphicFrame'), 'graphic'), 'graphicData'), 'chart')?.attrs['r:id'];
 
+/** The anchors of charts taken away since a package was read, by the chart's part. */
+const anchorsAside = new WeakMap<OpcPackage, Map<string, XmlElement>>();
+
 /** Writes a sheet's charts into its parts (see the top of the file). Sets the sheet's `<drawing>` for a new drawing part. */
 export async function writeCharts(pkg: OpcPackage, sheetPart: string, sheet: Worksheet, theme: number[], media?: Map<string, Uint8Array>): Promise<void> {
   const sheetRels = await pkg.relationships(sheetPart);
@@ -144,14 +147,24 @@ export async function writeCharts(pkg: OpcPackage, sheetPart: string, sheet: Wor
     : el('xdr:wsDr', { 'xmlns:xdr': 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing', 'xmlns:a': 'http://schemas.openxmlformats.org/drawingml/2006/main', 'xmlns:r': REL });
   const drawingRels = await pkg.relationships(drawingPart);
   // Charts taken away: their anchors, parts and relationships go. Anchors that are not charts (pictures, shapes) stay.
-  const kept = new Set(sheet.charts.map((c) => c.rId).filter(Boolean));
+  // Their parts are only set aside, with their anchors, for an undo that brings the chart back after this save.
+  const aside = anchorsAside.get(pkg) ?? new Map<string, XmlElement>();
+  anchorsAside.set(pkg, aside);
+  /** Whether a chart is in the drawing: by its part too, since a chart made later may have been given its id. */
+  const inDrawing = (c: SheetChart) => {
+    const rel = c.rId ? drawingRels.byId(c.rId) : undefined;
+    return !!rel && drawingRels.partName(rel) === c.part;
+  };
+  const kept = new Set(sheet.charts.filter(inDrawing).map((c) => c.rId));
   drawing.children = drawing.children.filter((a) => {
     if (typeof a === 'string' || !ANCHORS.includes(local(a))) return true;
     const id = chartIdOf(a);
     if (!id || kept.has(id)) return true;
     const rel = drawingRels.byId(id);
     if (rel) {
-      pkg.delete(drawingRels.partName(rel));
+      const part = drawingRels.partName(rel);
+      pkg.setAside(part);
+      aside.set(part, a);
       drawingRels.remove(id);
     }
     return false;
@@ -179,8 +192,19 @@ export async function writeCharts(pkg: OpcPackage, sheetPart: string, sheet: Wor
   }
   // Every shape in the drawing has its own id: a new chart's comes after the highest of them all (pictures', shapes').
   let nextId = Math.max(1, ...allIds(drawing)) + 1;
-  sheet.charts = sheet.charts.map((c) => {
-    if (c.rId) return { ...c, drawingPart };
+  sheet.charts = sheet.charts.map((c, i) => {
+    if (inDrawing(c)) return { ...c, drawingPart };
+    const anchor = c.part && pkg.has(c.part) ? aside.get(c.part) : undefined;
+    if (anchor) {
+      // One an undo brought back: under the charts that were over it, as it was.
+      const rId = drawingRels.add(`${REL}/chart`, c.part);
+      const holder = kid(kid(kid(anchor, 'graphicFrame'), 'graphic'), 'graphicData');
+      kid(holder, 'chart')!.attrs['r:id'] = rId;
+      const over = new Set(sheet.charts.slice(i + 1).filter(inDrawing).map((x) => x.rId));
+      const at = drawing.children.findIndex((a) => typeof a !== 'string' && over.has(chartIdOf(a) ?? ''));
+      drawing.children.splice(at < 0 ? drawing.children.length : at, 0, anchor);
+      return { ...c, rId, drawingPart };
+    }
     const part = pkg.uniqueName('xl/charts/chart', 'xml');
     // Written now, so the next new chart's name is not this one's.
     pkg.set(part, chartXml(c.chart), CHART_TYPE);
@@ -237,8 +261,10 @@ export async function writeCharts(pkg: OpcPackage, sheetPart: string, sheet: Wor
           const f = kid(ref, 'f');
           if (!f || to === null || textContent(f) === to) return;
           f.children = [to];
-          // The cached values were the old cells': Excel reads the new ones.
-          ref!.children = ref!.children.filter((k) => typeof k === 'string' || !/Cache$/.test(local(k)));
+          // The cached values were the old cells': `refreshChartCaches` puts in the new ones (in the numbers' own format).
+          ref!.children = ref!.children.filter((k) => typeof k === 'string' || !/Cache$/.test(local(k)) || local(k) === 'numCache');
+          const cache = kid(ref, 'numCache');
+          if (cache) cache.children = kids(cache, 'formatCode');
         };
         setRef(kid(ser, 'tx'), s.nameRef);
         setRef(kid(ser, 'cat') ?? kid(ser, 'xVal'), s.catRef ?? s.xRef);

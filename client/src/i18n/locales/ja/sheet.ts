@@ -99,6 +99,7 @@ export const sheet = {
   'sheet.op.insertTextBox': 'テキスト ボックス',
   'sheet.op.insertTable': '表',
   'sheet.tableOverlap': 'テーブルは他のテーブルやフィルターと重ねられません。',
+  'sheet.doesNotFit': 'ここには収まりません。下と右にすべてのセルが入る余裕のあるセルを選んでください。',
   'sheet.group': 'グループ化',
   'sheet.op.groupRows': '行のグループ化',
   'sheet.op.ungroupRows': '行のグループ解除',

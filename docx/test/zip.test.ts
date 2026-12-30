@@ -55,3 +55,14 @@ test('contents deflated in pieces go in as they are', async () => {
   const zip = ZipArchive.read(await writeZip([{ name: 'a', deflated, crc, size }]));
   assert.deepEqual(await zip.entries.get('a')!.read(), big);
 });
+
+test('an archive says what it was stamped with; one from another program has no stamp', async () => {
+  const entries = [{ name: 'a', data: big }, { name: 'b', data: big }];
+  assert.equal(ZipArchive.read(await writeZip(entries)).stamp, 0);
+  const stamped = await writeZip(entries, { stamp: 1 });
+  assert.equal(ZipArchive.read(stamped).stamp, 1);
+  // Another program's date on its first part.
+  const view = new DataView(stamped.buffer, stamped.byteOffset);
+  view.setUint16(view.getUint32(stamped.length - 6, true) + 14, 0x5c21, true);
+  assert.equal(ZipArchive.read(stamped).stamp, null);
+});

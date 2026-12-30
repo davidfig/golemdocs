@@ -126,6 +126,7 @@ export async function writeNotes(pkg: OpcPackage, notes: Note[], parts: NotePart
   if (!parts.vml) return;
   const vml = await pkg.text(parts.vml);
   const moved = new Map(notes.flatMap((n) => (n.drawn ? [[`${n.drawn.row}:${n.drawn.col}` as string, n] as const] : [])));
+  const drawn = new Set<Note>();
   // Each note's shape: kept and moved with its note, or dropped with it. Shapes that are not notes stay as they are.
   const out = vml.replace(/<v:shape\b[\s\S]*?<\/v:shape>/g, (shape) => {
     const row = /<x:Row>(\d+)<\/x:Row>/.exec(shape);
@@ -133,6 +134,7 @@ export async function writeNotes(pkg: OpcPackage, notes: Note[], parts: NotePart
     if (!/ObjectType="Note"/.test(shape) || !row || !col) return shape;
     const note = moved.get(`${row[1]}:${col[1]}`);
     if (!note) return '';
+    drawn.add(note);
     const dRow = note.row - +row[1];
     const dCol = note.col - +col[1];
     return shape
@@ -149,10 +151,11 @@ export async function writeNotes(pkg: OpcPackage, notes: Note[], parts: NotePart
         return `<x:Anchor>\n    ${v.join(', ')}</x:Anchor>`;
       });
   });
-  // Notes made here get shapes, numbered on from the drawing's block.
+  // Notes made here get shapes, numbered on from the drawing's block; so do those moved, saved and put back by Undo, whose
+  // shapes are not where they last were.
   const block = +(/<o:idmap[^>]*data="(\d+)/.exec(vml)?.[1] ?? 1);
   let next = Math.max(block * 1024, ...[...vml.matchAll(/_x0000_s(\d+)/g)].map((m) => +m[1])) + 1;
-  const added = notes.filter((n) => !n.drawn).map((n) => noteShape(next++, n.row, n.col)).join('');
+  const added = notes.filter((n) => !drawn.has(n)).map((n) => noteShape(next++, n.row, n.col)).join('');
   pkg.set(parts.vml, added ? out.replace(/<\/xml>\s*$/, `${added}</xml>`) : out, VML_TYPE);
   for (const n of notes) n.drawn = { row: n.row, col: n.col };
 }

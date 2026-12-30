@@ -24,6 +24,7 @@ export const a11ySheet: Partial<Messages> = {
   'a11y.sheet.chartTitled': '{chart}: {title}',
   'a11y.sheet.of': '{item}, {index} von {count}',
   'a11y.sheet.noCharts': 'Keine Diagramme auf diesem Blatt.',
+  'a11y.sheet.cut': 'Ausgeschnitten. Die Zellen bleiben hier, bis Sie sie einfügen; dann werden sie verschoben.',
   'a11y.sheet.editing': '{cell} bearbeiten',
   'a11y.sheet.cells': 'Zellen',
   'a11y.sheet.filterValues': 'Anzuzeigende Werte',

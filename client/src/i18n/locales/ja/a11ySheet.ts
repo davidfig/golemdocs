@@ -24,6 +24,7 @@ export const a11ySheet: Partial<Messages> = {
   'a11y.sheet.chartTitled': '{chart}: {title}',
   'a11y.sheet.of': '{item}、{index}/{count}',
   'a11y.sheet.noCharts': 'このシートにはグラフがありません。',
+  'a11y.sheet.cut': '切り取りました。セルは貼り付けるまでここに残り、貼り付けると移動します。',
   'a11y.sheet.editing': '{cell} を編集中',
   'a11y.sheet.cells': 'セル',
   'a11y.sheet.filterValues': '表示する値',

@@ -32,6 +32,20 @@
 - File › Download All shows how far it is, with a Cancel button. A document changed both on this device and in your account goes in twice, this device’s version as a “(conflicted copy)”.
 - Locking an encrypted folder that is decrypted into your vault folder no longer deletes files in it that Golem Docs doesn’t sync, such as a .zip. They stay where they are, readable, and Golem Docs tells you which they are. The same goes for Stop decrypting in vault folder, for opening Golem Docs after it quit with the folder unlocked, and for Decrypt folder….
 - If Golem Docs quits while an encrypted folder is decrypted into your vault folder, new files it finds there when it next opens are no longer added to your account without encryption. The same goes for files moved out of a folder that you have just encrypted on another device. It asks whether they are ordinary files or belong in the encrypted folder. Choose Later to decide in File › Vault Folder…, which also lists files put where a locked folder goes. Changing the vault folder takes decrypted documents out of the old one first.
+- In a workbook, Edit › Cut then Paste moves the cells, with their formulas, formats, merges, notes and links. It used to leave both places empty. The cells stay where they are until you paste, formulas that use them follow them, and one Undo puts everything back.
+- Undoing Merge Cells or Merge and Center in a workbook brings back the values, formulas and formats that merging removed.
+- Undoing Delete Sheet in a workbook brings the sheet back in the saved file too, with everything on it. If the workbook had been saved in between, the file used to list the sheet without its contents. Such a file gets the sheet back when you open it, when it’s certain which contents are its own. A chart you delete and bring back is kept in the file the same way.
+- In a workbook, two tables made before a save are both kept in the file.
+- In a saved workbook, formulas that read another sheet now have their latest results. They used to keep the old ones until you edited their own sheet, so other programs and previews could show old numbers. The values kept with charts are up to date too.
+- In a workbook, deleting the last rows or columns of a range updates the totals that use it, on every sheet. They used to keep the old number, on screen and in the file.
+- Opening a workbook that an earlier version saved with old results puts them right, and they are saved with your next change. A result that Golem Docs can’t be sure of (one that reads another workbook that isn’t there, say) stays as it was in the file.
+- In a workbook, a formula with a function Golem Docs doesn’t know keeps the result it was saved with. It used to turn into #NAME? when a cell it uses changed.
+- Text with its own formatting inside a workbook’s cell, as some programs save it, shows and is kept. It used to look like an empty cell.
+- Text you delete from a workbook made in Excel, and the text of a sheet you delete, is no longer left behind inside the saved file. Undo still brings it back.
+- In a workbook, Bold, Italic, Underline, Strikethrough, Wrap Text and the alignment buttons go by the cell you are on, even when you press them right after moving to it.
+- Named cells, print areas and print titles are saved where they are after you insert or delete rows or columns above or beside them.
+- Deleting several rows under formulas that were filled down no longer drops a row from some of their ranges. Inserting or deleting rows also keeps filled ranges right where the end that moves has passed a fixed end (like A7:A$5).
+- In a workbook, undoing a Delete of several ranges at once updates every formula that uses them, and redoing a formula that filled a table’s column fills the column again.
 
 ## 0.71.2 - 2026-12-27
 

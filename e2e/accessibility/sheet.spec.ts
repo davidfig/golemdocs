@@ -65,6 +65,16 @@ test.describe('Spreadsheets in Screen Reader Mode', () => {
     await expect(cells(app)).toBeFocused();
   });
 
+  test('Cut says that the cells stay until they are pasted', async ({ app }) => {
+    await openWorkbook(app, 'lookup.xlsx', 'oracle/lookup.xlsx');
+    await screenReaderOn(app);
+    await cells(app).focus();
+    await app.press('ArrowDown');
+    await expect(said(app)).toHaveText(/^A2, /);
+    await app.press(`${MOD}+x`);
+    await expect(said(app)).toHaveText('Cut. The cells stay here until you paste, which moves them.');
+  });
+
   test('without it nothing is said, and the cells tell how to turn it on', async ({ app }) => {
     await openWorkbook(app, 'lookup.xlsx', 'oracle/lookup.xlsx');
     await expect(cells(app)).toHaveAttribute('aria-description', /Screen Reader Mode/);

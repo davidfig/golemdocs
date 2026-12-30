@@ -635,6 +635,8 @@ test('Insert › PivotTable makes a pivot on a new sheet from the field list; it
   await page.getByRole('menuitem', { name: 'PivotTable Fields' }).click();
   await area(1, 'Columns')();
   await dialog.getByRole('button', { name: 'OK' }).click();
+  // The closing dialog gives the keyboard back to the cells a moment later: it would take it from the Name box.
+  await expect(page.getByRole('textbox', { name: 'Spreadsheet' })).toBeFocused();
   // By name: the pivot's columns widen to fit it just after, which would move a click.
   const nameBox = page.getByRole('textbox', { name: 'Name box' });
   await nameBox.fill('B4');

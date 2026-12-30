@@ -54,6 +54,14 @@ export interface CellLook {
   numFmt: string;
 }
 
+/** A command that turns formats on or off, for a cell that looks like `now`: those it has are turned off. */
+export function untoggled(change: StyleChange, now: CellLook): StyleChange {
+  const out = { ...change };
+  for (const key of ['bold', 'italic', 'underline', 'strike', 'wrap'] as const) if (out[key] && now[key]) out[key] = false;
+  if (out.horizontal === now.horizontal) out.horizontal = 'general';
+  return out;
+}
+
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
 
 const rgb = (color: Color | undefined, theme: Theme, indexed: readonly number[] | null): number | null => (color && !('auto' in color) ? resolveColor(color, theme, 0, indexed) & 0xffffff : null);

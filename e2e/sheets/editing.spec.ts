@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MOD, expect, test } from '../files/fixtures';
-import { dropFile, waitForOpen } from '../files/helpers';
+import { dropFile, readZip, waitForOpen } from '../files/helpers';
 
 interface SheetState {
   loaded: boolean;
@@ -300,4 +300,244 @@ test('the Sheet menu fits a laptop’s window, its long runs in submenus (QA 4.1
   await app.menu('Sheet', 'Freeze', 'Freeze Top Row');
   await app.menu('Sheet', 'Hide and Unhide', 'Hide Columns');
   await expect.poll(() => columnWidth(page, 0)).toBe(0);
+});
+
+const input = async (page: Page, row: number, col: number) => (await cell(page, row, col))?.input ?? '';
+const display = async (page: Page, row: number, col: number) => (await cell(page, row, col))?.display ?? '';
+
+/** Types into cells of a row, from (row, col) on. */
+async function typeAcross(page: Page, row: number, col: number, texts: string[]): Promise<void> {
+  await clickCell(page, row, col);
+  for (const text of texts) {
+    await page.keyboard.type(text);
+    await page.keyboard.press('Tab');
+  }
+  await expect.poll(() => input(page, row, col + texts.length - 1)).toBe(texts[texts.length - 1]);
+}
+
+test('cut cells stay, marked, until Paste moves them with their formulas; pasting again changes nothing, and one Undo puts them back', async ({ app, page }) => {
+  await open(app, page);
+  await typeAcross(page, 10, 6, ['5', '=G11*2', '=H11+1']);
+  await clickCell(page, 10, 6);
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.keyboard.press(`${MOD}+x`);
+  await expect.poll(async () => (await state(page)).copied).toEqual({ r0: 10, c0: 6, r1: 10, c1: 7 });
+  expect(await input(page, 10, 6)).toBe('5');
+  await clickCell(page, 13, 6);
+  await page.keyboard.press(`${MOD}+v`);
+  await expect.poll(() => input(page, 13, 7)).toBe('=G14*2');
+  expect([await input(page, 13, 6), await input(page, 10, 6), await input(page, 10, 7)]).toEqual(['5', '', '']);
+  await expect.poll(() => input(page, 10, 8)).toBe('=H14+1');
+  expect(await display(page, 10, 8)).toBe('11');
+  expect((await state(page)).copied).toBeNull();
+  // The formula is not pasted over with its value.
+  await page.keyboard.press(`${MOD}+v`);
+  await page.waitForTimeout(300);
+  expect(await input(page, 13, 7)).toBe('=G14*2');
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(() => input(page, 10, 7)).toBe('=G11*2');
+  expect([await input(page, 10, 6), await input(page, 13, 6), await input(page, 13, 7), await input(page, 10, 8)]).toEqual(['5', '', '', '=H11+1']);
+});
+
+test('two quick Pastes after a Cut move the cells once', async ({ app, page }) => {
+  await open(app, page);
+  await typeAcross(page, 10, 6, ['5']);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press(`${MOD}+x`);
+  await expect.poll(async () => (await state(page)).copied).not.toBeNull();
+  await clickCell(page, 13, 6);
+  await page.evaluate(() => {
+    const paste = () => {
+      const data = new DataTransfer();
+      data.setData('text/plain', '5\r\n');
+      document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    };
+    paste();
+    paste();
+  });
+  await expect.poll(() => input(page, 13, 6)).toBe('5');
+  await page.waitForTimeout(300);
+  expect([await input(page, 13, 6), await input(page, 10, 6)]).toEqual(['5', '']);
+});
+
+test('a Cut given up loses nothing: Escape, or an edit before the Paste, which then pastes values', async ({ app, page }) => {
+  await open(app, page);
+  await typeAcross(page, 10, 6, ['5', '=G11*2']);
+  await clickCell(page, 10, 7);
+  await page.keyboard.press(`${MOD}+x`);
+  await expect.poll(async () => (await state(page)).copied).not.toBeNull();
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await state(page)).copied).toBeNull();
+  expect(await input(page, 10, 7)).toBe('=G11*2');
+  await page.keyboard.press(`${MOD}+x`);
+  await expect.poll(async () => (await state(page)).copied).not.toBeNull();
+  await typeAcross(page, 12, 6, ['7']);
+  await clickCell(page, 14, 6);
+  await page.keyboard.press(`${MOD}+v`);
+  await expect.poll(() => input(page, 14, 6)).toBe('10');
+  expect(await input(page, 10, 7)).toBe('=G11*2');
+});
+
+test('Edit › Cut and Paste move cells to another sheet; Paste Special leaves the cut cells where they are', async ({ app, page }) => {
+  await open(app, page);
+  await typeAcross(page, 10, 6, ['5', '=G11*2']);
+  await clickCell(page, 10, 7);
+  await app.menu('Edit', 'Cut');
+  await expect.poll(async () => (await state(page)).copied).not.toBeNull();
+  await clickCell(page, 12, 7);
+  await app.menu('Sheet', 'Paste Special', 'Paste Values');
+  await expect.poll(() => input(page, 12, 7)).toBe('10');
+  expect(await input(page, 10, 7)).toBe('=G11*2');
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await expect.poll(async () => (await state(page)).info?.name).toBe('Data');
+  await clickCell(page, 12, 6);
+  await app.menu('Edit', 'Paste');
+  await expect.poll(() => input(page, 12, 6)).toBe('=Cases!G11*2');
+  await page.getByRole('tab', { name: 'Cases' }).click();
+  await expect.poll(async () => (await state(page)).info?.name).toBe('Cases');
+  await expect.poll(() => input(page, 10, 7)).toBe('');
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(() => input(page, 10, 7)).toBe('=G11*2');
+});
+
+test('Merge Cells and Merge and Center undone bring back the values they removed', async ({ app, page }) => {
+  await open(app, page);
+  await typeAcross(page, 10, 6, ['1', '9', '=H11*2']);
+  for (const [name, undos, row, key] of [['Merge Cells', 1, 9, 'ArrowDown'], ['Merge and Center', 2, 11, 'ArrowUp']] as const) {
+    // From another cell each time: a quick second press on the same one is a double-click.
+    await clickCell(page, row, 6);
+    await page.keyboard.press(key);
+    await expect.poll(async () => (await state(page)).active).toEqual({ row: 10, col: 6 });
+    await page.keyboard.press('Shift+ArrowRight');
+    await app.menu('Format', 'Merge', name);
+    await expect.poll(() => display(page, 10, 8)).toBe('0');
+    expect(await input(page, 10, 7)).toBe('');
+    await page.evaluate(() => (window as unknown as { golem: { waitIdle(): Promise<unknown> } }).golem.waitIdle());
+    for (let i = 0; i < undos; i++) await page.keyboard.press(`${MOD}+z`);
+    await expect.poll(() => input(page, 10, 7)).toBe('9');
+    await expect.poll(() => display(page, 10, 8)).toBe('18');
+  }
+});
+
+test('a column widened for what was just typed does not end a Cut made meanwhile', async ({ app, page }) => {
+  await open(app, page);
+  const before = await columnWidth(page, 8);
+  await clickCell(page, 10, 8);
+  // Keys the page takes in one go, so that the Cut is made before the column is widened.
+  await page.keyboard.type('$123,456,789,012.50');
+  await page.evaluate(() => {
+    const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
+    press('Enter');
+    press('ArrowUp');
+    document.activeElement!.dispatchEvent(new ClipboardEvent('cut', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => columnWidth(page, 8)).toBeGreaterThan(before);
+  await page.evaluate(() => (window as unknown as { golem: { waitIdle(): Promise<unknown> } }).golem.waitIdle());
+  await expect.poll(async () => (await state(page)).copied).toEqual({ r0: 10, c0: 8, r1: 10, c1: 8 });
+  await page.waitForTimeout(300);
+  await clickCell(page, 13, 8);
+  await page.keyboard.press(`${MOD}+v`);
+  await expect.poll(() => input(page, 13, 8)).toBe('123456789012.5');
+  expect(await input(page, 10, 8)).toBe('');
+});
+
+test('cells that do not all fit where they are pasted stay, and the message says why', async ({ app, page }) => {
+  await open(app, page);
+  await typeAcross(page, 10, 6, ['5', '=G11*2']);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press(`${MOD}+x`);
+  await expect.poll(async () => (await state(page)).copied).not.toBeNull();
+  // The sheet's last column has room for one of the two.
+  const nameBox = page.getByRole('textbox', { name: 'Name box' });
+  await nameBox.fill('XFD11');
+  await nameBox.press('Enter');
+  await expect.poll(async () => (await state(page)).active).toEqual({ row: 10, col: 16383 });
+  await page.keyboard.press(`${MOD}+v`);
+  await expect(page.getByText('Those cells don’t fit here.')).toBeVisible();
+  expect([await input(page, 10, 6), await input(page, 10, 7), await input(page, 10, 16383)]).toEqual(['5', '=G11*2', '']);
+});
+
+test('Delete Sheet undone after a save: the sheet is in the file with its cells', async ({ app, page }) => {
+  await open(app, page);
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await expect.poll(async () => (await state(page)).info?.name).toBe('Data');
+  const sheets = async () => {
+    const parts = readZip((await app.download(() => app.menu('File', 'Download'))).bytes);
+    const text = (name: string) => parts.find((p) => p.name === name)?.bytes.toString('utf8') ?? '';
+    const rels = new Map([...text('xl/_rels/workbook.xml.rels').matchAll(/<Relationship [^>]*>/g)].map(([r]) => [/ Id="([^"]*)"/.exec(r)![1], / Target="([^"]*)"/.exec(r)![1]]));
+    return [...text('xl/workbook.xml').matchAll(/<sheet [^>]*>/g)].map(([s]) => [/ name="([^"]*)"/.exec(s)![1], (text(`xl/${rels.get(/ r:id="([^"]*)"/.exec(s)![1])}`).match(/<c /g) ?? []).length] as const);
+  };
+  const before = await sheets();
+  expect(before[1][1]).toBeGreaterThan(5);
+  await app.menu('Sheet', 'Delete Sheet');
+  await expect.poll(async () => (await state(page)).sheets).toEqual(['Cases']);
+  // Written without it (a download is the file a save writes).
+  expect((await sheets()).map(([name]) => name)).toEqual(['Cases']);
+  await page.evaluate(() => (window as unknown as { golem: { waitIdle(): Promise<unknown> } }).golem.waitIdle());
+  await app.menu('Edit', 'Undo');
+  await expect.poll(async () => (await state(page)).sheets).toEqual(['Cases', 'Data']);
+  expect(await sheets()).toEqual(before);
+});
+
+test('a formula on another sheet has its new result in the file, though its own sheet was not edited', async ({ app, page }) => {
+  await open(app, page);
+  await typeAcross(page, 10, 6, ['41']);
+  await page.getByRole('tab', { name: 'Data' }).click();
+  await expect.poll(async () => (await state(page)).info?.name).toBe('Data');
+  await typeAcross(page, 10, 6, ['=Cases!G11+1']);
+  await expect.poll(() => display(page, 10, 6)).toBe('42');
+  const saved = async () => {
+    const file = await app.download(() => app.menu('File', 'Download'));
+    return /<c r="G11"[^>]*>.*?<v>([^<]*)<\/v>/.exec(readZip(file.bytes).find((p) => p.name === 'xl/worksheets/sheet2.xml')!.bytes.toString('utf8'))?.[1];
+  };
+  expect(await saved()).toBe('42');
+  await page.getByRole('tab', { name: 'Cases' }).click();
+  await expect.poll(async () => (await state(page)).info?.name).toBe('Cases');
+  await typeAcross(page, 10, 6, ['7']);
+  expect(await saved()).toBe('8');
+});
+
+test('a format’s command pressed before the cell’s contents have come turns on what that cell has not, not what the last one had', async ({ app, page }) => {
+  await open(app, page);
+  // Asked of the worker: what the editor has may be another cell's still.
+  const look = async (row: number) => {
+    const { bold, italic, underline, strike, horizontal, wrap } = ((await cell(page, row, 6)) as unknown as { look: Record<string, unknown> }).look;
+    return { bold, italic, underline, strike, horizontal, wrap };
+  };
+  const plain = { bold: false, italic: false, underline: false, strike: false, horizontal: 'general', wrap: false };
+  const all = { bold: true, italic: true, underline: true, strike: true, horizontal: 'center', wrap: true };
+  const toggleAll = async () => {
+    for (const key of ['b', 'i', 'u']) await page.keyboard.press(`${MOD}+${key}`);
+    await page.evaluate(() => {
+      const { commands } = (window as unknown as { golem: { commands: { run(id: string): unknown } } }).golem;
+      for (const id of ['format.strikethrough', 'format.align.center', 'sheet.wrapText']) void commands.run(id);
+    });
+  };
+  await clickCell(page, 10, 6);
+  await expect.poll(async () => (await state(page)).active).toEqual({ row: 10, col: 6 });
+  await toggleAll();
+  await expect.poll(() => look(10)).toEqual(all);
+  await expect.poll(async () => ((await state(page)).content as unknown as { look: object }).look).toMatchObject(all);
+
+  await slowCellContents(page, 600);
+  await page.keyboard.press('ArrowDown');
+  await toggleAll();
+  await slowCellContents(page, 0);
+  await expect.poll(() => look(11)).toEqual(all);
+
+  // Two quick presses are on and off again, and what is typed and moved to after a press comes after it.
+  await slowCellContents(page, 600);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press(`${MOD}+b`);
+  await page.keyboard.press(`${MOD}+b`);
+  await page.keyboard.press(`${MOD}+i`);
+  await page.keyboard.type('typed');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press(`${MOD}+b`);
+  await page.keyboard.press('ArrowUp');
+  await slowCellContents(page, 0);
+  await expect.poll(() => look(12)).toEqual({ ...plain, italic: true });
+  expect((await cell(page, 12, 6))?.input).toBe('typed');
+  expect(await look(13)).toEqual({ ...plain, bold: true });
 });

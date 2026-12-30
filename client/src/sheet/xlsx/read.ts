@@ -6,7 +6,7 @@
 import { readPivotTables } from '../pivot.ts';
 import { readExternals } from '../externals.ts';
 import { readCharts } from '../charts/model.ts';
-import type { XmlElement } from '@golemdocs/docx';
+import type { Relationship, Relationships, XmlElement } from '@golemdocs/docx';
 import { readTable } from '../tables.ts';
 import { readNotes } from '../notes.ts';
 import { resolveLinks } from '../links.ts';
@@ -39,6 +39,55 @@ export interface ReadOptions {
 
 const relType = (type: string, name: string) => type === REL_BASE + name || type === STRICT_REL_BASE + name;
 
+/** Whether a relationship is to a sheet's part, of any kind. */
+const isSheetRel = (r: Relationship) => !r.external && /\/(worksheet|chartsheet|dialogsheet|xlMacrosheet|xlIntlMacrosheet)$/.test(r.type);
+
+/**
+ * A file saved before 0.71.3 after Delete Sheet, a save and an Undo lists the sheet, but nothing in it points to the
+ * sheet's part. When one tab has no part and one worksheet part has nothing that points to it, the tab is given it, if
+ * every other tab certainly has its own: those versions could give the lost tab's relationship id to a sheet added later
+ * (two tabs with one id) or to another part, and then the loose part may be another tab's. So the parts' numbers have to
+ * agree as well, for every tab: sheet3.xml is the sheet with the id 3, or rId3, as Excel and this app number them until
+ * sheets are taken away or moved. In doubt all stays as it is.
+ */
+async function relink(pkg: OpcPackage, book: Workbook, workbookXml: XmlElement, rels: Relationships): Promise<void> {
+  const tabs = [...elements(child(workbookXml, 'sheets') ?? workbookXml)].filter((s) => s.name === 'sheet');
+  const lost = tabs.filter((s) => !rels.byId(s.attrs['r:id'] ?? ''));
+  if (lost.length !== 1) return;
+  const others = tabs.flatMap((s) => rels.byId(s.attrs['r:id'] ?? '') ?? []);
+  const own = others.every((r) => isSheetRel(r) && pkg.has(rels.partName(r)));
+  const distinct = (xs: (string | undefined)[]) => new Set(xs).size === xs.length;
+  if (!own || !distinct(others.map((r) => rels.partName(r).toLowerCase())) || !distinct(tabs.map((s) => s.attrs.sheetId))) return;
+  const loose = await looseSheets(pkg);
+  if (loose.length !== 1) return;
+  const number = (text = '') => /(\d+)(?:\.xml)?$/.exec(text)?.[1];
+  const agree = (id: string) => tabs.every((s) => number(s === lost[0] ? loose[0] : rels.partName(rels.byId(s.attrs['r:id'])!)) === number(s.attrs[id]));
+  if (!agree('sheetId') && !agree('r:id')) return;
+  lost[0].attrs['r:id'] = rels.add(`${REL_BASE}worksheet`, loose[0]);
+  // Written with the next save, whatever that is for.
+  book.dirty = true;
+}
+
+/** The worksheet parts nothing in the package points to. */
+export async function looseSheets(pkg: OpcPackage): Promise<string[]> {
+  const pointedAt = new Set<string>();
+  for (const owner of pkg.relationshipOwners) {
+    const from = await pkg.relationships(owner);
+    for (const r of from.list) if (!r.external) pointedAt.add(from.partName(r).toLowerCase());
+  }
+  return pkg.partNames.filter((name) => pkg.contentType(name)?.endsWith('.spreadsheetml.worksheet+xml') && !pointedAt.has(name.toLowerCase()));
+}
+
+/** Whether a version of this app before 0.71.3 wrote a file: its results may be old. Left as it is: one that calculates as the
+ * engine does not (circular references in steps, numbers as they are shown), or only when its owner asks for it. */
+export function isStale(pkg: OpcPackage, workbookXml: XmlElement): boolean {
+  const { iterate, fullPrecision, calcMode } = child(workbookXml, 'calcPr')?.attrs ?? {};
+  return pkg.stamp === 0 && iterate !== '1' && iterate !== 'true' && fullPrecision !== '0' && fullPrecision !== 'false' && calcMode !== 'manual';
+}
+
+/** Whether two tabs have one part: one of them lost its own (`relink`), so parts nothing points to may be a tab's still here. */
+export const sharesPart = (parts: readonly { part: string }[]): boolean => parts.some((p, i) => p.part && parts.findIndex((x) => x.part === p.part) !== i);
+
 export async function readWorkbook(bytes: Uint8Array, options: ReadOptions = {}): Promise<Workbook> {
   if (bytes[0] === 0xd0 && bytes[1] === 0xcf) throw new WorkbookError('This is an Excel 97–2003 (.xls) workbook or an encrypted one, not an .xlsx');
   const pkg = await OpcPackage.read(bytes);
@@ -65,15 +114,18 @@ export async function readWorkbook(bytes: Uint8Array, options: ReadOptions = {})
   book.date1904 = pr?.attrs.date1904 === '1' || pr?.attrs.date1904 === 'true';
   const calc = child(workbookXml, 'calcPr')?.attrs.fullCalcOnLoad;
   book.fullCalcOnLoad = calc === '1' || calc === 'true';
+  book.stale = isStale(pkg, workbookXml);
   const view = child(child(workbookXml, 'bookViews') ?? workbookXml, 'workbookView');
   book.activeSheet = +(view?.attrs.activeTab ?? 0);
 
+  await relink(pkg, book, workbookXml, rels);
   const parts: { part: string; rId: string; loaded: boolean }[] = [];
   for (const s of elements(child(workbookXml, 'sheets') ?? workbookXml)) {
     if (s.name !== 'sheet') continue;
     const rId = s.attrs['r:id'] ?? '';
     const rel = rels.byId(rId);
-    const part = rel ? rels.partName(rel) : '';
+    // An id that is another part's now (the styles') gives the tab none: that part is not a sheet's, to delete with it.
+    const part = rel && isSheetRel(rel) ? rels.partName(rel) : '';
     const state = (s.attrs.state as SheetState) ?? 'visible';
     const name = s.attrs.name ?? `Sheet${parts.length + 1}`;
     const sheetId = +(s.attrs.sheetId ?? parts.length + 1);
@@ -102,7 +154,7 @@ export async function readWorkbook(bytes: Uint8Array, options: ReadOptions = {})
     });
 
   book.externals = await readExternals(pkg, workbookPart, workbookXml);
-  book.source = { pkg, workbookPart, workbookXml, parts, stylesPart, stringsPart, sharedCount: 0 };
+  book.source = { pkg, workbookPart, workbookXml, parts, stylesPart, stringsPart, sharedCount: 0, shared: sharesPart(parts) };
 
   if (stringsPart && pkg.has(stringsPart)) {
     const scanner = new SharedStringsScanner(book.strings);
@@ -128,7 +180,8 @@ export async function loadSheet(book: Workbook, index: number, onRows?: (sheet: 
   source.parts[index].loaded = true;
   const { part } = source.parts[index];
   if (!source.pkg.has(part)) return;
-  const scanner = new SheetScanner(sheet, book.strings);
+  const scanner = new SheetScanner(sheet, book.strings, book.richTexts);
+  scanner.sharedCount = source.sharedCount;
   if (onRows) scanner.onRows = (rows) => onRows(index, rows);
   let paused = performance.now();
   for await (const piece of source.pkg.stream(part)) {
@@ -139,6 +192,7 @@ export async function loadSheet(book: Workbook, index: number, onRows?: (sheet: 
     }
   }
   scanner.finish();
+  source.badIndex ||= scanner.badIndex;
   const prefix = concat(scanner.prefix);
   const suffix = concat(scanner.suffix);
   sheet.xml = { prefix, suffix };

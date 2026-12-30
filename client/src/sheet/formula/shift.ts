@@ -5,21 +5,37 @@
 
 import { MAX_COLUMNS, MAX_ROWS, columnIndex, columnName } from '../model/column.ts';
 
-/** A1 cell, whole-column (A:C) or whole-row (3:5) reference, optionally after a sheet name. */
-const REFERENCE =
-  /(?<![\w.$!\]])((?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?(?:(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?::(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7}))?|(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})|(\$?)(\d{1,7}):(\$?)(\d{1,7}))(?![\w(.!])/g;
+/** A sheet's name written without quotes (Excel quotes few: letters of any alphabet need none). */
+const NAME = String.raw`[\p{L}_][\p{L}\p{N}_.]*`;
+
+/**
+ * A1 cell or range, whole-column (A:C) or whole-row (3:5) reference, optionally after a sheet name, which may be another
+ * workbook's ([1]Data!A1, '[1]My data'!A1): its name then has the brackets, and is no sheet's here.
+ */
+export const REFERENCE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}_.$!\]])((?:'(?:[^']|'')+'|\[[^\[\]]+\]${NAME}(?::${NAME})?|${NAME})!)?(?:(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?::(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7}))?|(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})|(\$?)(\d{1,7}):(\$?)(\d{1,7}))(?![\p{L}\p{N}_(.!])`,
+  'gu',
+);
+
+/** String literals and structured references, which are never rewritten; and quoted sheet names, to pass over what is in them. */
+const LITERAL = new RegExp(String.raw`"(?:[^"]|"")*"|'(?:[^']|'')+'!|\[(?![^\[\]]+\]${NAME}(?::${NAME})?!)[^\]]*(?:\[[^\]]*\][^\]]*)*\]`, 'gu');
+
+/** Applies `fn` to the parts of a formula outside string literals ("..." with "" inside) and structured references ([...]). */
+export function outsideLiterals(formula: string, fn: (part: string) => string): string {
+  if (!/["[]/.test(formula)) return fn(formula);
+  let out = '';
+  let at = 0;
+  for (const m of formula.matchAll(LITERAL)) {
+    if (m[0][0] === "'") continue;
+    out += fn(formula.slice(at, m.index)) + m[0];
+    at = m.index + m[0].length;
+  }
+  return out + fn(formula.slice(at));
+}
 
 export function shiftFormula(formula: string, dRow: number, dCol: number): string {
   if (!dRow && !dCol) return formula;
-  let out = '';
-  let at = 0;
-  // Outside string literals ("..." with "" inside) and structured references ([...]).
-  const pattern = /"(?:[^"]|"")*"|\[[^\]]*(?:\[[^\]]*\][^\]]*)*\]/g;
-  for (const m of formula.matchAll(pattern)) {
-    out += shiftPart(formula.slice(at, m.index), dRow, dCol) + m[0];
-    at = m.index! + m[0].length;
-  }
-  return out + shiftPart(formula.slice(at), dRow, dCol);
+  return outsideLiterals(formula, (part) => shiftPart(part, dRow, dCol));
 }
 
 function shiftPart(text: string, dRow: number, dCol: number): string {

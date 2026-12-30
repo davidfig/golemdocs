@@ -218,7 +218,7 @@ function newTable(p: PivotTable, cacheId: number): XmlElement {
 }
 
 /** The workbook's `<pivotCaches>`, made when it has none. */
-function pivotCaches(book: Workbook): XmlElement {
+export function pivotCaches(book: Workbook): XmlElement {
   const root = book.source!.workbookXml;
   let caches = kid(root, 'pivotCaches');
   if (!caches) {
@@ -234,6 +234,19 @@ function pivotCaches(book: Workbook): XmlElement {
   return caches;
 }
 
+/** Says in the file where a sheet's pivot tables read, after their cells were cut and pasted elsewhere (or that undone). */
+export async function writePivotSources(pkg: OpcPackage, sheet: Worksheet): Promise<void> {
+  for (const { cache } of sheet.pivots) {
+    if (!cache.part || !pkg.has(cache.part)) continue;
+    const root = await pkg.xml(cache.part);
+    const source = kid(kid(root, 'cacheSource'), 'worksheetSource');
+    if (!source || (source.attrs.ref === cache.ref && source.attrs.sheet === cache.sheet)) continue;
+    source.attrs.ref = cache.ref;
+    source.attrs.sheet = cache.sheet;
+    pkg.set(cache.part, serializeXml(root), `${TYPE}.pivotCacheDefinition+xml`);
+  }
+}
+
 /** Writes the parts of a sheet's pivot tables refreshed or changed here, making the parts of new ones. */
 export async function writePivots(pkg: OpcPackage, book: Workbook, sheetPart: string, sheet: Worksheet): Promise<void> {
   const synced = new Set<string>();
@@ -247,7 +260,8 @@ export async function writePivots(pkg: OpcPackage, book: Workbook, sheetPart: st
         pkg.set(part, serializeXml(newCache(pivot)), `${TYPE}.pivotCacheDefinition+xml`);
         const rId = (await pkg.relationships(book.source!.workbookPart)).add(`${REL}/pivotCacheDefinition`, part);
         const caches = pivotCaches(book);
-        const cacheId = Math.max(0, ...kids(caches, 'pivotCache').map((c) => +(c.attrs.cacheId ?? 0))) + 1;
+        const left = [...(book.source!.leftOut?.caches.values() ?? [])].map((c) => c.entry);
+        const cacheId = Math.max(0, ...[...kids(caches, 'pivotCache'), ...left].map((c) => +(c.attrs.cacheId ?? 0))) + 1;
         caches.children.push(el(`${caches.name.slice(0, caches.name.indexOf(':') + 1)}pivotCache`, { cacheId, 'r:id': rId }));
         if (!book.source!.workbookXml.attrs['xmlns:r']) book.source!.workbookXml.attrs['xmlns:r'] = REL;
         book.dirty = true;

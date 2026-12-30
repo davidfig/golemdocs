@@ -38,6 +38,10 @@ export class SheetScanner {
   /** Called each time CHUNK_ROWS more rows are in, with the number of rows read so far. */
   onRows: ((rows: number) => void) | null = null;
 
+  /** How many shared strings there are, and whether a cell names one that is not (or not by a number). */
+  sharedCount = Infinity;
+  badIndex = false;
+
   private state: 'before' | 'data' | 'after' = 'before';
   private carry: Uint8Array | null = null;
   private row = -1;
@@ -55,6 +59,8 @@ export class SheetScanner {
   constructor(
     private readonly sheet: Worksheet,
     private readonly strings: StringPool,
+    /** Filled with the XML of the texts written in their cells with a look of their own or furigana (`Workbook.richTexts`). */
+    private readonly rich?: Map<number, string>,
   ) {}
 
   push(piece: Uint8Array): void {
@@ -266,6 +272,10 @@ export class SheetScanner {
     let valueEnd = -1;
     let inline: number[] | null = null;
     let formula = false;
+    // Where an <is> starts, and where it ends once something in it is more than plain text.
+    let isStart = -1;
+    let isEnd = -1;
+    let isRich = false;
     for (;;) {
       const lt = buf.indexOf(LT, at);
       if (lt < 0 || lt >= end) break;
@@ -274,6 +284,10 @@ export class SheetScanner {
       const gt = buf.indexOf(GT, lt);
       const c1 = buf[name];
       const c2 = buf[name + 1];
+      if (this.rich && c1 === 0x69 /* is */ && c2 === 0x73 && name === lt + (closing ? 2 : 1)) {
+        if (closing) isEnd = lt;
+        else isStart = gt + 1;
+      } else if (!closing && isStart >= 0 && (c1 === 0x72 /* r, rPh */ || (c1 === 0x70 /* phoneticPr */ && c2 === 0x68))) isRich = true;
       if (closing) {
         at = gt + 1;
       } else if (c1 === 0x76 /* v */ && (c2 === GT || (c2 === SPACE && buf[gt - 1] !== SLASH))) {
@@ -298,7 +312,7 @@ export class SheetScanner {
         const stop = buf.indexOf(LT, gt + 1);
         (inline ??= []).push(gt + 1, stop);
         at = stop;
-      } else if (c1 === 0x72 /* rPh */ && c2 === 0x50) {
+      } else if (c1 === 0x72 /* rPh, not a run's <rPr> */ && c2 === 0x50 && buf[name + 2] === 0x68) {
         // Phonetic hints (furigana) are not part of the text.
         const close = indexOfBytes(buf, RPH_END, gt + 1);
         at = close < 0 || close > end ? end : close + RPH_END.length;
@@ -308,6 +322,7 @@ export class SheetScanner {
     }
     if (this.cell.cm && !formula) this.cell.extra += ' cm="1"';
     this.store(buf, valueStart, valueEnd, inline);
+    if (isRich && isEnd > isStart && inline) this.rich!.set(this.sheet.grid.columns[this.cell.col]!.value(this.cell.row), this.decoder.decode(buf.subarray(isStart, isEnd)));
   }
 
   /** A `<f ...>` tag whose attributes start at `at` and end at `gt`; returns where reading goes on. */
@@ -355,6 +370,18 @@ export class SheetScanner {
     return next;
   }
 
+  /** The shared string a cell names; one of its own, empty, when there is no such string. */
+  private sharedIndex(buf: Uint8Array, start: number, stop: number): number {
+    while (start < stop && buf[start] <= SPACE) start++;
+    while (stop > start && buf[stop - 1] <= SPACE) stop--;
+    let good = stop > start;
+    for (let i = start; i < stop; i++) if (buf[i] < 0x30 || buf[i] > 0x39) good = false;
+    const id = good ? digits(buf, start, stop) : -1;
+    if (good && id < this.sharedCount) return id;
+    this.badIndex = true;
+    return this.strings.addEscaped(buf, stop, stop);
+  }
+
   private store(buf: Uint8Array, valueStart: number, valueEnd: number, inline: number[] | null = null): void {
     const { row, col, style, type, extra } = this.cell;
     const grid = this.sheet.grid;
@@ -364,7 +391,7 @@ export class SheetScanner {
       grid.set(row, col, Kind.String, id, style);
       return;
     }
-    if (valueStart < 0) {
+    if (valueStart < 0 || (type === Type.Shared && valueStart === valueEnd)) {
       grid.set(row, col, Kind.Blank, 0, style);
       return;
     }
@@ -373,7 +400,7 @@ export class SheetScanner {
         grid.set(row, col, Kind.Number, parseNumber(buf, valueStart, valueEnd), style);
         break;
       case Type.Shared:
-        grid.set(row, col, Kind.String, digits(buf, valueStart, valueEnd), style);
+        grid.set(row, col, Kind.String, this.sharedIndex(buf, valueStart, valueEnd), style);
         break;
       case Type.Bool:
         grid.set(row, col, Kind.Boolean, buf[valueStart] === 0x31 ? 1 : 0, style);

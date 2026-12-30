@@ -99,6 +99,7 @@ export const sheet = {
   'sheet.op.insertTextBox': 'Zone de texte',
   'sheet.op.insertTable': 'Tableau',
   'sheet.tableOverlap': 'Un tableau ne peut pas chevaucher un autre tableau ni un filtre.',
+  'sheet.doesNotFit': 'Ces cellules ne tiennent pas ici. Choisissez une cellule avec assez de place pour toutes en dessous et à droite.',
   'sheet.group': 'Grouper',
   'sheet.op.groupRows': 'Grouper les lignes',
   'sheet.op.ungroupRows': 'Dissocier les lignes',

@@ -24,6 +24,7 @@ export const a11ySheet: Partial<Messages> = {
   'a11y.sheet.chartTitled': '{chart}: {title}',
   'a11y.sheet.of': '{item}, {index} из {count}',
   'a11y.sheet.noCharts': 'На этом листе нет диаграмм.',
+  'a11y.sheet.cut': 'Вырезано. Ячейки остаются здесь, пока вы их не вставите: тогда они переместятся.',
   'a11y.sheet.editing': 'Изменение {cell}',
   'a11y.sheet.cells': 'Ячейки',
   'a11y.sheet.filterValues': 'Показываемые значения',

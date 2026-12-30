@@ -99,6 +99,7 @@ export const sheet = {
   'sheet.op.insertTextBox': '文字方塊',
   'sheet.op.insertTable': '表格',
   'sheet.tableOverlap': '表格不能與其他表格或篩選重疊。',
+  'sheet.doesNotFit': '這些儲存格在此處放不下。請選擇下方和右側有足夠空間容納所有儲存格的儲存格。',
   'sheet.group': '群組',
   'sheet.op.groupRows': '群組列',
   'sheet.op.ungroupRows': '取消群組列',

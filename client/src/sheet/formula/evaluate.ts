@@ -23,6 +23,8 @@ export interface Program {
   external?: boolean;
   /** The formula did not read: it gives #NAME?. */
   invalid?: boolean;
+  /** The names it calls that are not functions here (a name in the workbook may hold a LAMBDA to call). */
+  unknown?: string[];
 }
 
 /** Compiles a formula's text (as people write it, without `=`). */
@@ -33,7 +35,8 @@ export function compile(text: string): Program {
   } catch {
     return { run: () => NAME, volatile: false, invalid: true };
   }
-  return { run: compileNode(node), volatile: isVolatile(node), external: calls(node, EXTERNAL) };
+  const unknown = unknownCalls(node);
+  return { run: compileNode(node), volatile: isVolatile(node), external: calls(node, EXTERNAL), ...(unknown.length && { unknown }) };
 }
 
 const cache = new Map<string, Program>();
@@ -65,6 +68,32 @@ function calls(node: Node, names: Set<string>): boolean {
     default:
       return false;
   }
+}
+
+/** What a formula calls that is neither a function here nor a name of its own (LET's and LAMBDA's), in upper case. */
+function unknownCalls(node: Node): string[] {
+  const called = new Set<string>();
+  const own = new Set<string>();
+  const walk = (n: Node): void => {
+    switch (n.t) {
+      case 'func':
+        if (!FUNCTIONS.has(n.name) && n.name !== 'LET' && n.name !== 'LAMBDA') called.add(n.name.toUpperCase());
+        return n.args.forEach(walk);
+      case 'name':
+        return void own.add(n.name.toUpperCase());
+      case 'call':
+        walk(n.fn);
+        return n.args.forEach(walk);
+      case 'unary':
+      case 'postfix':
+        return walk(n.x);
+      case 'binary':
+        walk(n.a);
+        return walk(n.b);
+    }
+  };
+  walk(node);
+  return [...called].filter((name) => !own.has(name));
 }
 
 /** Whether a formula calls a volatile function. */

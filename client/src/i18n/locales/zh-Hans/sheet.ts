@@ -99,6 +99,7 @@ export const sheet = {
   'sheet.op.insertTextBox': '文本框',
   'sheet.op.insertTable': '表格',
   'sheet.tableOverlap': '表格不能与其他表格或筛选重叠。',
+  'sheet.doesNotFit': '这些单元格在此处放不下。请选择下方和右侧有足够空间容纳所有单元格的单元格。',
   'sheet.group': '组合',
   'sheet.op.groupRows': '组合行',
   'sheet.op.ungroupRows': '取消组合行',

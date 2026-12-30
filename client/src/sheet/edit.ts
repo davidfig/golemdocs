@@ -20,11 +20,11 @@ import { Worksheet, cellKey, keyCol, keyRow } from './model/worksheet.ts';
 import type { CellRange, Pane } from './model/worksheet.ts';
 import { expandStructured, fromFileFormula, toFileFormula } from './formula/fileNames.ts';
 import { shiftFormula } from './formula/shift.ts';
-import { deleteSheetText, moveCharts, moveSparklines, moveConditional, moveFilter, moveFormulas, moveLinks, moveNotes, moveScenarioCells, moveTables, moveValidations, moveNames, quoteSheet, renameText, rewriteAll } from './formula/move.ts';
+import { deleteSheetText, moveCharts, moveSparklines, moveConditional, moveFilter, moveFormulas, moveLinks, moveNotes, moveScenarioCells, moveTables, moveValidations, moveNames, quoteSheet, renameText, rewriteAll, setPivotSources } from './formula/move.ts';
 import type { Move } from './formula/move.ts';
 import { look, restyle } from './format/styleChange.ts';
 import { fillRange } from './fill.ts';
-import { pasteCells, pasteTarget } from './pasteCells.ts';
+import { moveCells, pasteCells, pasteTarget } from './pasteCells.ts';
 import { applyFilter } from './filter.ts';
 import { calculatedFormula, dataRows, newTable, tableFilter, withCalculated } from './tables.ts';
 import { newNote, withText } from './notes.ts';
@@ -76,13 +76,21 @@ interface SheetSnapshot {
   columnList?: (Column | undefined)[];
 }
 
+/** What else on a sheet reads cells, anywhere in the workbook; and where its pivot tables read. */
+type Readers = Partial<Pick<Worksheet, (typeof READERS)[number]>> & { pivotSources?: { sheet: string; ref: string }[] };
+const READERS = ['charts', 'sparklines', 'conditional', 'validations', 'tables', 'scenarios'] as const;
+
 interface BookSnapshot {
-  sheets?: { list: AnySheet[]; titles: string[]; parts: NonNullable<Workbook['source']>['parts']; names: DefinedName[]; active: number; removed: string[] };
+  sheets?: { list: AnySheet[]; titles: string[]; parts: NonNullable<Workbook['source']>['parts']; names: DefinedName[]; active: number };
   sheet?: SheetSnapshot;
+  /** The sheet cells were cut from, when they were pasted on another. */
+  cutFrom?: SheetSnapshot;
+  /** Every sheet's scenarios, for a summary of them (which is a new sheet, and keeps its result cells with them). */
+  scenarios?: [Worksheet, Worksheet['scenarios']][];
   /** The defined names, for an edit that changes some (Solver's model, the print area and titles). */
   names?: DefinedName[];
   /** Every column's formulas (by sheet and place: undo and redo may put another Column there) and the defined names, for an edit that moves references throughout the workbook. */
-  formulas?: { columns: [Worksheet, number, Column['formulas']][]; names: DefinedName[]; charts: [Worksheet, Worksheet['charts'], Worksheet['sparklines']][] };
+  formulas?: { columns: [Worksheet, number, Column['formulas']][]; names: DefinedName[]; others: [Worksheet, Readers][] };
 }
 
 interface Step {
@@ -92,6 +100,8 @@ interface Step {
   sheet: number;
   before: BookSnapshot;
   after: BookSnapshot;
+  /** The cells it wrote, on its sheet and the one it cut from: what reads them is calculated again when it is undone. */
+  changed: Pick<Changed, 'ranges' | 'cutFrom'>;
 }
 
 export class History {
@@ -120,8 +130,9 @@ export class History {
     if (op.kind === 'activeSheet') return changed;
     const after = snapshot(book, sheetIndex, op);
     if (formats(op)) onlyChanged(before.sheet, after.sheet);
+    onlyMoved(before.formulas, after.formulas);
     const id = ++this.steps;
-    this.undoStack.push({ id, op, sheet: sheetIndex, before, after });
+    this.undoStack.push({ id, op, sheet: sheetIndex, before, after, changed: { ranges: changed.ranges.slice(), cutFrom: changed.cutFrom } });
     changed.step = id;
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack = [];
@@ -188,7 +199,12 @@ function afterRestore(book: Workbook, step: Step): Changed {
   const sheet = book.sheets[step.sheet];
   if (sheet && isWorksheet(sheet)) markDirty(sheet, step.op, !!step.before.sheet?.sizes);
   book.dirty ||= !!step.before.sheets;
-  return { ranges: [everything()], info: undefined, select: rangeOf(step.op) ?? undefined };
+  if (step.before.cutFrom) markDirty(step.before.cutFrom.sheet, step.op);
+  const select = rangeOf(step.op) ?? undefined;
+  // An edit whose cells are known: all it wrote, which may be more than what is selected (other ranges cleared with the
+  // first, the rest of a table's calculated column).
+  const { ranges, cutFrom } = step.changed;
+  return { ranges: select || step.op.kind === 'moveCells' ? ranges.slice() : [everything()], info: undefined, select, ...(cutFrom && { cutFrom }) };
 }
 
 function markDirty(sheet: Worksheet, op: EditOp, sizes = false): void {
@@ -235,6 +251,9 @@ export function contentsWritten(op: EditOp, grid?: Grid): CellRange[] | null {
       return [op.target];
     case 'pasteCells':
       return op.what === 'formats' ? null : [pasteTarget(op.source, op.at, op.transpose)];
+    case 'moveCells':
+      // The cells cut are another matter: they may be on another sheet (the worker checks them).
+      return [pasteTarget(op.source, op.at, false)];
     case 'setCells':
       return op.cells.map(([r, c]) => cell(r, c));
     default:
@@ -260,9 +279,31 @@ function onlyChanged(before?: SheetSnapshot, after?: SheetSnapshot): void {
   }
 }
 
+/** Keeps of what reads cells throughout the workbook only what an edit rewrote: what it left is the same list before and after. */
+function onlyMoved(before: BookSnapshot['formulas'], after: BookSnapshot['formulas']): void {
+  if (!before || !after) return;
+  const same = new Set<unknown>();
+  const lists = new Map<Worksheet, Map<number, unknown>>();
+  for (const [sheet, c, runs] of before.columns) lists.set(sheet, (lists.get(sheet) ?? new Map<number, unknown>()).set(c, runs));
+  for (const [sheet, c, runs] of after.columns) if (lists.get(sheet)?.get(c) === runs) same.add(runs);
+  const now = new Map(after.others);
+  for (const [sheet, was] of before.others) {
+    const is = now.get(sheet);
+    if (!is) continue;
+    for (const key of READERS) if (was[key] === is[key]) delete was[key], delete is[key];
+    if (JSON.stringify(was.pivotSources) === JSON.stringify(is.pivotSources)) delete was.pivotSources, delete is.pivotSources;
+  }
+  for (const s of [before, after]) {
+    s.columns = s.columns.filter(([, , runs]) => !same.has(runs));
+    s.others = s.others.filter(([, readers]) => Object.keys(readers).length);
+  }
+}
+
 /** The columns an edit's cells are in: 'all' for an edit that moves structure, 'cells' for one that may change any cell. */
 function columnsOf(op: EditOp): number[] | 'all' | 'cells' | null {
   switch (op.kind) {
+    case 'merge':
+      // Only its first cell keeps what it held.
     case 'input':
       return range(op.range.c0, op.range.c1);
     case 'paste': {
@@ -284,6 +325,10 @@ function columnsOf(op: EditOp): number[] | 'all' | 'cells' | null {
     case 'pasteCells': {
       const t = pasteTarget(op.source, op.at, op.transpose);
       return range(t.c0, t.c1);
+    }
+    case 'moveCells': {
+      const t = pasteTarget(op.source, op.at, false);
+      return [...new Set([...range(t.c0, t.c1), ...range(op.source.c0, op.source.c1)])];
     }
     case 'createTable':
     case 'refreshPivots':
@@ -308,20 +353,27 @@ const range = (a: number, b: number): number[] => Array.from({ length: b - a + 1
 
 /** Whether an edit can change formulas anywhere in the workbook (references to moved cells or renamed sheets). */
 const movesReferences = (op: EditOp): boolean =>
-  op.kind === 'insertRows' || op.kind === 'deleteRows' || op.kind === 'insertColumns' || op.kind === 'deleteColumns' || op.kind === 'renameSheet' || op.kind === 'deleteSheet' || op.kind === 'autoFilter';
+  op.kind === 'insertRows' || op.kind === 'deleteRows' || op.kind === 'insertColumns' || op.kind === 'deleteColumns' || op.kind === 'renameSheet' || op.kind === 'deleteSheet' || op.kind === 'autoFilter' || op.kind === 'moveCells';
+
+const readersOf = (s: Worksheet): Readers => ({
+  ...Object.fromEntries(READERS.map((key) => [key, s[key]])),
+  ...(s.pivots.length && { pivotSources: s.pivots.map((p) => ({ sheet: p.cache.sheet, ref: p.cache.ref })) }),
+});
 
 function snapshot(book: Workbook, index: number, op: EditOp): BookSnapshot {
   const out: BookSnapshot = {};
   if (movesReferences(op)) {
     const columns: [Worksheet, number, Column['formulas']][] = [];
     for (const sheet of book.sheets) if (isWorksheet(sheet)) sheet.grid.columns.forEach((column, c) => column?.formulas.length && columns.push([sheet, c, column.formulas]));
-    out.formulas = { columns, names: book.names.map((n) => ({ ...n })), charts: book.sheets.filter(isWorksheet).map((s): [Worksheet, Worksheet['charts'], Worksheet['sparklines']] => [s, s.charts, s.sparklines]) };
+    out.formulas = { columns, names: book.names.map((n) => ({ ...n })), others: book.sheets.filter(isWorksheet).map((s) => [s, readersOf(s)]) };
   }
   if (op.kind === 'solverModel' || op.kind === 'pageSetup' || op.kind === 'printArea' || op.kind === 'addLive' || op.kind === 'stopLive') out.names = book.names.map((n) => ({ ...n }));
+  if (op.kind === 'scenarioSummary') out.scenarios = book.sheets.filter(isWorksheet).map((s): [Worksheet, Worksheet['scenarios']] => [s, s.scenarios]);
   if (op.kind === 'addSheet' || op.kind === 'insertPivot' || op.kind === 'scenarioSummary' || op.kind === 'deleteSheet' || op.kind === 'renameSheet' || op.kind === 'moveSheet') {
-    out.sheets = { list: book.sheets.slice(), titles: book.sheets.map((s) => s.name), parts: book.source ? book.source.parts.map((p) => ({ ...p })) : [], names: book.names.map((n) => ({ ...n })), active: book.activeSheet, removed: (book.source?.removed ?? []).slice() };
+    out.sheets = { list: book.sheets.slice(), titles: book.sheets.map((s) => s.name), parts: book.source?.parts.slice() ?? [], names: book.names.map((n) => ({ ...n })), active: book.activeSheet };
     return out;
   }
+  if (op.kind === 'moveCells' && op.from !== index) out.cutFrom = snapshot(book, op.from, op).sheet;
   const sheet = book.sheets[index];
   if (!sheet || !isWorksheet(sheet)) return out;
   const columns = new Map<number, ColumnState | null>();
@@ -336,7 +388,7 @@ function snapshot(book: Workbook, index: number, op: EditOp): BookSnapshot {
   if (structural || op.kind === 'group' || op.kind === 'collapse' || op.kind === 'outlineLevel' || op.kind === 'rowHeight' || op.kind === 'columnWidth' || op.kind === 'hideRows' || op.kind === 'hideColumns' || op.kind === 'autoFilter' || op.kind === 'filter') {
     snap.sizes = { rows: copySizes(sheet.rowSizes.state()), cols: copySizes(sheet.colSizes.state()) };
   }
-  if (structural || op.kind === 'refreshPivots' || op.kind === 'pivotFields' || op.kind === 'pivotField' || op.kind === 'dataTable' || op.kind === 'scenarios' || op.kind === 'showScenario' || op.kind === 'pageSetup' || op.kind === 'printArea' || op.kind === 'pageBreak' || op.kind === 'insertSparklines' || op.kind === 'clearSparklines' || op.kind === 'insertChart' || op.kind === 'chart' || (op.kind === 'input' && op.text.startsWith('=') && !!calculatedColumn(sheet, op.range)) || op.kind === 'protect' || op.kind === 'note' || op.kind === 'link' || op.kind === 'drawings' || op.kind === 'group' || op.kind === 'collapse' || op.kind === 'outlineLevel' || op.kind === 'freeze' || op.kind === 'merge' || op.kind === 'unmerge' || op.kind === 'clear' || op.kind === 'format' || op.kind === 'pasteCells' || op.kind === 'createTable' || op.kind === 'autoFilter' || op.kind === 'filter' || op.kind === 'sort') {
+  if (structural || op.kind === 'refreshPivots' || op.kind === 'pivotFields' || op.kind === 'pivotField' || op.kind === 'dataTable' || op.kind === 'scenarios' || op.kind === 'showScenario' || op.kind === 'pageSetup' || op.kind === 'printArea' || op.kind === 'pageBreak' || op.kind === 'insertSparklines' || op.kind === 'clearSparklines' || op.kind === 'insertChart' || op.kind === 'chart' || (op.kind === 'input' && op.text.startsWith('=') && inTable(sheet, op.range)) || op.kind === 'moveCells' || op.kind === 'protect' || op.kind === 'note' || op.kind === 'link' || op.kind === 'drawings' || op.kind === 'group' || op.kind === 'collapse' || op.kind === 'outlineLevel' || op.kind === 'freeze' || op.kind === 'merge' || op.kind === 'unmerge' || op.kind === 'clear' || op.kind === 'format' || op.kind === 'pasteCells' || op.kind === 'createTable' || op.kind === 'autoFilter' || op.kind === 'filter' || op.kind === 'sort') {
     snap.meta = {
       rowStyles: new Map(sheet.rowStyles),
       colStyles: new Map(sheet.colStyles),
@@ -368,27 +420,39 @@ function snapshot(book: Workbook, index: number, op: EditOp): BookSnapshot {
 const copySizes = (s: SizesState): SizesState => ({ defaultSize: s.defaultSize, own: s.own && s.own.slice(), hidden: s.hidden && s.hidden.slice() });
 
 function restore(book: Workbook, snap: BookSnapshot): void {
+  // What is put back is written at the next save: the edit's own changes may have been saved already.
+  if (snap.names || snap.formulas) book.dirty = true;
   if (snap.names) book.names = snap.names.map((n) => ({ ...n }));
   if (snap.formulas) {
     // The edited sheet's own columns may be elsewhere until its snapshot is restored below, which has their formulas too.
-    for (const [sheet, c, runs] of snap.formulas.columns) if (sheet !== snap.sheet?.sheet || !snap.sheet.columnList) sheet.grid.column(c).formulas = runs;
+    for (const [sheet, c, runs] of snap.formulas.columns) {
+      if (sheet === snap.sheet?.sheet && snap.sheet.columnList) continue;
+      const column = sheet.grid.column(c);
+      if (column.formulas !== runs) sheet.dirty.cells = true;
+      column.formulas = runs;
+    }
     book.names = snap.formulas.names.map((n) => ({ ...n }));
-    for (const [sheet, charts, sparklines] of snap.formulas.charts) {
-      sheet.charts = charts;
-      sheet.sparklines = sparklines;
+    for (const [sheet, { pivotSources, ...readers }] of snap.formulas.others) {
+      sheet.dirty.layout = true;
+      Object.assign(sheet, readers);
+      if (pivotSources) setPivotSources(sheet, pivotSources);
     }
   }
   if (snap.sheets) {
+    const parts = new Map(book.sheets.map((s, i) => [s, book.source?.parts[i]]));
     book.sheets = snap.sheets.list.slice();
     book.sheets.forEach((s, i) => (s.name = snap.sheets!.titles[i]));
-    if (book.source) {
-      book.source.parts = snap.sheets.parts.map((p) => ({ ...p }));
-      book.source.removed = snap.sheets.removed.slice();
-    }
+    // (A workbook first saved after the edit had no parts then.)
+    if (book.source) book.source.parts = book.sheets.map((s, i) => snap.sheets!.parts[i] ?? parts.get(s) ?? { part: '', rId: '', loaded: true });
     book.names = snap.sheets.names.map((n) => ({ ...n }));
     book.activeSheet = snap.sheets.active;
     book.dirty = true;
   }
+  for (const [sheet, scenarios] of snap.scenarios ?? []) {
+    if (sheet.scenarios !== scenarios) sheet.dirty.layout = true;
+    sheet.scenarios = scenarios;
+  }
+  if (snap.cutFrom) restore(book, { sheet: snap.cutFrom });
   const s = snap.sheet;
   if (!s) return;
   const { sheet } = s;
@@ -425,7 +489,11 @@ function restore(book: Workbook, snap: BookSnapshot): void {
     sheet.pageSetup = s.meta.pageSetup;
     sheet.charts = s.meta.charts;
     sheet.sparklines = s.meta.sparklines;
-    sheet.pivots = s.meta.pivots;
+    // One made and not yet saved then may have its parts by now: it is the same one (pivot tables keep their places in the list).
+    sheet.pivots = s.meta.pivots.map((p, i) => {
+      const now = sheet.pivots[i];
+      return p.part || !now?.part ? p : { ...p, part: now.part, cache: { ...p.cache, part: now.cache.part, id: now.cache.id } };
+    });
   }
 }
 
@@ -777,6 +845,14 @@ export function applyEdit(book: Workbook, index: number, op: EditOp): Changed {
       grid.measure();
       return filled ? { ranges: [filled], select: filled } : { ranges: [] };
     }
+    case 'moveCells': {
+      if ((op.source.r1 - op.source.r0 + 1) * (op.source.c1 - op.source.c0 + 1) > MAX_FILL) return { ranges: [], message: 'too many cells' };
+      const moved = moveCells(book, op.from, op.source, index, op.at);
+      if (!moved || 'message' in moved) return { ranges: [], ...(moved && { message: moved.message }) };
+      const { filled, source } = moved;
+      if (op.from !== index) return { ranges: [filled], select: { ...filled }, cutFrom: { sheet: op.from, range: source } };
+      return { ranges: [filled, source], select: { ...filled } };
+    }
     case 'fill': {
       const t = op.target;
       if ((t.r1 - t.r0 + 1) * (t.c1 - t.c0 + 1) > MAX_FILL) return { ranges: [], message: 'too many cells' };
@@ -933,6 +1009,9 @@ function fillCalculated(sheet: Worksheet, at: number, count: number): void {
     }
   }
 }
+
+/** Whether a cell is in a table (a formula typed there may become its column's: `calculatedColumn`, which the edit itself changes). */
+const inTable = (sheet: Worksheet, at: CellRange): boolean => sheet.tables.some((t) => at.r0 >= t.range.r0 && at.r0 <= t.range.r1 && at.c0 >= t.range.c0 && at.c0 <= t.range.c1);
 
 /**
  * A table's calculated column: the data rows of a formula typed into one cell of a table column that holds nothing else
@@ -1531,8 +1610,10 @@ function addSheet(book: Workbook, at: number, name: string): Changed {
 
 function deleteSheet(book: Workbook, index: number): Changed {
   if (book.sheets.filter((s) => s.state === 'visible').length <= 1 && book.sheets[index]?.state === 'visible') return { ranges: [], message: 'lastSheet' };
-  const part = book.source?.parts[index];
-  if (part?.part && book.source) (book.source.removed ??= []).push(part.part);
+  const part = book.source?.parts[index].part;
+  if (part === '' && !isWorksheet(book.sheets[index])) book.source!.lostDeleted = true;
+  if (book.source) (book.source.deleted ??= new Set()).add(book.sheets[index].name.toLowerCase());
+  if (part && !book.source!.had?.has(part)) (book.source!.had ??= new Map()).set(part, '');
   rewriteAll(book, (text) => deleteSheetText(text, book.sheets[index].name));
   book.sheets.splice(index, 1);
   book.source?.parts.splice(index, 1);

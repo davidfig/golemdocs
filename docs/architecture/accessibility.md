@@ -115,6 +115,7 @@ A workbook (xlsx, CSV, TSV) is drawn by the spreadsheet editor (`sheet/view.ts`,
   - `rangeMessage`: a range selected ("B2 to D5 selected"), whole columns or rows, the whole sheet, and how many ranges Ctrl+click made;
   - `sheetMessage`: put first when another sheet shows ("Data, sheet 2 of 3");
   - `chartMessage`: a chart picked ("Column chart: Sales, 1 of 2"), by `ChartScene.kind` (the first group's kind, a bar chart that stands up being a column chart) and title.
+  - Cut says that the cells stay until they are pasted (`copy`): only the dashed edge shows it.
   `speak` keeps what it last said (`said`: sheet, cell, range), so a reload of the same cell's contents after an edit is not said again. Nothing is built while Screen Reader Mode is off; turning it on says where the selection is. While it is off, the cells' textarea has the same `aria-description` hint as the document's.
 - **Keys** (`SheetEditorView.key`):
   - Alt+Down opens a list validation's choices, or the filter card of a filter's header cell (the card puts the keyboard in it, and gives it back to the cells when Escape or a button closes it: `FilterCardRequest.closed`);

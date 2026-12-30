@@ -3,10 +3,12 @@
 // changed is written row by row and deflated as it goes (a sheet can be a gigabyte of XML), with the XML around its cells
 // kept as it was except for what the model holds (worksheetXml.ts).
 //
-// Strings: cells whose string came from the file's shared strings keep their index, so sharedStrings.xml never changes;
-// strings typed since are written inline. Formulas: a run of cells is written as one shared formula.
+// Strings: cells whose string came from the file's shared strings keep their index, so sharedStrings.xml changes only to
+// empty the strings no cell shows any more (removed.ts); strings typed since are written inline. Formulas: a run of cells is
+// written as one shared formula.
 
-import { writePivots } from '../pivotWrite.ts';
+import { writePivotSources, writePivots } from '../pivotWrite.ts';
+import { refreshChartCaches } from '../charts/cache.ts';
 import { writeCharts } from '../charts/write.ts';
 import { writeExternals } from '../externals.ts';
 import { OpcPackage, child, deflatePieces, el, elements, serializeXml } from '@golemdocs/docx';
@@ -17,6 +19,8 @@ import { Workbook, isWorksheet } from '../model/workbook.ts';
 import { cellKey } from '../model/worksheet.ts';
 import type { Worksheet } from '../model/worksheet.ts';
 import { shiftFormula } from '../formula/shift.ts';
+import { looseSheets } from './read.ts';
+import { leaveOutRemoved } from './removed.ts';
 import { parseAround, writeAround } from './worksheetXml.ts';
 import { rangeName } from '../refs.ts';
 import { tableXml } from '../tables.ts';
@@ -35,11 +39,15 @@ export interface WriteOptions {
   pause?: () => Promise<void>;
 }
 
-const escapeText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, (c) => `_x${c.charCodeAt(0).toString(16).padStart(4, '0').toUpperCase()}_`);
+/** Text for XML: control characters (and a carriage return, which XML reads as a line feed) as Excel's `_xHHHH_`, and text that looks like one so that it stays text. */
+const escapeText = (s: string) => s.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\u0000-\u0008\u000b-\u001f]/g, (c) => `_x${c.charCodeAt(0).toString(16).padStart(4, '0').toUpperCase()}_`);
 const escapeAttr = (s: string) => escapeText(s).replace(/"/g, '&quot;');
 
 /** A number as .xlsx writes it: the shortest text that reads back as the same double. */
 export const numberText = (v: number): string => (Object.is(v, -0) ? '0' : String(v).replace('e', 'E'));
+
+/** The stamp of a file whose results are all up to date, on the sheets the save did not write too (versions before 0.71.3 wrote 0). */
+const UP_TO_DATE = 1;
 
 export async function writeWorkbook(book: Workbook, options: WriteOptions = {}): Promise<Uint8Array> {
   const recalculate = options.recalculate ?? true;
@@ -50,17 +58,39 @@ export async function writeWorkbook(book: Workbook, options: WriteOptions = {}):
   const sharedCount = source.sharedCount;
   let cellsChanged = false;
 
-  for (const [i, sheet] of book.sheets.entries()) {
-    if (!isWorksheet(sheet)) continue;
-    const entry = source.parts[i];
-    if (!entry.part) {
-      // A sheet added here: a new part, its relationship and its content type.
-      entry.part = pkg.uniqueName('xl/worksheets/sheet', 'xml');
-      entry.rId = rels.add(`${REL}/worksheet`, entry.part);
-      entry.loaded = true;
-      sheet.dirty.cells = true;
-      book.dirty = true;
+  // Sheets not in the workbook now (deleted, or their adding undone): nothing leads to their parts, so they are not in the
+  // file, but they stay in the package for an undo or redo that brings the sheet back.
+  const had = (source.had ??= new Map());
+  let gone = false;
+  const skipped = new Set<string>();
+  for (const [part, type] of had) {
+    if (source.parts.some((p) => p.part === part)) continue;
+    for (const rel of rels.list.filter((r) => !r.external && rels.partName(r) === part)) {
+      if (!type) had.set(part, rel.type);
+      rels.remove(rel.id);
+      gone = true;
     }
+    pkg.setAside(part);
+    skipped.add(part);
+  }
+  let back = false;
+  for (const [i, sheet] of book.sheets.entries()) {
+    const entry = source.parts[i];
+    const added = isWorksheet(sheet) && entry.loaded && !(entry.part && pkg.has(entry.part));
+    if (added) {
+      // A sheet added here: a new part and its content type.
+      entry.part = pkg.uniqueName('xl/worksheets/sheet', 'xml');
+      sheet.dirty.cells = sheet.dirty.layout = true;
+      had.set(entry.part, `${REL}/worksheet`);
+    }
+    // Its relationship, or that of a sheet an undo brought back after a save without it. (Its old id may be another's now.)
+    const rel = rels.byId(entry.rId);
+    if ((added || pkg.has(entry.part)) && !(rel && rels.partName(rel) === entry.part)) {
+      entry.rId = rels.add(had.get(entry.part) || `${REL}/worksheet`, entry.part, false, source.parts.map((p) => p.rId));
+      book.dirty = true;
+      back = true;
+    }
+    if (!isWorksheet(sheet)) continue;
     if (!entry.loaded || (!sheet.dirty.cells && !sheet.dirty.layout)) continue;
     cellsChanged ||= sheet.dirty.cells;
     const sheetRels = await pkg.relationships(entry.part);
@@ -70,8 +100,11 @@ export async function writeWorkbook(book: Workbook, options: WriteOptions = {}):
       sheetRels.remove(rel.id);
     }
     sheet.tables = sheet.tables.map((table) => {
-      if (table.part && table.rId) return table;
+      // One whose part went with an earlier save (it was cut to another sheet, and that undone) is given a new one.
+      if (table.part && sheetRels.list.some((r) => r.id === table.rId && sheetRels.partName(r) === table.part)) return table;
       const part = pkg.uniqueName('xl/tables/table', 'xml');
+      // In the package at once: the next new table's name is one not in it.
+      pkg.set(part, '', `${TYPE}.table+xml`);
       return { ...table, part, rId: sheetRels.add(`${REL}/table`, part) };
     });
     for (const table of sheet.tables) pkg.set(table.part, serializeXml(tableXml(table)), `${TYPE}.table+xml`);
@@ -88,11 +121,16 @@ export async function writeWorkbook(book: Workbook, options: WriteOptions = {}):
     }
     if (sheet.noteParts && sheet.dirty.layout) await writeNotes(pkg, sheet.notes, sheet.noteParts);
     if (sheet.dirty.layout) await writeCharts(pkg, entry.part, sheet, book.theme.colors, book.media);
+    if (sheet.dirty.pivotSources) await writePivotSources(pkg, sheet);
     if (sheet.pivots.some((p) => p.refreshed)) await writePivots(pkg, book, entry.part, sheet);
     const pieces = sheetPieces(book, sheet, sharedCount);
     const deflated = await deflatePieces(options.pause ? withPauses(pieces, options.pause) : pieces);
     pkg.setDeflated(entry.part, deflated, `${TYPE}.worksheet+xml`);
   }
+
+  // Charts keep the values they show, wherever the cells they read are; one just written keeps those it was made with.
+  const changed = new Set(book.sheets.filter(isWorksheet).filter((s) => s.dirty.cells || s.dirty.layout));
+  if (changed.size || gone || back) for (const sheet of book.sheets) if (isWorksheet(sheet)) await refreshChartCaches(pkg, book, sheet, changed, gone || back);
 
   if (cellsChanged && !rels.list.some((r) => r.type === `${REL}/sheetMetadata`) && hasDynamicArrays(book)) {
     // A dynamic-array formula (cm="1") points at the cell metadata that says so; a workbook without any gets it.
@@ -101,12 +139,18 @@ export async function writeWorkbook(book: Workbook, options: WriteOptions = {}):
     rels.add(`${REL}/sheetMetadata`, part);
   }
 
-  // Deleted sheets' parts go, with the workbook's relationships to them.
-  for (const part of source.removed ?? []) {
-    for (const rel of rels.list.filter((r) => rels.partName(r) === part)) rels.remove(rel.id);
-    pkg.delete(part);
+  if (source.lostDeleted && !source.shared) {
+    // Sheet parts nothing points to are kept for the tabs that lost theirs (`relink`, read.ts); with no such tab left they
+    // go. Two tabs with one part count: one of them has lost its own
+    // (so with a file read like that, none ever goes).
+    const whole = source.parts.every((p, i) => p.part && pkg.has(p.part) && source.parts.findIndex((x) => x.part === p.part) === i);
+    for (const part of await looseSheets(pkg)) {
+      if (had.has(part)) continue;
+      pkg.setAside(part, whole);
+      if (whole) skipped.add(part);
+    }
   }
-  source.removed = [];
+  await leaveOutRemoved(book, rels, skipped, cellsChanged || gone || back);
 
   if (book.styles.dirty) {
     let part = source.stylesPart;
@@ -117,9 +161,9 @@ export async function writeWorkbook(book: Workbook, options: WriteOptions = {}):
     pkg.set(part, book.styles.serialize(), `${TYPE}.styles+xml`);
   }
 
-  if (cellsChanged) {
+  if (cellsChanged || gone) {
     // calcChain lists the cells with formulas in Excel's order of calculation; one that names a cell without a formula
-    // makes Excel repair the file. Excel rebuilds it, so it goes whenever cells changed.
+    // makes Excel repair the file. Excel rebuilds it, so it goes whenever cells changed, or a sheet went.
     const chain = rels.list.find((r) => r.type === `${REL}/calcChain`);
     if (chain) {
       pkg.delete(rels.partName(chain));
@@ -131,7 +175,7 @@ export async function writeWorkbook(book: Workbook, options: WriteOptions = {}):
   await writeExternals(pkg, book.externals);
   // Pictures deleted here leave their images: left out of the file when nothing points at them any more, but kept in the
   // package, so an undo that brings a picture back (even after a save) still finds its image.
-  return pkg.write({ unreferencedUnder: 'xl/media/' });
+  return pkg.write({ unreferencedUnder: 'xl/media/', stamp: book.stale ? 0 : UP_TO_DATE });
 }
 
 /** The cell metadata Excel writes for dynamic arrays: entry 1 (cm="1") is a dynamic array. */
@@ -306,7 +350,9 @@ function cellXml(
       } else {
         attrs += ' t="inlineStr"';
         const text = book.strings.get(value);
-        inner += `<is><t${/^\s|\s$/.test(text) ? ' xml:space="preserve"' : ''}>${escapeText(text)}</t></is>`;
+        const rich = book.richTexts.get(value);
+        if (rich) inner += `<is>${rich}</is>`;
+        else inner += `<is><t${/^\s|\s$/.test(text) ? ' xml:space="preserve"' : ''}>${escapeText(text)}</t></is>`;
       }
       break;
     }

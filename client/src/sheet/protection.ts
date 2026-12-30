@@ -6,10 +6,12 @@
 import { el } from '@golemdocs/docx';
 import type { XmlElement } from '@golemdocs/docx';
 import { Kind, MAX_COLUMNS, MAX_ROWS } from './model/column.ts';
+import { isWorksheet } from './model/workbook.ts';
 import type { Workbook } from './model/workbook.ts';
 import type { Worksheet } from './model/worksheet.ts';
 import type { EditOp } from './protocol.ts';
 import type { CellRange } from './model/worksheet.ts';
+import { pasteTarget } from './pasteCells.ts';
 import { sortRegion } from './region.ts';
 
 /** A sheet's `<sheetProtection>` attributes, as read (and written back). */
@@ -92,6 +94,11 @@ export function lockedRange(book: Workbook, sheet: Worksheet, r: CellRange): boo
 
 /** Whether a protected sheet refuses an edit. Edits to the workbook (sheets added, renamed...) are not the sheet's to refuse. */
 export function refuses(book: Workbook, sheet: Worksheet, op: EditOp): boolean {
+  if (op.kind === 'moveCells') {
+    // Cut cells change where they were too, maybe on another sheet.
+    const from = book.sheets[op.from];
+    if (from && isWorksheet(from) && isProtected(from.protection) && lockedRange(book, from, op.source)) return true;
+  }
   const p = sheet.protection;
   if (!isProtected(p)) return false;
   const locked = (r: CellRange) => lockedRange(book, sheet, r);
@@ -112,6 +119,8 @@ export function refuses(book: Workbook, sheet: Worksheet, op: EditOp): boolean {
       const [h, w] = op.transpose ? [cols, rows] : [rows, cols];
       return (op.what === 'formats' && !allows(p, 'formatCells')) || locked({ r0: op.at.row, c0: op.at.col, r1: op.at.row + h, c1: op.at.col + w });
     }
+    case 'moveCells':
+      return locked(pasteTarget(op.source, op.at, false));
     case 'sort':
       // Every cell the sort moves, which may be wider than what was selected (whole columns grow to their block).
       return !allows(p, 'sort') || locked(sortRegion(sheet.grid, op.range));

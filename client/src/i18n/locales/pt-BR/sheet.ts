@@ -99,6 +99,7 @@ export const sheet = {
   'sheet.op.insertTextBox': 'Caixa de Texto',
   'sheet.op.insertTable': 'Tabela',
   'sheet.tableOverlap': 'Uma tabela não pode se sobrepor a outra tabela ou a um filtro.',
+  'sheet.doesNotFit': 'Essas células não cabem aqui. Escolha uma célula com espaço para todas abaixo e à direita.',
   'sheet.group': 'Agrupar',
   'sheet.op.groupRows': 'Agrupar linhas',
   'sheet.op.ungroupRows': 'Desagrupar linhas',

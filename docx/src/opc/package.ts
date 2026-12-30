@@ -127,14 +127,14 @@ export class Relationships {
     return resolveTarget(this.source, rel.target);
   }
 
-  /** Adds a relationship to an internal part (or an external URL) and returns its id. */
-  add(type: string, target: string, external = false): string {
+  /** Adds a relationship to an internal part (or an external URL) and returns its id (none of `taken`, ids something names that has no relationship). */
+  add(type: string, target: string, external = false, taken: Iterable<string> = []): string {
     // isRelType: a Strict document's relationship to the part counts, rather than getting a duplicate.
     const existing = this.list.find(
       (r) => isRelType(r.type, type) && r.external === external && (external ? r.target === target : this.partName(r) === target),
     );
     if (existing) return existing.id;
-    const used = new Set(this.list.map((r) => r.id));
+    const used = new Set([...this.list.map((r) => r.id), ...taken]);
     let n = this.list.length + 1;
     while (used.has(`rId${n}`)) n++;
     const id = `rId${n}`;
@@ -200,12 +200,17 @@ export class OpcPackage {
   private readonly overrides = new Map<string, string>();
   private readonly rels = new Map<string, Relationships>();
   private readonly relsEntries = new Map<string, ZipEntry>();
+  /** Parts left out of the file while nothing leads to them (`setAside`). */
+  private readonly aside = new Set<string>();
   /** The original [Content_Types].xml, copied as it is while no part's type changed. */
   private typesEntry: ZipEntry | null = null;
+  /** The stamp this app wrote the file with (`write`), 0 when it had none, or null for a file written by something else. */
+  stamp: number | null = null;
 
   static async read(bytes: Uint8Array): Promise<OpcPackage> {
     const zip = ZipArchive.read(bytes);
     const pkg = new OpcPackage();
+    pkg.stamp = zip.stamp;
     const types = zip.entries.get('[Content_Types].xml');
     if (!types) throw new PackageError('not an Office document: [Content_Types].xml is missing');
     let typesRoot: XmlElement;
@@ -341,6 +346,17 @@ export class OpcPackage {
     this.typesEntry = null;
   }
 
+  /**
+   * Leaves a part, and what only it leads to, out of the files written for as long as no relationship leads to it, but keeps
+   * them here: an undo brings them back by pointing at the part again. (`delete` is for what nothing can bring back.) `aside`
+   * false: back in the file, though nothing leads to it.
+   */
+  setAside(name: string, aside = true): void {
+    const actual = this.resolveName(name) ?? name;
+    if (aside) this.aside.add(actual);
+    else this.aside.delete(actual);
+  }
+
   delete(name: string): void {
     const actual = this.resolveName(name);
     if (actual === undefined) return;
@@ -384,38 +400,50 @@ export class OpcPackage {
     return [...owners];
   }
 
+  /** The parts some parts ("" for the package itself) lead to, by any chain of relationships but those skipped. */
+  private async reach(from: string[], skipped: Map<string, Set<string>>): Promise<Set<string>> {
+    const reached = new Set<string>();
+    const queue = [...from];
+    while (queue.length) {
+      const owner = queue.pop()!;
+      const rels = await this.relationships(owner);
+      const skip = skipped.get(owner);
+      for (const rel of rels.list) {
+        if (rel.external || skip?.has(rel.id)) continue;
+        const target = this.resolveName(rels.partName(rel));
+        if (target === undefined || reached.has(target)) continue;
+        reached.add(target);
+        queue.push(target);
+      }
+    }
+    return reached;
+  }
+
   /**
    * The package as a file. `omit` leaves things out of the file while keeping them here (so an undo that brings back what
    * used them finds them): relationships by part and id, and parts under `unreferencedUnder` (`word/media/`) that no
-   * relationship written points at.
+   * relationship written points at. `stamp` marks the file for our own readers (writeZip).
    */
-  async write(omit: { relationships?: Map<string, Set<string>>; unreferencedUnder?: string; unreachableUnder?: readonly string[] } = {}): Promise<Uint8Array> {
+  async write(omit: { relationships?: Map<string, Set<string>>; unreferencedUnder?: string; unreachableUnder?: readonly string[]; stamp?: number } = {}): Promise<Uint8Array> {
     const inputs: ZipInput[] = [];
     const omitRels = omit.relationships ?? new Map<string, Set<string>>();
     const omitted = new Set<string>();
     if (omit.unreachableUnder?.length) {
       // Parts under these folders that no chain of relationships from the package reaches (a deleted slide, and its notes).
       const prefixes = omit.unreachableUnder.map((p) => p.toLowerCase());
-      const reached = new Set<string>();
-      const queue = [''];
-      while (queue.length) {
-        const owner = queue.pop()!;
-        const rels = await this.relationships(owner);
-        const skip = omitRels.get(owner);
-        for (const rel of rels.list) {
-          if (rel.external || skip?.has(rel.id)) continue;
-          const target = this.resolveName(rels.partName(rel));
-          if (target === undefined || reached.has(target)) continue;
-          reached.add(target);
-          queue.push(target);
-        }
-      }
+      const reached = await this.reach([''], omitRels);
       for (const name of this.parts.keys()) if (!reached.has(name) && prefixes.some((p) => name.toLowerCase().startsWith(p))) omitted.add(name);
+    }
+    if (this.aside.size) {
+      const reached = await this.reach([''], omitRels);
+      const aside = [...this.aside].filter((name) => this.parts.has(name) && !reached.has(name));
+      for (const name of [...aside, ...(await this.reach(aside, omitRels))]) if (!reached.has(name)) omitted.add(name);
     }
     if (omit.unreferencedUnder) {
       const prefix = omit.unreferencedUnder.toLowerCase();
       const referenced = new Set<string>();
       for (const owner of this.relationshipOwners) {
+        if (omitted.has(owner)) continue;
         const rels = await this.relationships(owner);
         const skip = omitRels.get(owner);
         for (const rel of rels.list) if (!rel.external && !skip?.has(rel.id)) referenced.add(rels.partName(rel).toLowerCase());
@@ -453,7 +481,7 @@ export class OpcPackage {
       inputs.push(part.data ? { name, data: part.data, compress: !isCompressedMedia(name) } : part.deflated ? { name, ...part.deflated } : { name, entry: part.entry! });
       addRels(name);
     }
-    return writeZip(inputs);
+    return writeZip(inputs, { stamp: omit.stamp });
   }
 }
 

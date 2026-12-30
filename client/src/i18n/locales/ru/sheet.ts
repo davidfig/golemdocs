@@ -99,6 +99,7 @@ export const sheet = {
   'sheet.op.insertTextBox': 'Надпись',
   'sheet.op.insertTable': 'Таблица',
   'sheet.tableOverlap': 'Таблица не может перекрывать другую таблицу или фильтр.',
+  'sheet.doesNotFit': 'Эти ячейки здесь не помещаются. Выберите ячейку, ниже и правее которой хватит места для всех.',
   'sheet.group': 'Группировать',
   'sheet.op.groupRows': 'Группировать строки',
   'sheet.op.ungroupRows': 'Разгруппировать строки',

@@ -8,12 +8,13 @@
 // the rows of the run that read a changed row are worked out from how the reference moves along the run.
 
 import { Kind, MAX_COLUMNS, MAX_ROWS } from '../model/column.ts';
-import { externalBook, externalValue } from '../externals.ts';
-import type { FormulaRun } from '../model/column.ts';
+import { externalBook, externalValue, hasValues } from '../externals.ts';
+import type { Column, FormulaRun } from '../model/column.ts';
 import { isWorksheet } from '../model/workbook.ts';
-import type { Workbook } from '../model/workbook.ts';
+import type { AnySheet, Workbook } from '../model/workbook.ts';
 import type { Worksheet } from '../model/worksheet.ts';
 import { parseRange, rangeName } from '../refs.ts';
+import { doubtful, mayBeOld } from './doubt.ts';
 import { compiled, finish } from './evaluate.ts';
 import { FUNCTIONS } from './functions/index.ts';
 import { fromFileFormula } from './fileNames.ts';
@@ -122,7 +123,44 @@ export class Engine implements Host {
   /** Values written during a recalculation whose readers must be calculated again (spills that changed). */
   private changedDuring: CellBox[] = [];
 
-  constructor(private readonly book: Workbook) {}
+  /** The workbook's sheets and their names, as this engine last worked with them. */
+  private sheets: AnySheet[];
+  private sheetNames: string[];
+  /** Each column's formulas, the names and the tables as they were last indexed: what reads otherwise now is calculated again. */
+  private known = new Map<number, Column['formulas']>();
+  private knownNames = new Map<string, string>();
+  /** The formulas that use a name or a table, by what they call it. */
+  private byName = new Map<string, Set<RunAt>>();
+  /** Formula cells whose text, or what a name or table in it stands for, changed since the last recalculation. */
+  private rewritten: CellBox[] = [];
+  /** Sheets new to the formulas, while the formulas that depend on which sheets there are are gathered. */
+  private newSheets: { names: Set<string>; runs: Set<RunAt> } | null = null;
+
+  constructor(private readonly book: Workbook) {
+    this.sheets = book.sheets.slice();
+    this.sheetNames = book.sheets.map((s) => s.name);
+    this.remember();
+  }
+
+  /** Whether sheets were added, deleted, moved or renamed since this engine was made. */
+  get sheetsChanged(): boolean {
+    const { sheets } = this.book;
+    return sheets.length !== this.sheets.length || sheets.some((s, i) => s !== this.sheets[i] || s.name !== this.sheetNames[i]);
+  }
+
+  /**
+   * The engine to go on with after sheets were added, moved or renamed (what an engine knows, it knows by sheet index), once
+   * it has calculated again what depends on which sheets there are: references to a sheet not there before (or no longer),
+   * or to all sheets between two, SHEET and SHEETS. Gives the cells changed too.
+   */
+  afterSheets(): { engine: Engine; changed: CellBox[] } {
+    const engine = new Engine(this.book);
+    const had = new Set(this.sheetNames.map((n) => n.toLowerCase()));
+    const gather = (engine.newSheets = { names: new Set(engine.sheetNames.map((n) => n.toLowerCase()).filter((n) => !had.has(n))), runs: new Set<RunAt>() });
+    engine.index();
+    engine.newSheets = null;
+    return { engine, changed: engine.recalculate([...gather.runs].map(boxOf)) };
+  }
 
   // --- Host ---
 
@@ -145,7 +183,9 @@ export class Engine implements Host {
 
   sheetIndex(name: string): number {
     const lower = name.toLowerCase();
-    return this.book.sheets.findIndex((s) => s.name.toLowerCase() === lower);
+    const sheet = this.book.sheets.findIndex((s) => s.name.toLowerCase() === lower);
+    if (this.careful?.running.length && !this.isWhole(sheet)) this.unsure();
+    return sheet;
   }
 
   sheetName(sheet: number): string {
@@ -168,6 +208,7 @@ export class Engine implements Host {
 
   external(name: string, sheet: string, r0: number, c0: number, r1: number, c1: number): Scalar | ArrayValue {
     const book = externalBook(this.book.externals, name);
+    if (this.careful && !hasValues(book, sheet, r0, c0, r1, c1)) this.unsure();
     if (!book) return REF;
     // Most of a whole column: as far as the values kept go.
     const rows: Scalar[][] = [];
@@ -181,6 +222,10 @@ export class Engine implements Host {
       rows.push(row);
     }
     return rows.length === 1 && rows[0].length === 1 ? rows[0][0] : ArrayValue.of(rows);
+  }
+
+  unresolved(): void {
+    this.unsure();
   }
 
   rowHidden(sheet: number, row: number): boolean {
@@ -216,6 +261,7 @@ export class Engine implements Host {
   spillOf(sheet: number, row: number, col: number): RangeRef | null {
     const key = cellKeyOf(sheet, row, col);
     if (this.dirty.has(key)) this.calculate(key);
+    if (this.careful?.doubt.has(key)) this.unsure();
     const spill = this.spills.get(key);
     if (spill) return spill.blocked ? null : spill.range;
     // A dynamic formula read from the file: its spill is the range the file gave it.
@@ -230,7 +276,10 @@ export class Engine implements Host {
   name(name: string, sheet: number, ctx: Context): Value | null {
     const lower = name.toLowerCase();
     const def = this.book.names.find((n) => n.sheet === sheet && n.name.toLowerCase() === lower) ?? this.book.names.find((n) => n.sheet === undefined && n.name.toLowerCase() === lower);
-    if (!def) return null;
+    if (!def) {
+      this.unsure();
+      return null;
+    }
     const program = compiled(def.formula);
     return program.run({ ...ctx, dRow: 0, dCol: 0, scope: null });
   }
@@ -239,6 +288,7 @@ export class Engine implements Host {
     const key = cellKeyOf(sheet, row, col);
     if (this.computing.has(key)) {
       this.circularHit.add(key);
+      this.unsure(key);
       return 0;
     }
     if (this.dirty.has(key)) {
@@ -246,6 +296,7 @@ export class Engine implements Host {
       if (this.depth === 0 && !this.computing.size) this.settle(key);
       else this.calculate(key);
     }
+    if (this.careful?.doubt.has(key)) this.unsure();
     return this.stored(sheet, row, col);
   }
 
@@ -302,9 +353,12 @@ export class Engine implements Host {
         if (r < ref.r0 || r > ref.r1) continue;
         (mine ??= new Set()).add(r);
         this.circularHit.add(key);
+        this.unsure(key);
       }
+      const doubt = this.careful?.doubt.size ? this.careful.doubt : null;
       column.forEach(ref.r0, Math.min(ref.r1 + 1, MAX_ROWS), (row, kind, value) => {
         if (kind === Kind.Empty || kind === Kind.Blank) return;
+        if (doubt?.has(cellKeyOf(ref.sheet, row, c))) this.unsure();
         fn(mine?.has(row) ? 0 : this.scalarOf(kind, value), row, c);
       });
     }
@@ -356,8 +410,15 @@ export class Engine implements Host {
     const column = this.worksheet(sheet)?.grid.columns[col];
     const run = column?.formulaAt(row);
     this.clean(key);
-    if (!column || !run || run.kind === 'dataTable' || compiled(run.text).external) return;
+    if (!column || !run) return;
+    if (run.kind === 'dataTable' || compiled(run.text).external || this.keeps(column, row, run)) return this.doubt(key, run);
+    const has = this.careful && hasResult(column, row);
+    if (this.careful && (this.careful.doubt.has(key) || this.doubtful(sheet, col, run))) {
+      this.doubt(key, run);
+      if (has) return;
+    }
     this.computing.add(key);
+    this.careful?.running.push(key);
     this.depth++;
     let result: Scalar | ArrayValue;
     try {
@@ -369,15 +430,159 @@ export class Engine implements Host {
     } finally {
       this.depth--;
       this.computing.delete(key);
+      this.careful?.running.pop();
+    }
+    if (this.careful?.unsure.delete(key)) {
+      this.doubt(key, run);
+      if (has) return void this.circularHit.delete(key);
     }
     if (this.circularHit.delete(key)) {
       result = 0;
       this.circular.push(key);
     }
+    if (has && result instanceof FormulaError && column.kind(row) !== Kind.Error && compiled(run.text).volatile) return this.doubt(key, run); // OFFSET to what is not here.
+    if (has && typeof result === 'number' && column.kind(row) === Kind.Number && alike(result, column.value(row))) return;
     if (result instanceof ArrayValue) this.spill(sheet, row, col, run, result);
     else {
       this.unspill(key);
       this.write(sheet, row, col, result);
+    }
+  }
+
+  /** Whether a formula cell keeps the value it has: one that cannot be worked out here (it calls a function not known, or does not read) that came with a result. */
+  private keeps(column: Column, row: number, run: FormulaRun): boolean {
+    const { unknown, invalid } = compiled(run.text);
+    if (!invalid && !unknown?.some((name) => !this.book.names.some((n) => n.name.toUpperCase() === name))) return false;
+    return hasResult(column, row);
+  }
+
+  /** While a file an old version saved is brought up to date (`refreshOld`). */
+  private careful: Careful | null = null;
+
+  /** Notes that a cell's value (and those of its array) may be old or wrong: what reads it is not worked out from it. */
+  private doubt(key: number, run: FormulaRun): void {
+    const { careful } = this;
+    if (!careful) return;
+    const sheet = keySheet(key);
+    const range = run.ref && run.kind !== 'shared' && run.kind !== 'normal' ? parseRange(run.ref) : null;
+    const { doubt } = careful;
+    const had = doubt.size;
+    doubt.add(key);
+    if (range) {
+      const { rows, cols } = this.extent(sheet);
+      for (let c = range.c0; c <= Math.min(range.c1, cols - 1); c++) for (let r = range.r0; r <= Math.min(range.r1, rows - 1); r++) doubt.add(cellKeyOf(sheet, r, c));
+    }
+    // A cell alone is calculated before what reads it, but in a later pass, or for an array's other cells, one may have read it.
+    if (doubt.size > had + (careful.pass ? 0 : 1)) careful.late = true;
+  }
+
+  /** Puts all back as it was before anything was calculated in this pass. */
+  private rewind(): void {
+    const { before, formulas, sheetsDirty, spills, spilledBy } = this.careful!;
+    for (const [key, { kind, value, style }] of before) this.worksheet(keySheet(key))!.grid.set(keyRow(key), keyColumn(key), kind, value, style);
+    for (const [column, runs] of formulas) column.formulas = runs;
+    this.book.sheets.forEach((sheet, i) => isWorksheet(sheet) && (sheet.dirty.cells = sheetsDirty[i]));
+    this.spills = new Map(spills);
+    this.spilledBy = new Map(spilledBy);
+    this.changedDuring = [];
+    this.indexed = false;
+    for (const key of [...this.dirty]) this.clean(key);
+  }
+
+  /** Notes what a cell holds before it is written to. */
+  private noteBefore(sheet: number, row: number, col: number): void {
+    if (!this.careful) return;
+    const { before } = this.careful;
+    const key = cellKeyOf(sheet, row, col);
+    if (before.has(key)) return;
+    const target = this.worksheet(sheet)!;
+    const column = target.grid.columns[col];
+    before.set(key, { kind: column?.kind(row) ?? Kind.Empty, value: column?.value(row) ?? 0, style: target.styleAt(row, col) });
+  }
+
+  /** Notes that the cell being calculated reads something not known here; with a key, that it and all from that cell on read each other in a circle. */
+  private unsure(from?: number): void {
+    if (!this.careful) return;
+    const { running, unsure } = this.careful;
+    for (const key of running.slice(from === undefined ? -1 : running.indexOf(from))) unsure.add(key);
+  }
+
+  /** Whether a formula's result in the file is to stand, as this engine may not know better. */
+  private doubtful(sheet: number, col: number, run: FormulaRun): boolean {
+    const { doubts } = this.careful!;
+    let doubt = doubts.get(run);
+    if (doubt === undefined) {
+      const node = parseFormula(run.text); // (One that does not read is kept already.)
+      doubt = doubtful(node, run.kind !== 'array' && !run.dynamic, {
+        name: (name, on) => {
+          const lower = name.toLowerCase();
+          const index = on ? this.sheetIndex(on.first) : sheet;
+          const { names } = this.book;
+          return (names.find((n) => n.sheet === index && n.name.toLowerCase() === lower) ?? names.find((n) => n.sheet === undefined && n.name.toLowerCase() === lower))?.formula ?? null;
+        },
+        table: (name) => !!this.tableNamed(name, sheet, run.first, col),
+        sheets: (on) => {
+          const first = this.sheetIndex(on.first);
+          const last = on.last === undefined ? first : this.sheetIndex(on.last);
+          if (first < 0 || last < 0) return false;
+          for (let s = Math.min(first, last); s <= Math.max(first, last); s++) if (!this.isWhole(s)) return false;
+          return true;
+        },
+      });
+      doubts.set(run, doubt);
+    }
+    return doubt;
+  }
+
+  /** Whether a sheet's cells are certainly its own: a file those versions saved can have lost them, or give two tabs one part. */
+  private isWhole(sheet: number): boolean {
+    const { source } = this.book;
+    if (!this.worksheet(sheet)) return false;
+    const known = this.careful?.whole.get(sheet);
+    if (known !== undefined) return known;
+    const part = source?.parts[sheet];
+    const whole = !part || (part.loaded && source.pkg.has(part.part) && source.parts.every((p, i) => i === sheet || p.part !== part.part));
+    this.careful?.whole.set(sheet, whole);
+    return whole;
+  }
+
+  /**
+   * Brings up to date the results a version before 0.71.3 can have left old in the file, and what reads them (doubt.ts); all
+   * others stay. One worked out from a cell whose value is itself in doubt stays too, whichever was calculated first: when
+   * a cell comes to be in doubt that another may have read, all is put back and done again, knowing that.
+   */
+  async refreshOld(pause: () => Promise<void>): Promise<void> {
+    const boxes: CellBox[] = [];
+    // What-if data tables are not calculated here, so they may all be old.
+    const tables: [number, FormulaRun][] = [];
+    this.book.sheets.forEach((sheet, s) => {
+      if (!isWorksheet(sheet)) return;
+      sheet.grid.columns.forEach((column, c) => {
+        for (const run of column?.formulas ?? []) {
+          if (run.kind === 'dataTable') tables.push([cellKeyOf(s, run.first, c), run]);
+          if (run.kind === 'dataTable' || compiled(run.text).invalid) continue;
+          if (mayBeOld(parseFormula(run.text))) boxes.push({ sheet: s, r0: run.first, c0: c, r1: run.last, c1: c });
+          // Text those versions lost was read as nothing.
+          else column!.forEach(run.first, run.last + 1, (row, kind, value) => void (kind === Kind.String && this.book.strings.get(value) === '' && boxes.push({ sheet: s, r0: row, c0: c, r1: row, c1: c })));
+        }
+      });
+    });
+    this.index();
+    const sheetsDirty = this.book.sheets.map((sheet) => isWorksheet(sheet) && sheet.dirty.cells);
+    const doubt = new Set<number>();
+    try {
+      for (let tries = 1; ; tries++) {
+        this.careful = { running: [], unsure: new Set(), doubts: new Map(), doubt, late: false, pass: 0, whole: new Map(), before: new Map(), formulas: new Map(), sheetsDirty, spills: new Map(this.spills), spilledBy: new Map(this.spilledBy) };
+        for (const [key, run] of tables) this.doubt(key, run);
+        this.careful.late = false;
+        await this.recalculateInSlices(mergeBoxes(boxes), pause);
+        if (!this.careful.late && !this.dirty.size) break;
+        this.rewind();
+        // (Never seen to take more than a few: the file's results stand then.)
+        if (tries === MAX_TRIES) break;
+      }
+    } finally {
+      this.careful = null;
     }
   }
 
@@ -412,22 +617,28 @@ export class Engine implements Host {
     }
     this.spills.set(key, { sheet, row, col, range, blocked: false });
     if (!fixed) this.keepSpillRange(sheet, row, col, run, range);
+    // (An old file's is gone over until nothing changes, so an array that came out as it was must not count.)
+    let changes = !this.careful;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const v = r < array.rows && c < array.cols ? array.get(r, c) : fixed && (array.rows === 1 || array.cols === 1) ? array.get(array.rows === 1 ? 0 : r, array.cols === 1 ? 0 : c) : FormulaError.all[6];
         const at = cellKeyOf(sheet, row + r, col + c);
         if (r || c) this.spilledBy.set(at, key);
+        changes ||= !this.holds(grid.columns[col + c], row + r, v);
         this.write(sheet, row + r, col + c, v);
       }
     }
-    if (rows * cols > 1) this.changedDuring.push({ sheet, r0: row, c0: col, r1: range.r1, c1: range.c1 });
+    if (rows * cols > 1 && changes) this.changedDuring.push({ sheet, r0: row, c0: col, r1: range.r1, c1: range.c1 });
   }
 
   /** A dynamic formula that spilled is kept as the file holds one: an array formula over the range it fills. */
   private keepSpillRange(sheet: number, row: number, col: number, run: FormulaRun, range: RangeRef): void {
     const ref = rangeName(range);
     if (run.kind === 'array' && run.ref === ref && run.first === run.last) return;
-    const column = this.worksheet(sheet)!.grid.column(col);
+    const target = this.worksheet(sheet)!;
+    target.dirty.cells = true;
+    const column = target.grid.column(col);
+    if (this.careful && !this.careful.formulas.has(column)) this.careful.formulas.set(column, column.formulas);
     column.setFormula(row, { text: row === run.originRow && col === run.originCol ? run.text : shiftFormula(run.text, row - run.originRow, col - run.originCol), originRow: row, originCol: col, kind: 'array', shared: -1, ref, dynamic: true, ...(run.attrs && { attrs: run.attrs }) });
     this.indexed = false;
   }
@@ -438,6 +649,7 @@ export class Engine implements Host {
     if (!sheet || old.blocked) return;
     const { grid } = sheet;
     const anchor = cellKeyOf(old.sheet, old.row, old.col);
+    let changes = !this.careful;
     for (let r = old.range.r0; r <= old.range.r1; r++) {
       for (let c = old.range.c0; c <= old.range.c1; c++) {
         if (r === old.row && c === old.col) continue;
@@ -445,10 +657,13 @@ export class Engine implements Host {
         const k = cellKeyOf(old.sheet, r, c);
         if (this.spilledBy.get(k) !== anchor) continue;
         this.spilledBy.delete(k);
+        this.noteBefore(old.sheet, r, c);
         if (grid.columns[c]) sheet.setEmpty(r, c, sheet.styleAt(r, c));
+        sheet.dirty.cells = true;
+        changes = true;
       }
     }
-    this.changedDuring.push({ sheet: old.sheet, r0: old.range.r0, c0: old.range.c0, r1: old.range.r1, c1: old.range.c1 });
+    if (changes) this.changedDuring.push({ sheet: old.sheet, r0: old.range.r0, c0: old.range.c0, r1: old.range.r1, c1: old.range.c1 });
   }
 
   private unspill(key: number): void {
@@ -460,14 +675,28 @@ export class Engine implements Host {
 
   /** Stores a value as the grid holds it (a blank result is 0, as Excel shows it). Data tables store theirs so too. */
   write(sheet: number, row: number, col: number, v: Scalar): void {
+    this.noteBefore(sheet, row, col);
     const target = this.worksheet(sheet)!;
     const { grid } = target;
     const style = target.styleAt(row, col);
+    // A sheet whose results change is written at the next save, though nothing on it was edited; one whose results come
+    // out as they were is not.
+    if (!target.dirty.cells) target.dirty.cells = !this.holds(grid.columns[col], row, v);
     if (typeof v === 'number') grid.set(row, col, Kind.Number, v, style);
     else if (typeof v === 'string') grid.set(row, col, Kind.String, this.intern(v), style);
     else if (typeof v === 'boolean') grid.set(row, col, Kind.Boolean, v ? 1 : 0, style);
     else if (v instanceof FormulaError) grid.set(row, col, Kind.Error, v.code, style);
     else grid.set(row, col, Kind.Number, 0, style);
+  }
+
+  /** Whether a cell has a value already, as `write` stores it. */
+  private holds(column: Column | undefined, row: number, v: Scalar): boolean {
+    const kind = column?.kind(row) ?? Kind.Empty;
+    const value = column?.value(row) ?? 0;
+    if (typeof v === 'string') return kind === Kind.String && this.book.strings.get(value) === v;
+    if (typeof v === 'boolean') return kind === Kind.Boolean && value === (v ? 1 : 0);
+    if (v instanceof FormulaError) return kind === Kind.Error && value === v.code;
+    return kind === Kind.Number && value === (typeof v === 'number' ? v : 0);
   }
 
   private intern(text: string): number {
@@ -507,12 +736,21 @@ export class Engine implements Host {
     this.byColumn.clear();
     this.wide.clear();
     this.always = [];
+    this.byName.clear();
+    const known = new Map<number, Column['formulas']>();
     this.book.sheets.forEach((sheet, s) => {
       if (!isWorksheet(sheet)) return;
       sheet.grid.columns.forEach((column, c) => {
-        for (const run of column?.formulas ?? []) this.indexRun({ sheet: s, col: c, run });
+        if (!column?.formulas.length) return;
+        for (const run of column.formulas) this.indexRun({ sheet: s, col: c, run });
+        const key = s * MAX_COLUMNS + c;
+        known.set(key, column.formulas);
+        const was = this.known.get(key) ?? [];
+        if (was !== column.formulas) for (const [r0, r1] of rewrittenRows(was, column.formulas)) this.rewritten.push({ sheet: s, r0, c0: c, r1, c1: c });
       });
     });
+    this.known = known;
+    this.noteNames();
     // Spills of formulas no longer there are forgotten.
     for (const [key, spill] of this.spills) {
       const run = this.worksheet(spill.sheet)?.grid.columns[spill.col]?.formulaAt(spill.row);
@@ -521,6 +759,39 @@ export class Engine implements Host {
         this.clearSpill(spill, null);
       }
     }
+  }
+
+  /** What the formulas, names and tables are now: an edit's changes to them are told from it. For a workbook read since this engine was made. */
+  remember(): void {
+    this.known = new Map();
+    this.book.sheets.forEach((sheet, s) => {
+      if (isWorksheet(sheet)) sheet.grid.columns.forEach((column, c) => column?.formulas.length && this.known.set(s * MAX_COLUMNS + c, column.formulas));
+    });
+    this.knownNames = this.namesNow();
+    this.rewritten = [];
+  }
+
+  /** What each name and table stands for. */
+  private namesNow(): Map<string, string> {
+    const now = new Map<string, string>();
+    for (const n of this.book.names) now.set(n.name.toLowerCase(), `${now.get(n.name.toLowerCase()) ?? ''}${n.sheet ?? ''}:${n.formula}\n`);
+    this.book.sheets.forEach((sheet, s) => {
+      if (isWorksheet(sheet)) for (const t of sheet.tables) now.set(tableKey(t.displayName), JSON.stringify([s, t.range, t.columns, t.header, t.totals]));
+    });
+    return now;
+  }
+
+  /** Notes the formulas that use a name or a table that is not what it was (its range lost its last rows, it is new...). */
+  private noteNames(): void {
+    const was = this.knownNames;
+    const now = (this.knownNames = this.namesNow());
+    for (const [name, runs] of this.byName) if (was.get(name) !== now.get(name)) for (const at of runs) this.rewritten.push(boxOf(at));
+  }
+
+  private uses(name: string, at: RunAt): void {
+    const runs = this.byName.get(name);
+    if (runs) runs.add(at);
+    else this.byName.set(name, new Set([at]));
   }
 
   /** Whether some formula uses what the engine cannot calculate yet (an unknown function, a table reference). */
@@ -559,12 +830,18 @@ export class Engine implements Host {
     }
   }
 
+  /** Whether a dynamic array's formula shows #SPILL!: the cells it once filled hold something else. */
+  private isBlocked(at: RunAt): boolean {
+    const column = this.worksheet(at.sheet)?.grid.columns[at.col];
+    return column?.kind(at.run.first) === Kind.Error && column.value(at.run.first) === SPILL.code;
+  }
+
   private indexRun(at: RunAt): void {
     // A data table's cells are filled by the what-if code (whatIf.ts), not by a formula of their own.
     if (at.run.kind === 'dataTable') return;
     // A dynamic array read from the file fills the range the file gives it.
     const anchor = cellKeyOf(at.sheet, at.run.first, at.col);
-    if (at.run.dynamic && at.run.ref && !this.spills.has(anchor)) {
+    if (at.run.dynamic && at.run.ref && !this.spills.has(anchor) && !this.isBlocked(at)) {
       const r = parseRange(at.run.ref);
       if (r && (r.r1 > r.r0 || r.c1 > r.c0)) {
         this.spills.set(anchor, { sheet: at.sheet, row: at.run.first, col: at.col, range: new RangeRef(at.sheet, r.r0, r.c0, r.r1, r.c1), blocked: false });
@@ -606,11 +883,12 @@ export class Engine implements Host {
   }
 
   /** Collects the ranges a formula reads; false when they cannot all be known (then it is recalculated every time). */
-  private collect(node: Node, at: RunAt, deps: Dep[], nameDepth: number): boolean {
+  private collect(node: Node, at: RunAt, deps: Dep[], nameDepth: number, root = at): boolean {
     const sheetsOf = (s: SheetName | null): number[] | null => {
       if (!s) return [at.sheet];
       if (s.book !== undefined) return [];
       const first = this.sheetIndex(s.first);
+      if (this.newSheets && (first < 0 || s.last !== undefined || this.newSheets.names.has(s.first.toLowerCase()))) this.newSheets.runs.add(root);
       if (first < 0) return [];
       if (s.last === undefined) return [first];
       const last = this.sheetIndex(s.last);
@@ -645,11 +923,12 @@ export class Engine implements Host {
         if (nameDepth > 8) return false;
         const sheet = node.sheet ? this.sheetIndex(node.sheet.first) : at.sheet;
         const lower = node.name.toLowerCase();
+        this.uses(lower, root);
         const def = this.book.names.find((n) => n.sheet === sheet && n.name.toLowerCase() === lower) ?? this.book.names.find((n) => n.sheet === undefined && n.name.toLowerCase() === lower);
         // An unknown name is a LET or LAMBDA parameter (or #NAME?): it reads nothing.
         if (!def) return true;
         try {
-          return this.collect(parseFormula(def.formula), { ...at }, deps, nameDepth + 1);
+          return this.collect(parseFormula(def.formula), { ...at }, deps, nameDepth + 1, root);
         } catch {
           return false;
         }
@@ -657,26 +936,29 @@ export class Engine implements Host {
       case 'struct': {
         // The whole table's columns the reference could reach (This Row reads one row of them; reading all is safe).
         const found = this.tableNamed(node.table, at.sheet, at.run.first, at.col);
+        this.uses(tableKey(found?.table.displayName ?? node.table), root);
         if (!found) return false;
         const r = found.table.range;
         deps.push({ at, sheet: found.sheet, c0: r.c0, c1: r.c1, r0: { abs: true, i: r.r0 }, r1: { abs: true, i: r.r1 } });
         return true;
       }
       case 'unary':
-        return this.collect(node.x, at, deps, nameDepth);
+        return this.collect(node.x, at, deps, nameDepth, root);
       case 'postfix':
         // A spill reference reads a range known only once its formula is calculated.
-        return node.op === '#' ? false : this.collect(node.x, at, deps, nameDepth);
+        return node.op === '#' ? false : this.collect(node.x, at, deps, nameDepth, root);
       case 'binary':
         // A range built from two references (A1:INDEX(...)) can reach cells neither names.
         if (node.op === ':' && !(node.a.t === 'cell' && node.b.t === 'cell')) return false;
-        return this.collect(node.a, at, deps, nameDepth) && this.collect(node.b, at, deps, nameDepth);
+        return this.collect(node.a, at, deps, nameDepth, root) && this.collect(node.b, at, deps, nameDepth, root);
       case 'func':
-        return node.args.every((a) => this.collect(a, at, deps, nameDepth));
+        if (!FUNCTIONS.has(node.name)) this.uses(node.name.toLowerCase(), root);
+        if (this.newSheets && (node.name === 'SHEET' || node.name === 'SHEETS')) this.newSheets.runs.add(root);
+        return node.args.every((a) => this.collect(a, at, deps, nameDepth, root));
       case 'call':
-        return this.collect(node.fn, at, deps, nameDepth) && node.args.every((a) => this.collect(a, at, deps, nameDepth));
+        return this.collect(node.fn, at, deps, nameDepth, root) && node.args.every((a) => this.collect(a, at, deps, nameDepth, root));
       case 'array':
-        return node.rows.every((r) => r.every((c) => this.collect(c, at, deps, nameDepth)));
+        return node.rows.every((r) => r.every((c) => this.collect(c, at, deps, nameDepth, root)));
       default:
         return true;
     }
@@ -701,6 +983,11 @@ export class Engine implements Host {
   /** Marks out of date every formula cell that reads a changed box, and the cells that read those, and so on. */
   private invalidate(boxes: CellBox[]): void {
     const queue = boxes.slice();
+    // What is calculated every time may come out otherwise: so may what reads it.
+    for (const at of this.always) {
+      for (let r = at.run.first; r <= at.run.last; r++) this.markDirty(cellKeyOf(at.sheet, r, at.col));
+      queue.push(boxOf(at));
+    }
     const visit = (dep: Dep, x0: number, x1: number) => {
       const rows = Engine.readers(dep, x0, x1);
       if (!rows) return;
@@ -736,7 +1023,6 @@ export class Engine implements Host {
         }
       }
     }
-    for (const at of this.always) for (let r = at.run.first; r <= at.run.last; r++) this.markDirty(cellKeyOf(at.sheet, r, at.col));
   }
 
   /**
@@ -756,18 +1042,35 @@ export class Engine implements Host {
     return mergeBoxes(job.touched);
   }
 
-  private start(changed: CellBox[]): Job {
+  private start(edited: CellBox[]): Job {
+    let changed = edited;
+    // Cells written to are let go of before the spills of formulas no longer there are emptied, which would take what was
+    // just pasted over them too. An edit that moved cells gives all from there to the sheet's end: which were a spill's is
+    // known by where they were.
+    const moved = (box: CellBox) => box.r1 >= MAX_ROWS - 1 && box.c1 >= MAX_COLUMNS - 1;
+    this.release(changed.filter((box) => !moved(box)));
     this.index();
     this.time = 0;
     this.circular = [];
     this.circularHit.clear();
-    this.release(changed);
+    this.release(changed.filter(moved));
+    // Formulas the edit rewrote, wherever they are: a range that lost its last rows reads nothing that changed.
+    changed = [...changed, ...mergeBoxes(this.rewritten)];
+    this.rewritten = [];
     for (const box of changed) {
       const grid = this.worksheet(box.sheet)?.grid;
       if (!grid) continue;
       for (let c = box.c0; c <= Math.min(box.c1, grid.cols - 1); c++) {
-        for (const run of grid.columns[c]?.formulas ?? []) {
-          if (run.last < box.r0 || run.first > box.r1) continue;
+        const runs = grid.columns[c]?.formulas ?? [];
+        // (There can be as many runs as boxes: found, not gone through, for each.)
+        let at = 0;
+        for (let end = runs.length; at < end; ) {
+          const mid = (at + end) >> 1;
+          if (runs[mid].last < box.r0) at = mid + 1;
+          else end = mid;
+        }
+        for (; at < runs.length && runs[at].first <= box.r1; at++) {
+          const run = runs[at];
           for (let r = Math.max(run.first, box.r0); r <= Math.min(run.last, box.r1); r++) this.markDirty(cellKeyOf(box.sheet, r, c));
         }
       }
@@ -780,6 +1083,7 @@ export class Engine implements Host {
   /** Works on a recalculation until it is done (true) or the deadline passes (false). */
   private step(job: Job, deadline: number): boolean {
     while (job.pass < 8 && this.dirty.size) {
+      if (this.careful) this.careful.pass = job.pass;
       if (!this.stack) {
         // A new pass: everything dirty now is what it will change.
         job.touched.push(...this.dirtyBoxes());
@@ -834,8 +1138,12 @@ export class Engine implements Host {
 
   /** Every formula calculated again (Excel's full recalculation). */
   recalculateAll(): CellBox[] {
+    return this.recalculate(this.allFormulas());
+  }
+
+  /** Every formula cell. */
+  allFormulas(): CellBox[] {
     this.indexed = false;
-    this.index();
     const boxes: CellBox[] = [];
     this.book.sheets.forEach((sheet, s) => {
       if (!isWorksheet(sheet)) return;
@@ -843,7 +1151,7 @@ export class Engine implements Host {
         for (const run of column?.formulas ?? []) boxes.push({ sheet: s, r0: run.first, c0: c, r1: run.last, c1: c });
       });
     });
-    return this.recalculate(boxes);
+    return mergeBoxes(boxes);
   }
 
   /** The cells left to calculate in this pass, the next on top. */
@@ -874,6 +1182,67 @@ export class Engine implements Host {
     this.stack = null;
     return true;
   }
+}
+
+/** How often bringing an old file up to date starts again. */
+const MAX_TRIES = 8;
+
+/** Bringing a file an old version saved up to date (`Engine.refreshOld`). */
+interface Careful {
+  /** The cells being calculated, the innermost last. */
+  running: number[];
+  /** Cells that read something not known here, until they are done. */
+  unsure: Set<number>;
+  /** Which formulas are doubtful (doubt.ts). */
+  doubts: Map<FormulaRun, boolean>;
+  /** Cells whose value may be old or wrong. */
+  doubt: Set<number>;
+  /** Whether something may have read a cell before it was known to be in doubt. */
+  late: boolean;
+  pass: number;
+  /** Sheets whose cells are certainly their own, or not. */
+  whole: Map<number, boolean>;
+  /** What was there before, to put back: values, columns' formulas, which sheets were to be written, spills. */
+  before: Map<number, { kind: Kind; value: number; style: number }>;
+  formulas: Map<Column, Column['formulas']>;
+  sheetsDirty: boolean[];
+  spills: Map<number, Spill>;
+  spilledBy: Map<number, number>;
+}
+
+/** Whether a formula cell has a result. */
+const hasResult = (column: Column, row: number): boolean => column.kind(row) !== Kind.Empty && column.kind(row) !== Kind.Blank;
+
+/** Whether two numbers differ by no more than two programs' ways of working out the same one. */
+const alike = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)) || (!(a && b) && Math.abs(a - b) < 1e-12);
+
+const boxOf = (at: RunAt): CellBox => ({ sheet: at.sheet, r0: at.run.first, c0: at.col, r1: at.run.last, c1: at.col });
+
+const tableKey = (name: string): string => `[${name.toLowerCase()}`;
+
+/** The rows of a column's formulas whose text is not what it was in those rows. */
+function rewrittenRows(was: Column['formulas'], now: Column['formulas']): [number, number][] {
+  const out: [number, number][] = [];
+  let i = 0;
+  for (const run of now) {
+    while (i < was.length && was[i].last < run.first) i++;
+    if (was[i] === run) continue;
+    let row = run.first;
+    for (let k = i; row <= run.last; k++) {
+      const old = was[k];
+      if (!old || old.first > run.last) {
+        out.push([row, run.last]);
+        break;
+      }
+      if (old.first > row) out.push([row, old.first - 1]);
+      const from = Math.max(row, old.first);
+      const to = Math.min(run.last, old.last);
+      const same = old.text === run.text && old.originRow === run.originRow && old.originCol === run.originCol;
+      if (!same && shiftFormula(old.text, run.originRow - old.originRow, run.originCol - old.originCol) !== run.text) out.push([from, to]);
+      row = to + 1;
+    }
+  }
+  return out;
 }
 
 /** Joins boxes in the same column and sheet that touch, so a filled column is one box. */

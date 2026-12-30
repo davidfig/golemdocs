@@ -24,6 +24,7 @@ export const a11ySheet: Partial<Messages> = {
   'a11y.sheet.chartTitled': '{chart}：{title}',
   'a11y.sheet.of': '{item}，{index}/{count}',
   'a11y.sheet.noCharts': '此工作表上沒有圖表。',
+  'a11y.sheet.cut': '已剪下。儲存格會留在此處，貼上時才會移動。',
   'a11y.sheet.editing': '正在編輯 {cell}',
   'a11y.sheet.cells': '儲存格',
   'a11y.sheet.filterValues': '要顯示的值',

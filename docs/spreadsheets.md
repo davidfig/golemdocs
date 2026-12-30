@@ -424,7 +424,7 @@ title's run formatting; a title or legend is added or taken away as needed; a ne
 it the kind's own settings, each series keeping what the new kind allows in its order (a data label's position, a
 point's look across pies and other kinds, and bar-only parts go), its colour carried between a fill and a line as Excel
 carries it, and the axes kept unless the kind needs others (none for pies, two value axes for scatter). `writeCharts` identifies charts by
-the drawing's relationship to them (`rId`): one taken away loses its anchor, part and relationship; a new one gets a part
+the drawing's relationship to them (`rId`): one taken away loses its anchor and relationship, and its part is set aside; a new one gets a part
 and an anchor (declaring its namespaces itself, as a drawing Excel wrote declares `r:` only where it uses it), and the
 sheet a drawing part and `<drawing>` when it had none (`Worksheet.drawingRId`). Excel opens charts made here of every
 kind, several at once, and Excel's charts changed, deleted and added to (`charts-made`, `charts-edited`, and `charts-in-place`, a styled chart changed, in `check.ts`).
@@ -804,6 +804,53 @@ comments.
 (the `pasteCells` edit: values, formulas moved as copied, looks), even onto another sheet; Sheet › Paste Special pastes
 only values, formulas or formats, or transposed. Text from elsewhere is pasted as typed (the `paste` edit).
 
+**Cut** changes no cell: it marks the range (`isCut` in `view.ts`), and the paste moves the cells, as one `moveCells` edit, so
+they are never only on the clipboard. `moveCells` (`pasteCells.ts`) takes along what is on them (looks, merges, notes, links,
+sparklines, a table cut whole); cells that do not all fit on the sheet where they are pasted stay (`doesNotFit`).
+`followCells` (`formula/move.ts`) first rewrites every reference to them on any sheet, and the cut formulas so that they go
+on reading the same cells: formulas, names, charts, sparklines, the formulas of validations and conditional formats, a
+table's stored column formulas, scenarios' cells and pivot tables' sources (`Worksheet.dirty.pivotSources` has the writer
+change only those in the cache's part). A range follows when all of it was cut, or, on its own sheet, when a whole edge of it
+was cut and moved along it: it then spans what stayed and what moved (`stretch`), so it never loses a value. One formula that
+stands for many cells (a rule's, a table column's) follows only if every one of them would by the same text. A reference to
+another workbook (`[1]Sheet!A1`) never does. An edit, undo, redo or Escape before the paste ends the cut (a column widened to
+fit what was typed does not), and the clipboard's text is then pasted as values, as it is in another workbook or program.
+Paste Special pastes cut cells as copied ones and leaves them. What stays where it was: the cells conditional formats and
+validations are on, filters, the print area, and a table cut only in part. Undo keeps only the lists the move rewrote
+(`onlyMoved`).
+
+**Undo across saves.** What an undo can bring back is never deleted from the package at a save, only set aside
+(`OpcPackage.setAside`): left out of the file, with what only it leads to, until something points at it again. A sheet keeps
+its one entry in `Workbook.source.parts` while it is deleted; the writer takes away the relationships to parts of sheets not
+in the workbook (`source.had`) and gives one that is back a relationship again. A deleted chart's part and anchor are kept the
+same way (`anchorsAside`, `charts/write.ts`). A file saved by a version before 0.71.3 may list such a sheet with nothing pointing to
+its part: `relink` (`xlsx/read.ts`) joins them on opening when there is one such tab and one such part, every other tab
+certainly has its own (no id or part shared by two), and the parts' numbers agree with the sheet or relationship ids; in
+doubt it leaves both. Loose sheet parts leave the file once the tabs without one are deleted (`lostDeleted`),
+but never when two tabs shared a part as it was read (`source.shared`): one of them may be a tab's still here. `test/sheetUndoSave.test.ts` compares the files.
+
+**What was deleted is not in the file** (`xlsx/removed.ts`, run at each save, tested by `test/sheetRemoved.test.ts`). Shared
+strings no cell shows are emptied in `sharedStrings.xml`, each keeping its place, as sheets that are not written name them by
+number; the part is written again only when which ones are empty changes (0.6 s for a million strings). Left out with them:
+the workbook's pivot caches only pivot tables of deleted sheets used (unless the file has slicers or timelines, which go by a cache's id), the
+list of titles in `docProps/app.xml` once it names something that is gone, the thumbnail, the values kept of another workbook
+that nothing reads, and what charts keep of a sheet deleted here (`charts/cache.ts`). What was left out is kept in `source.leftOut`, so an undo
+brings it back, in the next file too. A pivot table that stays keeps its cache's copy of its source, as in Excel. Custom XML,
+macros, connections and revision logs are not looked into.
+
+Taking away what was left behind is a courtesy; losing what is in use is not to happen. So **any doubt or error means the
+part is kept as it was**, and what was left out before is put back. No string is emptied when `sharedStrings.xml` has another
+number of strings than its `uniqueCount` or than was read, when a cell names one that is not there (`source.badIndex`), or when
+a sheet the model does not hold (a macro sheet, say) cannot be read. The reader and the writer find strings with one function
+(`nextString`, `xlsx/sharedStrings.ts`), so they count every form of `<si>` alike. Every other workbook's values stay when a
+formula names a book that cannot be told, uses `INDIRECT`, or when anything but a formula or a name (a rule, a chart, a drawing,
+an extension) names one.
+
+**Undo of a new kind of edit**: `columnsOf` (`edit.ts`) has to name every column the edit changes, or what it removed there is
+gone for good, and the `meta` list every edit that changes merges, notes, tables and the like. `test/sheetUndo.test.ts` has a
+case for every kind of edit (it fails without one), compares the whole workbook after undo and redo, and reads the file
+saved after each again to compare it with memory.
+
 **Protection** (`protection.ts`): `<sheetProtection>`'s attributes are the model's `Worksheet.protection` (read and written
 as they are; kept in the image). On a protected sheet `applyEdit` refuses (`refuses`, message `sheetProtected`) what
 touches a locked cell (every style is locked unless its `<protection locked="0">` says not; empty cells take their row's
@@ -891,6 +938,12 @@ calculated here, which Excel opens and recalculates to the same values).
   from that, so an edit marks dirty exactly the cells that read it. Formulas whose references cannot be known before they
   run (`INDIRECT`, `OFFSET`, volatile functions, a range built with `:` from a function, a spill reference `A1#`, names
   that are not plain ranges) are recalculated on every change. The index is rebuilt after an edit that changes formulas.
+  Building it, the engine compares the formulas, names and tables with those it knew, and calculates each one that is not what
+  it was (`rewrittenRows`, `noteNames`): a total whose last rows were deleted reads nothing that changed. Sheets added, moved
+  or renamed do the same for the formulas that name them (`afterSheets`). `test/sheetUndo.test.ts` compares every kind of edit,
+  its undo and its redo with a full recalculation.
+- *What it cannot calculate* (an unknown function, a formula that does not parse) keeps the result it has (`keeps`), in the
+  file too; typed here, or copied, there is none to keep, and it is `#NAME?`.
 - *Calculating*: dirty cells are calculated in order down each column; a cell read while dirty is calculated first, so the
   order needs no sort; a chain deeper than 400 is worked on from its far end instead of recursing (`Defer`), so a chain of
   a million cells does not overflow the stack; a cell reached again while it is being calculated is a circular reference:
@@ -904,9 +957,35 @@ calculated here, which Excel opens and recalculates to the same values).
   Formulas typed here are dynamic (as in Excel 365); formulas from a file without `cm` keep legacy implicit intersection.
 - *Moving references* (`move.ts`): an insert or delete moves every reference to the sheet in every formula and defined
   name, as Excel does (ranges grow and shrink, deleted cells become `#REF!`); a run is cut where a relative reference starts
-  to reach moved rows, and each piece gets its own text. Undo restores every column's formulas and the names.
-- *Saving*: our values are Excel's, so the writer no longer asks Excel to recalculate on opening, unless a formula uses what
+  to reach moved rows, and each piece gets its own text; where a range ends in the deleted rows, each formula reads up to the
+  same row, so the piece is halved until each part is one text again. A range written the other way round (`$A7:A$5`, filled
+  past its fixed end) stays so. A moved name marks the workbook part to be written. Undo restores every column's formulas
+  and the names. `test/sheetUndo.test.ts` compares filled formulas with the same ones typed singly, at random.
+- *Saving*: a result that comes out different marks its sheet to be written (`write`), on whatever sheet it is; a sheet whose
+  results stay as they were is copied. The values charts keep of their cells are brought up to date in their parts
+  (`refreshChartCaches`, `charts/cache.ts`; one that is missing is made; a reference that is a name or several ranges is left).
+  Our values are Excel's, so the writer no longer asks Excel to recalculate on opening, unless a formula uses what
   the engine cannot calculate yet (an unknown function, a table reference, a data table: `Engine.incomplete`).
+
+**Files with old results.** Versions before 0.71.3 did not write sheets whose results alone had changed. Their files are known
+by the archive: `writeZip` dates every part 1980-01-01 with the time 0 (`isStale`, `xlsx/read.ts`), which Excel's and
+LibreOffice's do not have. Such a file is brought up to date once when it opens (`refreshStale`, `worker.ts`;
+`Engine.refreshOld`), and only sheets with a result that comes out different are written with the next save; opening alone saves
+nothing. Only what those versions can have left old is calculated (`mayBeOld`, `formula/doubt.ts`): formulas that read another
+sheet, a name, a table or a range, blank results, and what reads those. Of these, the file's result stays wherever this engine may
+not know better (`doubtful`): another workbook's cell or name without a value kept, a sheet that is not there or lost its
+cells, functions unknown or whose result is not in the cells (`CELL`, `PHONETIC`, `GETPIVOTDATA`, `TODAY`…), circles, and plain
+formulas with a range where Excel may take one cell of it (`SUM(IF(A1:A3>2,…))`). When in doubt, the file's result stays. A cell that is not
+calculated, or not for certain, is itself in doubt (`Careful.doubt`; What-if data tables, calculated with the next edit, are from
+the start), and so is all that reads it: nothing is worked out from it. The order does not matter: when a cell comes to be in
+doubt after something may have read it, all is put back (`rewind`) and done again, knowing that. From 0.71.3 the parts' time is a
+stamp (`UP_TO_DATE`, `xlsx/write.ts`; `ZipArchive.stamp`), which an older version saving the file sets back to 0. Another
+program's file with the same date costs one calculation. Files with iterative or manual calculation, or with
+precision as displayed, are left as they are.
+`test/sheetStale.test.ts` drives the worker.
+
+**Text with formatting in a cell** (`<is>` with runs or furigana) is kept as its XML (`Workbook.richTexts`) and written back
+while the cell has that text; the cell shows the text plain.
 
 **The oracle.** All 1,045 cases (10 groups) calculate to Excel's values, numbers within 1 part in 10^13, except Excel's
 iterative `RATE`, `IRR` and `XIRR`, which stop a few digits short of the root (ours is the exact root; compared to 7
@@ -967,7 +1046,7 @@ Known: a shared 11 kB chunk (`refs-*.js`) between the sheet view and the `.xlsx`
 | `client/src/sheet/format/numberFormat.ts` | Excel's number formats: all 798 oracle cases give Excel's text |
 | `client/src/sheet/formula/fileNames.ts`, `shift.ts` | `_xlfn.` prefixes; moving relative references (shared formulas) |
 | `client/src/sheet/xlsx/read.ts`, `sheetScanner.ts`, `sharedStrings.ts`, `worksheetXml.ts` | the reader |
-| `client/src/sheet/xlsx/write.ts` | the writer |
+| `client/src/sheet/xlsx/write.ts`, `removed.ts` | the writer; what it leaves out because it was deleted |
 | `client/src/image/container.ts`, `client/src/sheet/image.ts` | the memory image: the container, and a workbook's image |
 | `scripts/sheets/` | `generate.ts`, `bench.ts`, `excel.ts` + `excel.applescript`, `oracle.ts` + `oracle/cases.ts`, `check.ts` |
 

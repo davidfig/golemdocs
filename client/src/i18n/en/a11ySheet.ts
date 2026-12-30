@@ -24,6 +24,7 @@ export const a11ySheet = {
   'a11y.sheet.chartTitled': '{chart}: {title}',
   'a11y.sheet.of': '{item}, {index} of {count}',
   'a11y.sheet.noCharts': 'No charts on this sheet.',
+  'a11y.sheet.cut': 'Cut. The cells stay here until you paste, which moves them.',
   'a11y.sheet.editing': 'Editing {cell}',
   'a11y.sheet.cells': 'Cells',
   'a11y.sheet.filterValues': 'Values to show',

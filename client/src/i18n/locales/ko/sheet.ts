@@ -99,6 +99,7 @@ export const sheet = {
   'sheet.op.insertTextBox': '텍스트 상자',
   'sheet.op.insertTable': '표',
   'sheet.tableOverlap': '표는 다른 표나 필터와 겹칠 수 없습니다.',
+  'sheet.doesNotFit': '이 셀들은 여기에 들어가지 않습니다. 아래쪽과 오른쪽에 모두 들어갈 공간이 있는 셀을 선택하세요.',
   'sheet.group': '그룹',
   'sheet.op.groupRows': '행 그룹',
   'sheet.op.ungroupRows': '행 그룹 해제',

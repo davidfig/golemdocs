@@ -252,6 +252,8 @@ export type EditOp =
   | { kind: 'filter'; col: number; values: string[] | null; blanks: boolean; table?: string }
   /** Cells copied in this workbook pasted at a cell: all of them, or only values, formulas or looks; maybe transposed. */
   | { kind: 'pasteCells'; from: number; source: CellRange; at: { row: number; col: number }; what: PasteWhat; transpose: boolean }
+  /** Cells cut in this workbook pasted at a cell: they move there, with what is on them (pasteCells.ts, moveCells). */
+  | { kind: 'moveCells'; from: number; source: CellRange; at: { row: number; col: number } }
   /** Sheet › Insert Table: a table over a range (one cell: the block around it), its first row the header. */
   | { kind: 'createTable'; range: CellRange }
   /** Group (by 1) or ungroup (by -1) rows or columns from..to (Sheet › Group): their outline level goes up or down. */
@@ -310,7 +312,8 @@ export type EditOp =
   /** AutoFill: `target` (which holds `source` at one end) filled from `source`. */
   | { kind: 'fill'; source: CellRange; target: CellRange }
   /** A change to how the cells of ranges look (each range's own outside edges for borders). */
-  | { kind: 'format'; ranges: CellRange[]; change: StyleChange }
+  /** `toggle`: what of `change` the cell there has already is taken off instead (Bold on a bold cell); `untoggled` says which as the edit is made. */
+  | { kind: 'format'; ranges: CellRange[]; change: StyleChange; toggle?: { row: number; col: number } }
   | { kind: 'insertRows'; at: number; count: number }
   | { kind: 'deleteRows'; at: number; count: number }
   | { kind: 'insertColumns'; at: number; count: number }
@@ -338,6 +341,8 @@ export interface Changed {
   ranges: CellRange[];
   /** The geometry and sheet list moved: take the new info. */
   info?: BookInfo;
+  /** Cells of another sheet the edit changed too: those cut there and pasted on this one. */
+  cutFrom?: { sheet: number; range: CellRange };
   /** Other sheets whose cells changed (formulas there read what the edit changed). */
   elsewhere?: number[];
   /** Where the selection goes after the edit (a paste selects what it filled). */

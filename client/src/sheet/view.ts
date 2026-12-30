@@ -232,6 +232,12 @@ export class SheetEditorView {
   private copied: CellRange | null = null;
   /** The sheet the copied range is on, and the text it put on the clipboard (to know a paste is of it). */
   private copiedFrom: { sheet: number; text: string } | null = null;
+  /** The marked range was cut: pasting moves its cells, which stay where they are until then (as in Excel). */
+  private isCut = false;
+  /** Where cut cells were just pasted, and their text: pasting them there again does nothing. Gone after the next change. */
+  private pastedCut: { sheet: number; row: number; col: number; text: string } | null = null;
+  /** Counts the edits, undos and redos asked for: a Cut or Copy overtaken by one while it reached the clipboard marks nothing. */
+  private changes = 0;
   private dragState: {
     kind: 'select' | 'columns' | 'rows' | 'resizeColumn' | 'resizeRow' | 'fill' | 'chart' | 'chartResize' | 'drawing';
     index?: number;
@@ -450,6 +456,8 @@ export class SheetEditorView {
     this.geometry = null;
     this.editing = null;
     this.formulaHint?.hide();
+    // A Cut or Copy still on its way to the clipboard marks nothing in the next workbook.
+    this.endCut();
     this.copied = null;
     this.cellEditor.hidden = true;
     this.el.hidden = true;
@@ -513,9 +521,9 @@ export class SheetEditorView {
   }
 
   /** A cell of the active sheet, as typed and as shown. */
-  async cellContent(row: number, col: number): Promise<{ input: string; display: string } | null> {
+  async cellContent(row: number, col: number): Promise<Pick<CellContent, 'input' | 'display' | 'look'> | null> {
     const reply = await this.ask<Extract<FromWorker, { t: 'cell' }>>({ t: 'cell', id: this.id(), sheet: this.sheetIndex, row, col }).catch(() => null);
-    return reply ? { input: reply.content.input, display: reply.content.display } : null;
+    return reply ? { input: reply.content.input, display: reply.content.display, look: reply.content.look } : null;
   }
 
   /** The workbook written as another of the grid's formats, as it is to be stored (File › Convert To). */
@@ -974,15 +982,28 @@ export class SheetEditorView {
     return this.copied && this.copiedFrom?.sheet === this.sheetIndex ? this.copied : null;
   }
 
+  /**
+   * The workbook is about to change: cut cells are not cut any more (they never left), as they may be elsewhere after it or
+   * hold something else. At once, not when the worker answers: a Paste may come before that.
+   */
+  private endCut(): void {
+    this.changes++;
+    this.pastedCut = null;
+    if (this.isCut) this.copied = null;
+  }
+
   /** Asks the worker for an edit, then draws what it changed. `quiet`: not a change to the file (fitting a CSV just read). */
   private async edit(op: EditOp, quiet = false): Promise<Changed | null> {
     if (this.readOnly || !this.worker) return null;
     this.inFlight++;
+    // A column widened to fit what an edit put in it is no change of the person's: it may come after they cut.
+    const fitting = op.kind === 'columnWidth' && op.join !== undefined;
+    if (op.kind !== 'activeSheet' && op.kind !== 'moveCells' && op.kind !== 'pasteCells' && !fitting) this.endCut();
     if (op.kind !== 'activeSheet') this.onState?.();
     try {
       const reply = await this.ask<Extract<FromWorker, { t: 'changed' }>>({ t: 'edit', id: this.id(), sheet: this.sheetIndex, op });
       // An edit of the cells ends the copy (Excel's marching ants go away), unless it is the paste of it.
-      if (reply.changed.ranges.length && op.kind !== 'pasteCells') this.copied = null;
+      if (reply.changed.ranges.length && op.kind !== 'pasteCells' && !fitting) this.copied = null;
       this.applyChanged(reply.changed, quiet);
       if (quiet) return reply.changed;
       // An edit that changed no cells (frozen panes, protection) still changed the workbook: it is saved.
@@ -1242,11 +1263,13 @@ export class SheetEditorView {
 
   async undo(): Promise<void> {
     if (this.editing) return this.commitEdit(false);
+    this.endCut();
     const reply = await this.ask<Extract<FromWorker, { t: 'changed' }>>({ t: 'undo', id: this.id() }).catch(() => null);
     if (reply) this.afterHistory(reply.changed);
   }
 
   async redo(): Promise<void> {
+    this.endCut();
     const reply = await this.ask<Extract<FromWorker, { t: 'changed' }>>({ t: 'redo', id: this.id() }).catch(() => null);
     if (reply) this.afterHistory(reply.changed);
   }
@@ -2762,18 +2785,18 @@ export class SheetEditorView {
   async copy(cut = false): Promise<void> {
     if (!this.worker) return;
     const range = this.selection;
+    const sheet = this.sheetIndex;
+    const { changes } = this;
     try {
-      const reply = await this.ask<Extract<FromWorker, { t: 'copy' }>>({ t: 'copy', id: this.id(), sheet: this.sheetIndex, range });
+      const reply = await this.ask<Extract<FromWorker, { t: 'copy' }>>({ t: 'copy', id: this.id(), sheet, range });
       await writeClipboard(reply.text, reply.html);
-      this.copied = range;
-      this.copiedFrom = { sheet: this.sheetIndex, text: reply.text };
+      this.pastedCut = null;
+      this.copied = changes === this.changes ? range : null;
+      this.copiedFrom = { sheet, text: reply.text };
+      this.isCut = cut && !this.readOnly;
+      // On screen the dashed edge says so; the cells' contents, as they are read, have not changed.
+      if (this.isCut && this.copied && screenReaderOn()) announce(t('a11y.sheet.cut'));
       this.deps.render();
-      if (cut) {
-        await this.edit({ kind: 'clear', ranges: [range], what: 'all' });
-        // The cut's own clearing keeps the range marked, for its paste.
-        this.copied = range;
-        this.deps.render();
-      }
     } catch (e) {
       this.deps.notify(messageFor((e as Error).message));
     }
@@ -2838,7 +2861,9 @@ export class SheetEditorView {
   private async pasteClip(text: string, html: string): Promise<void> {
     if (this.readOnly) return;
     // Cells copied here (the clipboard still holds their text): pasted with their formulas and looks.
-    if (this.copied && this.copiedFrom && text === this.copiedFrom.text) return this.pasteSpecial('all', false);
+    if (this.copied && this.copiedFrom && text === this.copiedFrom.text) return this.isCut ? this.pasteCut() : this.pasteSpecial('all', false);
+    const pasted = this.pastedCut;
+    if (pasted && text === pasted.text && pasted.sheet === this.sheetIndex && pasted.row === this.active.row && pasted.col === this.active.col) return;
     // A live link (Copy as Live Link, or a plain embed only a live block can show): a live range at the active cell.
     const source = clipboardLiveLink(text, html);
     if (source) {
@@ -2859,7 +2884,30 @@ export class SheetEditorView {
     this.copied = null;
   }
 
-  /** Pastes the cells copied in this workbook, or only some of what they hold. */
+  /** Pastes the cells cut in this workbook: they move here. */
+  private async pasteCut(): Promise<void> {
+    const source = this.copied!;
+    const { sheet: from, text } = this.copiedFrom!;
+    const at = { ...this.active };
+    // Used up at once, not when the worker answers: a second Paste right behind would move the emptied cells over these.
+    this.copied = null;
+    this.deps.render();
+    // Back where they were cut: nothing moves.
+    if (from === this.sheetIndex && at.row === source.r0 && at.col === source.c0) return;
+    this.pastedCut = { sheet: this.sheetIndex, ...at, text };
+    const { changes } = this;
+    const changed = await this.edit({ kind: 'moveCells', from, source, at });
+    if (changed?.ranges.length) return;
+    // Refused (a protected sheet, a table in the way): still cut, to be pasted elsewhere.
+    this.pastedCut = null;
+    if (this.changes === changes && !this.copied) this.copied = source;
+    this.deps.render();
+  }
+
+  /**
+   * Pastes the cells copied in this workbook, or only some of what they hold. Cut cells are pasted as copied ones and stay
+   * where they are: only a plain Paste moves them.
+   */
   private async pasteSpecial(what: PasteWhat, transpose: boolean): Promise<void> {
     if (this.readOnly) return;
     if (!this.copied || !this.copiedFrom) {
@@ -2973,9 +3021,17 @@ export class SheetEditorView {
     void this.edit({ kind: 'format', ranges: this.ranges, change });
   }
 
+  /** Turns on formats of the selected cells, or off when the active cell has them: the worker looks, in turn with the other
+   * edits, as `content` may be the last cell's still, or from before the last press. */
+  private toggleFormat(change: StyleChange): void {
+    if (this.readOnly) return;
+    void this.edit({ kind: 'format', ranges: this.ranges, change, toggle: { ...this.active } });
+  }
+
   /** Format › Format Cells (⌘1): the selected cells' number format, picked in a dialog. */
   private async formatCells(): Promise<void> {
     if (this.readOnly || this.chart !== null) return;
+    if (this.freshInput() === null) await this.loadContent();
     const content = this.content;
     const sample = content.number !== undefined ? { number: content.number } : content.display ? { text: content.display } : null;
     const code = await askNumberFormat(content.look?.numFmt ?? 'General', sample);
@@ -2999,13 +3055,12 @@ export class SheetEditorView {
     // Formatting the text of a shape, or the picked shapes' text.
     const layer = this.drawingLayer;
     if (layer?.page && (layer.editor.text || layer.editor.selected.length)) return layer.editor.formatAction(action);
-    const look = this.content.look;
     const color = (c: string | null) => (c === null ? null : parseInt(c.replace('#', ''), 16));
     switch (action.kind) {
       case 'toggleMark': {
         const key = action.mark === 'strikethrough' ? 'strike' : action.mark;
         if (key !== 'bold' && key !== 'italic' && key !== 'underline' && key !== 'strike') return false;
-        this.format({ [key]: !look?.[key] });
+        this.toggleFormat({ [key]: true });
         return true;
       }
       case 'setFont':
@@ -3025,7 +3080,7 @@ export class SheetEditorView {
         this.format({ fill: color(action.color) });
         return true;
       case 'setAlignment':
-        this.format({ horizontal: look?.horizontal === action.align ? 'general' : action.align });
+        this.toggleFormat({ horizontal: action.align });
         return true;
       case 'clearFormatting':
         this.format({ clear: true });
@@ -3165,7 +3220,7 @@ export class SheetEditorView {
         this.format({ decimals: op === 'increaseDecimals' ? 1 : -1 });
         return;
       case 'wrapText':
-        this.format({ wrap: !this.content.look?.wrap });
+        this.toggleFormat({ wrap: true });
         return;
       case 'alignTop':
       case 'alignMiddle':
@@ -3173,7 +3228,9 @@ export class SheetEditorView {
         this.format({ vertical: op === 'alignTop' ? 'top' : op === 'alignMiddle' ? 'center' : 'bottom' });
         return;
       case 'mergeCenter':
-        void this.edit({ kind: 'merge', range: sel }).then(() => this.format({ horizontal: 'center' }));
+        void this.edit({ kind: 'merge', range: sel });
+        // At once, for the cells selected now; the worker does it after the merge.
+        this.format({ horizontal: 'center' });
         return;
       case 'insertRowsAbove':
         void this.edit({ kind: 'insertRows', at: sel.r0, count: Math.min(rows, 10000) });
@@ -3459,6 +3516,8 @@ function messageFor(code: string): string {
       return t('sheet.tooManyToCopy');
     case 'invalidValue':
       return t('sheet.invalidValue');
+    case 'doesNotFit':
+      return t('sheet.doesNotFit');
     case 'tableOverlap':
       return t('sheet.tableOverlap');
     case 'sheetProtected':

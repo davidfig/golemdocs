@@ -17,6 +17,8 @@ const ZIP64_LOCATOR = 0x07064b50;
 const STORED = 0;
 const DEFLATED = 8;
 const UTF8_FLAG = 1 << 11;
+/** 1980-01-01, like Word: output depends only on contents. */
+const DOS_DATE = (0 << 9) | (1 << 5) | 1;
 
 export class ZipError extends Error {}
 
@@ -110,6 +112,8 @@ export class ZipArchive {
   readonly entries = new Map<string, ZipEntry>();
   /** Entries that can't be read (encrypted, compressed in a way not supported, damaged), when read with `lenient`. */
   readonly unreadable: string[] = [];
+  /** The stamp writeZip gave the archive (0 when none), or null for one made by something else. */
+  stamp: number | null = null;
 
   /**
    * Reads a ZIP's directory. `lenient`: an entry that can't be read is listed in `unreadable` rather
@@ -155,6 +159,11 @@ export class ZipArchive {
 
     const archive = new ZipArchive();
     let p = directoryOffset;
+    // An archive of writeZip's says so in its first entry: UTF-8 names, made by version 2.0 (or 4.5), dated the first
+    // minute of 1980. (Excel has other flags and versions, LibreOffice and most others the time it was saved.)
+    const stamp = count && view.getUint16(p + 12, true);
+    const madeBy = count && view.getUint16(p + 4, true);
+    if (count && view.getUint16(p + 8, true) === UTF8_FLAG && (madeBy === 20 || madeBy === 45) && view.getUint16(p + 14, true) === DOS_DATE && stamp < 30) archive.stamp = stamp;
     for (let i = 0; i < count; i++) {
       if (view.getUint32(p, true) !== CENTRAL_HEADER) throw new ZipError('corrupt central directory');
       const flags = view.getUint16(p + 8, true);
@@ -214,8 +223,12 @@ export type ZipInput =
 
 const MAX32 = 0xffffffff;
 
-/** Builds a ZIP archive. Entries are written in the given order; ZIP64 records are added only where a size, an offset or the count needs them. */
-export async function writeZip(inputs: ZipInput[], options: { zip64?: boolean } = {}): Promise<Uint8Array> {
+/**
+ * Builds a ZIP archive. Entries are written in the given order; ZIP64 records are added only where a size, an offset or the
+ * count needs them. `stamp` (below 30) marks the archive for our own readers (`ZipArchive.stamp`): it is the entries' time,
+ * in steps of two seconds past midnight, which nothing else reads.
+ */
+export async function writeZip(inputs: ZipInput[], options: { zip64?: boolean; stamp?: number } = {}): Promise<Uint8Array> {
   const encoder = new TextEncoder();
   const prepared = await Promise.all(
     inputs.map(async (input) => {
@@ -248,9 +261,7 @@ export async function writeZip(inputs: ZipInput[], options: { zip64?: boolean } 
   const out = new Uint8Array(directoryEnd + (zip64 ? 56 + 20 : 0) + 22);
   const view = new DataView(out.buffer);
 
-  // DOS timestamp 1980-01-01 00:00, like Word: output depends only on contents.
-  const DOS_TIME = 0;
-  const DOS_DATE = (0 << 9) | (1 << 5) | 1;
+  const DOS_TIME = options.stamp ?? 0;
 
   p = 0;
   for (const e of prepared) {

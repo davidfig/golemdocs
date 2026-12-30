@@ -24,6 +24,7 @@ export const a11ySheet: Partial<Messages> = {
   'a11y.sheet.chartTitled': '{chart}: {title}',
   'a11y.sheet.of': '{item}, {index}/{count}',
   'a11y.sheet.noCharts': '이 시트에 차트가 없습니다.',
+  'a11y.sheet.cut': '잘라냈습니다. 셀은 붙여넣을 때까지 여기에 남아 있고, 붙여넣으면 이동합니다.',
   'a11y.sheet.editing': '{cell} 편집 중',
   'a11y.sheet.cells': '셀',
   'a11y.sheet.filterValues': '표시할 값',

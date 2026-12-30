@@ -26,6 +26,8 @@ export interface ExternalBook {
   cells: Map<number, Scalar>[];
   /** Values were refreshed: the part is written again. */
   changed?: boolean;
+  /** No formula reads it any more: the values are left out of the file. */
+  unread?: boolean;
 }
 
 const local = (e: XmlElement): string => e.name.slice(e.name.indexOf(':') + 1);
@@ -117,6 +119,18 @@ export function externalValue(book: ExternalBook, sheet: string, row: number, co
   return book.cells[index].get(cellKey(row, col)) ?? BLANK;
 }
 
+/** Whether values are kept of a range of an external book's sheet: of each cell when it is one, of some when it is several (empty cells are not kept). */
+export function hasValues(book: ExternalBook | null, sheet: string, r0: number, c0: number, r1: number, c1: number): boolean {
+  const cells = book?.cells[book.sheets.findIndex((s) => s.toLowerCase() === sheet.toLowerCase())];
+  if (!cells) return false;
+  for (const key of cells.keys()) {
+    const row = Math.floor(key / MAX_COLUMNS);
+    const col = key % MAX_COLUMNS;
+    if (row >= r0 && row <= r1 && col >= c0 && col <= c1) return true;
+  }
+  return false;
+}
+
 /** A cached cell as written (`p` the part's namespace prefix); null for an empty one. */
 function cellXml(p: string, row: number, col: number, value: Scalar): XmlElement | null {
   if (value === BLANK) return null;
@@ -135,7 +149,7 @@ export async function writeExternals(pkg: OpcPackage, books: readonly ExternalBo
     const external = kid(root, 'externalBook');
     if (!external) continue;
     const prefix = external.name.includes(':') ? external.name.slice(0, external.name.indexOf(':') + 1) : '';
-    const data = book.cells.map((cells, sheetId) => {
+    const data = (book.unread ? [] : book.cells).map((cells, sheetId) => {
       const rows = new Map<number, XmlElement[]>();
       for (const key of [...cells.keys()].sort((a, b) => a - b)) {
         const row = Math.floor(key / MAX_COLUMNS);
@@ -149,7 +163,9 @@ export async function writeExternals(pkg: OpcPackage, books: readonly ExternalBo
     });
     const set = el(`${prefix}sheetDataSet`, {}, data);
     const at = external.children.findIndex((c) => typeof c !== 'string' && local(c) === 'sheetDataSet');
-    if (at >= 0) external.children[at] = set;
+    if (book.unread) {
+      if (at >= 0) external.children.splice(at, 1);
+    } else if (at >= 0) external.children[at] = set;
     else {
       // After sheetNames and definedNames, as the schema orders them.
       const after = external.children.reduce<number>((n, c, i) => (typeof c !== 'string' && (local(c) === 'sheetNames' || local(c) === 'definedNames') ? i + 1 : n), 0);

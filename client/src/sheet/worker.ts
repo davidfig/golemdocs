@@ -29,7 +29,7 @@ import type { Workbook } from './model/workbook.ts';
 import type { Worksheet } from './model/worksheet.ts';
 import type { Sizes } from './model/sizes.ts';
 import { displayText, editText } from './format/display.ts';
-import { look } from './format/styleChange.ts';
+import { look, untoggled } from './format/styleChange.ts';
 import { fromFileFormula } from './formula/fileNames.ts';
 import { shiftFormula } from './formula/shift.ts';
 import { History, contentsWritten } from './edit.ts';
@@ -196,13 +196,30 @@ async function open(bytes: Uint8Array, image: Uint8Array | null, name = '', form
       await loadSheet(book, i, undefined, yieldToEvents);
     }
     engine?.formulasChanged();
+    engine?.remember();
     // A file that asks to be calculated on opening is (its values may be missing), as Excel does.
-    if (book.fullCalcOnLoad) resetEngine(true);
+    if (book.fullCalcOnLoad) resetEngine();
+    await refreshStale();
     post({ t: 'loaded', info: info(book) });
     // The image of what was just read, for the next open (the page keeps it next to the file).
-    const made = workbookImage(book, source);
+    const made = workbookImage(book, source, false);
     post({ t: 'image', bytes: made.buffer as ArrayBuffer, sha256: source.sha256 }, [made.buffer as ArrayBuffer]);
+  } else if (book.stale) {
+    await refreshStale();
+    post({ t: 'loaded', info: info(book) });
   }
+}
+
+/** A file whose results may be old: those that can be are calculated once (doubt.ts). Sheets whose results come out otherwise are written with the next save. */
+async function refreshStale(): Promise<void> {
+  if (!book!.stale) return;
+  if (!book!.fullCalcOnLoad) {
+    // (What-if data tables are calculated with the next edit.)
+    await engine!.refreshOld(yieldToEvents);
+    painters = new Map();
+    for (let i = 0; i < book!.sheets.length; i++) cache!.forgetOverview(i);
+  }
+  book!.stale = false;
 }
 
 /** Each sheet's conditional formats, as they are worked out for the tiles; forgotten whenever cells change. */
@@ -221,7 +238,7 @@ function painterFor(index: number, sheet: Worksheet): ConditionalPainter {
  */
 function refused(index: number, op: EditOp, written: CellRange[] | null): string | null {
   // A live range is filled from its source: an edit of its cells would be undone at the next update (docs/live-blocks.md §9).
-  const live = written && liveRangeIn(book!, index, written);
+  const live = (written && liveRangeIn(book!, index, written)) || (op.kind === 'moveCells' && liveRangeIn(book!, op.from, [op.source]));
   if (live) return `live:${live.tag.source}`;
   const sheet = book!.sheets[index];
   if (op.kind !== 'input' || !engine || !sheet || !isWorksheet(sheet) || !sheet.validations.length) return null;
@@ -236,28 +253,35 @@ function refused(index: number, op: EditOp, written: CellRange[] | null): string
   return null;
 }
 
-/** Edits that change which sheet is at which index (the engine keys what it knows by sheet index). */
-const sheetsMoved = (kind: EditOp['kind']): boolean => kind === 'addSheet' || kind === 'deleteSheet' || kind === 'moveSheet';
-
-/** A fresh engine for the workbook as it now is; after a sheet is deleted (or comes back) every formula is calculated again. */
-function resetEngine(recalculateAll: boolean): void {
+/** A fresh engine for the workbook as it now is, with every formula calculated again: after a sheet is deleted (or comes back). */
+function resetEngine(): void {
   engine = new Engine(book!);
-  if (recalculateAll) {
-    engine.recalculateAll();
-    calculateDataTables(book!, engine);
-    for (let i = 0; i < book!.sheets.length; i++) cache!.forgetOverview(i);
-  }
+  engine.recalculateAll();
+  calculateDataTables(book!, engine);
+  for (let i = 0; i < book!.sheets.length; i++) cache!.forgetOverview(i);
 }
 
 /** Brings formulas up to date after an edit of a sheet, adding the cells they changed to what the page redraws. */
 async function recalculate(sheet: number, changed: Changed): Promise<void> {
-  if (!engine || !changed.ranges.length) return;
+  if (!engine || (!changed.ranges.length && !engine.sheetsChanged)) return;
+  const first: CellBox[] = [];
+  if (engine.sheetsChanged) {
+    const after = engine.afterSheets();
+    engine = after.engine;
+    first.push(...after.changed);
+  }
   engine.formulasChanged();
   const boxes: CellBox[] = changed.ranges.map((r) => ({ sheet, ...r }));
   const elsewhere = new Set<number>();
+  if (changed.cutFrom) {
+    boxes.push({ sheet: changed.cutFrom.sheet, ...changed.cutFrom.range });
+    elsewhere.add(changed.cutFrom.sheet);
+    cache!.forgetOverview(changed.cutFrom.sheet);
+  }
   const work = engine.recalculateInSlices(boxes, yieldToEvents);
   calculating = work.catch(() => undefined);
   const done = await work.finally(() => (calculating = null));
+  done.push(...first);
   // Data tables are worked out again from the values just calculated.
   done.push(...calculateDataTables(book!, engine));
   // Conditional formats look at the values just calculated.
@@ -376,6 +400,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
       case 'edit': {
         await settled();
         const target = book.sheets[m.sheet];
+        if (m.op.kind === 'format' && m.op.toggle && target && isWorksheet(target)) m.op.change = untoggled(m.op.change, look(book.styles, book.theme, target.styleAt(m.op.toggle.row, m.op.toggle.col)));
         const written = contentsWritten(m.op, target && isWorksheet(target) ? target.grid : undefined);
         const changed = history.apply(m.sheet, m.op);
         const refusal = refused(m.sheet, m.op, written);
@@ -385,10 +410,10 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         }
         cache.forgetOverview(m.sheet);
         painters = new Map();
-        if (sheetsMoved(m.op.kind)) resetEngine(m.op.kind === 'deleteSheet');
+        if (m.op.kind === 'deleteSheet') resetEngine();
         else await recalculate(m.sheet, changed);
         // A formula typed or pasted that makes a circular reference is warned of, as Excel does.
-        const loop = m.op.kind === 'input' || m.op.kind === 'paste' || m.op.kind === 'pasteCells' || m.op.kind === 'fill' ? engine?.circularCell() : null;
+        const loop = m.op.kind === 'input' || m.op.kind === 'paste' || m.op.kind === 'pasteCells' || m.op.kind === 'moveCells' || m.op.kind === 'fill' ? engine?.circularCell() : null;
         if (loop && !changed.message) {
           const at = rangeName({ r0: loop.row, c0: loop.col, r1: loop.row, c1: loop.col });
           changed.message = `circular:${loop.sheet === m.sheet ? at : `${quoteSheet(book.sheets[loop.sheet].name)}!${at}`}`;
@@ -402,8 +427,8 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         const changed = (m.t === 'undo' ? history.undo() : history.redo()) ?? { ranges: [] };
         painters = new Map();
         for (let i = 0; i < book.sheets.length; i++) cache.forgetOverview(i);
-        if (sheetsMoved(history.lastKind)) resetEngine(history.lastKind === 'deleteSheet');
-        else if (changed.ranges.length) await recalculate(history.lastSheet, { ...changed, ranges: changed.select ? [changed.select] : changed.ranges });
+        if (history.lastKind === 'deleteSheet') resetEngine();
+        else await recalculate(history.lastSheet, changed);
         changed.info = info(book);
         return post({ t: 'changed', id: m.id, changed });
       }

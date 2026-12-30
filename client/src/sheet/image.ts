@@ -15,6 +15,7 @@ import type { PivotTable } from './pivot.ts';
 import { readConditional } from './conditional.ts';
 import { readAutoFilter } from './filter.ts';
 import { readValidations } from './validation.ts';
+import { isStale, sharesPart } from './xlsx/read.ts';
 import { parseAround } from './xlsx/worksheetXml.ts';
 import { OpcPackage } from '@golemdocs/docx';
 import { Image, ImageWriter, openImage } from '../image/container.ts';
@@ -30,7 +31,7 @@ import { Worksheet } from './model/worksheet.ts';
 import type { CellRange, Pane, SheetState } from './model/worksheet.ts';
 
 export const KIND = 'sheet';
-export const SCHEMA = 5;
+export const SCHEMA = 6;
 
 /** Fields per chunk in the chunk table. */
 const FIELDS = 9;
@@ -69,6 +70,8 @@ interface SheetJson {
   hasColOwn: boolean;
   hasColHidden: boolean;
   hasXml: boolean;
+  /** Its file has older results than these (it was calculated when it was opened): it is written with the next save. */
+  dirty?: boolean;
 }
 
 interface BookJson {
@@ -80,11 +83,16 @@ interface BookJson {
   stylesPart: string | null;
   stringsPart: string | null;
   sharedCount: number;
+  shared?: boolean;
+  badIndex?: boolean;
   sheets: SheetJson[];
+  /** Its results are up to date, though the file's may not be (`Workbook.stale`). */
+  calculated?: boolean;
+  richTexts?: [number, string][];
 }
 
-/** The image of a workbook read from (or saved as) the file with this fingerprint. */
-export function workbookImage(book: Workbook, source: Fingerprint): Uint8Array {
+/** The image of a workbook saved as the file with this fingerprint, or read from it (`saved` false: what was calculated since is not in the file). */
+export function workbookImage(book: Workbook, source: Fingerprint, saved = true): Uint8Array {
   if (!book.source) throw new Error('a workbook has an image only once it has a file');
   const writer = new ImageWriter(KIND, SCHEMA, source);
   const strings = book.strings.state();
@@ -164,6 +172,7 @@ export function workbookImage(book: Workbook, source: Fingerprint): Uint8Array {
       hasColOwn: !!cols.own,
       hasColHidden: !!cols.hidden,
       hasXml: !!sheet.xml,
+      ...(!saved && sheet.dirty.cells && { dirty: true }),
     };
   });
   writer.array('chunks', Uint32Array.from(table));
@@ -181,7 +190,11 @@ export function workbookImage(book: Workbook, source: Fingerprint): Uint8Array {
     stylesPart: src.stylesPart,
     stringsPart: src.stringsPart,
     sharedCount: src.sharedCount,
+    ...(src.shared && { shared: true }),
+    ...(src.badIndex && { badIndex: true }),
     sheets,
+    calculated: !book.stale,
+    ...(book.richTexts.size && { richTexts: [...book.richTexts] }),
   };
   writer.json('book', json);
   return writer.finish();
@@ -213,8 +226,10 @@ async function fromImage(image: Image, xlsx: Uint8Array): Promise<Workbook> {
   book.activeSheet = json.activeSheet;
   book.date1904 = json.date1904;
   book.names = json.names;
+  book.richTexts = new Map(json.richTexts);
+  book.stale = !json.calculated && isStale(pkg, workbookXml);
   book.strings = StringPool.from({ bytes: image.array('strings.bytes'), offsets: image.array('strings.offsets'), escaped: image.array('strings.escaped') });
-  book.source = { pkg, workbookPart: json.workbookPart, workbookXml, parts: json.parts, stylesPart: json.stylesPart, stringsPart: json.stringsPart, sharedCount: json.sharedCount };
+  book.source = { pkg, workbookPart: json.workbookPart, workbookXml, parts: json.parts, stylesPart: json.stylesPart, stringsPart: json.stringsPart, sharedCount: json.sharedCount, shared: json.shared || sharesPart(json.parts), badIndex: json.badIndex };
 
   const table = image.array<Uint32Array>('chunks');
   const rows = image.array<Uint16Array>('rows');
@@ -245,6 +260,7 @@ async function fromImage(image: Image, xlsx: Uint8Array): Promise<Workbook> {
     if (j.kind) return { kind: j.kind, name: j.name, sheetId: j.sheetId, state: j.state };
     const sheet = new Worksheet(j.name, j.sheetId);
     sheet.state = j.state;
+    sheet.dirty.cells = !!j.dirty;
     const formulas = new Map(j.formulas);
     for (const [key, list] of chunks) {
       if (Math.floor(key / MAX_COLUMNS) !== s) continue;

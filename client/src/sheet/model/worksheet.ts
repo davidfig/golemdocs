@@ -103,7 +103,7 @@ export class Worksheet {
   /** The worksheet XML before and after `<sheetData>`, as read; written back as it was unless something it holds changed. */
   xml: { prefix: Uint8Array; suffix: Uint8Array } | null = null;
   /** What changed since reading, so the writer knows what it can copy. */
-  dirty = { cells: false, layout: false };
+  dirty: { cells: boolean; layout: boolean; /** Its pivot tables read other cells than the file says. */ pivotSources?: boolean } = { cells: false, layout: false };
 
   constructor(
     public name: string,

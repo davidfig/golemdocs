@@ -195,6 +195,8 @@ export function calculateDataTables(book: Workbook, engine: Engine): Box[] {
       // Two inputs: the corner's formula; one: the formula heading the cell's column (inputs down) or row (across).
       const formulaFor = (r: number, c: number): Cell => (table.rowInput && table.colInput ? { row: r0 - 1, col: c0 - 1 } : table.rowInput ? { row: r, col: c0 - 1 } : { row: r0 - 1, col: c });
       const results: [number, number, ReturnType<Engine['value']>][] = [];
+      // Trying the inputs out changes other cells for a moment only: that is nothing to save.
+      const dirty = book.sheets.map((x) => isWorksheet(x) && x.dirty.cells);
       try {
         for (let r = r0; r <= r1; r++) {
           for (let c = c0; c <= c1; c++) {
@@ -208,6 +210,7 @@ export function calculateDataTables(book: Workbook, engine: Engine): Box[] {
       } finally {
         for (const c of saved) grid.set(c.row, c.col, c.kind, c.value, c.style);
         engine.recalculate(boxes);
+        book.sheets.forEach((x, i) => isWorksheet(x) && (x.dirty.cells = dirty[i]));
       }
       for (const [r, c, v] of results) engine.write(s, r, c, v);
       const box = { sheet: s, r0, c0, r1, c1 };

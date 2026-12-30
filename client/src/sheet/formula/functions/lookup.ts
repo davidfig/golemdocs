@@ -368,15 +368,15 @@ define(
     const a1 = style === undefined || style === BLANK ? true : toBool(style as Scalar);
     if (isError(a1)) return a1;
     const source = a1 ? text : r1c1ToA1(text, ctx);
-    if (!source) return REF;
-    let node: Node;
+    let node: Node | null = null;
     try {
-      node = parseFormula(source);
+      if (source) node = parseFormula(source);
     } catch {
-      return REF;
+      // Not a reference.
     }
-    if (node.t === 'name') return ctx.host.name(node.name, ctx.sheet, ctx) ?? REF;
-    return nodeRange(node, ctx);
+    const to = !node ? REF : node.t === 'name' ? (ctx.host.name(node.name, ctx.sheet, ctx) ?? REF) : nodeRange(node, ctx);
+    if (isError(to)) ctx.host.unresolved();
+    return to;
   },
   true,
 );

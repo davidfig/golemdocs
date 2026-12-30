@@ -22,6 +22,9 @@
 - While encrypted documents are locked, they stay in their folders as you type in another document. “Encrypted document” rows no longer appear at the bottom of the Files sidebar for a moment each time it is saved.
 - In the Files sidebar, clicking the name of the document that’s already open no longer reloads it, and double-clicking a document’s name lets you rename it.
 - When a document takes a while to open, the Overview clears along with the page, instead of still showing the document that was open before. So do the outline, comments, layers and frames, and the page number, word count, zoom and view buttons in the status bar.
+- File › Download All works while encrypted documents are locked. It used to fail. It now asks whether to include them, since they aren’t encrypted in the ZIP, and asks for your key if you say yes. Folders inside an encrypted folder keep their own names in the ZIP, instead of scrambled text.
+- File › Download All gets the documents that are only in your account too, and the newest version of each. If one can’t be read or downloaded, you still get the rest, and it tells you what was left out. Download All in a shared folder does the same.
+- File › Download All shows how far it is, with a Cancel button. A document changed both on this device and in your account goes in twice, this device’s version as a “(conflicted copy)”.
 
 ## 0.71.2 - 2026-12-27
 

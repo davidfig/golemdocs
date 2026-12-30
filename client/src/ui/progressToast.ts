@@ -88,3 +88,29 @@ export function showProgress(title: string, cancellable = true): Progress {
     },
   };
 }
+
+/**
+ * The card, but only once the work has taken `after` ms, so that quick work doesn't flash it. Its signal is there from the start.
+ * `update` with no total only changes the words.
+ */
+export function showProgressLate(title: string, after = 500): Pick<Progress, 'signal' | 'update' | 'close'> {
+  const abort = new AbortController();
+  let card: Progress | null = null;
+  let last: Parameters<Progress['update']> = [0, 0, ''];
+  const timer = setTimeout(() => {
+    card = showProgress(title);
+    card.signal.addEventListener('abort', () => abort.abort(), { once: true });
+    card.update(...last);
+  }, after);
+  return {
+    signal: abort.signal,
+    update: (...step) => {
+      last = step;
+      card?.update(...step);
+    },
+    close: () => {
+      clearTimeout(timer);
+      card?.close();
+    },
+  };
+}

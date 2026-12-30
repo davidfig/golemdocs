@@ -14,7 +14,7 @@
 //
 // Both pages download and print: the bar's Download saves the file shown and its Print prints it, and the header's Download All saves every file of the
 // folder as one ZIP, in its folders, each converted to the file its name says as Download does (`storage/archive.ts`, which the
-// app's File › Download All uses too). A person with view access could read every file anyway, so withholding it protects nothing.
+// app's File › Download All uses too); one that doesn't arrive is left out and named. A person with view access could read every file anyway, so withholding it protects nothing.
 
 import { t } from '../i18n/index.ts';
 import { chevronIcon, CLOSE_ICON, h, iconButton } from '../ui/dom.ts';
@@ -24,6 +24,8 @@ import '../ui/fileRows.css';
 import { mountSignIn } from '../ui/signIn.ts';
 import { archivePlace, firstFile, folderTree, resolveFolderLink, type TreeFolder } from './folderLinks.ts';
 import { archiveFiles, zipDocuments, type ArchiveDoc } from '../storage/archive.ts';
+import { nameList } from '../ui/nameList.ts';
+import { showDialog } from '../ui/popup.ts';
 import { saveFile } from '../ui/saveFile.ts';
 import type { DocumentKind } from '../ui/actions.ts';
 import { kindFromName } from '../ui/formats.ts';
@@ -133,23 +135,32 @@ export async function showFolder(params: URLSearchParams, locale: string): Promi
       const files = tree.files;
       if (!files.length) return tell(t('viewer.folderEmpty'));
       const docs: ArchiveDoc[] = [];
+      // One that doesn't arrive doesn't cost the rest: it is left out, and named.
+      const missing: string[] = [];
       for (const [i, file] of files.entries()) {
         tell(t('viewer.downloadingAll', { done: i + 1, count: files.length }), true);
-        const response = await fetch(`${api}/file?path=${encodeURIComponent(file.path)}`, { cache: 'no-store' });
-        if (response.status === 401) return end('signedOut');
-        // Gone since the tree was read: left out (the next check redraws the tree).
-        if (response.status === 404 || response.status === 403) continue;
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        docs.push({ ...archivePlace(file.path), bytes: new Uint8Array(await response.arrayBuffer()) });
+        const response = await fetch(`${api}/file?path=${encodeURIComponent(file.path)}`, { cache: 'no-store' }).catch(() => null);
+        if (response?.status === 401) return end('signedOut');
+        const bytes = response?.ok ? await response.arrayBuffer().catch(() => null) : null;
         if (ended) return;
+        if (bytes) docs.push({ ...archivePlace(file.path), bytes: new Uint8Array(bytes) });
+        else missing.push(file.path);
       }
+      // Said in a dialog: the header's note is too short for names.
+      const sayMissing = (): void => {
+        tell('');
+        showDialog(t('app.downloadAllPartTitle'), h('p', { text: t('viewer.downloadedAllSomeMissing', { count: docs.length, names: nameList(missing, 20) }) }));
+      };
+      if (!docs.length) return sayMissing();
       tell(t('viewer.zippingAll'), true);
       const converted = await archiveFiles(docs, toFile);
       const zip = await zipDocuments(converted.docs);
       if (ended) return;
-      if (await saveFile(`${tree.name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'folder'}.zip`, zip, 'application/zip'))
-        tell(converted.kept.length ? t('viewer.downloadedAllSomeKept', { names: converted.kept.join(', ') }) : t('viewer.downloadedAll', { count: docs.length }));
-      else tell('');
+      const saved = await saveFile(`${tree.name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'folder'}.zip`, zip, 'application/zip');
+      if (ended) return;
+      if (saved && missing.length) sayMissing();
+      if (saved && converted.kept.length) tell(t('viewer.downloadedAllSomeKept', { names: converted.kept.join(', ') }));
+      else tell(saved && !missing.length ? t('viewer.downloadedAll', { count: docs.length }) : '');
     } catch (error) {
       if (!ended) tell(t('app.downloadFailed', { message: (error as Error).message }));
     } finally {

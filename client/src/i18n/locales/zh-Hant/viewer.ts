@@ -31,6 +31,7 @@ export const viewer: Partial<Messages> = {
   'viewer.downloadingAll': '正在下載第 {done} 個檔案，共 {count} 個…',
   'viewer.zippingAll': '正在建立 ZIP…',
   'viewer.downloadedAll': '已下載 {count} 個檔案',
+  'viewer.downloadedAllSomeMissing': '已下載 {count} 個檔案。以下檔案無法下載，不在 ZIP 中：{names}',
   'viewer.downloadedAllSomeKept': '已下載資料夾，但無法轉換 {names}。它們以 .wdoc 檔案放在 ZIP 中，只有 Golem Docs 能開啟',
   'viewer.print': '列印',
   'viewer.appName': 'Golem Docs',

@@ -103,14 +103,16 @@ export async function fetchWithin(input: string, init: RequestInit | undefined, 
 
 /**
  * `fetch` (one that gives up when no answer comes, see `fetchWithin`), but a 429 (the server's way of saying it is being
- * used too fast: it did nothing with the request) waits as long as it asked, then sends the request again.
+ * used too fast: it did nothing with the request) waits as long as it asked, then sends the request again. `waiting` is told how long
+ * (ms), each time, so that whoever waits doesn't take it for a request nothing comes of.
  */
-export async function send(input: string, init?: RequestInit): Promise<Response> {
+export async function send(input: string, init?: RequestInit, waiting?: (ms: number) => void): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     const response = await fetchWithin(input, init);
     if (response.status !== 429 || attempt === MAX_RETRIES) return response;
     const asked = Number(response.headers.get('retry-after'));
     const seconds = Math.min(Number.isFinite(asked) && asked > 0 ? asked : 5 * (attempt + 1), MAX_WAIT_SECONDS);
+    waiting?.(seconds * 1000);
     await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
   }
 }
@@ -137,9 +139,9 @@ export function documentUrl(id: string): string {
  * The document's .docx bytes. With `onProgress` the body is read as it arrives and the share received is reported (only when the
  * size is known: a compressed response's length is not the length of what it holds).
  */
-/** `heard`: called whenever something of it comes, also when its length isn't known (no share can be said then). */
-export async function downloadDocument(id: string, onProgress?: (share: number) => void, heard?: () => void): Promise<ArrayBuffer> {
-  const response = await check(await send(documentUrl(id)));
+/** `heard`: called whenever something of it comes, also when its length isn't known (no share can be said then). `waiting`: as `send`'s. */
+export async function downloadDocument(id: string, onProgress?: (share: number) => void, heard?: () => void, waiting?: (ms: number) => void): Promise<ArrayBuffer> {
+  const response = await check(await send(documentUrl(id), undefined, waiting));
   const total = response.headers.has('content-encoding') ? 0 : Number(response.headers.get('content-length'));
   heard?.();
   if (!response.body || !(heard || (onProgress && total > 0))) return response.arrayBuffer();

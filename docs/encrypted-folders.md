@@ -176,6 +176,9 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   made from a book, the picture or drawing made from its pages (`OpenDocument.newKey` until its first save), a sound saved as a FLAC and its
   captions, a picture or drawing put in a note. Anything new that saves a file made from the open document must do so too. A live PDF copy made
   while the document was still readable stays readable, and is no longer updated (`exportPdf`).
+- **Download All** (`downloadAll`, `main.ts`) puts encrypted documents in the ZIP as readable files, so it asks first whenever there are any, locked or
+  not (a readable document still in an encrypted folder counts as one: its folders' names are hidden), then asks for the key once if some are locked. Those left out, or still locked, are counted, never named (`storage/archiveGather.ts`). (Download of
+  the one open document doesn't ask: that is what was asked for.)
 - **An older version never replaces a newer copy** (`notOlder`, `local.ts`, checked in the transaction that writes): a download that was on its
   way while the document was encrypted here would put a readable copy back over the sealed one.
 - **An encrypted copy of a document decrypted elsewhere** becomes an ordinary one when the account's version comes in (`turnedThere`,

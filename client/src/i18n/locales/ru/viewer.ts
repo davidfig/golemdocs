@@ -31,6 +31,7 @@ export const viewer: Partial<Messages> = {
   'viewer.downloadingAll': 'Скачивание файла {done} из {count}…',
   'viewer.zippingAll': 'Создание ZIP…',
   'viewer.downloadedAll': 'Скачано файлов: {count}',
+  'viewer.downloadedAllSomeMissing': 'Скачано файлов: {count}. Эти файлы не удалось скачать, их нет в ZIP: {names}',
   'viewer.downloadedAllSomeKept': 'Папка скачана, но {names} не удалось преобразовать. Они в ZIP в виде файлов .wdoc, которые открывает только Golem Docs',
   'viewer.print': 'Печать',
   'viewer.appName': 'Golem Docs',

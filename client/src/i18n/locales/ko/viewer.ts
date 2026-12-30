@@ -31,6 +31,7 @@ export const viewer: Partial<Messages> = {
   'viewer.downloadingAll': '{count}개 중 {done}번째 파일 다운로드 중…',
   'viewer.zippingAll': 'ZIP 만드는 중…',
   'viewer.downloadedAll': '파일 {count}개를 다운로드했습니다',
+  'viewer.downloadedAllSomeMissing': '파일 {count}개를 다운로드했습니다. 다음 파일은 다운로드할 수 없어 ZIP에 없습니다: {names}',
   'viewer.downloadedAllSomeKept': '폴더를 다운로드했지만 {names}을(를) 변환할 수 없었습니다. Golem Docs에서만 열리는 .wdoc 파일로 ZIP에 들어 있습니다',
   'viewer.print': '인쇄',
   'viewer.appName': 'Golem Docs',

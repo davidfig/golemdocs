@@ -337,6 +337,8 @@ interface UnderWay {
   listeners: Set<(share: number) => void>;
   /** When something last came of it (`performance.now()`). */
   heard: number;
+  /** Until when it waits because the server asked it to (`performance.now()`); it is sent again then. */
+  waitsUntil?: number;
 }
 
 /** Downloads under way, by document: one version is fetched once, whoever wants it (the vault sync and an open of it, say). */
@@ -353,6 +355,12 @@ function comingNow(cloud: { id: string; updatedAt?: number }): UnderWay | null {
 /** When something last came of the download of a document that is under way: null when there is none. */
 export const downloadHeard = (id: string): number | null => underWay.get(id)?.heard ?? null;
 
+/** Until when a download that is under way waits, as the server asked (`performance.now()`): null when it doesn't. */
+export const downloadWaitsUntil = (id: string): number | null => {
+  const until = underWay.get(id)?.waitsUntil ?? 0;
+  return until > performance.now() ? until : null;
+};
+
 /** Downloads this version of a document, or joins the download of it that is already under way. Each caller has bytes of its own. */
 export function downloadOnce(cloud: { id: string; updatedAt?: number }, onProgress?: (share: number) => void): Promise<ArrayBuffer> {
   const have = comingNow(cloud);
@@ -362,7 +370,7 @@ export function downloadOnce(cloud: { id: string; updatedAt?: number }, onProgre
   }
   const listeners = new Set(onProgress ? [onProgress] : []);
   const heard = () => void (entry.heard = performance.now());
-  const bytes = downloadDocument(cloud.id, (share) => listeners.forEach((listener) => listener(share)), heard);
+  const bytes = downloadDocument(cloud.id, (share) => listeners.forEach((listener) => listener(share)), heard, (ms) => void (entry.waitsUntil = performance.now() + ms));
   const entry: UnderWay = { updatedAt: cloud.updatedAt, bytes, listeners, heard: performance.now() };
   underWay.set(cloud.id, entry);
   const over = () => {

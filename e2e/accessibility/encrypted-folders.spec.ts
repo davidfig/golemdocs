@@ -1,8 +1,9 @@
 // Encryption with the keyboard alone (docs/encrypted-folders.md): a document encrypted, locked and unlocked from the File menu, the key typed
 // into labelled fields, a dialog closed with Escape, and a locked document said in words, not only by its padlock.
 
-import { expect, test } from '../fixtures';
-import { cloudDocs, newPerson } from '../collab/helpers';
+import { App, expect, test } from '../fixtures';
+import { cloudDocs, encryptOpenDocument, newPerson, signedOutContext } from '../collab/helpers';
+import { waitForSaved } from '../files/helpers';
 
 test('a document can be encrypted, locked and unlocked from the File menu with the keyboard', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'encrypted-keys');
@@ -61,4 +62,32 @@ test('a document can be encrypted, locked and unlocked from the File menu with t
   await expect(unlock).toHaveCount(0);
   await expect(page.locator('.wm-files').getByRole('treeitem', { name: /Encrypted document/ })).toHaveCount(0);
   await person.context.close();
+});
+
+test('Download All asks about encrypted documents in a named dialog the keyboard works, and says what was left out in a live region', async ({ browser }) => {
+  const context = await signedOutContext(browser);
+  const page = await context.newPage();
+  const app = new App(page);
+  await app.blank();
+  await app.type('private words');
+  await waitForSaved(page);
+  await encryptOpenDocument(page, app);
+  await app.goto('?doc=welcome');
+  const ask = page.getByRole('dialog', { name: 'Include Encrypted Documents?' });
+  await app.menu('File', 'Download All (ZIP)');
+  await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  // Include, with the keyboard: the key's field is next, with a name and the focus.
+  await app.menu('File', 'Download All (ZIP)');
+  await page.keyboard.press('Tab');
+  await expect(ask.getByRole('button', { name: 'Leave out' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(ask.getByRole('button', { name: 'Include' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  const unlock = page.getByRole('dialog', { name: 'Unlock Encrypted Documents' });
+  await expect(unlock.getByLabel('Encryption key')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('status').filter({ hasText: 'Encrypted documents left out: 1.' })).toBeVisible();
+  await context.close();
 });

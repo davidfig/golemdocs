@@ -10,14 +10,16 @@ import { currentUser, forgetLapsedAccount, lapsedAccount, remembered, signOut as
 import { createChromeHost } from './chromeHost.ts';
 import { CloudError, createInSharedFolder, deleteDocuments, downloadCloudVersion, downloadDocument, downloadIndex, folderViewUrl, listCloudVersions, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
 import { CHUNK_MIN_FILE, chunkBytes } from './storage/chunker.ts';
-import { archiveFiles, zipDocuments } from './storage/archive.ts';
+import { archiveFiles, zipDocuments, type ArchiveDoc } from './storage/archive.ts';
+import { gatherDocuments, isEncryptedEntry, keptFolderNames, whileWanted, type Gathered, type GatheredDocument } from './storage/archiveGather.ts';
 import { ConvertWorker, startConvertWorker } from './desktop/convertClient.ts';
 import { EditJournal, hasJournal, holdPage, journalDocuments, journalsSupported, letPageGo, otherPages, pageId, planRecovery, readJournals, removeJournal, type RecoveryPlan } from './storage/editJournal.ts';
 import { droppedFromFiles, pickedFolder, takeDropped, type Dropped } from './storage/droppedFiles.ts';
 import { incomingBridge, watchIncoming } from './desktop/incoming.ts';
 import { importFiles, readZipFiles, sameBytes, type ZipContents } from './storage/zipImport.ts';
 import { isCfb } from './formats/cfb.ts';
-import { showProgress } from './ui/progressToast.ts';
+import { showProgress, showProgressLate } from './ui/progressToast.ts';
+import { nameList } from './ui/nameList.ts';
 import { SEAM_HIDE_CURSOR, SEAM_SHOW_CURSOR } from './ui/cursors.ts';
 import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
 import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
@@ -25,10 +27,10 @@ import { navGo, navTargets } from './navHistory.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, opens, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption } from './encryption/session.ts';
-import { isSealed, isSealedName } from '@golemdocs/ops';
+import { isSealed, isSealedName, isSealedSize } from '@golemdocs/ops';
 import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion } from './encryption/ui.ts';
 import { finishEncrypting, finishVersions } from './encryption/convert.ts';
-import { cloudAtLeast, conflictCopyName, downloadHeard, downloadToOpen, STALLED_MS, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
+import { cloudAtLeast, conflictCopyName, downloadHeard, downloadOnce, downloadWaitsUntil, downloadToOpen, STALLED_MS, keepAsConflictCopy, openFromCloud, prefetchFromCloud, uploadNewToCloud, uploadToCloud, type MergeHost } from './library.ts';
 import { entryUpdates, foldersWithUnread, isUnreadVersion, lastSeenVersion, onOwnUpload, UnreadStore, updatesOf, wroteFromOutside } from './unread.ts';
 import { MAX_SHOWN, RecentDocs, resolve as resolveRecent, type RecentIds } from './recentDocs.ts';
 import {
@@ -3725,30 +3727,163 @@ const fileName = (s: DocumentSession = session): string => {
 };
 const returnTo = (params: Record<string, string>) => `${location.pathname}?${new URLSearchParams(params)}`;
 
-/** File ▸ Download All: every document saved in this browser (or the account's copies), as one ZIP. */
+/** How long Download All waits for the account's list before it goes on with what is known, and says so. */
+const LIST_WAIT_MS = 10_000;
+
+/** Download All is under way: asked for again meanwhile, it isn't started twice. */
+let downloadingAll = false;
+
+/** File ▸ Download All (`downloadEverything`), one at a time. */
 async function downloadAll(): Promise<void> {
+  if (downloadingAll) return;
+  downloadingAll = true;
   try {
-    const docs = (await Promise.all(library.local.map((d) => getSaved(d.id)))).filter((d) => d !== null);
-    if (docs.length === 0) return setStatus(t('app.downloadAllNone'));
-    // Folder ids are unique, so the account's folders and this browser's can be looked up together.
-    const folders = [...(account ? await listFolders().catch(() => []) : []), ...(await listLocalFolders().catch(() => []))];
-    const placed = new Map(library.entries.filter((e) => e.local).map((e) => [e.local!.id, e.folderId]));
-    // Other programs must be able to read what is in the ZIP: each document goes as a file, on another thread, as the vault writes it.
-    const converter = new ConvertWorker(startConvertWorker);
-    const files = await archiveFiles(
-      docs.map((d) => ({
-        name: d.info.name,
-        bytes: d.bytes,
-        folders: folderPath(folders, folderOf({ local: { folderId: placed.get(d.info.id) ?? null } }, folders)).map((f) => f.name),
-      })),
-      (stored, name) => converter.toFile(stored, name),
-    ).finally(() => converter.stop());
-    const bytes = await zipDocuments(files.docs);
-    const name = t('app.downloadAllName');
-    if (await saveFile(name, bytes, 'application/zip')) setStatus(files.kept.length ? t('app.downloadedAllSomeKept', { names: files.kept.join(', ') }) : t('app.downloadedAll', { count: docs.length }));
+    await downloadEverything();
   } catch (e) {
     reportError(t('app.downloadFailed', { message: (e as Error).message }));
+  } finally {
+    downloadingAll = false;
   }
+}
+
+/**
+ * Every document of the person's, as one ZIP: this browser's copies, and the account's where it has the only or the newer one. What can't
+ * be had is left out, and said (storage/archiveGather.ts).
+ */
+async function downloadEverything(): Promise<void> {
+  await accountKnown;
+  // (One that failed is asked for again; one that takes too long counts as failed, unless it comes while the questions are asked.)
+  let listed = false;
+  const listing = (library.problem ? library.refresh() : library.recent(60_000)).then(() => void (listed = true));
+  const looking = showProgressLate(t('app.downloadingAll'));
+  try {
+    await whileWanted(inTime(listing, LIST_WAIT_MS), looking.signal);
+  } catch (e) {
+    if (looking.signal.aborted) return;
+    throw e;
+  } finally {
+    looking.close();
+  }
+  // In the ZIP an encrypted document is a readable file, so it goes in only if the person says so; then their key is asked for, once.
+  const count = library.entries.filter(isEncryptedEntry).length;
+  let encrypted = false;
+  if (count) {
+    const choice = await showChoice(t('app.downloadAllEncryptedTitle'), h('p', { text: t('app.downloadAllEncrypted', { count }) }), [
+      { label: t('app.downloadAllLeaveOut'), value: 'without' },
+      { label: t('app.downloadAllInclude'), value: 'with', primary: true },
+    ]);
+    if (!choice) return;
+    encrypted = choice === 'with';
+    // (Given up, those that are locked are left out.)
+    if (encrypted && library.entries.some((e) => e.locked)) await unlockForArchive();
+  }
+  const folders = await foldersForArchive();
+  const entries = library.entries;
+  const unlisted = !!account && (!listed || library.problem !== null);
+  const progress = showProgressLate(t('app.downloadingAll'));
+  // Other programs must be able to read what is in the ZIP: each document goes as a file, on another thread, as the vault writes it.
+  const converter = new ConvertWorker(startConvertWorker);
+  const files: ArchiveDoc[] = [];
+  const kept: string[] = [];
+  let got: Gathered | null;
+  let bytes: Uint8Array | null = null;
+  try {
+    got = await gatherDocuments(
+      entries,
+      {
+        saved: savedForArchive,
+        download: downloadForArchive,
+        heard: (id) => {
+          const until = downloadWaitsUntil(id);
+          if (until) progress.update(0, 0, t('app.downloadAllWaiting'));
+          return until ?? downloadHeard(id);
+        },
+      },
+      {
+        encrypted,
+        signal: progress.signal,
+        progress: (done, total) => progress.update(done, total),
+        take: async (entry, doc) => {
+          const inFolders = folderPath(folders, folderOf({ local: { folderId: entry.folderId } }, folders)).map((f) => f.name);
+          const file = await archiveFiles([{ name: doc.name, bytes: doc.bytes, folders: inFolders }], (stored, name) => converter.toFile(stored, name));
+          files.push(...file.docs);
+          kept.push(...file.kept);
+        },
+      },
+    );
+    if (!got) return;
+    if (files.length) {
+      progress.update(1, 1, t('viewer.zippingAll'));
+      bytes = await whileWanted(zipDocuments(files), progress.signal).catch((e) => {
+        if (progress.signal.aborted) return null;
+        throw e;
+      });
+      if (!bytes) return;
+    }
+  } finally {
+    converter.stop();
+    progress.close();
+  }
+  if (bytes && !(await saveFile(t('app.downloadAllName'), bytes, 'application/zip'))) return;
+  const missing = got.encrypted + got.failed.length + got.vault.length > 0;
+  const notes = [
+    got.encrypted && t('app.downloadAllLeftEncrypted', { count: got.encrypted }),
+    got.failed.length && t('app.downloadAllLeftFailed', { names: nameList(got.failed, 20) }),
+    got.older.length && t('app.downloadAllOlder', { names: nameList(got.older, 20) }),
+    got.vault.length && t('app.downloadAllLeftVault', { names: nameList(got.vault) }),
+    unlisted && t('app.downloadAllUnlisted'),
+  ].filter((text) => typeof text === 'string');
+  if (!notes.length) {
+    if (!bytes) return setStatus(t('app.downloadAllNone'));
+    return setStatus(kept.length ? t('app.downloadedAllSomeKept', { names: kept.join(', ') }) : t('app.downloadedAll'));
+  }
+  if (kept.length) notes.push(t('app.downloadAllKept', { names: nameList(kept) }));
+  notes.unshift(t(!bytes ? 'app.downloadAllNothing' : missing ? 'app.downloadedAllPart' : 'app.downloadedAllKnown'));
+  const text = notes.join(' ');
+  // In a dialog, which stays until it is read, unless all that is missing is what the person left out or has as files.
+  if (!got.failed.length && !got.older.length && !unlisted) return reportError(text, 'info');
+  setStatus(text);
+  showDialog(t(got.failed.length ? 'app.downloadAllPartTitle' : 'app.downloadAllAboutTitle'), h('div', {}, ...notes.map((line) => h('p', { text: line }))));
+}
+
+/** Asks for the key, for Download All. Once it is open, the library lists again with the names; that isn't waited for longer than the first listing was. */
+async function unlockForArchive(): Promise<void> {
+  let stop = (): void => undefined;
+  const opened = new Promise<void>((resolve) => (stop = onSessionChange((open) => open && resolve())));
+  await Promise.race([showUnlock(), opened.then(() => new Promise((resolve) => setTimeout(resolve, LIST_WAIT_MS)))]).finally(() => stop());
+}
+
+/** This browser's copy of a document, opened, for Download All. */
+async function savedForArchive(id: string): Promise<GatheredDocument | null> {
+  const saved = await getSaved(id);
+  return saved && { name: saved.info.name, bytes: saved.bytes, encrypted: !!saved.info.encrypted };
+}
+
+/** The account's version of a document, opened, for Download All: read, not kept in this browser. */
+async function downloadForArchive(cloud: CloudDocument): Promise<GatheredDocument> {
+  if (cloud.encrypted && !(await opens(cloud.wrappedKey))) throw new LockedError(); // not downloaded for nothing
+  const bytes = new Uint8Array(await downloadOnce(cloud));
+  // What came says whether it is sealed: it may have been encrypted, or decrypted, since the account was listed.
+  const encrypted = isSealed(bytes) && isSealedSize(bytes.length);
+  return { name: cloud.encrypted ? await openSealedName(cloud.name) : cloud.name, bytes: encrypted ? await openSealedFile(bytes) : bytes, encrypted };
+}
+
+/**
+ * The folders as Download All names them: the library's, and this browser's own (folder ids are unique, so they can be looked up together).
+ * The library goes on showing a folder as locked after an unlock until the account is listed again, which it can't be offline: such a
+ * folder's name is opened from the lists kept here. They are only read: what the session knows of folders stays as it is, as a list
+ * that is missing or old would make a folder's new documents be saved readable.
+ */
+async function foldersForArchive(): Promise<Folder[]> {
+  const own = await listLocalFolders().catch(() => []);
+  const known = new Set(library.folders.map((f) => f.id));
+  const sealed = new Map([...keptFolderNames(account?.id), ...own.map((f) => [f.id, f.name] as const)]);
+  return Promise.all(
+    [...library.folders, ...own.filter((f) => !known.has(f.id))].map(async (f) => {
+      const name = f.locked ? (sealed.get(f.id) ?? f.name) : f.name;
+      return f.encrypted && isSealedName(name) ? { ...f, name: await openSealedName(name).catch(() => t('encryption.lockedFolder')) } : f;
+    }),
+  );
 }
 
 /** How often a ZIP import shows what it has added so far in the dashboard and the Files panel. */
@@ -3771,12 +3906,6 @@ async function importZip(file: File): Promise<void> {
 /** Several files or a folder dropped from the computer: imported as a ZIP is (see storage/droppedFiles.ts). */
 function importDropped(drop: Extract<Dropped, { kind: 'import' }>): Promise<void> {
   return importDocuments(drop.name, () => drop.read());
-}
-
-/** Names for a message: the first few, then how many more (a long list would fill the status bar). */
-function nameList(names: readonly string[], shown = 5): string {
-  const list = names.slice(0, shown).map((n) => `“${n}”`).join(', ');
-  return names.length > shown ? t('app.andMore', { names: list, count: names.length - shown }) : list;
 }
 
 /**

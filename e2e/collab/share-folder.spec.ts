@@ -46,7 +46,7 @@ test('a folder’s public link shows its tree; links inside it open in the tab, 
   const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download All' }).click()]);
   expect(zip.suggestedFilename()).toBe('Project.zip');
   expect(zipNames(readFileSync((await zip.path())!))).toEqual(['Notes/Ideas.md', 'README.md']);
-  await expect(page.getByRole('status').filter({ hasText: 'Downloaded 2 files' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Files downloaded: 2' })).toBeVisible();
 
   // A link to a file of the folder: opened here, with its own address, and Back goes back.
   await clickTopLink(page, () => expect(page).toHaveTitle('Ideas.md (view only) · Project', { timeout: 3000 }));
@@ -73,6 +73,24 @@ test('a folder’s public link shows its tree; links inside it open in the tab, 
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.getByText('This link no longer works')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('.wm-folder-tree')).toHaveCount(0);
+  await owner.context.close();
+  await stranger.close();
+});
+
+test('Download All of a shared folder gives every file that arrives, and names one that doesn’t', async ({ browser }) => {
+  const owner = await newPerson(browser, 'owner');
+  await owner.page.goto('/?doc=welcome');
+  await owner.app.ready();
+  const folderId = await project(owner.page);
+  const { token } = (await (await owner.page.request.put(`/api/folders/${folderId}/link`, { headers })).json()) as { token: string };
+  const stranger = await signedOutContext(browser);
+  const page = await stranger.newPage();
+  await page.goto(`/view?pf=${token}`);
+  await expect(page).toHaveTitle('README.md (view only) · Project');
+  await page.route(/\/file\?path=Notes%2FIdeas\.md/, (route) => route.fulfill({ status: 500, body: '' }));
+  const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download All' }).click()]);
+  expect(zipNames(readFileSync((await zip.path())!))).toEqual(['README.md']);
+  await expect(page.getByRole('dialog', { name: 'Not Everything Was Downloaded' })).toContainText('Files downloaded: 1. These couldn’t be downloaded and are not in the ZIP: “Notes/Ideas.md”');
   await owner.context.close();
   await stranger.close();
 });

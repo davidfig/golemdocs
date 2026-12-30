@@ -30,7 +30,7 @@ import { Worksheet } from './model/worksheet.ts';
 import type { CellRange, Pane, SheetState } from './model/worksheet.ts';
 
 export const KIND = 'sheet';
-export const SCHEMA = 4;
+export const SCHEMA = 5;
 
 /** Fields per chunk in the chunk table. */
 const FIELDS = 9;

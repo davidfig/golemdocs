@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Text typed in a workbook that had no text yet (a blank one, or one with only numbers) no longer disappears when you open the workbook again, or turns into text typed elsewhere.
 - A document you have opened before shows within about half a second on a slow connection. It used to wait up to 3 seconds to hear whether someone else had it open, and for as long as it took when a newer version was on its way. The newer version now goes in when it arrives. PDFs, pictures, workbooks and text files can’t be changed until then.
 - In a workbook, a format put on a whole column, row or sheet (currency, bold, a fill, borders, alignment…) now applies to cells you fill in later, however you fill them. Where a formatted row and column cross, the one you formatted last wins, and it’s all kept when you save and open the workbook again. Clear Formatting on a whole column or row clears it there too, and an outside border goes round the column or row instead of round every cell.
 - What you type just after opening a document that someone else is editing is no longer lost when the connection is slow.

@@ -1120,6 +1120,36 @@ test('opening it again from this browser maps its memory image', async ({ app, p
   expect((await state(page)).fromImage).toBe(true);
 });
 
+test('text typed in a workbook that had only numbers is there each time it opens again', async ({ app, page }) => {
+  await app.goto('?doc=welcome');
+  await dropFile(page, { name: 'numbers.xlsx', buffer: readFileSync(resolve(process.cwd(), 'client/test/fixtures/sheets/data-tables-excel.xlsx')), mimeType: 'application/octet-stream' });
+  await waitForOpen(app, 'numbers.xlsx');
+  const reopen = async () => {
+    await page.waitForTimeout(2500); // the autosave, and the image after it
+    await page.reload();
+    await app.ready();
+    await expect.poll(async () => (await state(page))?.loaded, { timeout: 20_000 }).toBe(true);
+    expect((await state(page)).fromImage).toBe(true);
+  };
+  // Far from the numbers, on the screen.
+  const at = async (row: number, col: number) => {
+    await clickCell(page, row, col);
+    await expect.poll(async () => (await state(page)).active).toEqual({ row, col });
+  };
+  await expect.poll(async () => (await state(page)).loaded, { timeout: 20_000 }).toBe(true);
+  // From its image the workbook has no text at all; what is typed now is its first.
+  await reopen();
+  await at(14, 5);
+  await page.keyboard.type('kept text');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await state(page)).canUndo).toBe(true);
+  await reopen();
+  await at(14, 5);
+  await expect.poll(async () => (await state(page)).content.display).toBe('kept text');
+  const file = await app.download(() => app.menu('File', 'Download'));
+  expect(readZip(file.bytes).some((p) => p.bytes.toString('utf8').includes('kept text'))).toBe(true);
+});
+
 test('emoji in cells show as color glyphs, a family or a flag as one', async ({ app, page }) => {
   await app.goto('?doc=welcome');
   const text = 'Name,Mood\nAnn 👨‍👩‍👧,😀\nBob 🇫🇷,👍🏽\n';

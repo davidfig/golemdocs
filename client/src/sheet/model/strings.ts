@@ -93,8 +93,9 @@ export class StringPool {
 
   private begin(escaped: boolean): number {
     const id = this.n++;
-    if (id >= this.offsets.length) this.offsets = grow(this.offsets, this.offsets.length * 2);
-    if (id >> 3 >= this.escaped.length) this.escaped = grow(this.escaped, this.escaped.length * 2);
+    // At least one more: the arrays of a pool with no strings, from the memory image, are empty.
+    if (id >= this.offsets.length) this.offsets = grow(this.offsets, Math.max(this.offsets.length * 2, id + 1));
+    if (id >> 3 >= this.escaped.length) this.escaped = grow(this.escaped, Math.max(this.escaped.length * 2, (id >> 3) + 1));
     this.offsets[id] = this.used;
     if (escaped) this.escaped[id >> 3] |= 1 << (id & 7);
     return id;

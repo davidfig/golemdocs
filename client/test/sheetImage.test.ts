@@ -7,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Image, ImageWriter, fingerprint, openImage } from '../src/image/container.ts';
 import { Kind } from '../src/sheet/model/column.ts';
+import { StringPool } from '../src/sheet/model/strings.ts';
 import { isWorksheet } from '../src/sheet/model/workbook.ts';
 import type { Workbook } from '../src/sheet/model/workbook.ts';
 import type { Worksheet } from '../src/sheet/model/worksheet.ts';
@@ -89,8 +90,8 @@ test('a mapped workbook edits without touching its image, and saves as the read 
   assert.equal(back.strings.get(again.grid.columns[0]!.value(1)), 'edited');
   assert.equal(again.rowSizes.size(1), 40);
   assert.equal(KIND, 'sheet');
-  // An image a version before column and row formats were read right made is not used: the file is read again.
-  assert.ok(SCHEMA >= 4);
+  // An image made before column and row formats were read right (4), or while text could be lost from one (5), is not used: the file is read again.
+  assert.ok(SCHEMA >= 5);
 });
 
 test('a sheet not read yet stays unread through the image, and reads from the file when asked', async () => {
@@ -102,4 +103,19 @@ test('a sheet not read yet stays unread through the image, and reads from the fi
   const { loadSheet } = await import('../src/sheet/xlsx/read.ts');
   await loadSheet(mapped, 1);
   assert.equal((mapped.sheets[1] as Worksheet).grid.columns[0]!.value(0), 1);
+});
+
+test('text typed in a workbook that had none is kept when it is opened from its image again', async () => {
+  const typed = Array.from({ length: 20 }, (_, i) => `text ${i} é`);
+  const empty = StringPool.from(new StringPool().state());
+  const ids = typed.map((text) => empty.add(text));
+  // As the image keeps it: only the arrays, none of the strings held in memory.
+  const { bytes, offsets, escaped } = empty.state();
+  const again = StringPool.from({ bytes: bytes.slice(), offsets: offsets.slice(), escaped: escaped.slice() });
+  assert.deepEqual(ids.map((id) => again.get(id)), typed);
+  // Text as it is in a file keeps its mark, so its entities are read.
+  const file = StringPool.from(new StringPool().state());
+  const xml = new TextEncoder().encode('a &amp; b');
+  const id = file.addEscaped(xml, 0, xml.length);
+  assert.equal(StringPool.from(file.state()).get(id), 'a & b');
 });

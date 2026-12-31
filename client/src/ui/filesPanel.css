@@ -8,6 +8,10 @@
   padding-left: 6px;
 }
 
+.wm-files-dot + .wm-files-where {
+  margin-left: 0;
+}
+
 .wm-files-where svg path {
   fill: none;
   stroke: var(--wm-muted);

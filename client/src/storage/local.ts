@@ -956,6 +956,15 @@ export async function saveThumbnail(id: string, blob: Blob, forUpdatedAt: number
   await finished(tx);
 }
 
+/** Lets go of a document's thumbnail, unless it is of a later version than `upTo`. */
+export async function dropThumbnail(id: string, upTo: number): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(THUMBS, 'readwrite');
+  const kept = (await done(tx.objectStore(THUMBS).get(id))) as Thumbnail | undefined;
+  if (kept && kept.forUpdatedAt <= upTo) tx.objectStore(THUMBS).delete(id);
+  await finished(tx);
+}
+
 /** Keeps a document's memory image (it is only ever used while it matches the document's file; see image/container.ts). */
 export async function saveImage(id: string, image: Uint8Array): Promise<void> {
   const db = await openDb();

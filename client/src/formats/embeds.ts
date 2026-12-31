@@ -2,8 +2,8 @@
 // it in place. How an embed is in the model, resolved or not, and how it is written back is in embedMarks.ts.
 
 import { paragraphText, paragraphsIn } from '@golemdocs/docx';
-import type { Block, Inline, WordDocument } from '@golemdocs/docx';
-import { collapseDocument, collapseEmbeds, EMBED_PREFIX, embedWrapper, placeholderBody } from './embedMarks.ts';
+import type { Block, Inline, RunContent, WordDocument } from '@golemdocs/docx';
+import { collapseDocument, collapseEmbeds, EMBED_PREFIX, embedOf, embedTag, embedWrapper, placeholderBody, shownEmbeds, type ShownEmbed, type WhichEmbeds } from './embedMarks.ts';
 import { pastedFrom } from './paste.ts';
 import { sniffImage } from './images.ts';
 import { normalizeTitle, parseDocAddress, readWikiLink } from './wikiLinks.ts';
@@ -19,6 +19,11 @@ export type Embedded =
   | { kind: 'document'; document: WordDocument };
 /** Finds a stored document by title: its picture, or its text as a document. Null when there is none. */
 export type EmbedLookup = (title: string) => Promise<Embedded | null>;
+/**
+ * Whether the document of a title may not be shown (an encrypted one, in a note that isn't): for what a file kept of it. `within`: the
+ * title of the embedded note it is written in, whose folder `./` and `../` start from.
+ */
+export type EmbedWithheld = (title: string, within?: string) => Promise<boolean>;
 
 // --- Resolving ---------------------------------------------------------------------------------
 
@@ -70,6 +75,27 @@ function setApart(blocks: Block[]): void {
   }
 }
 
+/** Which of the embeds a document shows (`shownEmbeds`) may not be shown, as `collapseDocument` and `nextEmbedSwap` take them; null when there are none. */
+export async function withheldEmbeds(shown: readonly ShownEmbed[], withheld: EmbedWithheld): Promise<WhichEmbeds | null> {
+  const key = (title: string, within?: string): string => JSON.stringify([title, within ?? null]);
+  const titleOf = (body: string | undefined): string | undefined => (body === undefined ? undefined : parts(body).title);
+  const asked = new Map(shown.map(({ body, within }) => [key(titleOf(body)!, titleOf(within)), [titleOf(body)!, titleOf(within)] as const]));
+  const hidden = new Set<string>();
+  // (Not known: not shown.)
+  await Promise.all([...asked].map(async ([k, [title, within]]) => void ((await withheld(title, within).catch(() => true)) && hidden.add(k))));
+  return hidden.size ? (body, within) => hidden.has(key(titleOf(body)!, titleOf(within))) : null;
+}
+
+/**
+ * Makes the resolved embeds of a document that may not be shown links again, leaving the rest as they are: a stored note holds what its
+ * embeds showed when it was saved, which may be encrypted since. Whether there were any.
+ */
+export async function withholdEmbeds(document: WordDocument, withheld: EmbedWithheld): Promise<boolean> {
+  const which = await withheldEmbeds(shownEmbeds(document.body), withheld);
+  if (which) collapseDocument(document, which);
+  return !!which;
+}
+
 /** The embedded note's blocks as they can go in `into`: styles and lists they use defined there, and a rule down their left. Null when it has nothing. */
 function noteBlocks(note: WordDocument, section: string, into: WordDocument): Block[] | null {
   let blocks = collapseEmbeds(note.body);
@@ -102,6 +128,44 @@ export function adoptBlocks(from: WordDocument, blocks: Block[], into: WordDocum
   return pasted.blocks;
 }
 
+/** The parts of the pictures and drawings a document's resolved embeds show, by the title each is looked up by (not those inside an embedded note). */
+function keptPictures(document: WordDocument): Map<string, { image: string; svg?: string }[]> {
+  const kept = new Map<string, { image: string; svg?: string }[]>();
+  const look = (inlines: readonly Inline[]): void => {
+    for (const inline of inlines) {
+      if (inline.kind === 'run') {
+        for (const item of inline.content) {
+          const body = embedOf(item);
+          if (body === null || item.kind !== 'drawing' || !item.image) continue;
+          const { title } = parts(body);
+          kept.set(title, [...(kept.get(title) ?? []), { image: item.image, ...(item.svg && { svg: item.svg }) }]);
+        }
+      } else if (inline.kind !== 'raw') look(inline.children);
+    }
+  };
+  for (const p of paragraphsIn(document.body.filter((block) => embedTag(block) === null))) look(p.children);
+  return kept;
+}
+
+/**
+ * Has the embedded pictures of `document` that `shown` (the same note, open) shows too be the very same there, markup included: one read from a
+ * file has it, one looked up has none yet, and the difference would look like a picture put in (`diffDocuments`), which no edit can do.
+ */
+export function sameDrawings(document: WordDocument, shown: WordDocument): void {
+  type Drawing = Extract<RunContent, { kind: 'drawing' }>;
+  const key = (item: Drawing): string => JSON.stringify([item.name, item.image, item.svg, item.width, item.height, item.description]);
+  const each = (inlines: readonly Inline[], visit: (item: Drawing) => Drawing): void => {
+    for (const inline of inlines) {
+      if (inline.kind === 'run') inline.content = inline.content.map((item) => (item.kind === 'drawing' && embedOf(item) !== null ? visit(item) : item));
+      else if (inline.kind !== 'raw') each(inline.children, visit);
+    }
+  };
+  // (The same picture twice: in order, each with its own number in the markup.)
+  const there = new Map<string, Drawing[]>();
+  for (const p of paragraphsIn(shown.body)) each(p.children, (item) => (there.set(key(item), [...(there.get(key(item)) ?? []), item]), item));
+  for (const p of paragraphsIn(document.body)) each(p.children, (item) => there.get(key(item))?.shift() ?? item);
+}
+
 /** Some embedded notes can be this many blocks long at most (a vault's index note can be huge). */
 const MOST_BLOCKS = 5000;
 
@@ -109,18 +173,39 @@ const MOST_BLOCKS = 5000;
  * Looks up the pictures and notes the unresolved embeds of a document stand for and puts them in place: a picture where the
  * link is (inline, as wide as it says or as it is, no wider than the text), a note's text where its link stands alone in a
  * paragraph. An embed whose target isn't found (or can't be shown) stays the link it is. Embeds already resolved are made
- * links first, so they are looked up afresh.
+ * links first, so they are looked up afresh. The embeds inside an embedded note are links, except the pictures its own file kept:
+ * `withheld` says which of those may not be shown.
  */
-export async function resolveEmbeds(document: WordDocument, lookup: EmbedLookup): Promise<void> {
+export async function resolveEmbeds(document: WordDocument, lookup: EmbedLookup, withheld: EmbedWithheld = async () => false): Promise<void> {
+  const kept = keptPictures(document);
   collapseDocument(document);
   const titles = embedTitles(document);
   if (!titles.length) return;
   const found = new Map<string, Embedded | null>();
-  await Promise.all(titles.map(async (title) => found.set(title, await lookup(title).catch(() => null))));
+  await Promise.all(
+    titles.map(async (title) => {
+      const embedded = await lookup(title).catch(() => null);
+      if (embedded?.kind === 'document') await withholdEmbeds(embedded.document, (inner, within) => withheld(inner, within ?? title));
+      found.set(title, embedded);
+    }),
+  );
+
+  // One that is the same as before keeps its part: under a new name it would look changed to whoever compares the file with an earlier one (merge.ts).
+  const has = async (part: string | undefined, bytes: Uint8Array): Promise<boolean> => {
+    const old = part === undefined ? null : await document.media(part).catch(() => null);
+    return !!old && old.length === bytes.length && old.every((b, i) => b === bytes[i]);
+  };
+  const pictures = new Map<string, string>();
+  const drawings = new Map<string, { image: string; svg: string }>();
+  for (const [title, embedded] of found) {
+    for (const { image, svg } of kept.get(title) ?? []) {
+      if (embedded?.kind === 'image' && svg === undefined && (await has(image, embedded.bytes))) pictures.set(title, image);
+      else if (embedded?.kind === 'drawing' && svg !== undefined && (await has(image, embedded.png)) && (await has(svg, new TextEncoder().encode(embedded.svg)))) drawings.set(title, { image, svg });
+    }
+  }
 
   const { pageSize, margins } = document.section;
   const most = ((pageSize?.w ?? 12240) - (margins?.left ?? 1440) - (margins?.right ?? 1440)) * 635;
-  const pictures = new Map<string, string>();
   const picture = (body: string, bytes: Uint8Array, title: string): Inline | null => {
     const image = sniffImage(bytes);
     if (!image) return null;
@@ -138,7 +223,6 @@ export async function resolveEmbeds(document: WordDocument, lookup: EmbedLookup)
   };
 
   // A drawing is the picture of it with its SVG beside it, so a double click can edit it where it is.
-  const drawings = new Map<string, { image: string; svg: string }>();
   const drawing = (body: string, found: Extract<Embedded, { kind: 'drawing' }>, title: string): Inline | null => {
     const image = sniffImage(found.png);
     if (!image) return null;

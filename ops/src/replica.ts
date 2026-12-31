@@ -85,8 +85,9 @@ export class Replica {
   /**
    * Applies edits made outside the app (its file changed on disk). Like someone else's, Undo doesn't take them back: the undo
    * history moves through them, as selections should (with the mapping returned). In a room they go to the server as any edit does.
+   * `swap`: the first `delete` or `removeBlocks` removes what the others replace (see CollabClient.commit).
    */
-  external(ops: Operation[], options: { undoable?: boolean } = {}): { applied: Applied; mapping: Mapping } {
+  external(ops: Operation[], options: { undoable?: boolean; swap?: boolean } = {}): { applied: Applied; mapping: Mapping } {
     const applied = this.engine.apply(ops);
     const mapping = new Mapping();
     mapping.appendAll(applied.maps);
@@ -94,7 +95,7 @@ export class Replica {
     // `undoable`: this session's own edits, kept from before the page went away, which Undo takes back as it would have then.
     if (options.undoable) this.history.record(transaction.id, applied.inverse, null, null);
     else this.history.map(mapping, 0, mapping.length);
-    this.client?.commit(transaction, applied.steps);
+    this.client?.commit(transaction, applied.steps, { swap: options.swap, external: !options.undoable });
     this.onMapping?.(mapping);
     return { applied, mapping };
   }
@@ -133,7 +134,7 @@ export class Replica {
 
   /** Starts syncing: `version` is the server version the document is at. */
   connect(send: (message: ClientMessage) => void, version: number): void {
-    this.client = new CollabClient(this.engine, send, version);
+    this.client = new CollabClient(this.engine, send, version, () => this.history.bound);
   }
 
   /** Stops syncing (the server no longer processes edits); local edits stay in the document. */
@@ -168,7 +169,8 @@ export class Replica {
     if (!this.client) throw new Error('not connected');
     const change = this.client.receive(message);
     if (change) {
-      this.history.map(change.mapping, change.remoteFrom, change.remoteTo);
+      if (change.external) this.history.map(change.mapping, 0, change.mapping.length);
+      else this.history.map(change.mapping, change.remoteFrom, change.remoteTo);
       for (const { tx, inverse } of change.rebased) this.history.rebased(tx, inverse);
       this.onMapping?.(change.mapping);
     }

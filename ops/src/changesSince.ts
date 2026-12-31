@@ -172,8 +172,16 @@ function carried(set: PlacedChanges, kept: ReadonlyMap<number, KeptParagraph>, b
   return out;
 }
 
-/** The stretches [a0, a1) of `a` and [b0, b1) of `b` that don't match, in order: what lies between the matched paragraphs. */
-function changedStretches(a: readonly string[], b: readonly string[]): [number, number, number, number][] {
+/** How much more may be done to compare two texts, in steps (a cell of a table, a word looked at). Below 0: it was not enough. */
+export interface Work {
+  left: number;
+}
+
+/**
+ * The stretches [a0, a1) of `a` and [b0, b1) of `b` that don't match, in order: what lies between the matched paragraphs (or lines, or words). With
+ * `work`, no more is done than it allows: once it has run out (`left` is below 0) the answer is too rough to go by.
+ */
+export function changedStretches(a: readonly string[], b: readonly string[], work?: Work): [number, number, number, number][] {
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length;
@@ -183,7 +191,7 @@ function changedStretches(a: readonly string[], b: readonly string[]): [number, 
     endB--;
   }
   if (start === endA && start === endB) return [];
-  const pairs = anchored(a.slice(start, endA), b.slice(start, endB));
+  const pairs = anchored(a.slice(start, endA), b.slice(start, endB), work);
   const out: [number, number, number, number][] = [];
   let i = start;
   let j = start;
@@ -200,9 +208,12 @@ function changedStretches(a: readonly string[], b: readonly string[]): [number, 
  * (and in the same order) are matched first, and what lies between them is matched the same way: a long book with a few changes is still
  * compared paragraph by paragraph.
  */
-function anchored(a: readonly string[], b: readonly string[], depth = 0): [number, number][] {
-  if (!a.length || !b.length) return [];
-  if (a.length * b.length <= MAX_CELLS) return matches(a, b);
+function anchored(a: readonly string[], b: readonly string[], work?: Work, depth = 0): [number, number][] {
+  if (!a.length || !b.length || (work && work.left < 0)) return [];
+  const small = a.length * b.length <= MAX_CELLS;
+  // (Nothing to go by is as good as no work left; looking every line up costs several steps a line.)
+  if (work && (work.left -= small ? a.length * b.length : depth > 8 ? Infinity : 5 * (a.length + b.length)) < 0) return [];
+  if (small) return matches(a, b);
   if (depth > 8) return [];
   const count = (list: readonly string[]) => {
     const seen = new Map<string, number>();
@@ -218,12 +229,15 @@ function anchored(a: readonly string[], b: readonly string[], depth = 0): [numbe
   }
   unique.sort((x, y) => x[0] - y[0]);
   const anchors = increasing(unique);
-  if (!anchors.length) return [];
+  if (!anchors.length) {
+    if (work) work.left = -1;
+    return [];
+  }
   const out: [number, number][] = [];
   let i = 0;
   let j = 0;
   for (const [x, y] of [...anchors, [a.length, b.length] as [number, number]]) {
-    for (const [p, q] of anchored(a.slice(i, x), b.slice(j, y), depth + 1)) out.push([p + i, q + j]);
+    for (const [p, q] of anchored(a.slice(i, x), b.slice(j, y), work, depth + 1)) out.push([p + i, q + j]);
     if (x < a.length) out.push([x, y]);
     i = x + 1;
     j = y + 1;

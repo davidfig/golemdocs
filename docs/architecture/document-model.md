@@ -44,11 +44,19 @@ Operation families: text (`insertText`, `insertItem`, `insertContent`, `delete`,
 
 `Engine.apply(ops)` (`ops/src/engine.ts`) returns an `Applied`: per-step `inverse` operations and `PosMap`s, the `changed` paragraphs, and the `structural`/`styles` flags. Application is deterministic and forgiving: an operation whose target is gone does nothing, identically everywhere. Paragraphs are canonicalised with `normalizeInlines` (from `@golemdocs/docx`) so equal content has equal structure.
 
-`Replica` (`ops/src/replica.ts`) wraps an `Engine` + `History` and optionally a `CollabClient`. A local edit is a `Transaction` (`{id, client, ops}`, id = client id + counter). Undo and redo are ordinary transactions (the inverse is applied as a new edit), so they work unchanged in a shared document.
+`Replica` (`ops/src/replica.ts`) wraps an `Engine` + `History` and optionally a `CollabClient`. A local edit is a `Transaction` (`{id, client, ops}`, id = client id + counter). Undo and redo are ordinary transactions (the inverse is applied as a new edit), so they work unchanged in a shared document. `external(ops, { swap: true })` replaces something: its first `delete` or `removeBlocks` removes what the rest put something in place of, and if someone else removed it first, a rebase drops the whole transaction, so that two clients making the same replacement leave one ([encrypted-folders.md](../encrypted-folders.md), *Embeds*).
 
-`History` (`ops/src/history.ts`) keeps this user's inverses: typing within 1.5 s that continues where the last edit ended is one step (`group`), the stack holds 500 entries, and remote edits move entries through `History.map` (exact for recent entries, approximate for old ones). `Editor.historyMark/foldHistory/restoreHistory` let the worker treat several edits as one step (used by the live-preview raw-source paragraph).
+`History` (`ops/src/history.ts`) keeps this user's inverses: typing within 1.5 s that continues where the last edit ended is one step (`group`), the stack holds 500 entries, and remote edits move entries through `History.map` (exact for recent entries, approximate for old ones). An entry's operation on a removed paragraph moves to where that was, except for the paragraphs in `History.bound` (an embedded note's), whose text belongs nowhere else: it is dropped. `Editor.historyMark/foldHistory/restoreHistory` let the worker treat several edits as one step (used by the live-preview raw-source paragraph).
 
 `mapping.ts` (`PosMap`, `Mapping`, `mapPos`, `mapOperation`) moves positions and whole operations through other edits; it is used for rebasing, undo history and selections.
+
+**Rebasing** (`CollabClient.receive`) takes back the pending edits, applies the others', and makes the pending ones again, mapped. Three rules keep everyone's text whole and the same (`ops/test/rebase.test.ts` checks them with made-up schedules):
+
+- *Taking back is exact.* What others did may only be applied to exactly what the server had. An `inverse` is an ordinary operation, good enough for Undo but not always exact (where a block was among others, a table's rows), so a step that needs it also has `restore` (`Exact` operations, used here only and never sent or kept).
+- *A range is what is in it, not its two ends.* `delete` and `formatText` follow their content (`Mapping.mapRange`): split up by an Enter, it is several ranges; removed by someone else, it is none. Two ends mapped apart can come out the wrong way round, or a whole line apart.
+- *What is in a pending edit is found again in it.* Taken back and made again, its text, blocks and the line its Enter began are paired (mirrored), so later pending edits inside them stay there. One that did nothing when made again put nothing back: only paragraphs that are in the document anyway count (`mirror`'s `missing`).
+
+What is put in a paragraph that someone removed goes beside where it was, except in the paragraphs of `History.bound`: there it is dropped, from pending edits as from the undo history. The undo history moves through `external` edits too: the new inverse of a rebased edit goes through the external ones pending after it, and with any pending, older entries move through the whole rebase, not only the others' edits.
 
 ## The Editor (`editor/`)
 

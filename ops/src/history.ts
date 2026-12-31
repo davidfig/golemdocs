@@ -63,6 +63,12 @@ export class History {
   /** Goes up with every change to the stacks, so a caller can tell whether they changed since it last looked. */
   version = 0;
 
+  /**
+   * Paragraphs whose text belongs nowhere else (a note shown inside another): once one is removed, an edit still to be made in it,
+   * or undone, puts nothing in. In any other, that goes beside where the paragraph was.
+   */
+  bound: ReadonlySet<string> = new Set();
+
   constructor(options: HistoryOptions = {}) {
     this.groupMs = options.groupMs ?? 1500;
     this.limit = options.limit ?? 500;
@@ -195,7 +201,7 @@ export class History {
     const mapSelection = (s: Selection | null): Selection | null =>
       s && { anchor: strip(mapping.map(s.anchor, 1, from, to)), focus: strip(mapping.map(s.focus, 1, from, to)) };
     for (const entry of [...this.undoStack, ...this.redoStack]) {
-      for (const part of entry.parts) part.ops = part.ops.flatMap((op) => mapOperation(op, mapping, from, to));
+      for (const part of entry.parts) part.ops = part.ops.flatMap((op) => mapOperation(op, mapping, from, to, this.bound));
       entry.before = mapSelection(entry.before);
       entry.after = mapSelection(entry.after);
     }

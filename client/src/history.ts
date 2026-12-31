@@ -3,8 +3,11 @@
 
 import { CloudError, deleteCloudVersion, listCloudVersions, nameCloudVersion, restoreCloudVersion, saveCloudVersion, type CloudDocument } from './cloud.ts';
 import { knowVersionKey, openSealedName } from './encryption/session.ts';
-import { t } from './i18n/index.ts';
+import { getLocale, t } from './i18n/index.ts';
 import { deleteVersion, getVersion, keepVersion, listVersions, nameVersion } from './storage/local.ts';
+
+/** When a version was saved, as the person reads it: what one without a name goes by. */
+export const versionWhen = (version: number): string => new Date(version).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Where a kept version is: this browser's own history, or the account's. */
 export type HistorySource = 'device' | 'account';

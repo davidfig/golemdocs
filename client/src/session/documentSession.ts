@@ -105,8 +105,10 @@ export type OpenAsk = {
 export interface TypedEarly {
   /** The document with what was typed, as stored. */
   mine: Uint8Array;
-  /** What it was before, as far as known: the version it was opened from, or its room was lost at; then the last one sent since, if that is another. */
+  /** What it was before: the version it was opened from, or its room was lost at (none if that isn't known); then those sent since, as far as kept. */
   bases: Uint8Array[];
+  /** Not all of those are known. */
+  unsure: boolean;
   /** `mine` as a version of the document (null: it has no history here). */
   version: number | null;
   /** Some of it is from before this opening (offline, say): if it can't be merged it is a "(conflicted copy)", as offline edits are. */
@@ -127,6 +129,11 @@ export interface OpenDocument {
    * upload that goes in just before that moves it on, and what was typed here would no longer count as a change.)
    */
   agreed?: Promise<Uint8Array | null>;
+  /**
+   * What was sent to the account since then, oldest first, also what no answer came for: the others may have started from any of it, and
+   * what was undone here since is a change to them. Null for any that aren't kept (a very big one, those in the middle of many, or any of a kind that isn't compared).
+   */
+  sentEarly?: (Uint8Array | null)[];
   /** It couldn't be changed when it opened, as a newer version of this copy (its id) is on its way (`NewerVersion.held`). */
   heldFor?: string;
   /** Its room answered that others are editing it, and it waits to be opened again from there: nothing can be typed into it. */
@@ -137,10 +144,11 @@ export interface OpenDocument {
   reopen?: boolean;
   /** Someone else's document: what was typed before its room answered, until that is in the room's copy (`putTypedIn`): nothing else has it. */
   early?: Uint8Array;
-  /** Someone else's document: what it was opened from, or the last sent while its room was there, for a merge with what its room has. */
+  /**
+   * What it was opened from, for a merge with what its room has: someone else's document (or the last sent while its room was there), and one's
+   * own that is too big for `agreed` to have it, until its room is heard from.
+   */
   openedFrom?: Uint8Array;
-  /** And the last sent since, without a room. */
-  sentAlone?: Uint8Array;
   /** Whether someone else holds it isn't known yet: it can't be changed for a moment (the worker's `checking`). */
   checking?: boolean;
   /** Its id among the documents saved in this browser (null until first saved). */

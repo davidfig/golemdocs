@@ -34,8 +34,16 @@ import type { Operation, RunFormat } from './types.ts';
 export interface Step {
   /** Operations that undo it (empty if it did nothing). */
   inverse: Operation[];
+  /**
+   * The same for here and now, where nothing else has changed: puts everything back exactly where it was. `inverse` may only come close,
+   * as an operation others are sent can say no more than beside which paragraph. Never sent, nor kept; `inverse` serves where it is missing.
+   */
+  restore?: Exact[];
   map: PosMap;
 }
+
+/** An operation that also says exactly where: how far from the block, row or cell of the paragraph it names. */
+export type Exact = Operation & { shift?: number };
 
 /** The result of applying operations. */
 export interface Applied {
@@ -70,7 +78,7 @@ export class Engine {
     for (const p of paragraphsIn(doc.body)) p.children = normalizeInlines(p.children);
   }
 
-  apply(ops: readonly Operation[]): Applied {
+  apply(ops: readonly Exact[]): Applied {
     const changed = new Set<Paragraph>();
     const steps: Step[] = [];
     const state = { structural: false, styles: false };
@@ -80,7 +88,7 @@ export class Engine {
     return { steps, inverse, maps: steps.map((s) => s.map), changed, structural: state.structural, styles: state.styles };
   }
 
-  private step(op: Operation, changed: Set<Paragraph>, state: { structural: boolean; styles: boolean }): Step {
+  private step(op: Exact, changed: Set<Paragraph>, state: { structural: boolean; styles: boolean }): Step {
     const index = this.index;
     switch (op.type) {
       case 'insertText':
@@ -186,7 +194,7 @@ export class Engine {
         const container = after && index.container(after);
         if (!after || !container || op.blocks.length === 0 || index.conflicts(op.blocks)) return NOTHING;
         const blocks: Block[] = clone(op.blocks);
-        const at = container.indexOf(after) + (op.before ? 0 : 1);
+        const at = container.indexOf(after) + (op.shift ?? (op.before ? 0 : 1));
         container.splice(at, 0, ...blocks);
         index.added(blocks, container);
         const paragraphs = paragraphsIn(blocks);
@@ -195,33 +203,51 @@ export class Engine {
         const following = container[at + blocks.length];
         if (following?.kind === 'paragraph') changed.add(following);
         if (paragraphs.some((x) => x.properties.section)) state.structural = true;
-        return { inverse: [{ type: 'removeBlocks', after: op.after, keys: blocks.map(blockKey), ...(op.before && { before: true }) }], map: IDENTITY };
+        const keys = blocks.map(blockKey);
+        return {
+          inverse: [{ type: 'removeBlocks', after: op.after, keys, ...(op.before && { before: true }) }],
+          restore: [{ type: 'removeBlocks', after: op.after, keys, shift: at - container.indexOf(after), ...(op.before && { before: true }) }],
+          map: IDENTITY,
+        };
       }
       case 'removeBlocks': {
         const after = index.paragraph(op.after);
         const container = after && index.container(after);
         if (!after || !container) return NOTHING;
         // Each key in order, searching on from the previous match (normally they're adjacent).
-        const removed: Block[] = [];
+        const removed: { at: number; blocks: Block[] }[] = [];
         // After the paragraph: search on from the previous match. Before it: the same, within what precedes it.
-        let from = op.before ? 0 : container.indexOf(after) + 1;
+        let from = op.shift !== undefined ? container.indexOf(after) + op.shift : op.before ? 0 : container.indexOf(after) + 1;
         for (const key of op.keys) {
           const limit = op.before ? container.indexOf(after) : container.length;
           const i = container.findIndex((b, k) => k >= from && k < limit && b !== after && blockKey(b) === key);
           if (i < 0) continue;
-          removed.push(container[i]);
+          const last = removed.at(-1);
+          if (last?.at === i) last.blocks.push(container[i]);
+          else removed.push({ at: i, blocks: [container[i]] });
           container.splice(i, 1);
           from = i;
         }
         if (removed.length === 0) return NOTHING;
-        const paragraphs = paragraphsIn(removed);
-        index.removed(removed);
+        const blocks = removed.flatMap((r) => r.blocks);
+        const paragraphs = paragraphsIn(blocks);
+        index.removed(blocks);
         changed.add(after);
         const following = container[container.indexOf(after) + 1];
         if (following?.kind === 'paragraph') changed.add(following);
         if (paragraphs.some((x) => x.properties.section)) state.structural = true;
+        // Each run of blocks goes back where it was, which need not be beside `after`: beside the paragraph that was next to it.
+        const inverse: Operation[] = [];
+        const restore: Exact[] = [];
+        const again = [...container];
+        for (const { at, blocks } of removed.reverse()) {
+          inverse.push({ type: 'insertBlocks', ...beside(again, at, op), blocks: clone(blocks) });
+          restore.push({ type: 'insertBlocks', after: op.after, blocks: clone(blocks), shift: at - again.indexOf(after) });
+          again.splice(at, 0, ...blocks);
+        }
         return {
-          inverse: [{ type: 'insertBlocks', after: op.after, blocks: clone(removed), ...(op.before && { before: true }) }],
+          inverse,
+          restore,
           // Positions in what was removed go to the end of the paragraph before it, or the start of the one after.
           map: removeMap(paragraphs, op.after, op.before ? 0 : paragraphLength(after)),
         };
@@ -267,7 +293,7 @@ export class Engine {
         const content = cellsOf(row).flatMap((c) => c.children);
         const first = directParagraph(cellsOf(row));
         if (!first || index.conflicts(content)) return NOTHING;
-        at.table.rows.splice(at.table.rows.indexOf(at.row) + (op.after ? 1 : 0), 0, row);
+        at.table.rows.splice(at.table.rows.indexOf(at.row) + (op.shift ?? (op.after ? 1 : 0)), 0, row);
         index.addedRow(at.table, row);
         const paragraphs = paragraphsIn(content);
         for (const x of paragraphs) changed.add(x);
@@ -289,9 +315,10 @@ export class Engine {
         const removed = paragraphsIn(cellsOf(at.row).flatMap((c) => c.children));
         const inverse: Operation = { type: 'insertRow', paragraph: anchor.attrs['w14:paraId'], after: !next, row: clone(at.row) };
         at.table.rows.splice(i, 1);
+        const restore: Exact[] = [{ ...inverse, shift: i - at.table.rows.indexOf(beside) }];
         index.removedCells(cellsOf(at.row));
         changed.add(anchor);
-        return { inverse: [inverse], map: removeMap(removed, anchor.attrs['w14:paraId'], 0) };
+        return { inverse: [inverse], restore, map: removeMap(removed, anchor.attrs['w14:paraId'], 0) };
       }
       case 'insertCell': {
         const p = index.paragraph(op.paragraph);
@@ -300,7 +327,7 @@ export class Engine {
         const cell: TableCell = clone(op.cell);
         const first = directParagraph([cell]);
         if (!first || index.conflicts(cell.children)) return NOTHING;
-        at.row.cells.splice(at.row.cells.indexOf(at.cell) + (op.after ? 1 : 0), 0, cell);
+        at.row.cells.splice(at.row.cells.indexOf(at.cell) + (op.shift ?? (op.after ? 1 : 0)), 0, cell);
         index.addedCell(at.row, cell);
         const paragraphs = paragraphsIn(cell.children);
         for (const x of paragraphs) changed.add(x);
@@ -320,9 +347,10 @@ export class Engine {
         const removed = paragraphsIn(at.cell.children);
         const inverse: Operation = { type: 'insertCell', paragraph: anchor.attrs['w14:paraId'], after: !next, cell: clone(at.cell) };
         at.row.cells.splice(i, 1);
+        const restore: Exact[] = [{ ...inverse, shift: i - at.row.cells.indexOf(beside) }];
         index.removedCells([at.cell]);
         changed.add(anchor);
-        return { inverse: [inverse], map: removeMap(removed, anchor.attrs['w14:paraId'], 0) };
+        return { inverse: [inverse], restore, map: removeMap(removed, anchor.attrs['w14:paraId'], 0) };
       }
       case 'setTableGrid': {
         const p = index.paragraph(op.paragraph);
@@ -433,6 +461,14 @@ const runKeyOrder = (key: string) => {
 };
 
 const clamp = (value: number, max: number) => Math.min(Math.max(value, 0), max);
+
+/** Beside which paragraph place `at` is: the one right before it, or else after it; with neither, the one asked for. */
+function beside(container: readonly Block[], at: number, op: { after: string; before?: boolean }): { after: string; before?: true } {
+  const [previous, next] = [container[at - 1], container[at]];
+  if (previous?.kind === 'paragraph') return { after: previous.attrs['w14:paraId'] };
+  if (next?.kind === 'paragraph') return { after: next.attrs['w14:paraId'], before: true };
+  return { after: op.after, ...(op.before && { before: true as const }) };
+}
 
 /** Positions in removed paragraphs go to the end of the paragraph before them. */
 function removeMap(removed: Paragraph[], after: string, afterLength: number): PosMap {

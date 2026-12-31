@@ -8,7 +8,7 @@ Documents live in the browser's IndexedDB first. Signed out they never leave the
  edit --> autosave --> storage/local.ts (IndexedDB "word")      <- always first, never waits on network
                             |  info.updatedAt raised
                             v
-                  UploadQueue.schedule(id)  (2 s after editing pauses; one upload at a time)
+                  UploadQueue.schedule(id)  (2 s after editing pauses; one upload at a time, but for one slow to get ready)
                             |
                  library.ts uploadToCloud  --cloud.ts-->  /api/documents (PUT ?base=<cloudUpdatedAt>)
                             |                                  200 -> markSynced(cloudId, cloudUpdatedAt, ...)
@@ -101,7 +101,7 @@ An encrypted document ([encrypted-folders.md](../encrypted-folders.md)) is kept 
 | `client/src/libraryStore.ts` | `LibraryStore`: the one observable copy of entries, folders, shared documents; `refresh`, `refreshSoon` (3 s debounce), `putLocal`, `putCloud`, `reset` |
 | `client/src/sync.ts` | `SyncState`, `classify`, `mergeLibrary`, `loadLibrary`, `loadLocalLibrary`, the `wm.catalogue` cache and its patch helpers |
 | `client/src/cloud.ts` | typed fetch client for `/api/documents`, `/api/folders`, shares; `CloudError`, 429 retry in `send`, delta (chunk) upload, session-local `deleted` set |
-| `client/src/uploadQueue.ts` | `UploadQueue` (dirty set, 2 s delay, offline retry every 30 s, batch coordination) with a `UploadHost` callback interface |
+| `client/src/uploadQueue.ts` | `UploadQueue` (dirty set, 2 s delay, offline retry every 30 s, `failures` shown by the button and the file lists, batch coordination) with a `UploadHost` callback interface |
 | `client/src/folders.ts`, `folderOps.ts` | pure folder rules (`childFolders`, `Placed`) and the create/rename/move/delete operations, cloud-first when signed in; documents are moved (`moveEntries`) and renamed (`renameEntry`: name only, the account's copy first; the open document is renamed through the editor instead) here too |
 | `client/src/auth.ts` | `currentUser` (falls back to `remembered()` offline), `availableProviders`, `signInUrl`, `signOut` |
 | `client/src/subscription.ts` | `fetchSubscription`, checkout/portal URLs; `sync: false` switches the app to guest mode |

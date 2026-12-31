@@ -67,7 +67,7 @@ import { PictureLayers } from './pictureLayers.ts';
 import type { Shape } from '../formats/imageDraw.ts';
 import { ObjectSync, type ObjectHistory } from './objectSync.ts';
 import { withSiteLinks } from '../site.ts';
-import { isWdoc, readWdoc, WDOC_VERSION, writeWdoc, type Extensions, type Wdoc } from '../formats/wdoc.ts';
+import { isWdoc, NewerWdoc, readWdoc, wdocLens, WDOC_VERSION, writeWdoc, type Extensions, type Wdoc } from '../formats/wdoc.ts';
 import type { FormField } from '@golemdocs/pdf';
 import type { PdfAnnotator } from './pdfAnnotator.ts';
 import { getLocale, loadLocale, t } from '../i18n/index.ts';
@@ -129,7 +129,9 @@ import { findIssues, type TextIssue } from '../spelling/check.ts';
 import { countText, tableShape } from './wordCount.ts';
 import { htmlToPaste } from '../formats/paste.ts';
 import { readHighlightMarks } from '../formats/highlightMarks.ts';
-import { resolveEmbeds, type Embedded } from '../formats/embeds.ts';
+import { resolveEmbeds, sameDrawings, withheldEmbeds, withholdEmbeds, type Embedded, type EmbedWithheld } from '../formats/embeds.ts';
+import { collapseAlike, collapseDocument, placeholderBody, shownEmbeds, type ShownEmbed, type WhichEmbeds } from '../formats/embedMarks.ts';
+import { bindEmbeds, nextEmbedSwap } from '../formats/embedSwap.ts';
 import { deletedAround, livePartIn } from '../live/guard.ts';
 import { livePartAddress } from '../live/partAddress.ts';
 import { findLiveIn, liveIndexAt, unwrapLive } from '../live/liveMarks.ts';
@@ -191,29 +193,43 @@ async function fetchOk(url: string): Promise<Response> {
 // A Markdown document that embeds a picture or a note (`![[map.png]]`, `![[Note]]`) shows them in place. What they are is stored
 // on the page, not here, so each is asked for by title (the `embed` message) and read as the stored document it is.
 
-const embedAnswers = new Map<number, (file: { name: string; bytes: ArrayBuffer } | null) => void>();
+type EmbedFile = Extract<ToWorker, { type: 'embedFile' }>;
+const embedAnswers = new Map<number, (answer: Pick<EmbedFile, 'file' | 'withheld'>) => void>();
 let nextEmbed = 1;
 /** How long an embedded document may take to come (one in the cloud is downloaded), and a document's embeds all together. */
 const EMBED_ASK_MS = 8000;
 const EMBEDS_MS = 15000;
 
-function askEmbed(title: string): Promise<{ name: string; bytes: ArrayBuffer } | null> {
+/** Asks the page for the document of a title, to be shown in `doc` (which says whether it may be). */
+async function askEmbed(title: string, doc: number, live = false): Promise<EmbedFile['file']> {
+  return (await askPage({ title, doc, ...(live && { for: 'live' }) }, { file: null })).file;
+}
+
+/** Whether the document of a title may not be shown (`EmbedWithheld`) in `doc`, or in the stored one that is `from` in the library, as one that isn't encrypted. */
+const embedWithheld = (where: { doc: number } | { from?: string }): EmbedWithheld => async (title, within) =>
+  !!(await askPage({ title, for: 'check', ...where, ...(within !== undefined && { within }) }, null)).withheld;
+
+/** The page has encrypted documents: what is open is looked at for those it shows, as it may not (`guardEmbeds`, `OpenDocument.hideEmbeds`). */
+let guarding = false;
+
+/** Asks the page about an embed. `late`: the answer when none comes in time (null: it is waited for). */
+function askPage(ask: Omit<Extract<FromWorker, { type: 'embed' }>, 'type' | 'request'>, late: Pick<EmbedFile, 'file' | 'withheld'> | null): Promise<Pick<EmbedFile, 'file' | 'withheld'>> {
   const request = nextEmbed++;
   return new Promise((resolve) => {
-    const timer = setTimeout(() => finish(null), EMBED_ASK_MS);
-    const finish = (file: { name: string; bytes: ArrayBuffer } | null): void => {
+    const timer = late ? setTimeout(() => finish(late), EMBED_ASK_MS) : undefined;
+    const finish = (answer: Pick<EmbedFile, 'file' | 'withheld'>): void => {
       clearTimeout(timer);
       embedAnswers.delete(request);
-      resolve(file);
+      resolve(answer);
     };
     embedAnswers.set(request, finish);
-    post({ type: 'embed', request, title });
+    post({ type: 'embed', request, ...ask });
   });
 }
 
 /** The stored document a title names: a picture's bytes, or any other document read into the model. Null if there is none (or it can't be read). */
-async function embedded(title: string, fonts: FontSet): Promise<Embedded | null> {
-  const file = await askEmbed(title);
+async function embedded(title: string, fonts: FontSet, doc: number): Promise<Embedded | null> {
+  const file = await askEmbed(title, doc);
   if (!file) return null;
   const bytes = new Uint8Array(file.bytes);
   const picture = sniffImage(bytes);
@@ -234,8 +250,8 @@ async function embedded(title: string, fonts: FontSet): Promise<Embedded | null>
 /** Who the person is, for live blocks pasted (the page's `liveOwner` command); none yet: pasted blocks are left unsigned. */
 let liveOwner: LiveOwner | null = null;
 
-const liveSource: SourceLookup = async (title) => {
-  const file = await askEmbed(title);
+const liveSource = (doc: number): SourceLookup => async (title) => {
+  const file = await askEmbed(title, doc, true);
   if (!file) return null;
   const bytes = new Uint8Array(file.bytes);
   const drawing = /\.svgz?$/i.test(file.name) ? await (await import('../formats/vectorDoc.ts')).storedDrawing(bytes) : null;
@@ -262,10 +278,10 @@ interface ShownBefore {
   outside: boolean;
 }
 
-/** Puts the pictures and notes a Markdown document embeds in place. Whatever isn't found in time stays a link. */
-async function showEmbeds(document: WordDocument, fonts: FontSet): Promise<void> {
+/** Puts the pictures and notes a Markdown document (open as `doc`) embeds in place. Whatever isn't found in time, or may not be shown in it, stays a link. */
+async function showEmbeds(document: WordDocument, fonts: FontSet, doc: number): Promise<void> {
   try {
-    await Promise.race([resolveEmbeds(document, (title) => embedded(title, fonts)), new Promise<void>((resolve) => setTimeout(resolve, EMBEDS_MS))]);
+    await Promise.race([resolveEmbeds(document, (title) => embedded(title, fonts, doc), embedWithheld({ doc })), new Promise<void>((resolve) => setTimeout(resolve, EMBEDS_MS))]);
   } catch (e) {
     console.error(e);
   }
@@ -279,6 +295,8 @@ async function showEmbeds(document: WordDocument, fonts: FontSet): Promise<void>
 const OPEN_JOIN_MS = 500;
 /** How long one that is edited by one person at a time (a PDF, a picture) can't be changed while its room hasn't answered: then it is edited as if it had none. */
 const WATCH_CHECK_MS = 3000;
+/** How long after someone else's edit an open note is looked at for what it may not show. */
+const HIDE_REMOTE_MS = 200;
 
 /** A document as read from its source: the universal document (see ../formats/wdoc.ts). */
 interface Loaded {
@@ -990,7 +1008,7 @@ class OpenDocument {
     const loaded = await load(source, fonts);
     if (!loaded.document || loaded.lens !== this.format) return null;
     // A note's embeds (other notes, pictures) are shown in the open one: the old one is compared as it would show, too.
-    if (loaded.lens === 'md') await showEmbeds(loaded.document, fonts);
+    if (loaded.lens === 'md') await showEmbeds(loaded.document, fonts, this.doc);
     if (this.closed || this.editor !== editor || this.document !== document) return null;
     // Typed meanwhile: the new text can't be told from theirs.
     if (this.typedAt !== typed) return null;
@@ -2029,6 +2047,7 @@ class OpenDocument {
     if (this.checking === on || (on && this.closed)) return;
     this.checking = on;
     if (!this.closed) post({ type: 'checking', doc: this.doc, on });
+    if (!on) void this.hideEmbeds();
   }
 
   /** Viewers, anyone whose connection to the room is gone, and anyone watching while someone else holds the document can look but not edit; a book is read, never edited. */
@@ -2080,7 +2099,7 @@ class OpenDocument {
     const net = this.net;
     if (!net) return;
     const { mode, role, people, holder, watching, catchingUp } = net.state;
-    post({ type: 'roomState', doc: this.doc, mode, role, people: people.map(({ client, name, picture, color }) => ({ name, picture, color, me: client === this.clientId })), unconfirmed: this.replica?.sync?.unconfirmed ?? this.layerSync?.unconfirmed ?? 0, holder: holder && { name: holder.name, mine: holder.mine }, watching, catchingUp, liveUpdater: people.find((p) => p.owner)?.client === this.clientId });
+    post({ type: 'roomState', doc: this.doc, mode, role, people: people.map(({ client, name, picture, color }) => ({ name, picture, color, me: client === this.clientId })), unconfirmed: role === 'viewer' ? 0 : this.replica?.sync?.unconfirmed ?? this.layerSync?.unconfirmed ?? 0, holder: holder && { name: holder.name, mine: holder.mine }, watching, catchingUp, liveUpdater: people.find((p) => p.owner)?.client === this.clientId });
   }
 
   /**
@@ -2468,13 +2487,19 @@ class OpenDocument {
     return {
       ...this.presenceHost(true),
       serialize: () => this.roomDocument(),
-      connect: (send, version) => this.replica!.connect(send, version),
+      connect: (send, version) => {
+        // Before the first edit is on its way: with its embed deleted too, there would be nothing left to tell by.
+        this.bindEmbeds();
+        this.replica!.connect(send, version);
+      },
       disconnect: () => this.replica?.disconnect(),
       saved: (updatedAt) => post({ type: 'roomSaved', doc: this.doc, updatedAt }),
       receive: (message) => {
+        this.bindEmbeds();
         const { change } = this.editor!.receive(message);
         if (change) {
           this.changes++;
+          this.hideEmbedsSoon();
           this.drawingChanged();
           // Other people's carets move with the text too.
           for (const person of this.people.values()) if (person.selection) person.selection = Replica.mapSelection(person.selection, change.mapping);
@@ -2491,8 +2516,96 @@ class OpenDocument {
       changed: () => {
         this.postRoomState();
         this.sendSelection();
+        void this.hideEmbeds(); // (put off while it was catching up)
       },
     };
+  }
+
+  // --- What is shown of encrypted documents (docs/encrypted-folders.md, *Embeds*) -----------
+
+  /** What the file this is stored in shows of the documents it embeds, as it was opened or last written. */
+  storedEmbeds: ShownEmbed[] = [];
+  private hiding: Promise<void> | null = null;
+  private hideAgain = false;
+  private hideTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * Looks at what is shown here of other documents, wherever it came from (the lookup as it opened, its file, the room, Undo), and makes
+   * a link again of what may not be. Null when there is nothing to look at: nothing is encrypted, or nothing is embedded.
+   */
+  hideEmbeds(): Promise<void> | null {
+    const { document } = this;
+    if (!guarding || this.format !== 'md' || !document || (!this.storedEmbeds.length && !shownEmbeds(document.body).length)) return null;
+    this.hideAgain = true;
+    this.hiding ??= (async () => {
+      try {
+        while (this.hideAgain) {
+          this.hideAgain = false;
+          await this.hideOnce(document);
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        this.hiding = null;
+      }
+    })();
+    return this.hiding;
+  }
+
+  /** The same, once others' edits pause: they come one letter at a time. */
+  private hideEmbedsSoon(): void {
+    if (!guarding || this.format !== 'md') return;
+    this.hideTimer ??= setTimeout(() => {
+      this.hideTimer = undefined;
+      void this.hideEmbeds();
+    }, HIDE_REMOTE_MS);
+  }
+
+  private async hideOnce(document: WordDocument): Promise<void> {
+    const which = await withheldEmbeds([...shownEmbeds(document.body), ...this.storedEmbeds], embedWithheld({ doc: this.doc }));
+    if (!which) return;
+    while (this.waiting && !this.closed) await this.waiting;
+    // Written once more after it closed: nobody sees it.
+    if (this.closed) return collapseDocument(document, which);
+    // What is changed now would be lost, or go in twice: when that is over.
+    if (this.held || this.checking || this.joined || this.net?.catchingUp) return;
+    const hidden = this.swapEmbeds(document, which);
+    const stored = this.storedEmbeds.some((e) => which(e.body, e.within));
+    if (!hidden && !stored) return;
+    this.storedEmbeds = this.storedEmbeds.filter((e) => !which(e.body, e.within));
+    if (stored) this.edited = true;
+    post({ type: 'embedsHidden', doc: this.doc, stored });
+    if (hidden) void this.pump();
+  }
+
+  /** Puts links in place of those embeds, as edits Undo doesn't take back, and only those: whoever types goes on typing. */
+  private swapEmbeds(document: WordDocument, which: WhichEmbeds): boolean {
+    const { editor, replica } = this;
+    if (!editor || !replica) return false;
+    const ids = { id: (p: Paragraph) => replica.id(p), newId: () => replica.newId() };
+    // Not kept to be put back after a crash: opened again, the document has the links already.
+    const tell = replica.onTransaction;
+    replica.onTransaction = null;
+    let hidden = false;
+    try {
+      this.bindEmbeds();
+      for (let ops = nextEmbedSwap(document, ids, which); ops; ops = nextEmbedSwap(document, ids, which)) {
+        if (!editor.external(ops, { swap: true }).mapping?.length) throw new Error('an embed could not be hidden');
+        hidden = true;
+      }
+    } finally {
+      replica.onTransaction = tell;
+      if (hidden) {
+        this.changes++;
+        this.converted = null;
+      }
+    }
+    return hidden;
+  }
+
+  /** The text of embedded notes belongs nowhere else: with one gone, Undo doesn't put back what was changed in it beside where it was. */
+  bindEmbeds(): void {
+    if (this.format === 'md' && this.replica) bindEmbeds(this.replica);
   }
 
   /** Tells the page of an edit, to keep until a save holds it. A room that is shared holds the edits itself; `ops` null: what was done can't be replayed. */
@@ -2553,6 +2666,7 @@ class OpenDocument {
     this.edited = true;
     this.typedAt = performance.now();
     this.changes++;
+    void this.hideEmbeds();
     void this.pump();
   }
 
@@ -2689,7 +2803,10 @@ class OpenDocument {
     const fonts = await fontsReady;
     const loaded = await load(source, fonts);
     if (!loaded.document || loaded.lens !== this.format) return false;
-    if (loaded.lens === 'md') await showEmbeds(loaded.document, fonts);
+    if (loaded.lens === 'md') {
+      await showEmbeds(loaded.document, fonts, this.doc);
+      sameDrawings(loaded.document, document);
+    }
     await session.ensureFor(loaded.document);
     if (this.closed || this.editor !== editor || (this.shared && changes === undefined)) return false;
     if (this.typedAt !== typed || this.waiting || (changes !== undefined && this.changes !== changes)) return 'typed';
@@ -2807,7 +2924,7 @@ class OpenDocument {
       pasted = await htmlToPaste(html, document, text);
       // A live block pasted (Copy as Live Link) is filled in as it goes in; one whose source can't be read keeps what was copied.
       // One with no `by` (a link copied) is signed as the person's; someone else's stays theirs (live/owner.ts).
-      if (pasted && findLiveIn(pasted.blocks).length) await (await import('../live/update.ts')).updateLiveIn(pasted.blocks, document, liveSource, { ...(liveOwner && { owner: liveOwner }), unsignedMine: true });
+      if (pasted && findLiveIn(pasted.blocks).length) await (await import('../live/update.ts')).updateLiveIn(pasted.blocks, document, liveSource(this.doc), { ...(liveOwner && { owner: liveOwner }), unsignedMine: true });
       if (pasted?.fonts.size) await session.ensureFonts(pasted.fonts);
     } catch {
       pasted = null;
@@ -2934,13 +3051,13 @@ class OpenDocument {
   }
 
   /** The address of the link under a point on a page (null when there is none, or the document isn't text). */
-  linkAt(pageId: number, x: number, y: number): { url: string | null; text: string; checkbox: boolean } {
+  linkAt(pageId: number, x: number, y: number): { url: string | null; text: string; checkbox: boolean; embed?: true } {
     const page = this.session?.displayPages.find((p) => p.id === pageId);
     if (!this.editor || !page || this.closed || this.annotator) return { url: null, text: '', checkbox: false };
     const profile = FORMATS[this.format as DocumentKind];
     const checkbox = !this.readOnly && !!profile?.editable && profile.lists && !!this.checkboxHit(this.editor, page, x, y);
     const link = this.editor.linkDetailsUnder(page, x, y);
-    return { url: link?.url ?? null, text: link?.text ?? '', checkbox };
+    return { url: link?.url ?? null, text: link?.text ?? '', checkbox, ...(link && placeholderBody(link.link) !== null && { embed: true as const }) };
   }
 
   /**
@@ -3213,8 +3330,11 @@ class OpenDocument {
     this.typedLast = false;
     let edited: boolean;
     let after: void | Promise<void> = undefined;
-    if (wire.kind === 'undo') edited = editor.undo().edited;
-    else if (wire.kind === 'redo') edited = editor.redo().edited;
+    if (wire.kind === 'undo' || wire.kind === 'redo') {
+      edited = editor[wire.kind]().edited;
+      // It may put back what is encrypted since.
+      void this.hideEmbeds();
+    }
     else if (converted && wire.kind === 'delete' && wire.direction === 'backward' && wire.unit !== 'word' && editor.collapsed) {
       for (let k = 0; k < converted.steps; k++) editor.undo();
       editor.apply({ kind: 'select', paragraph: converted.paragraph, from: converted.offset, to: converted.offset });
@@ -3760,8 +3880,9 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     if (entry.closed) return;
     // In a room the first person's embeds go to the others with the document (a picture's bytes are in the file the room starts from).
     if (loaded.document && loaded.lens === 'md') {
+      entry.storedEmbeds = shownEmbeds(loaded.document.body);
       const asked = performance.now();
-      await showEmbeds(loaded.document, fonts);
+      await showEmbeds(loaded.document, fonts, doc);
       embedsMs = performance.now() - asked;
       if (entry.closed) return;
     }
@@ -3839,6 +3960,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     replica.onTransaction = (transaction) => {
       entry.changes++;
       entry.journalEdit(transaction.ops);
+      if (transaction.ops.some((op) => op.type === 'insertBlocks')) entry.bindEmbeds(); // (an embed pasted, or put back)
     };
     // Inside every edit: a fault in what follows the changes shown must never stop the edit itself.
     replica.onMapping = (mapping) => {
@@ -3869,6 +3991,9 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
     }
     post({ type: 'opened', doc, name, format: entry.format, annotating: false, outdated: false });
     if (entry.layers) entry.postShapes();
+    // (The room's copy, or the file's: what it shows of a document encrypted since.)
+    if (entry.fromRoom) entry.storedEmbeds = shownEmbeds(document.body);
+    void entry.hideEmbeds();
     // The drawing's nodes have ids of their own now: the editor is given them, so that what it changes is named as the room names it.
     if (entry.vectorLayers) entry.postVector(true);
     await entry.pump();
@@ -3955,6 +4080,7 @@ async function save(doc: number, request: number, lens?: Format, caughtUp = fals
     if (caughtUp && !(await (open?.net?.caughtUp ?? true))) throw new Error('its room was lost');
     taskLog.begin('save');
     if (open?.doc !== doc || (!open.document && !open.original)) throw new Error(t('app.documentNotOpen'));
+    await open.hideEmbeds();
     // Pictures others added that haven't been needed yet are brought in, so the file holds them all.
     await open.document?.fetchMissingMedia();
     taskLog.begin('save');
@@ -3985,6 +4111,7 @@ async function save(doc: number, request: number, lens?: Format, caughtUp = fals
             onBody: () => {
               seq = open.journalSeq;
               undo = open.undoForSave();
+              if (open.format === 'md') open.storedEmbeds = shownEmbeds(document.body);
             },
           })
         : null,
@@ -4021,17 +4148,51 @@ async function journalCopy(request: number, source: DocumentSource, batches: Ope
 }
 
 /** A document that is not open (its stored file) exported as a file of a format, leaving the open one alone. */
-async function exportCopy(request: number, source: DocumentSource, to: Format): Promise<void> {
+async function exportCopy(request: number, source: DocumentSource, to: Format, guarded?: string): Promise<void> {
   try {
     const fonts = await fontsReady;
     const loaded = await load(source, fonts);
     if (!loaded.document) throw new Error(t('app.documentNotOpen'));
+    if (guarded !== undefined) await withholdEmbeds(loaded.document, embedWithheld({ from: guarded }));
     await loaded.document.fetchMissingMedia();
     const bytes = await exportDocument(loaded.document, loaded.extensions, to, fonts);
     const buffer = bytes.slice().buffer;
     post({ type: 'saved', request, bytes: buffer }, [buffer]);
   } catch (e) {
     post({ type: 'saved', request, bytes: null, error: (e as Error).message });
+  }
+}
+
+/** What `source` (the library's `from`) holds without what it kept of documents that may not be shown in it, as a .wdoc: no bytes when it kept nothing. */
+async function withheldCopy(request: number, source: DocumentSource, from: string, alike = false): Promise<void> {
+  try {
+    // Only a Markdown note shows any: nothing else has to be readable.
+    const loaded = source.kind === 'wdoc' && (await wdocLens(new Uint8Array(source.bytes))) === 'md' ? await load(source, await fontsReady) : null;
+    let buffer: ArrayBuffer | null = null;
+    const hidden = async (document: WordDocument): Promise<boolean> => {
+      if (!alike) return withholdEmbeds(document, embedWithheld({ from }));
+      collapseAlike(document, await withheldEmbeds(shownEmbeds(document.body), embedWithheld({ from })));
+      return true;
+    };
+    if (loaded?.document && loaded.lens === 'md' && (await hidden(loaded.document))) {
+      const document = await loaded.document.write();
+      buffer = (await writeWdoc({ manifest: { version: WDOC_VERSION, lens: loaded.lens, origin: loaded.origin, pagesCurrent: loaded.pagesCurrent }, document, original: loaded.original, extensions: loaded.extensions })).slice().buffer;
+    }
+    post({ type: 'saved', request, bytes: buffer }, buffer ? [buffer] : []);
+  } catch (e) {
+    const damaged = source.kind === 'wdoc' && (await isDamaged(new Uint8Array(source.bytes)));
+    post({ type: 'saved', request, bytes: null, error: (e as Error).message, ...(damaged && { damaged }) });
+  }
+}
+
+/** Whether a .wdoc that something failed for can't be read at all, as opposed to one a newer app wrote, or a failure of the app's own. */
+async function isDamaged(bytes: Uint8Array): Promise<boolean> {
+  try {
+    const { document } = await readWdoc(bytes);
+    if (document) await WordDocument.read(document);
+    return false;
+  } catch (e) {
+    return !(e instanceof NewerWdoc || (e instanceof RangeError && /alloc|memory/i.test(e.message)));
   }
 }
 
@@ -4236,7 +4397,10 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       if (target) target.leaveRoom();
       break;
     case 'hold':
-      if (target) target.held = message.on;
+      if (target) {
+        target.held = message.on;
+        if (!message.on) void target.hideEmbeds();
+      }
       break;
     case 'close':
       for (const entry of docsFor(message.doc)) drop(entry);
@@ -4282,7 +4446,7 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       void media(message.doc, message.request, message.part);
       break;
     case 'embedFile':
-      embedAnswers.get(message.request)?.(message.file);
+      embedAnswers.get(message.request)?.(message);
       break;
     case 'spellText':
       void spellText(message).catch((e: unknown) => {
@@ -4368,7 +4532,14 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       if (target) target.replayJournal(message.batches);
       break;
     case 'exportCopy':
-      void exportCopy(message.request, message.source, message.to);
+      void exportCopy(message.request, message.source, message.to, message.guarded);
+      break;
+    case 'withheldCopy':
+      void withheldCopy(message.request, message.source, message.from, message.alike);
+      break;
+    case 'guardEmbeds':
+      guarding = message.on;
+      for (const entry of documents.values()) void entry.hideEmbeds();
       break;
     case 'journalCopy':
       void journalCopy(message.request, message.source, message.batches);

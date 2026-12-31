@@ -331,8 +331,19 @@ export type ToWorker =
   | { type: 'replayJournal'; doc: number; batches: Operation[][] }
   /** The same, into a copy of what `source` holds rather than the open document: answered with `saved`. */
   | { type: 'journalCopy'; request: number; source: DocumentSource; batches: Operation[][] }
-  /** A document that is not open, exported as a file of a format (a live export: docs/live-blocks.md §3). */
-  | { type: 'exportCopy'; request: number; source: DocumentSource; to: Format }
+  /**
+   * A document that is not open, exported as a file of a format (a live export: docs/live-blocks.md §3). `guarded`: its key in the library,
+   * to leave out what its file kept of documents that may not be shown in it (encrypted since).
+   */
+  | { type: 'exportCopy'; request: number; source: DocumentSource; to: Format; guarded?: string }
+  /**
+   * A stored Markdown document (`from`: its key in the library) without what its file kept of documents that may not be shown in it, as it
+   * is about to be readable: answered with `saved`, with no bytes when it kept nothing of the kind. `alike`: to be compared with others of
+   * the same note, so always with bytes (for a Markdown document), and what was hidden before is as what is hidden now (`collapseAlike`).
+   */
+  | { type: 'withheldCopy'; request: number; source: DocumentSource; from: string; alike?: true }
+  /** Whether the person has encrypted documents: sent again whenever which ones changes, to look at what is open for embeds of them. */
+  | { type: 'guardEmbeds'; on: boolean }
   /** Where this user's mouse is (null: it left the document), for the other people in the room. */
   | { type: 'pointer'; doc: number; pointer: Pointer | null }
   /** The open document has just been uploaded to the cloud: join its multiplayer room now. */
@@ -429,7 +440,7 @@ export type ToWorker =
   /** Rejects the change at the point of the last right-click menu, or every change (`all`): an edit undoes it (docs/track-changes.md). */
   | { type: 'rejectChange'; doc: number; all: boolean }
   /** The stored document an embed asked for (`embed`), or none; its bytes are the file as stored. */
-  | { type: 'embedFile'; request: number; file: { name: string; bytes: ArrayBuffer } | null }
+  | { type: 'embedFile'; request: number; file: { name: string; bytes: ArrayBuffer } | null; withheld?: boolean }
   /** What is wrong in each of some lines of a plain text file (no document is involved): `sample` is the beginning of the file, which says its language. `at` asks instead for the problem under an offset of the line `texts[at.index]`. */
   | { type: 'spellText'; request: number; texts: string[]; sample: string; spelling: boolean; grammar: boolean; at?: { index: number; offset: number } }
   /** The meanings of a word in the thesaurus (fetched and read here the first time, so the page never parses it). Answered with `thesaurus`. */
@@ -644,9 +655,17 @@ export type FromWorker =
   /** The changes being shown, as the note about them tells of them (null: none any more). */
   | { type: 'review'; doc: number; review: ReviewSummary | null }
   | { type: 'media'; request: number; bytes: ArrayBuffer | null }
-  /** A Markdown document being opened embeds a picture or note (`![[title]]`): the stored document of that title, as `embedFile`. */
-  | { type: 'embed'; request: number; title: string }
-  | { type: 'linkAt'; request: number; url: string | null; text: string; checkbox: boolean }
+  /**
+   * A Markdown document (`doc`; none: a stored one that isn't open) embeds a picture or note (`![[title]]`): the stored document of that
+   * title, as `embedFile`. It is `withheld` when it may not be shown in that document; `check`: only that is asked, no file is sent.
+   * `live`: for a live block pasted in it, not an embed. `within`: it is in the note that is embedded by that title. `from`: the stored
+   * document's key in the library.
+   */
+  | { type: 'embed'; request: number; title: string; doc?: number; from?: string; within?: string; for?: 'check' | 'live' }
+  /** Embeds of `doc` became links, as what they showed is encrypted (docs/encrypted-folders.md). `stored`: its file still shows them. */
+  | { type: 'embedsHidden'; doc: number; stored: boolean }
+  /** `embed`: the link stands for an embed whose document isn't shown. */
+  | { type: 'linkAt'; request: number; url: string | null; text: string; checkbox: boolean; embed?: boolean }
   | { type: 'livePart'; request: number; part: string | null }
   /** The answer to `outline`: null when no document is open in the worker (a PDF, a plain text file, a workbook). */
   | { type: 'outline'; request: number; nodes: OutlineNode[] | null }
@@ -661,6 +680,8 @@ export type FromWorker =
       request: number;
       bytes: ArrayBuffer | null;
       error?: string;
+      /** To `withheldCopy`: the error is the file's, which can't be read. Without it, it says nothing about the file. */
+      damaged?: true;
       seq?: number;
       /** How many changes the open document had had when it was written (any, from anyone). */
       changes?: number;

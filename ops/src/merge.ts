@@ -117,6 +117,22 @@ export function mergeDocuments(base: WordDocument, mine: WordDocument, theirs: W
   return withParts(merged, parts);
 }
 
+/**
+ * What makes `next`'s body of `base`'s, as operations; null when they can't say (its comments changed, a picture was added). What isn't
+ * the body isn't looked at. `base` gets paragraph ids where it lacks them and `next` is normalized in place, as in `mergeDocuments`.
+ */
+export function bodyChanges(base: WordDocument, next: WordDocument): Operation[] | null {
+  new DocumentIndex(base);
+  if (canonical(next.comments) !== canonical(base.comments)) return null;
+  const used = new Set([base, next].flatMap((d) => paragraphsIn(d.body).map((p) => p.attrs['w14:paraId']?.toUpperCase())));
+  let id = 1;
+  const newId = () => {
+    while (used.has(formatId(id))) id++;
+    return formatId(id++);
+  };
+  return diffDocuments(base, withParts(next, partsOf(base)), newId)?.ops ?? null;
+}
+
 /** The parts of a document besides its body, lists and comments. */
 interface Parts {
   styles: WordDocument['styles'];

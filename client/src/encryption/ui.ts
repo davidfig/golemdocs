@@ -8,6 +8,7 @@
 import { copyText } from '../desktop/bridge.ts';
 import type { Folder } from '../folders.ts';
 import { t } from '../i18n/index.ts';
+import { Unreadable } from '../library.ts';
 import type { LibraryEntry } from '../sync.ts';
 import { announce } from '../ui/announce.ts';
 import { h, modalOpen } from '../ui/dom.ts';
@@ -197,7 +198,11 @@ async function converting(word: 'encrypt' | 'decrypt', folder: Folder | null, en
     await host.refresh();
     host.after();
   }
-  if (failed) showDialog(title, h('p', { text: t('encryption.failed', { message: (failed as Error).message }) }));
+  if (failed) {
+    // Each document that couldn't be done, when there are several.
+    const each = failed instanceof AggregateError ? (failed.errors as Error[]) : [failed as Error];
+    showDialog(title, h('div', {}, ...each.map((e) => h('p', { text: e instanceof Unreadable ? e.message : t('encryption.failed', { message: e.message }) }))));
+  }
   return !failed;
 }
 

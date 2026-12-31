@@ -9,8 +9,9 @@ import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, c
 import { CHUNK_ALGO } from './storage/chunker.ts';
 import type { Manifest } from './storage/chunker.ts';
 import { inTurn } from './moveTurns.ts';
-import { decryptSaved, deleteSearchIndexes, getSavedInfo, isTorn, listTrashedSaved, mayBeTorn, noteTrashed, convertLocalVersions, getChunks, getSaved, getSavedManifest, getSyncedBase, getThumbnail, keepVersion, listSaved, markSynced, noteEncrypted, openInfo, rebaseSaved, saveFromCloudIfNewer, saveFromCloudIfSent, saveFromCloudOver, saveSavedOver, sealedWhole, sealSaved, sealTorn, sealTrashed, setSavedFolder, type SavedInfo } from './storage/local.ts';
+import { decryptSaved, deleteSearchIndexes, getSavedInfo, isTorn, listTrashedSaved, mayBeTorn, noteTrashed, convertLocalVersions, dropThumbnail, getChunks, getSaved, getSavedManifest, getSyncedBase, getThumbnail, keepVersion, listSaved, markSynced, noteEncrypted, openInfo, rebaseSaved, saveFromCloudIfNewer, saveFromCloudIfSent, saveFromCloudOver, saveSavedOver, sealedWhole, sealSaved, sealTorn, sealTrashed, setSavedFolder, type SavedInfo } from './storage/local.ts';
 import { isSealed, sealedKeyId, wrappedKeyId } from '@golemdocs/ops';
+import { ASIDE_MS, DamagedFile } from './encryption/cleaning.ts';
 import { encryptedDocumentKey, isEncryptedFolder, isUnlocked, knowOrdinary, LockedError, newKey, opens, openSealedFile, openSealedName, sealFileWith, sealNameWith, wrappedFor } from './encryption/session.ts';
 import { madeInAccount, makingInAccount } from './sync.ts';
 import { cutName } from './desktop/vaultPlan.ts';
@@ -32,6 +33,8 @@ export interface MergeHost {
    * keeps the two apart, as a conflicted copy.
    */
   replace(merge: { localId: string; mine: Uint8Array; merged: Uint8Array; write: (begin?: () => boolean) => Promise<boolean> }): Promise<boolean>;
+  /** The copy is about to be sent as it is, once this is done: `bytes`, or null for one kept as chunks. (It may arrive though no answer does.) */
+  sending?(info: SavedInfo, bytes: Uint8Array | null): Promise<void>;
 }
 
 /** Nobody has the copy open: it is replaced as it is. */
@@ -43,9 +46,9 @@ const MERGES = 2;
 /**
  * Merges this copy (`bytes`, as uploaded) with the cloud's, from the version they last agreed on (kept beside it: see "Synced base" in
  * storage/local.ts), and makes the merge this copy, based on the cloud's version, for the next upload to send. False, having changed
- * nothing, when there is no such version, the two changed the same paragraphs, or `host` says no.
+ * nothing, when there is no such version, the two changed the same paragraphs, or `host` says no. `before` runs before the merge is kept.
  */
-async function mergeWithCloud(info: SavedInfo, bytes: Uint8Array, host: MergeHost): Promise<boolean> {
+async function mergeWithCloud(info: SavedInfo, bytes: Uint8Array, host: MergeHost, before: (cloud: CloudDocument) => Promise<void>): Promise<boolean> {
   // An encrypted document's copies are sealed: they are kept apart (a conflicted copy) rather than merged.
   if (info.encrypted) return false;
   const cloudId = info.cloudId;
@@ -62,13 +65,14 @@ async function mergeWithCloud(info: SavedInfo, bytes: Uint8Array, host: MergeHos
   // Only decrypted there, not changed: this copy has everything, whatever kind of file it is.
   const onlyOpened = wasSealed && from.byteLength === theirs.byteLength && from.every((b, i) => b === theirs[i]);
   // Only ever needed after a conflict, so it is a chunk of its own (formats/merge.ts with the operations it uses).
-  const merged = onlyOpened ? bytes : await (await import('./formats/merge.ts')).mergeStored(from, bytes, theirs);
+  const merged = onlyOpened ? bytes : await (await import('./formats/merge.ts')).mergeStored(...(await readableCopies.alike(info, [from, bytes, theirs])));
   if (!merged) return false;
   return host.replace({
     localId: info.id,
     mine: bytes,
     merged,
     write: async (begin) => {
+      await before(cloud);
       // What the account had stays in its history (as this copy's does here: rebaseSaved), so the merge can be undone on either side.
       await saveCloudVersion(cloudId).catch(() => {});
       if (begin && !begin()) return false;
@@ -89,28 +93,47 @@ export function conflictCopyName(name: string): string {
   return whole.length > 200 ? t('app.conflictedCopy', { stem: cutName(base, base.length - (whole.length - 200)), ext }) : whole;
 }
 
+/** A file kept as chunks, whole. */
+async function joined(manifest: Manifest, source: ChunkSource): Promise<Uint8Array> {
+  const whole = new Uint8Array(manifest.size);
+  let at = 0;
+  for (const chunk of await source(manifest.chunks.map((c) => c.h))) {
+    whole.set(chunk.bytes, at);
+    at += chunk.bytes.byteLength;
+  }
+  return whole;
+}
+
 /** Whether the account's copy of a document is byte for byte what this browser has: then there is nothing to keep apart. False if it cannot be told. */
 async function sameAsCloud(cloudId: string, bytes: Uint8Array | null, manifest: Manifest | null, source: ChunkSource): Promise<boolean> {
   try {
-    let mine = bytes;
-    if (!mine && manifest) {
-      const chunks = await source(manifest.chunks.map((c) => c.h));
-      mine = new Uint8Array(manifest.size);
-      let at = 0;
-      for (const chunk of chunks) {
-        mine.set(chunk.bytes, at);
-        at += chunk.bytes.byteLength;
-      }
-    }
+    const mine = bytes ?? (manifest && (await joined(manifest, source)));
     if (!mine) return false;
     const theirs = new Uint8Array(await downloadDocument(cloudId));
-    return theirs.byteLength === mine.byteLength && theirs.every((b, i) => b === mine![i]);
+    return theirs.byteLength === mine.byteLength && theirs.every((b, i) => b === mine[i]);
   } catch {
     return false;
   }
 }
 
-/** A document's copy in this browser, ready to send: whole or as chunks, what the cloud already has of it, and how to make a new cloud document of it. */
+/** A blank page, for the account to show of a note whose picture there may show what is encrypted now: a thumbnail can be replaced, not taken away. */
+const BLANK = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==';
+export async function blankThumbnail(cloudId: string): Promise<CloudDocument | null> {
+  const image = new Blob([Uint8Array.from(atob(BLANK), (c) => c.charCodeAt(0))], { type: 'image/png' });
+  return uploadThumbnail(cloudId, image).catch((error: unknown) => {
+    if (error instanceof CloudError && error.status === 404) return null; // deleted meanwhile
+    throw error;
+  });
+}
+
+/** A copy saved this long before it is sent was made knowing less than the account may say by now (what was encrypted elsewhere while this device was offline). */
+const LATE_MS = 10_000;
+
+/**
+ * A document's copy in this browser, ready to send: whole or as chunks, what the cloud already has of it, and how to make a new cloud document
+ * of it. `readable` makes sure that nothing an ordinary note showed of an encrypted document goes with it (`refused`: the account has changed
+ * under it); what is to be sent is `sent()` from then on. It throws when that can't be told: the copy stays here, unsent.
+ */
 async function sendable(localId: string) {
   // A document this browser keeps as chunks goes as chunks, and only those the cloud does not have yet are sent; one kept whole goes whole.
   const chunked = await getSavedManifest(localId);
@@ -132,8 +155,17 @@ async function sendable(localId: string) {
   };
   /** What the cloud copy has of this one's chunks: those of the version uploaded or downloaded last. */
   const known = new Set(info.cloudId ? chunked?.manifest.syncedHashes : undefined);
+  let sent: { bytes: Uint8Array | null; manifest: Manifest | null } = { bytes, manifest };
+  const readable = async (refused = false): Promise<void> => {
+    if (info.encrypted) return;
+    const whole = async () => bytes ?? joined(manifest!, source);
+    const cleaned = await readableCopies.toSend(info, whole, refused || Date.now() - info.updatedAt > LATE_MS);
+    if (cleaned) sent = { bytes: cleaned, manifest: null };
+  };
+  /** Something was taken out of what is sent: whatever else was made from the copy as it is (its thumbnail) may show it. */
+  const cleaned = () => sent.bytes !== bytes;
   // An encrypted document goes with its key, sealed as it is kept here (docs/encrypted-folders.md).
-  const make = (name: string, folderId?: string) => (manifest ? createChunked(name, manifest, source, folderId, info.wrappedKey) : createDocument(name, bytes!, folderId, info.wrappedKey));
+  const make = (name: string, folderId?: string) => (sent.manifest ? createChunked(name, sent.manifest, source, folderId, info.wrappedKey) : createDocument(name, sent.bytes!, folderId, info.wrappedKey));
   // A new cloud document goes in the folder it is in here (or `folderId`, for a conflicted copy: see besideOriginal). If the account
   // doesn't have that folder (it was made while signed out and hasn't been sent yet), it goes at the top level instead.
   const create = async (name: string, folderId: string | null | undefined = info.folderId) => {
@@ -146,7 +178,7 @@ async function sendable(localId: string) {
       throw error;
     }
   };
-  return { info, bytes, manifest, source, known, create };
+  return { info, bytes, manifest, source, known, create, readable, cleaned, sent: () => sent };
 }
 
 /**
@@ -192,7 +224,7 @@ export async function uploadToCloud(localId: string, retry = true, host: MergeHo
 }
 
 async function sendToCloud(localId: string, retry: boolean, host: MergeHost, merges: number, mine: boolean): Promise<Uploaded> {
-  const { info, bytes, manifest, source, known, create } = await sendable(localId);
+  const { info, bytes, manifest, source, known, create, readable, cleaned, sent } = await sendable(localId);
   if (await sealedFirst(info, bytes)) return sendToCloud(localId, retry, host, merges, mine);
   // Listed as an ordinary document now: a sealed file would go in over it, for a copy that has its latest version, and no other device
   // could open it.
@@ -204,9 +236,23 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
   const overBlank = info.cloudBlank !== undefined && info.cloudBlank === info.cloudUpdatedAt;
   let doc: CloudDocument;
   let conflictCopy = false;
+  /** Before a merge is kept, which leaves nothing to clean: the account's picture of the note goes, if it may show what is encrypted by now. */
+  const unpictured = async (cloud: CloudDocument): Promise<void> => {
+    await readable(true);
+    if (cleaned() && cloud.thumbAt != null) await blankThumbnail(cloud.id).catch((e: unknown) => Promise.reject((pictureStays = e)));
+  };
+  let pictureStays: unknown;
+  /** (That is no reason for a conflicted copy: this upload fails, and is tried again.) */
+  const notMerged = (): false => {
+    if (pictureStays) throw pictureStays;
+    return false;
+  };
+  // (Merged a moment ago: the account had changed under it.)
+  await readable(merges < MERGES);
+  if (!info.encrypted) await host.sending?.(info, sent().bytes);
   try {
     doc = info.cloudId
-      ? await (manifest ? saveChunked(info.cloudId, manifest, source, known, info.name, info.cloudUpdatedAt, mine, overBlank) : saveDocument(info.cloudId, bytes!, info.name, info.cloudUpdatedAt, mine, overBlank))
+      ? await (sent().manifest ? saveChunked(info.cloudId, sent().manifest!, source, known, info.name, info.cloudUpdatedAt, mine, overBlank) : saveDocument(info.cloudId, sent().bytes!, info.name, info.cloudUpdatedAt, mine, overBlank))
       : await create(info.name);
   } catch (error) {
     if (!info.cloudId || !(error instanceof CloudError)) throw error;
@@ -218,6 +264,7 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
         await noteEncrypted(info, key);
         return sendToCloud(localId, retry, host, merges, mine);
       }
+      await readable(true);
       doc = await create(info.name);
     } else if (error.status === 409 && retry && (await getSaved(localId, { sealed: true }))?.info.cloudUpdatedAt !== info.cloudUpdatedAt) {
       // Another tab uploaded this copy meanwhile, so the cloud moved on from here: go again from there.
@@ -228,15 +275,19 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
     } else if (error.status === 409 && merges > 0 && info.encrypted && (await followDecrypted(localId, info.cloudId))) {
       // Decrypted on another device meanwhile: this copy's changes go into the ordinary document, as any other's would.
       return sendToCloud(localId, true, host, merges, mine);
-    } else if (error.status === 409 && merges > 0 && bytes && (await mergeWithCloud(info, bytes, host).catch(() => false))) {
+    } else if (error.status === 409 && merges > 0 && bytes && (await mergeWithCloud(info, bytes, host, unpictured).catch(notMerged))) {
       // Changed elsewhere too, in other paragraphs: this copy has both now, on top of the cloud's version. Sent as any other save.
       return { ...(await sendToCloud(localId, true, host, merges - 1, mine)), merged: true };
     } else if (error.status === 409) {
       // Changed elsewhere too: keep both, unless they turn out to be the same. This copy carries on as the conflicted one.
       const cloud = (await listDocuments().catch(() => [])).find((d) => d.id === info.cloudId);
-      if (cloud && (await sameAsCloud(info.cloudId, bytes, manifest, source))) {
+      if (cloud && (await sameAsCloud(info.cloudId, sent().bytes, sent().manifest, source))) {
         doc = cloud;
+      } else if (cloud && cleaned() && (await sameAsCloud(info.cloudId, bytes, manifest, source))) {
+        // It has this very copy, from before something in it was encrypted.
+        doc = await saveDocument(info.cloudId, sent().bytes!, info.name, cloud.updatedAt, mine);
       } else {
+        await readable(true);
         doc = await create(await copyName(info), besideOriginal(cloud, info));
         conflictCopy = true;
       }
@@ -244,7 +295,12 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
       throw error;
     }
   }
-  await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, sentName: info.name, blank: !!info.blank, ...(manifest && { syncedHashes: manifest.chunks.map((c) => c.h) }), ...(bytes && { base: bytes }) });
+  if (cleaned()) {
+    await dropThumbnail(localId, info.updatedAt);
+    // (Failing, the copy isn't marked as sent: it is tried again.)
+    if (doc.thumbAt != null) doc = (await blankThumbnail(doc.id)) ?? doc;
+  }
+  await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, sentName: info.name, blank: !!info.blank, ...(manifest && { syncedHashes: sent().manifest?.chunks.map((c) => c.h) ?? [] }), ...(sent().bytes && { base: sent().bytes! }) });
   // Sent from this app: seen by the person, unless it was the AI's or a script's change, or what it was based on hadn't been seen (docs/unread.md).
   uploaded(doc, conflictCopy ? undefined : info.cloudUpdatedAt, mine);
   if (!conflictCopy) doc = await placedAsHere(localId, info.folderId, doc);
@@ -253,10 +309,17 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
   // The thumbnail goes with the document, so other computers can show it without downloading the
   // document. Not worth failing the save over; the next save sends another.
   const thumbnail = await getThumbnail(localId).catch(() => null);
-  if (thumbnail && thumbnail.forUpdatedAt === info.updatedAt) {
+  // (A Markdown file as it was imported says what it embeds, not what that showed: one that waited may have shown what is encrypted since.)
+  const embeds = bytes && !(bytes[0] === 0x50 && bytes[1] === 0x4b) && /\.(md|markdown)$/i.test(info.name) && Date.now() - info.updatedAt > LATE_MS && mayEmbed(bytes);
+  if (thumbnail && thumbnail.forUpdatedAt === info.updatedAt && !embeds) {
     doc = await uploadThumbnail(doc.id, thumbnail.blob).catch(() => doc);
   }
   return { doc, conflictCopy };
+}
+
+/** Whether a Markdown file's text may embed anything (`![[Note]]`). One in another encoding than UTF-8 (it has zero bytes) isn't looked into. */
+function mayEmbed(bytes: Uint8Array): boolean {
+  return bytes.includes(0) || new TextDecoder().decode(bytes).includes('![[');
 }
 
 /**
@@ -275,11 +338,13 @@ async function sealedFirst(info: SavedInfo, bytes: Uint8Array | null): Promise<b
  * watches it): what was changed here before is kept, but never sent over theirs. Null if there was nothing to keep.
  */
 export async function keepAsConflictCopy(localId: string): Promise<CloudDocument | null> {
-  const { info, bytes, manifest, source, create } = await sendable(localId);
+  const { info, bytes, manifest, source, create, readable, cleaned, sent } = await sendable(localId);
   if (!info.cloudId || info.updatedAt <= (info.cloudSyncedAt ?? 0)) return null;
   if (await sealedFirst(info, bytes)) return keepAsConflictCopy(localId);
+  await readable(true);
+  if (cleaned()) await dropThumbnail(localId, info.updatedAt);
   // The same as the account's: nothing to keep, only to count as sent.
-  if (await sameAsCloud(info.cloudId, bytes, manifest, source)) {
+  if ((await sameAsCloud(info.cloudId, sent().bytes, sent().manifest, source)) || (cleaned() && (await sameAsCloud(info.cloudId, bytes, manifest, source)))) {
     await markSynced(localId, { cloudId: info.cloudId, syncedAt: info.updatedAt, cloudUpdatedAt: info.cloudUpdatedAt });
     return null;
   }
@@ -338,7 +403,23 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
     const saved = await getSaved(id, { sealed: true });
     // An encrypted document goes the single way too: a batch is for ordinary ones (the server refuses it in one).
     if (!saved || saved.info.cloudId || saved.info.encrypted || saved.info.encryptedThere) continue;
-    const bytes = new Uint8Array(saved.bytes);
+    let bytes = new Uint8Array(saved.bytes);
+    let slow: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // (One that takes long is left too, and keeps none of the others waiting.)
+      const cleaned = await Promise.race([
+        readableCopies.toSend(saved.info, async () => bytes, Date.now() - saved.info.updatedAt > LATE_MS),
+        new Promise<never>((_, reject) => (slow = setTimeout(() => reject(new Error('slow')), ASIDE_MS))),
+      ]);
+      if (cleaned) {
+        bytes = new Uint8Array(cleaned);
+        await dropThumbnail(id, saved.info.updatedAt);
+      }
+    } catch {
+      continue; // (left for the ordinary upload, which says why)
+    } finally {
+      clearTimeout(slow);
+    }
     // Bigger than a batch: sent on its own, the ordinary way (which says if it is too big).
     if (bytes.byteLength > BATCH_MAX_BYTES) continue;
     if (batch.length >= BATCH_MAX_DOCUMENTS || (batch.length && size + bytes.byteLength > BATCH_MAX_BYTES)) await send();
@@ -483,7 +564,13 @@ async function turnedThere(linked: SavedInfo | undefined, bytes: Uint8Array, wra
 
 /** Seals every version the copy here keeps with `key`, or opens them (convert.ts). One that can't be turned stays as it is, with the key it needs, and keeps none of the others back. */
 async function turnVersions(id: string, key?: string): Promise<void> {
-  await convertLocalVersions(id, (old, name) => turned(old, name, key).catch(() => null)).catch(() => undefined);
+  const opening = !key && (await getSavedInfo(id));
+  const name = opening ? (await openInfo(opening).catch(() => opening)).name : '';
+  const turn = async (old: Uint8Array, versionName: string | null) => {
+    const now = await turned(old, versionName, key);
+    return key ? now : { ...now, bytes: await withoutHidden(id, name, now.bytes) };
+  };
+  await convertLocalVersions(id, (old, versionName) => turn(old, versionName).catch(() => null)).catch(() => undefined);
 }
 
 /** A version's file and name sealed with `key`, or opened. */
@@ -703,6 +790,47 @@ export async function sealAllLeft(owner: string | undefined): Promise<SavedInfo[
   return sealed;
 }
 
+/** The note a file is of, as far as it is known: its copy here, its document in the account. */
+export type NoteOf = { id?: string; cloudId?: string; name: string };
+
+/**
+ * What an ordinary note may be made of: its stored file still holds what it showed of documents that are encrypted by now, which it may not
+ * (encryption/embeds.ts). Set by the page, which knows what is encrypted.
+ */
+export const readableCopies: {
+  /** As it is about to stop being encrypted; `key`: the note's in the library. */
+  clean(key: string, name: string, bytes: Uint8Array): Promise<Uint8Array>;
+  /**
+   * As it is about to go to the account, or null when it can go as it is (nothing is even read then, while nothing is encrypted). `stale`:
+   * more may be encrypted than is known here, so the account is asked, if the note shows any. Throws when it can't be told.
+   */
+  toSend(note: NoteOf, bytes: () => Promise<Uint8Array>, stale: boolean): Promise<Uint8Array | null>;
+  /** Files of one note, as they can be compared: with the same hidden in each, or hiding it would count as an edit. */
+  alike<T extends Uint8Array[]>(note: NoteOf, files: [...T]): Promise<[...T]>;
+} = { clean: async (_key, _name, bytes) => bytes, toSend: async () => null, alike: async (_note, files) => files };
+
+export { DamagedFile };
+
+/** A document that can't be read to be decrypted, or a version of it (`version`: what that is called). Its message is all there is to say. */
+export class Unreadable extends Error {
+  constructor(name: string, version: string | undefined, cause: unknown) {
+    super(version === undefined ? t('media.cantRead', { name }) : t('encryption.versionUnreadable', { name, version }), { cause });
+  }
+}
+
+/** One document couldn't be converted for a reason of its own (it is from a newer app, say): others can be. Its message is the reason. */
+export class NotConverted extends Error {}
+
+/** `readableCopies.clean`, of a version too (`version`: what it is called). One it fails for can't be told to show nothing of them: it stays encrypted. */
+export async function withoutHidden(key: string, name: string, bytes: Uint8Array, version?: string): Promise<Uint8Array> {
+  if (!bytes.length) return bytes; // only a version's name is turned
+  try {
+    return await readableCopies.clean(key, name, bytes);
+  } catch (error) {
+    throw error instanceof DamagedFile ? new Unreadable(name, version, error) : new NotConverted((error as Error).message, { cause: error });
+  }
+}
+
 /**
  * An encrypted copy with changes of its own, whose document was decrypted elsewhere since it was last synced: it becomes an ordinary one too,
  * changes, name and versions, to be merged and sent like any other. Sent sealed, it would be a second document nobody asked for. False,
@@ -719,7 +847,8 @@ async function followDecrypted(localId: string, cloudId: string): Promise<boolea
     const saved = await getSaved(localId);
     if (!saved) return false;
     await turnVersions(localId); // while the copy still has their key
-    const now = await decryptSaved(localId, { updatedAt: saved.info.updatedAt, name: linked.name }, { name: saved.info.name, bytes: new Uint8Array(saved.bytes), ...(saved.info.journal && { journal: saved.info.journal }) });
+    const bytes = await withoutHidden(localId, saved.info.name, new Uint8Array(saved.bytes));
+    const now = await decryptSaved(localId, { updatedAt: saved.info.updatedAt, name: linked.name }, { name: saved.info.name, bytes, ...(saved.info.journal && { journal: saved.info.journal }) });
     if (!now) continue;
     knowOrdinary(cloudId);
     await versionsFollow(linked, now);

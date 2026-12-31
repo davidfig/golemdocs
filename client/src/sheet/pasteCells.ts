@@ -120,7 +120,7 @@ const within = (r: CellRange, box: CellRange): boolean => r.r0 >= box.r0 && r.r1
 const overlaps = (a: CellRange, b: CellRange): boolean => a.r0 <= b.r1 && a.r1 >= b.r0 && a.c0 <= b.c1 && a.c1 >= b.c0;
 
 /** The ranges filled by the dynamic arrays whose formulas are in a range (one that is blocked fills none). */
-function spillsIn(sheet: Worksheet, range: CellRange): CellRange[] {
+export function spillsIn(sheet: Worksheet, range: CellRange): CellRange[] {
   const out: CellRange[] = [];
   for (let c = range.c0; c <= range.c1; c++) {
     const column = sheet.grid.columns[c];

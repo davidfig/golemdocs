@@ -49,6 +49,8 @@ export interface DocumentListener {
   roomFlush(): void;
   /** Another person's edit changed the document. */
   remoteEdit(): void;
+  /** Embeds became links, as what they showed is encrypted; `stored`: the document's file still shows them. */
+  embedsHidden?(stored: boolean): void;
   /** The changes shown in the document changed: a change came from outside the app (`fresh`), or one went with its text; null when none are left. */
   review?(review: ReviewSummary | null): void;
   /** Other people's mouse pointers moved. */
@@ -81,8 +83,12 @@ export class LayoutConnection {
    */
   readonly lastUndo = new Map<number, string | null>();
 
-  /** Finds the stored document an embed (`![[Note]]`) names, as its name and bytes (set by the page, which knows what is stored). */
-  embeds: ((title: string) => Promise<{ name: string; bytes: ArrayBuffer } | null>) | null = null;
+  /**
+   * Finds the stored document an embed (`![[Note]]`) names, as its name and bytes, or says it is `withheld`: it may not be shown in the
+   * document that asks (the one open in the channel; null: one that isn't open). Set by the page, which knows what is stored. `check`: only
+   * whether it is withheld is asked; `live`: for a live block, not an embed. `within`, `from`: see the `embed` message.
+   */
+  embeds: ((title: string, asker: LayoutChannel | null, ask: { for?: 'check' | 'live'; within?: string; from?: string }) => Promise<{ name: string; bytes: ArrayBuffer } | 'withheld' | null>) | null = null;
 
   constructor(
     /** New faces, before any page that uses them. Called for every document, stale or not. */
@@ -150,8 +156,12 @@ export class LayoutConnection {
   private receive(message: FromWorker): void {
     pageTask(message.type);
     if (message.type === 'embed') {
-      const reply = (file: { name: string; bytes: ArrayBuffer } | null): void => this.send({ type: 'embedFile', request: message.request, file }, file ? [file.bytes] : []);
-      (this.embeds?.(message.title) ?? Promise.resolve(null)).then(reply, () => reply(null));
+      const reply = (found: { name: string; bytes: ArrayBuffer } | 'withheld' | null): void => {
+        const file = found === 'withheld' ? null : found;
+        this.send({ type: 'embedFile', request: message.request, file, ...(found === 'withheld' && { withheld: true }) }, file ? [file.bytes] : []);
+      };
+      const asker = message.doc === undefined ? null : (this.channels.get(message.doc) ?? null);
+      (this.embeds?.(message.title, asker, message) ?? Promise.resolve(null)).then(reply, () => reply(message.for === 'check' ? 'withheld' : null));
       return;
     }
     if ('request' in message) {
@@ -348,13 +358,13 @@ export class LayoutChannel {
   }
 
   /** What is under a point on a page: the address of a link (null when there is none), and whether it is a check box that a click changes. */
-  linkAt(page: number, x: number, y: number): Promise<{ url: string | null; text: string; checkbox: boolean }> {
+  linkAt(page: number, x: number, y: number): Promise<{ url: string | null; text: string; checkbox: boolean; embed: boolean }> {
     const doc = this.doc;
     return this.connection.ask(
       (request) => ({ type: 'linkAt', doc, request, page, x, y }),
       (answer) => {
         const found = answer as Extract<Answer, { type: 'linkAt' }>;
-        return { url: found.url, text: found.text, checkbox: found.checkbox };
+        return { url: found.url, text: found.text, checkbox: found.checkbox, embed: !!found.embed };
       },
     );
   }
@@ -574,6 +584,9 @@ export class LayoutChannel {
       case 'remoteEdit':
         this.listener.remoteEdit();
         break;
+      case 'embedsHidden':
+        this.listener.embedsHidden?.(message.stored);
+        break;
       case 'review':
         this.listener.review?.(message.review);
         break;
@@ -682,8 +695,28 @@ export class LayoutClient extends LayoutChannel {
   }
 
   /** A document that is not open exported as a file of a format (a live export); the open document doesn't change. */
-  exportCopy(source: DocumentSource, to: Format): Promise<Uint8Array> {
-    return this.connection.askBytes((request) => ({ type: 'exportCopy', request, source, to })).then((bytes) => new Uint8Array(bytes));
+  exportCopy(source: DocumentSource, to: Format, guarded?: string): Promise<Uint8Array> {
+    return this.connection.askBytes((request) => ({ type: 'exportCopy', request, source, to, ...(guarded !== undefined && { guarded }) })).then((bytes) => new Uint8Array(bytes));
+  }
+
+  /** A stored document (`from` in the library) without what it kept of documents that may not be shown in it, or null when it kept nothing of the kind; 'damaged' when the file can't be read. `alike`: see the message. */
+  withheldCopy(source: DocumentSource, from: string, alike = false): Promise<Uint8Array | null | 'damaged'> {
+    const transfer = 'bytes' in source ? [source.bytes] : [];
+    return this.connection.ask(
+      (request) => ({ type: 'withheldCopy', request, source, from, ...(alike && { alike }) }),
+      (answer) => {
+        const { bytes, error, damaged } = answer as Extract<Answer, { type: 'saved' }>;
+        if (damaged) return 'damaged';
+        if (error) throw new Error(error);
+        return bytes && new Uint8Array(bytes);
+      },
+      transfer,
+    );
+  }
+
+  /** Which documents are encrypted changed (`on`: any are): what is open is looked at for embeds of them. */
+  guardEmbeds(on: boolean): void {
+    this.connection.send({ type: 'guardEmbeds', on });
   }
 
   /** What is wrong in each of some lines of a plain text file, or (`at`) the problem under an offset of one of them. */

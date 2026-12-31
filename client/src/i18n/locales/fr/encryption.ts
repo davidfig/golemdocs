@@ -55,6 +55,7 @@ export const encryption: Partial<Messages> = {
   'encryption.decryptedDone': 'Déchiffré.',
   'encryption.failed': 'Impossible de terminer : {message}. Réessayez : ce qui est fait reste fait.',
   'encryption.changedElsewhere': '« {name} » a aussi été modifié sur un autre appareil, et ces modifications doivent d’abord être réunies avec les vôtres',
+  'encryption.versionUnreadable': 'Une version antérieure de « {name} » (« {version} ») ne peut pas être lue, le document est donc toujours chiffré. Supprimez cette version dans Fichier › Historique des versions, puis déchiffrez à nouveau le document.',
   'encryption.checkFailed': 'Golem Docs ne peut pas vérifier si vous avez déjà une clé, car votre compte est injoignable. Réessayez une fois en ligne.',
   'encryption.conflictLocked': 'Ce document a été chiffré sur un autre appareil. Déverrouillez vos documents chiffrés pour garder les modifications faites ici : d’ici là, elles restent dans ce navigateur.',
   'encryption.finishPending': 'Ce document se trouve dans un dossier chiffré mais n’est pas encore chiffré : il n’est envoyé qu’une fois chiffré, ce qui se fait pendant que vos documents chiffrés sont déverrouillés. D’ici là, ses modifications restent dans ce navigateur.',

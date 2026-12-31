@@ -55,6 +55,7 @@ export const encryption: Partial<Messages> = {
   'encryption.decryptedDone': '已解密。',
   'encryption.failed': '無法完成：{message}。請再試一次：已完成的部分會保留。',
   'encryption.changedElsewhere': '「{name}」在另一部裝置上也有變更，需要先將那些變更與你的變更合併',
+  'encryption.versionUnreadable': '無法讀取「{name}」的一個較早版本（「{version}」），因此該文件仍處於加密狀態。請在「檔案 › 版本記錄」中刪除該版本，然後重新解密文件。',
   'encryption.checkFailed': '無法連線到你的帳戶，因此 Golem Docs 無法確認你是否已有金鑰。請在連線後再試一次。',
   'encryption.conflictLocked': '此文件已在另一部裝置上加密。請解鎖你的加密文件，以保留在這裡所做的變更：在此之前，它們會保存在此瀏覽器中。',
   'encryption.finishPending': '此文件位於加密資料夾中，但尚未加密，因此在加密之前不會傳送；加密會在你的加密文件解鎖期間完成。在此之前，它的變更會保存在此瀏覽器中。',

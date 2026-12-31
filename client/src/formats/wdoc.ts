@@ -216,6 +216,16 @@ export async function writeWdoc(wdoc: Wdoc): Promise<Uint8Array> {
   return writeZip(entries);
 }
 
+/** The format a .wdoc is edited as, without reading the rest of it. */
+export async function wdocLens(bytes: Uint8Array): Promise<string | undefined> {
+  const manifest = await ZipArchive.read(bytes).entries.get('manifest.json')?.text();
+  if (!manifest) throw new Error(t('app.wdocNoManifest'));
+  return (JSON.parse(manifest) as WdocManifest | null)?.lens;
+}
+
+/** Written by a newer version of the app than this. */
+export class NewerWdoc extends Error {}
+
 export async function readWdoc(bytes: Uint8Array): Promise<Wdoc> {
   if (!isWdoc(bytes)) throw new Error(t('app.notWdoc'));
   const zip = ZipArchive.read(bytes);
@@ -231,7 +241,7 @@ export async function readWdoc(bytes: Uint8Array): Promise<Wdoc> {
   if (!manifestText) throw new Error(t('app.wdocNoManifest'));
   const manifest = JSON.parse(manifestText) as (WdocManifest & { lockedWrittenFrom?: unknown }) | null;
   if (typeof manifest?.version !== 'number' || manifest.version > WDOC_VERSION) {
-    throw new Error(t('app.wdocNewer'));
+    throw new NewerWdoc(t('app.wdocNewer'));
   }
   const extensions: Extensions = {};
   for (const ns of NAMESPACES) {

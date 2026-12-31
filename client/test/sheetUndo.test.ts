@@ -89,7 +89,7 @@ class Editor {
   }
 
   edit(sheet: number, op: EditOp): Changed {
-    const changed = this.history.apply(sheet, op);
+    const changed = this.history.apply(sheet, op, this.engine.filled());
     this.settle(op.kind, sheet, changed);
     return changed;
   }
@@ -121,7 +121,7 @@ class Editor {
     if (this.engine.sheetsChanged) this.engine = this.engine.afterSheets().engine;
     if (!ranges.length) return;
     this.engine.formulasChanged();
-    this.engine.recalculate([...ranges.map((r) => ({ sheet, ...r })), ...(cutFrom ? [{ sheet: cutFrom.sheet, ...cutFrom.range }] : [])]);
+    this.engine.recalculate([...ranges.map((r) => ({ sheet, ...r })), ...(cutFrom ? [{ sheet: cutFrom.sheet, ...cutFrom.range }] : [])], this.history.edited);
     calculateDataTables(this.book, this.engine);
   }
 
@@ -172,6 +172,8 @@ function everything(): Editor {
   e.book.names.push({ name: 'Amounts', formula: 'Data!$C$2:$C$5' }, { name: 'Twice', formula: 'SUM(Amounts)*2' });
   e.type(2, { B1: '=SUM(Data!C1:C3)', B2: '=SUM(Data!D2:G2)', B3: '=Data!C3', B4: '=SUM(Amounts)', B5: '=Twice', B6: '=SUM(Data:Other!C3)', B7: '=New!A1', B8: '=SHEETS()', B9: '=SHEET("Other")', C1: '=B1+1', C2: '=B2+1', C4: '=B4+B5', C6: '=B6+1', C7: '=IFERROR(B7,"none")', C8: '=B8+B9', D1: '=INDIRECT("Data!C3")', D2: '=D1+1' });
   e.type(0, { S1: '=SUM(C2:C3)', S2: '=S1*2', S3: '=SUBTOTAL(109,C2:C5)' });
+  // An array that fills cells, which are its own whatever is done around them.
+  e.type(0, { U1: '=SORT(C2:D5)', W1: '=SUM(U1:V4)' });
   return e;
 }
 

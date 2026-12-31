@@ -19,12 +19,13 @@ import type { AnySheet, DefinedName } from './model/workbook.ts';
 import { Worksheet, cellKey, keyCol, keyRow } from './model/worksheet.ts';
 import type { CellRange, Pane } from './model/worksheet.ts';
 import { expandStructured, fromFileFormula, toFileFormula } from './formula/fileNames.ts';
+import type { EditedCells, Spill } from './formula/engine.ts';
 import { shiftFormula } from './formula/shift.ts';
 import { deleteSheetText, moveCharts, moveSparklines, moveConditional, moveFilter, moveFormulas, moveLinks, moveNotes, moveScenarioCells, moveTables, moveValidations, moveNames, quoteSheet, renameText, rewriteAll, setPivotSources } from './formula/move.ts';
 import type { Move } from './formula/move.ts';
 import { look, restyle } from './format/styleChange.ts';
 import { fillRange } from './fill.ts';
-import { moveCells, pasteCells, pasteTarget } from './pasteCells.ts';
+import { moveCells, pasteCells, pasteTarget, spillsIn } from './pasteCells.ts';
 import { applyFilter } from './filter.ts';
 import { calculatedFormula, dataRows, newTable, tableFilter, withCalculated } from './tables.ts';
 import { newNote, withText } from './notes.ts';
@@ -102,6 +103,9 @@ interface Step {
   after: BookSnapshot;
   /** The cells it wrote, on its sheet and the one it cut from: what reads them is calculated again when it is undone. */
   changed: Pick<Changed, 'ranges' | 'cutFrom'>;
+  /** What of those lost or got contents, and the arrays that filled cells before it. */
+  edited: EditedCells;
+  spills: readonly Spill[];
 }
 
 export class History {
@@ -120,7 +124,12 @@ export class History {
     return this.redoStack.length > 0;
   }
 
-  apply(sheetIndex: number, op: EditOp): Changed {
+  /** What the last edit, undo or redo did to cells, for the recalculation after it. */
+  edited: EditedCells = { written: [] };
+
+  /** Makes an edit. `spills`: the arrays that fill cells before it (`Engine.filled`), whose cells undo gives back to them. */
+  apply(sheetIndex: number, op: EditOp, spills: readonly Spill[] = []): Changed {
+    this.edited = { written: [] };
     if (op.kind === 'columnWidth' && op.join !== undefined) return this.join(sheetIndex, op);
     const book = this.book;
     const sheet = book.sheets[sheetIndex];
@@ -132,7 +141,7 @@ export class History {
     if (formats(op)) onlyChanged(before.sheet, after.sheet);
     onlyMoved(before.formulas, after.formulas);
     const id = ++this.steps;
-    this.undoStack.push({ id, op, sheet: sheetIndex, before, after, changed: { ranges: changed.ranges.slice(), cutFrom: changed.cutFrom } });
+    this.undoStack.push({ id, op, sheet: sheetIndex, before, after, changed: { ranges: changed.ranges.slice(), cutFrom: changed.cutFrom }, edited: (this.edited = inColumns(editedCells(op, sheetIndex, changed), sheetIndex, before.sheet?.columns)), spills });
     changed.step = id;
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.redoStack = [];
@@ -180,6 +189,7 @@ export class History {
     this.lastSheet = step.sheet;
     this.lastKind = step.op.kind;
     restore(this.book, step.before);
+    this.edited = { ...step.edited, undone: step.spills };
     this.redoStack.push(step);
     return afterRestore(this.book, step);
   }
@@ -190,6 +200,7 @@ export class History {
     this.lastSheet = step.sheet;
     this.lastKind = step.op.kind;
     restore(this.book, step.after);
+    this.edited = step.edited;
     this.undoStack.push(step);
     return afterRestore(this.book, step);
   }
@@ -347,6 +358,117 @@ function columnsOf(op: EditOp): number[] | 'all' | 'cells' | null {
     default:
       return null;
   }
+}
+
+/**
+ * What an edit did to cells' contents, for whose they are (`EditedCells`). Every kind of edit is named, so that a new one has
+ * to say: one that writes and is not known to can have a formula take what it wrote.
+ */
+function editedCells(op: EditOp, sheet: number, { ranges, cutFrom }: Changed): EditedCells {
+  const none: EditedCells = { written: [] };
+  const wrote = (cells: CellRange[]): EditedCells => ({ written: cells.map((r) => ({ sheet, ...r })) });
+  switch (op.kind) {
+    case 'input':
+    case 'paste':
+    case 'replace':
+    case 'sort':
+    case 'merge':
+    case 'createTable':
+    case 'refreshPivots':
+    case 'pivotFields':
+    case 'pivotField':
+    case 'dataTable':
+    case 'showScenario':
+    case 'setCells':
+      return wrote(ranges);
+    case 'clear':
+      return op.what === 'formats' ? none : wrote(ranges);
+    case 'pasteCells':
+      return op.what === 'formats' ? none : wrote(ranges);
+    case 'moveCells':
+      return { written: [...wrote(ranges).written, ...(cutFrom ? [{ sheet: cutFrom.sheet, ...cutFrom.range }] : [])] };
+    case 'fill':
+      // Those filled from are only read.
+      return wrote(ranges.flatMap((r) => without(r, op.source)));
+    case 'link':
+      // Its text goes in the first cell.
+      return op.link && op.text !== undefined ? wrote([{ r0: op.range.r0, c0: op.range.c0, r1: op.range.r0, c1: op.range.c0 }]) : none;
+    case 'insertRows':
+    case 'deleteRows':
+      return { written: [], moved: { sheet, axis: 'row', at: op.at, n: op.kind === 'insertRows' ? op.count : -op.count } };
+    case 'insertColumns':
+    case 'deleteColumns':
+      return { written: [], moved: { sheet, axis: 'col', at: op.at, n: op.kind === 'insertColumns' ? op.count : -op.count } };
+    // Looks, sizes, and what lies over the cells or is about the sheet.
+    case 'format':
+    case 'unmerge':
+    case 'autoFilter':
+    case 'filter':
+    case 'group':
+    case 'collapse':
+    case 'outlineLevel':
+    case 'note':
+    case 'drawings':
+    case 'protect':
+    case 'scenarios':
+    case 'pageSetup':
+    case 'printArea':
+    case 'pageBreak':
+    case 'solverModel':
+    case 'addLive':
+    case 'stopLive':
+    case 'insertSparklines':
+    case 'clearSparklines':
+    case 'insertChart':
+    case 'chart':
+    case 'rowHeight':
+    case 'columnWidth':
+    case 'hideRows':
+    case 'hideColumns':
+    case 'freeze':
+    // Whole sheets: those there are keep their cells (a pivot table and a scenario summary go on one of their own).
+    case 'insertPivot':
+    case 'scenarioSummary':
+    case 'addSheet':
+    case 'deleteSheet':
+    case 'renameSheet':
+    case 'moveSheet':
+    case 'activeSheet':
+      return none;
+    default: {
+      const unnamed: never = op;
+      return unnamed;
+    }
+  }
+}
+
+/**
+ * What an edit wrote, in the columns its step keeps. In any other it wrote nothing (what it cleared was empty), and undo puts
+ * nothing back there: what an array has filled since stays the array's, to be emptied as it goes.
+ */
+function inColumns(edited: EditedCells, sheet: number, columns?: ReadonlyMap<number, unknown>): EditedCells {
+  if (!columns) return edited;
+  const last = Math.max(-1, ...columns.keys());
+  const written = edited.written.flatMap((box) => {
+    if (box.sheet !== sheet) return [box];
+    const out: typeof edited.written = [];
+    for (let c = box.c0; c <= Math.min(box.c1, last); c++) {
+      if (!columns.has(c)) continue;
+      const before = out[out.length - 1];
+      if (before?.c1 === c - 1) before.c1 = c;
+      else out.push({ ...box, c0: c, c1: c });
+    }
+    return out;
+  });
+  return { ...edited, written };
+}
+
+/** A range without the cells of another: what is left above, below and on either side. */
+function without(r: CellRange, out: CellRange): CellRange[] {
+  const [r0, r1, c0, c1] = [Math.max(r.r0, out.r0), Math.min(r.r1, out.r1), Math.max(r.c0, out.c0), Math.min(r.c1, out.c1)];
+  if (r0 > r1 || c0 > c1) return [r];
+  const left = [{ ...r, r1: r0 - 1 }, { ...r, r0: r1 + 1 }, { r0, r1, c0: r.c0, c1: c0 - 1 }, { r0, r1, c0: c1 + 1, c1: r.c1 }];
+  return left.filter((x) => x.r0 <= x.r1 && x.c0 <= x.c1);
 }
 
 const range = (a: number, b: number): number[] => Array.from({ length: b - a + 1 }, (_, i) => a + i);
@@ -964,10 +1086,16 @@ function sortRows(book: Workbook, sheet: Worksheet, op: Extract<EditOp, { kind: 
     }
     return a - b;
   });
+  // What arrays fill goes with none of the rows: each fills its cells again from where its formula comes to be.
+  const filled = new Set<number>();
+  for (const f of spillsIn(sheet, everything())) {
+    for (let row = Math.max(f.r0, first); row <= Math.min(f.r1, r.r1); row++) for (let c = Math.max(f.c0, r.c0); c <= Math.min(f.c1, r.c1); c++) if (row !== f.r0 || c !== f.c0) filled.add(cellKey(row, c));
+  }
   for (let c = r.c0; c <= r.c1; c++) {
     const column = grid.columns[c];
     if (!column) continue;
     const cells = rows.map((row) => {
+      if (filled.has(cellKey(row, c))) return { kind: Kind.Empty, value: 0, style: sheet.styleAt(row, c), formula: null };
       const run = column.formulaAt(row);
       return { kind: column.kind(row), value: column.value(row), style: sheet.styleAt(row, c), formula: run ? { run, text: row === run.originRow && c === run.originCol ? run.text : shiftFormula(run.text, row - run.originRow, c - run.originCol) } : null };
     });
@@ -986,7 +1114,7 @@ function sortRows(book: Workbook, sheet: Worksheet, op: Extract<EditOp, { kind: 
       else column.set(target, cell.kind, cell.value, cell.style);
       if (cell.formula) {
         const { run, text } = cell.formula;
-        kept.push({ ...run, text: shiftFormula(text, target - source, 0), first: target, last: target, originRow: target, originCol: c, kind: run.kind === 'shared' ? 'normal' : run.kind, shared: -1 });
+        kept.push({ ...run, text: shiftFormula(text, target - source, 0), first: target, last: target, originRow: target, originCol: c, kind: run.kind === 'shared' || run.dynamic ? 'normal' : run.kind, shared: -1, ...(run.dynamic && { ref: undefined }) });
       }
     });
     column.formulas = kept.sort((a, b) => a.first - b.first);

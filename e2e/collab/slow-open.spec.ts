@@ -5,6 +5,7 @@
 import type { Browser, Page } from '@playwright/test';
 import { test, expect, App } from '../fixtures';
 import { accountBytes, cloudDocs, makeDocx, newPerson, others, shareWith, uploadDoc, unzip, roomOf, type Person } from './helpers';
+import { buildZip } from '../files/helpers';
 import { fileRow, openTimed, slowPerson, SlowNetwork } from './slowNetwork';
 import { CLIENT_ORIGIN } from '../ports.ts';
 
@@ -422,6 +423,264 @@ test('a text file typed in and saved here before its room answers: what was type
   await other.close();
 });
 
+for (const what of ['deleted', 'moved'] as const)
+  test(`a line ${what} in a text file before its room answers is in Version History, and the person is told`, async ({ browser }) => {
+    const { page, app } = me;
+    const id = await openedBefore('Target.txt', Buffer.from('one\ntwo\nthree\n'));
+    const other = await onAnotherDevice(browser, id);
+    slow.ws = 'stall';
+    // What is changed here doesn't get to the account before the room answers.
+    let send = () => {};
+    const held = new Promise<void>((resolve) => (send = resolve));
+    await page.route(new RegExp(`/api/documents/${id}`), async (route) => {
+      if (route.request().method() !== 'GET') await held;
+      await route.fallback();
+    });
+    await openTimed(page, 'Target.txt', 4000);
+    await app.press('ControlOrMeta+Home');
+    await app.press('Shift+ArrowDown');
+    await app.press('ControlOrMeta+x');
+    await expect.poll(() => app.text()).toBe('two\nthree\n');
+    if (what === 'moved') {
+      await app.press('ControlOrMeta+End');
+      await app.press('ControlOrMeta+v');
+      await expect.poll(() => app.text()).toBe('two\nthree\none\n');
+    }
+    await other.app.press('ControlOrMeta+End');
+    await other.app.type('Theirs.');
+    slow.fast();
+    await expect.poll(() => app.text(), { timeout: 30_000 }).toBe('one\ntwo\nthree\nTheirs.');
+    await expect.poll(() => versionNames(page)).toContain('Replaced by a newer version');
+    await expect(page.getByText(/had a newer version, changed in the same place/).first()).toBeVisible();
+    send();
+    await page.waitForTimeout(3000);
+    expect(await names()).toEqual(['Elsewhere.md', 'Target.txt']);
+    expect(await other.app.text()).toBe('one\ntwo\nthree\nTheirs.');
+    await other.close();
+  });
+
+for (const how of ['sent', 'sent, the answer still to come', 'sent, in a file too big to keep the version sent'] as const)
+  test(`a deletion undone in a text file before its room answers, once it had been ${how}, is in Version History`, async ({ browser }) => {
+    const { page, app } = me;
+    const rest = how.includes('too big') ? `${'A line of a long file, like the others.\n'.repeat(60_000)}` : '';
+    const id = (await uploadDoc(page, 'Target.txt', Buffer.from(`one\ntwo\n${rest}three\n`))).id;
+    slow.ws = 'stall';
+    // The deletion gets to the account (its answer may not come back); undoing it doesn't.
+    let hold: 'nothing' | 'answers' | 'all' = how.includes('answer') ? 'answers' : 'nothing';
+    await page.route(new RegExp(`/api/documents/${id}`), async (route) => {
+      if (route.request().method() === 'GET' || hold === 'nothing') return route.fallback();
+      if (hold === 'answers') await route.fetch();
+    });
+    await page.goto(`/?doc=cloud:${id}`);
+    await app.ready();
+    await expect.poll(async () => (await app.text())?.startsWith('one\ntwo\n')).toBe(true);
+    await app.press('ControlOrMeta+Home');
+    await app.press('Shift+ArrowDown');
+    await app.press('ControlOrMeta+x');
+    await expect.poll(async () => (await app.text())?.startsWith('two\n')).toBe(true);
+    await expect.poll(async () => (await accountBytes(page, id)).toString().startsWith('two\n'), { timeout: 20_000 }).toBe(true);
+    const other = await onAnotherDevice(browser, id);
+    await expect.poll(async () => (await other.app.text())?.startsWith('two\n'), { timeout: 15_000 }).toBe(true);
+    hold = 'all';
+    await app.press('ControlOrMeta+z');
+    await expect.poll(async () => (await app.text())?.startsWith('one\ntwo\n')).toBe(true);
+    await other.app.press('ControlOrMeta+End');
+    await other.app.type('Theirs.');
+    slow.fast();
+    await expect.poll(async () => (await app.text()) === `two\n${rest}three\nTheirs.`, { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => versionNames(page)).toContain('Replaced by a newer version');
+    await expect(page.getByText(/had a newer version, changed in the same place/).first()).toBeVisible();
+    await other.close();
+  });
+
+test('a deletion undone in a document before its room answers, once it had been sent, is undone for the others too', async ({ browser }) => {
+  const { page, app } = me;
+  const id = (await uploadDoc(page, 'Target.docx', await makeDocx(browser, ['First line.', 'Middle line.', 'Last line.']))).id;
+  slow.ws = 'stall';
+  let hold = false;
+  await page.route(new RegExp(`/api/documents/${id}`), async (route) => {
+    if (route.request().method() === 'GET' || !hold) await route.fallback();
+  });
+  await page.goto(`/?doc=cloud:${id}`);
+  await app.ready();
+  await app.press('ControlOrMeta+Home');
+  await app.press('Shift+ArrowDown');
+  await app.press('Delete');
+  await expect.poll(() => app.text()).not.toContain('First line.');
+  await expect.poll(() => accountText(id), { timeout: 20_000 }).not.toContain('First line.');
+  const other = await onAnotherDevice(browser, id);
+  await expect.poll(() => other.app.text(), { timeout: 15_000 }).not.toContain('First line.');
+  hold = true;
+  await app.press('ControlOrMeta+z');
+  await expect.poll(() => app.text()).toContain('First line.');
+  await other.app.press('ControlOrMeta+End');
+  await other.app.type(' Theirs.');
+  slow.fast();
+  for (const one of [app, other.app]) {
+    await expect.poll(() => one.text(), { timeout: 30_000 }).toContain('Last line. Theirs.');
+    await expect.poll(() => one.text(), { timeout: 10_000 }).toContain('First line.');
+  }
+  await other.close();
+});
+
+test('a paragraph typed and sent before the room answers, and more typed since, is there once for everyone', async ({ browser }) => {
+  const { page, app } = me;
+  const id = (await uploadDoc(page, 'Target.docx', await makeDocx(browser, ['First.', 'Second.', 'Third.', 'Fourth.']))).id;
+  slow.ws = 'stall';
+  let hold = false;
+  await page.route(new RegExp(`/api/documents/${id}`), async (route) => {
+    if (route.request().method() === 'GET' || !hold) await route.fallback();
+  });
+  await page.goto(`/?doc=cloud:${id}`);
+  await app.ready();
+  await app.press('ControlOrMeta+Home');
+  await app.press('End');
+  await app.press('Enter');
+  await app.type('Added.');
+  await expect.poll(() => accountText(id), { timeout: 20_000 }).toContain('Added.');
+  hold = true;
+  const other = await onAnotherDevice(browser, id);
+  await expect.poll(() => other.app.text(), { timeout: 15_000 }).toContain('Added.');
+  await app.press('ControlOrMeta+End');
+  await app.type(' More.');
+  await other.app.press('ControlOrMeta+Home');
+  await other.app.press('ArrowDown');
+  await other.app.press('ArrowDown');
+  await other.app.press('End');
+  await other.app.type(' Theirs.');
+  await expect.poll(() => other.app.text()).toContain('Second. Theirs.');
+  slow.fast();
+  for (const one of [app, other.app]) await expect.poll(async () => (await one.text())?.split(/\n+/).filter(Boolean), { timeout: 30_000 }).toEqual(['First.', 'Added.', 'Second. Theirs.', 'Third.', 'Fourth. More.']);
+  await other.close();
+});
+
+for (const kind of ['docx', 'txt'])
+  test(`edits made offline before in a .${kind} since a version not known here, tried again before the room answers, are a conflicted copy`, async ({ browser }) => {
+    const { page, app } = me;
+    const id = await openedBefore(`Target.${kind}`, kind === 'docx' ? await makeDocx(browser, ['First.', 'Last.']) : Buffer.from('First.\nLast.\n'));
+    slow.http = slow.ws = 'stall';
+    await openTimed(page, `Target.${kind}`, 4000);
+    await app.press('ControlOrMeta+Home');
+    await app.type('Offline. ');
+    await page.waitForTimeout(2500);
+    await openTimed(page, 'Elsewhere.md', 4000);
+    // As it is after a document was edited together (`resumeAfterRoom`): it goes on from a version the account has, which isn't kept here.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const open = indexedDB.open('word');
+          open.onsuccess = () => {
+            const tx = open.result.transaction('bases', 'readwrite');
+            tx.objectStore('bases').clear();
+            tx.oncomplete = () => {
+              open.result.close();
+              resolve();
+            };
+          };
+        }),
+    );
+    const other = await onAnotherDevice(browser, id);
+    await other.app.press('ControlOrMeta+End');
+    await other.app.type('Theirs.');
+    // The account answers, but nothing sent gets there; the room answers only after that was tried.
+    let tried = 0;
+    await page.route(new RegExp(`/api/documents/${id}`), async (route) => {
+      if (route.request().method() === 'GET') return route.fallback();
+      if (new URL(route.request().url()).pathname.endsWith(id)) tried++; // (not its thumbnail)
+      await route.abort();
+    });
+    slow.http = 0;
+    slow.release();
+    await openTimed(page, `Target.${kind}`, 15_000);
+    await expect.poll(() => tried, { timeout: 40_000 }).toBeGreaterThan(0);
+    slow.fast();
+    await expect.poll(() => app.text(), { timeout: 30_000 }).toContain('Theirs.');
+    // (Here at once; it goes to the account when sending is next tried.)
+    await openTimed(page, `Target (conflicted copy).${kind}`, 15_000);
+    await expect.poll(() => app.text()).toContain('Offline. First.');
+    await other.close();
+  });
+
+test('what is typed in a big document (2 MB or more) before its room answers is merged with what the others have', async ({ browser }) => {
+  const { page, app } = me;
+  // Letters that hardly compress, as photos don't.
+  const word = () => Math.random().toString(36).slice(2, 10);
+  const long = Array.from({ length: 200 }, () => `<w:p><w:r><w:t>${Array.from({ length: 2200 }, word).join(' ')}</w:t></w:r></w:p>`).join('');
+  const parts = unzip(await makeDocx(browser, ['First line.', 'Last line.']));
+  const xml = parts['word/document.xml']!.toString();
+  const second = xml.indexOf('<w:p', xml.indexOf('</w:p>'));
+  parts['word/document.xml'] = Buffer.from(xml.slice(0, second) + long + xml.slice(second));
+  const bytes = buildZip(Object.entries(parts).map(([name, data]) => ({ name, data })));
+  expect(bytes.length).toBeGreaterThan(2 * 1024 * 1024);
+  const id = await openedBefore('Target.docx', bytes);
+  const other = await onAnotherDevice(browser, id);
+  await other.app.press('ControlOrMeta+End');
+  slow.ws = 'stall';
+  await openTimed(page, 'Target.docx', 30_000);
+  await app.press('ControlOrMeta+Home');
+  await app.type('Typed early. ');
+  await page.waitForTimeout(3000); // kept here, and perhaps on its way
+  slow.fast();
+  await expect.poll(async () => (await other.app.text())?.startsWith('Typed early. First line.'), { timeout: 60_000 }).toBe(true);
+  expect((await app.text())?.startsWith('Typed early. First line.')).toBe(true);
+  expect(await versionNames(page)).not.toContain('Replaced by a newer version');
+  await other.close();
+});
+
+for (const where of ['elsewhere', 'in the same place', 'when no merge can be tried'] as const)
+  test(`someone else’s document: what is typed and sent before its room answers, the others changing it ${where}, ${{ elsewhere: 'is merged', 'in the same place': 'gives way, and the person is told', 'when no merge can be tried': 'is a copy of one’s own' }[where]}`, async ({ browser }) => {
+    const owner = await newPerson(browser, 'owner');
+    await owner.page.goto('/?doc=welcome');
+    await owner.app.ready();
+    const { id } = await uploadDoc(owner.page, 'Theirs.docx', await makeDocx(browser, ['First line.', 'Middle line.', 'Last line.']));
+    await shareWith(owner.page, id, me.email, 'editor');
+    await owner.page.goto(`/?doc=cloud:${id}`);
+    await owner.app.ready();
+    await expect.poll(async () => ((await roomOf(owner.page)) as { mode?: string } | null)?.mode ?? null, { timeout: 15_000 }).toBe('solo');
+    const { page, app } = me;
+    await page.goto('/?doc=welcome');
+    await app.ready();
+    slow.ws = 'stall';
+    let tried = 0;
+    await page.route(new RegExp(`/api/documents/${id}`), async (route) => {
+      if (route.request().method() === 'GET') return route.fallback();
+      if (new URL(route.request().url()).pathname.endsWith(id)) tried++; // (not its thumbnail)
+      await route.abort();
+    });
+    if (where === 'when no merge can be tried') await page.route(/\/src\/formats\/merge\.ts/, (route) => route.abort());
+    await page.goto(`/?doc=shared:${id}`);
+    await app.ready();
+    await app.press('ControlOrMeta+End');
+    // (The page stops waiting for the room's answer after 20 s.)
+    for (let i = 1; i <= (where === 'elsewhere' ? 5 : 1); i++) {
+      await app.type(` Early ${i}.`);
+      await expect.poll(() => tried, { timeout: 15_000 }).toBeGreaterThanOrEqual(i);
+    }
+    await owner.app.press(where === 'elsewhere' ? 'ControlOrMeta+Home' : 'ControlOrMeta+End');
+    await owner.app.type(' Owner. ');
+    await expect.poll(() => owner.app.text()).toContain('Owner.');
+    slow.fast();
+    await expect.poll(() => app.text(), { timeout: 30_000 }).toContain('Owner.');
+    if (where === 'elsewhere') {
+      await expect.poll(() => owner.app.text(), { timeout: 30_000 }).toContain('Last line. Early 1. Early 2.');
+      await expect.poll(() => owner.app.text()).toContain('Early 5.');
+      expect((await names()).filter((n) => n.includes('conflicted copy'))).toEqual([]);
+    } else if (where === 'in the same place') {
+      await expect(page.getByText(/was being edited by someone else in the same place/).first()).toBeVisible();
+      await page.waitForTimeout(3000);
+      expect(await app.text()).not.toContain('Early');
+      expect(await owner.app.text()).not.toContain('Early');
+      expect((await names()).filter((n) => n.includes('conflicted copy'))).toEqual([]);
+    } else {
+      // There is no Version History of it here: a copy of one's own.
+      await expect.poll(async () => (await names()).filter((n) => n.includes('conflicted copy')).length, { timeout: 30_000 }).toBe(1);
+      const copy = (await cloudDocs(page)).find((d) => d.name.includes('conflicted copy'))!;
+      expect(await accountText(copy.id)).toContain('Last line. Early 1.');
+      expect(await owner.app.text()).not.toContain('Early');
+    }
+    await owner.context.close();
+  });
+
 test('edits made offline before, in the place the others changed, are a conflicted copy and not given up', async ({ browser }) => {
   const { page, app } = me;
   const id = await openedBefore('Target.docx', await makeDocx(browser, ['Only line.']));
@@ -518,6 +777,34 @@ for (const late of [false, true])
     expect(await names()).toEqual(['Elsewhere.md', 'Target.docx']);
     await other.close();
   });
+
+test('someone else’s text file, which they have open and don’t change: what is typed before its room answers is a copy of one’s own', async ({ browser }) => {
+  const owner = await newPerson(browser, 'owner');
+  await owner.page.goto('/?doc=welcome');
+  await owner.app.ready();
+  const { id } = await uploadDoc(owner.page, 'Theirs.txt', Buffer.from('one\ntwo\nthree\n'));
+  await shareWith(owner.page, id, me.email, 'editor');
+  await owner.page.goto(`/?doc=cloud:${id}`);
+  await owner.app.ready();
+  await expect.poll(async () => ((await roomOf(owner.page)) as { mode?: string } | null)?.mode ?? null, { timeout: 15_000 }).toBe('solo');
+  const { page, app } = me;
+  await page.goto('/?doc=welcome');
+  await app.ready();
+  slow.ws = 'stall';
+  await page.goto(`/?doc=shared:${id}`);
+  await app.ready();
+  await expect.poll(() => app.text()).toBe('one\ntwo\nthree\n');
+  await app.press('ControlOrMeta+Home');
+  await app.type('Mine ');
+  await expect.poll(() => app.text()).toBe('Mine one\ntwo\nthree\n');
+  slow.fast();
+  await expect.poll(() => app.text(), { timeout: 30_000 }).toBe('one\ntwo\nthree\n');
+  await expect.poll(async () => (await names()).filter((n) => n.includes('conflicted copy')).length, { timeout: 30_000 }).toBe(1);
+  const copy = (await cloudDocs(page)).find((d) => d.name.includes('conflicted copy'))!;
+  expect((await accountBytes(page, copy.id)).toString()).toBe('Mine one\ntwo\nthree\n');
+  expect(await page.getByText(/in the same place/).count()).toBe(0);
+  await owner.context.close();
+});
 
 test('someone else’s document: what is typed before its room answers gets there without another download', async ({ browser }) => {
   const owner = await newPerson(browser, 'owner');

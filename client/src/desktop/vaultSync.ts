@@ -1496,7 +1496,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
       }
       const inAccount = new Set(folderPaths(after.folders.filter((f) => !removed.has(f.id))).values());
       for (const path of stillGone) if (!inAccount.has(path)) stillGone.delete(path);
-      if (diskFolders) mirrored = await mirrorFolders(new Set(state.folders ?? []), onDisk, inAccount, stillGone);
+      if (diskFolders) mirrored = await mirrorFolders(new Set(state.folders ?? []), onDisk, inAccount, stillGone, after.encryptedPaths ?? []);
     } catch {
       /* the account could not be listed: try again next time */
     }
@@ -1508,7 +1508,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
    * sync, so a folder only one side has now was either made there (and is made on the other side) or removed from the other
    * (and is removed here too, if nothing is left in it).
    */
-  async function mirrorFolders(remembered: ReadonlySet<string>, onDisk: ReadonlySet<string>, inAccount: Set<string>, stillGone: ReadonlySet<string>): Promise<string[]> {
+  async function mirrorFolders(remembered: ReadonlySet<string>, onDisk: ReadonlySet<string>, inAccount: Set<string>, stillGone: ReadonlySet<string>, hidden: readonly string[]): Promise<string[]> {
     const depth = (path: string) => path.split('/').length;
     for (const path of [...remembered].filter((p) => onDisk.has(p) && !inAccount.has(p)).sort((a, b) => depth(b) - depth(a))) {
       await attempt({ kind: 'removeLocalFolder', path });
@@ -1516,7 +1516,8 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
     // A name the account would spell differently (`a:b` is `a_b` there) would be made again on every sync: such a folder is left out.
     const spelledAlike = (path: string) => path.split('/').every((name) => safeName(name) === name);
     // Nor is a folder where an encrypted folder would be, or was: it is the one the vault had before it was encrypted (its files are gone).
-    const encrypted = (path: string) => holding.has(path) || within(`${path}/`, guardedPaths, key);
+    // Nor inside one that is hidden by now (`hidden`): locked since this sync began, its folders would be made ordinary ones, by readable names.
+    const encrypted = (path: string) => holding.has(path) || within(`${path}/`, [...guardedPaths, ...hidden], key);
     for (const path of [...onDisk].filter((p) => !remembered.has(p) && !inAccount.has(p) && spelledAlike(p) && !encrypted(p)).sort((a, b) => depth(a) - depth(b))) {
       if (await attempt({ kind: 'makeFolder', path, where: 'cloud' })) inAccount.add(path);
     }

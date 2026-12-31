@@ -55,6 +55,7 @@ export const encryption: Partial<Messages> = {
   'encryption.decryptedDone': 'Entschlüsselt.',
   'encryption.failed': 'Das konnte nicht abgeschlossen werden: {message}. Versuche es erneut: Was erledigt ist, bleibt erledigt.',
   'encryption.changedElsewhere': '„{name}“ wurde auch auf einem anderen Gerät geändert, und diese Änderungen müssen erst mit deinen zusammengeführt werden',
+  'encryption.versionUnreadable': 'Eine frühere Version von „{name}“ („{version}“) kann nicht gelesen werden, deshalb ist das Dokument noch verschlüsselt. Lösche diese Version unter „Datei › Versionsverlauf“ und entschlüssele das Dokument dann erneut.',
   'encryption.checkFailed': 'Golem Docs kann nicht prüfen, ob du schon einen Schlüssel hast, weil dein Konto nicht erreichbar ist. Versuche es erneut, wenn du online bist.',
   'encryption.conflictLocked': 'Dieses Dokument wurde auf einem anderen Gerät verschlüsselt. Entsperre deine verschlüsselten Dokumente, um die hier gemachten Änderungen zu behalten: Bis dahin bleiben sie in diesem Browser.',
   'encryption.finishPending': 'Dieses Dokument liegt in einem verschlüsselten Ordner, ist aber noch nicht verschlüsselt. Es wird erst gesendet, wenn es verschlüsselt ist, was geschieht, während deine verschlüsselten Dokumente entsperrt sind. Bis dahin bleiben seine Änderungen in diesem Browser.',

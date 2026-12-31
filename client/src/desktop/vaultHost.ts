@@ -3,12 +3,11 @@
 
 import { createDocument, createInSharedFolder, deleteDocuments, deleteSharedDocument, deleteSharedSubfolder, listDocuments, listFolders, listSharedFolders, moveDocuments, putFolders, putSharedSubfolder, removeFolders, renameCloudDocument, saveCloudVersion, saveDocument, setSharedFolderLabel, sharedFolderTree, throwIfFailed } from '../cloud.ts';
 import type { Folder } from '../folders.ts';
-import { conflictCopyName, downloadOnce, keepSyncedCopy } from '../library.ts';
+import { conflictCopyName, downloadOnce, keepSyncedCopy, readableCopies } from '../library.ts';
 import type { DesktopBridge } from './bridge.ts';
-import { safeName } from './vaultPlan.ts';
 import { guestCloud } from './vaultGuest.ts';
-import { openNames, withoutEncrypted } from './vaultEncrypted.ts';
-import { decryptedInVault, documentInVault, newKey, openSealedFile, openSealedName, rememberInVault, sealFileWith, sealNameWith } from '../encryption/session.ts';
+import { EncryptedFolders, folderNamed, openNames, refuseHidden, withoutEncrypted } from './vaultEncrypted.ts';
+import { decryptedInVault, documentInVault, newKey, noteFolder, openSealedFile, openSealedName, rememberInVault, sealFileWith, sealNameWith } from '../encryption/session.ts';
 import { encryptAccountDocument } from '../encryption/convert.ts';
 import type { CloudDocument } from '../cloud.ts';
 import type { SharedApi } from './vaultShared.ts';
@@ -39,23 +38,33 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
    */
   const sealedKeys = new Map<string, string>();
   /** The encrypted folders, from the last listing: a document or folder the vault makes in one is encrypted (docs/encrypted-folders.md). */
-  const sealedFolders = new Set<string>();
+  const sealedFolders = new EncryptedFolders();
+  /** Where the encrypted folders are that the last listing left out. */
+  let hidden: string[] = [];
   // A copy of the bytes: the converter takes the ones it is given to its own thread.
   const kept = (cloud: { id: string; name: string; updatedAt: number }, bytes: Uint8Array) => keep(cloud, bytes.slice()).catch(() => {});
 
   async function folderFor(directory: string[]): Promise<string | undefined> {
     let parent: string | null = null;
-    for (const part of directory) {
+    for (const [i, part] of directory.entries()) {
       const parentId: string | null = parent;
-      let found: Folder | undefined = folders.find((f) => (f.parentId ?? null) === parentId && safeName(f.name) === part);
+      let found: Folder | undefined = folderNamed(folders, parentId, part, (id) => sealedFolders.has(id));
       if (!found) {
+        refuseHidden(directory.slice(0, i + 1), hidden);
         const made: Folder = { id: crypto.randomUUID(), name: part, parentId, createdAt: Date.now(), updatedAt: Date.now() };
-        // Inside an encrypted folder (decrypted into the vault), a folder is encrypted too, with its own key; its name goes sealed (cloud.ts).
-        const sealed = parentId !== null && sealedFolders.has(parentId) ? { encrypted: true, wrappedKey: await newKey() } : {};
-        throwIfFailed(await putFolders([{ id: made.id, name: part, parentId, ...sealed }]));
-        if (sealed.encrypted) sealedFolders.add(made.id);
-        folders = [...folders, made];
-        found = made;
+        // Inside an encrypted folder (decrypted into the vault), a folder is encrypted too, with its own key, its name sealed (here: cloud.ts
+        // seals it only in a folder the session knows, which one just made is not until the library lists it).
+        if (sealedFolders.has(parentId)) {
+          const wrappedKey = await newKey();
+          throwIfFailed(await putFolders([{ id: made.id, name: await sealNameWith(wrappedKey, part), parentId, encrypted: true, wrappedKey }]));
+          noteFolder({ id: made.id, parentId, encrypted: true, wrappedKey });
+          sealedFolders.add(made.id);
+          found = { ...made, encrypted: true, wrappedKey };
+        } else {
+          throwIfFailed(await putFolders([{ id: made.id, name: part, parentId }]));
+          found = made;
+        }
+        folders = [...folders, found];
       }
       parent = found.id;
     }
@@ -67,7 +76,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
     let found: Folder | undefined;
     for (const part of directory) {
       const parentId = found?.id ?? null;
-      found = folders.find((f) => (f.parentId ?? null) === parentId && safeName(f.name) === part);
+      found = folderNamed(folders, parentId, part, (id) => sealedFolders.has(id));
       if (!found) return undefined;
     }
     return found;
@@ -81,6 +90,8 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       sealedKeys.set(doc.id, key);
       return { id: doc.id, updatedAt: doc.updatedAt };
     }
+    // (Made of what the account had, it may hold what a note showed of a document encrypted since.)
+    bytes = (await readableCopies.toSend({ name }, async () => bytes, true)) ?? bytes;
     const doc = await createDocument(name, bytes, folderId);
     listed.set(doc.id, { name: doc.name, updatedAt: doc.updatedAt });
     await kept({ id: doc.id, name: doc.name, updatedAt: doc.updatedAt }, bytes);
@@ -89,6 +100,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
 
   return {
     async list() {
+      const foldersListed = sealedFolders.listing();
       const [all, every] = await Promise.all([listDocuments(), listFolders()]);
       // Encrypted documents and folders are never in the vault: their files would be decrypted on disk, outliving the session
       // (vaultEncrypted.ts, docs/encrypted-folders.md).
@@ -99,10 +111,10 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       folders = await openNames(shown.folders);
       listed.clear();
       sealedKeys.clear();
-      sealedFolders.clear();
+      hidden = shown.encryptedPaths;
       for (const doc of docs) listed.set(doc.id, { name: doc.name, updatedAt: doc.updatedAt });
       for (const doc of all) if (doc.encrypted && doc.wrappedKey) sealedKeys.set(doc.id, doc.wrappedKey);
-      for (const folder of every) if (folder.encrypted) sealedFolders.add(folder.id);
+      foldersListed(every);
       accountDocs.clear();
       for (const doc of all) accountDocs.set(doc.id, doc);
       return { docs, folders, encrypted: shown.encrypted, notes: shown.notes, encryptedPaths: shown.encryptedPaths, decryptedPaths: shown.decryptedPaths, tops: shown.tops };
@@ -120,7 +132,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
     async replace(id, given, expected) {
       // An encrypted document's file goes sealed (the server refuses anything else); while it is locked, this fails and is tried later.
       const key = sealedKeys.get(id);
-      const bytes = key ? await sealFileWith(key, given) : given;
+      const bytes = key ? await sealFileWith(key, given) : ((await readableCopies.toSend({ cloudId: id, name: listed.get(id)?.name ?? '' }, async () => given, true)) ?? given);
       const { updatedAt } = await saveDocument(id, bytes, undefined, expected);
       if (key) return { updatedAt };
       const name = listed.get(id)?.name;
@@ -132,7 +144,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
     },
     async create(directory, name, given) {
       const folderId = await folderFor(directory);
-      return make(folderId, name, given, !!folderId && sealedFolders.has(folderId));
+      return make(folderId, name, given, sealedFolders.has(folderId));
     },
     createIn: (folderId, name, given) => make(folderId, name, given, true),
     async createCopy(id, given) {
@@ -149,9 +161,9 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       // An ordinary document moved into an encrypted folder (decrypted into the vault) is encrypted first, file, name and versions, as
       // Encrypt… does: an encrypted folder takes only encrypted documents. One moved out stays encrypted (encryption/session.ts).
       let key = sealedKeys.get(id);
-      const converted = !key && to !== null && sealedFolders.has(to);
+      const converted = !key && sealedFolders.has(to);
       const doc = accountDocs.get(id);
-      if (!key && to !== null && sealedFolders.has(to) && doc) {
+      if (!key && sealedFolders.has(to) && doc) {
         key = await encryptAccountDocument(doc, owner);
         sealedKeys.set(id, key);
       }
@@ -177,7 +189,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       // An encrypted folder (decrypted into the vault), or a move into one, goes document by document: those are sealed on the way.
       if (!folder || !to.length || folderAt(to) || sealedFolders.has(folder.id)) return false;
       const parentId = (await folderFor(to.slice(0, -1))) ?? null;
-      if (parentId !== null && sealedFolders.has(parentId)) return false;
+      if (sealedFolders.has(parentId)) return false;
       const name = to[to.length - 1];
       // The same folder, renamed and/or under a new parent: its id, and so its shares and links, stay (server/src/folders.ts).
       throwIfFailed(await putFolders([{ id: folder.id, name, parentId }]));

@@ -95,6 +95,11 @@ export class TextEditor {
     return this.view?.selectedText ?? null;
   }
 
+  /** The file as it was opened, exactly as it came; null for one made here, or a room's. */
+  get original(): Uint8Array | null {
+    return this.view?.original ?? null;
+  }
+
   snapshot(): Uint8Array | null {
     return this.view?.snapshot() ?? null;
   }

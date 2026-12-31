@@ -952,7 +952,18 @@ calculated here, which Excel opens and recalculates to the same values).
   a typed formula that does not parse (`refusesFormula`), as Excel does, and keeps the cell open.
 - *Spills*: a dynamic formula's array fills the cells to its right and below unless one holds something (`#SPILL!`); the
   engine remembers which cells each spill filled, takes them back when it shrinks or is blocked, and recalculates it when a
-  cell in its range is typed into or cleared. A spilled formula is kept as the file keeps one (an array formula over its
+  cell in its range is typed into or cleared. Which cells are still a spill's after an edit is told by what the edit did to
+  their contents (`History.edited`, `EditedCells`), never by which cells are calculated again: a look, a note or a size takes
+  none from it, inserted and deleted rows and columns take it along, and undo gives it back those it had before the edit
+  (`Engine.filled`, kept with the step). Only columns the step keeps count as written: undo puts nothing back in others. A blocked formula's range in the file is its own cell. In a file a version before
+  0.71.3 saved, values in a blocked formula's way that are the very ones it would put there are its own (`leftovers`): those
+  versions blocked a formula with them after a format or an undo. They also went on giving a formula come down to one value
+  the range it had filled: such a range is given up when the file opens (`settleRanges`), never emptied. An array counts as a change, for
+  what reads its cells, only when a cell comes out otherwise (after an undo, always once:
+  its cells may have been put back already). A spill whose formula is gone is emptied while formulas are
+  indexed, before the first pass, so its cells are noted apart (`emptied`). A sort takes no spilled cells along: each formula fills its
+  own again where it comes to be. `editedCells` (`edit.ts`) names every kind of edit, so a new one has to say what it
+  writes. A spilled formula is kept as the file keeps one (an array formula over its
   range, `cm="1"`), and the writer adds `xl/metadata.xml` (the dynamic-array cell metadata) when a workbook has none.
   Formulas typed here are dynamic (as in Excel 365); formulas from a file without `cm` keep legacy implicit intersection.
 - *Moving references* (`move.ts`): an insert or delete moves every reference to the sheet in every formula and defined

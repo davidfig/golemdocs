@@ -123,6 +123,14 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 - **Never a readable document from an encrypted folder's path:** a file under an encrypted folder that isn't decrypted into the vault is
   left out of the plan, so it is never uploaded as an ordinary document; one made there after the last sync is taken in, encrypted, the
   next time the folder is decrypted into the vault.
+- **Nor a readable folder.** A sync goes on when `putAway` stops waiting for it, so the folder can be locked, or stopped, in the middle of one. The
+  folders of the vault that the account doesn't have are compared with a listing taken at the end of the sync, by which the folder is hidden:
+  nothing is made of a folder inside one that is (`mirrorFolders`, `encryptedPaths`). Both hosts' `folderFor` refuse as well: they never make a folder where
+  a hidden encrypted one is (`refuseHidden`, `desktop/vaultEncrypted.ts`), and one in an encrypted folder, by the listing or by what the session has
+  learned since (`EncryptedFolders`), is encrypted or, without the key, not made. It stays in the vault, and is made the next time the folder is
+  decrypted into it. Up to 0.71.2 such folders became ordinary ones in an ordinary folder of the same name beside the encrypted one, their names
+  readable in the account. Unlocking doesn't change those, as nothing tells them from folders the person made: they can be deleted (or encrypted) by
+  hand. With both there, the vault's files go into the encrypted one (`folderNamed`).
 - **Signing out and Clear Local Data** end it first, as Lock does (`vaultBeforeLeaving`, `main.ts`), while the session, the key and the vault's memory are
   still here; only then is the account signed out of. If that fails, the folders are decrypted into the vault again.
   - **Files that must stay** (they couldn't be saved or removed, the vault doesn't sync them, or they are held) are never deleted. They are named
@@ -209,9 +217,11 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   no readable save, only `?encrypt=`; anything created in or moved into an encrypted
   folder must be encrypted (a document with its key; a folder with a sealed name and key). It never reads either.
 - **Converting** a document is a save with `?encrypt=<wrappedKey>` (sealed bytes and name) or `?decrypt=1` (readable ones), and no
-  checkpoint of what it replaces (that would keep a readable copy). Each kept version is then replaced in place, sealed or opened
-  (`PUT /api/documents/:id/versions/:version`), which keeps its number and name; `sealed` says which are done, so an interrupted conversion
-  is finished the next time the document is opened unlocked.
+  checkpoint of what it replaces (that would keep a readable copy). Each kept version is replaced in place, sealed or opened
+  (`PUT /api/documents/:id/versions/:version`), which keeps its number and name; `sealed` says which are done. The document goes first and
+  its versions after. An encryption cut short is finished the next time the document is opened unlocked (`finishVersions`). A decryption cut
+  short is not: the document is an ordinary one by then and its key is gone from the account, so the versions it didn't reach stay sealed for
+  good, and can't be opened. Before the document is converted a failure changes nothing.
 - **Converting** a folder is `PUT /api/folders/:id { encrypted }`; the browser then converts what is in it, from the page's listing. A
   document in that listing that is gone by then (deleted on another device or through the account before the listing caught up: no copy
   here and a 404 from the account) is left out (`DocumentGone` in `encryption/convert.ts`); any other failure stops the conversion.
@@ -254,6 +264,49 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
   mark goes last, so sealing that was cut short goes on at the next unlock. Nothing is deleted. Changes in it that the account hasn't got then go as an
   encrypted conflicted copy, or as a new encrypted document if the account's was deleted (its trash says that it was encrypted). Decrypted elsewhere
   before that, the copy is an ordinary one again.
+- **Embeds** (`![[Note]]`, `client/src/encryption/embeds.ts`). What an embed shows is content of the note it is in: it is in that note's file and versions,
+  thumbnail, search index, exports and room. So in a note that is not encrypted, an embed of an encrypted document (a note, a part of one, a picture,
+  a drawing) is only its link, locked or unlocked, and its Markdown stays as written. In an encrypted note it is shown, and is sealed and closed with it.
+  - The layout worker says which document asks (`embed`, `protocol.ts`) and the page decides (`worker.embeds`, `EmbedAccess`). A title that isn't found
+    while names are hidden may be a hidden one, in a note of the person's own: the link says what was written, never more.
+  - What counts is what is **in** the open note, not what it was given: the text can also come from its file, from the room (an older page seeded
+    it) or from Undo. `OpenDocument.hideEmbeds` (`layoutWorker.ts`) looks at the resolved embeds in the document, and asks about each, when what is
+    encrypted or locked changes (`guardEmbeds`), as it opens, after others' edits, after Undo and Redo, and before every save. Nothing is asked while
+    nothing is encrypted, or in a note without embeds.
+  - One that may not be shown becomes its link **as edits** (`nextEmbedSwap`, `formats/embedSwap.ts`): the wrapper or picture goes, the link comes. They
+    are sent to the room like any others, and disturb neither the caret nor what is typed meanwhile. Several devices may do it at the same moment: the one
+    whose edit comes second finds nothing to remove, and adds no link (`swap`, `CollabClient.commit`), however slow the line, and with edits of its own still on their way. Undo doesn't take it back, and drops the steps
+    that were made inside the note that went (`History.bound`, set by `bindEmbeds` as a room is joined, before each change from it, and as blocks go in). A viewer's page does it for its own copy only.
+  - A note whose file showed it is then saved, and its new thumbnail sent, at once (`embedsHidden`, `main.ts`). One whose file never did is not marked as edited.
+  - An embedded note's own embeds are links, except the pictures its file kept: those are asked about too, from that note's folder (`within`), as is a
+    stored note made into a PDF (`exportCopy`'s `guarded`).
+  - A note that is decrypted while something it shows stays encrypted: what is uploaded, and kept here, has the link (`readableCopies.clean`, `withheldCopy`).
+    Decrypting a folder does the same for what isn't decrypted yet at that moment. Its earlier versions are cleaned the same way, here and in the account
+    (`withoutHidden`, `library.ts`). The account's are made ready before anything is changed: if the note or one of them can't be read (`Unreadable`:
+    its sealed bytes don't open with its key, or what is in them is damaged), it says which and all of it stays encrypted, and the rest of a folder is
+    decrypted all the same, with every one that couldn't be named at the end (`convertEach`). A failure that says nothing about the file (a version from a newer app, the
+    worker's own error: `NotConverted`) keeps it encrypted too, and the rest goes on, but it is told as it is; one that isn't about the document (no connection, locked)
+    stops the folder there, still naming those before it: only a damaged version is to be deleted (`DamagedFile`). A version kept here that can't be read stays
+    sealed. Only a Markdown note is looked into (`wdocLens`): a damaged file of another kind keeps nothing back.
+  - **A stored file may still show what is encrypted by now**, so nothing readable is made or sent from one as it is. Every upload of an ordinary copy
+    (`sendable`, `library.ts`), what the vault sync sends (`vaultHost.ts`), a live update of a document that isn't open, and an account version opened as a new document go
+    through `readableCopies.toSend`: the links go in, or, when that can't be done, the copy stays here unsent and is said to be (`encryption/cleaning.ts`: `Unsendable`, which `UploadQueue` keeps in `failures`,
+    for the button and the lists of files). One that may only have been unlucky (the worker failed, or took minutes: `inGoodTime`) is tried again by itself; a damaged one with the next save
+    or Try Again. It goes as it is only if nothing is encrypted, by a list the account just gave. A slow one steps aside after a few seconds, so the other uploads go on
+    (`UploadQueue.stepAside`). A copy that has waited to be sent
+    (`LATE_MS`), or that the account refused, may be from before something was encrypted elsewhere, so the account's list is asked for first, if the note shows any embed.
+    The note's thumbnail shows the same, so when something was taken out it isn't sent, the one kept here goes, and the account's is replaced by a blank page
+    (`blankThumbnail`: the server can replace a thumbnail, not delete one) until the note is next opened. What was sent, not the copy here, is what is compared with the account's file when an answer was lost.
+    New copies kept here ("(conflicted copy)", an opened version) are cleaned as they are made too, as far as is known then (`withoutWithheld`, `main.ts`).
+  - **Hiding is not an edit.** Files of one note are compared to merge them (`mergeStored`, `mergeSince`), and one may show an embed that another has as its link:
+    the same embeds are hidden in all of them first (`hiddenAlike`, `readableCopies.alike`, `collapseAlike`), or both sides would seem to have changed the same place.
+  - Decrypted, a document is shown again in a note the next time that note is opened from its file. A note opened from a shared room has what the room has,
+    which is the link, until the room ends (half a minute after the last person left).
+  - **What stays until later.** Another device learns that something was encrypted when its list of documents next refreshes, which an idle one doesn't do by
+    itself: until then a note open there shows it. A note that isn't open keeps what its file and thumbnail held until it is next opened.
+    The earlier versions of a note that was never encrypted, here and in the account, keep it too, and undo steps kept on this device ([undo-history.md](undo-history.md)) may.
+  - Following the link of an embed that isn't found while locked asks for the key first (`openDocumentLink`). Any other link offers to make the document.
+  - Live blocks don't follow this: one in an ordinary document still shows what its encrypted source has.
 - **What can't be told yet** (`untold`, `present.ts`): with no list kept from before, a copy that came from the account shows a neutral name until the
   account answers (and isn't offered to be renamed). If the account is out of reach, or hasn't answered in 10 seconds (`ASKING_MS`, `libraryStore.ts`), it shows as locked, but only for someone known here to encrypt anything; anyone else sees
   their documents. A document encrypted elsewhere since the list this browser last saw can't be known until the next list.
@@ -303,12 +356,12 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
 
 - Code: `client/src/encryption/` (`crypto.ts`, `session.ts`, `present.ts`, `convert.ts`, `ui.ts`), `storage/local.ts`, `cloud.ts`,
   `library.ts`, `folderOps.ts`, the Files pane and File › Open; `server/src/sealed.ts`, `documents.ts`, `folders.ts`, `versions.ts`.
-- Tests: `client/test/encryption.test.ts`, `client/test/encryptedFolders.test.ts`, `client/test/encryptionKeys.test.ts`, `client/test/lockedNames.test.ts`, `client/test/sealingRaces.test.ts`, `client/test/vaultEncrypted.test.ts`, `client/test/vaultLocation.test.ts`, `server/test/encryption.test.ts`, `e2e/shell/vault-decrypt.spec.ts`, `e2e/shell/vault-sign-out.spec.ts`,
-  `e2e/collab/encrypted-folders.spec.ts`, `e2e/collab/locked-names.spec.ts`, `e2e/shell/locked-media.spec.ts`, `e2e/accessibility/encrypted-folders.spec.ts`.
+- Tests: `client/test/encryption.test.ts`, `client/test/encryptedFolders.test.ts`, `client/test/encryptionKeys.test.ts`, `client/test/lockedNames.test.ts`, `client/test/sealingRaces.test.ts`, `client/test/vaultEncrypted.test.ts`, `client/test/vaultLocked.test.ts`, `client/test/embedAccess.test.ts`, `client/test/layoutWorker.embeds.test.ts`, `client/test/embedSwap.test.ts`, `client/test/vaultLocation.test.ts`, `server/test/encryption.test.ts`, `e2e/shell/vault-decrypt.spec.ts`, `e2e/shell/vault-sign-out.spec.ts`,
+  `e2e/collab/encrypted-folders.spec.ts`, `e2e/collab/locked-names.spec.ts`, `e2e/collab/encrypted-embeds.spec.ts`, `e2e/shell/locked-media.spec.ts`, `e2e/accessibility/encrypted-folders.spec.ts`.
 
 **Not done yet:** large documents are sealed whole and then chunked, so every save sends every chunk (deterministic encrypted chunks
 fix this); the idle time is not in Options;
-the faster autosave; search of unlocked documents in memory; changing the personal key; an interrupted decryption leaves sealed versions on
-the account's copy until it is decrypted again (an interrupted encryption is finished when the document is next opened unlocked); links
+the faster autosave; search of unlocked documents in memory; changing the personal key; an interrupted decryption leaves the versions it
+didn't reach sealed in the account with no key to open them (see *Converting*); links
 between documents and live blocks are not rewritten inside encrypted documents. Whether a password manager offers to save the key from the
 setup dialog's hidden field needs checking by hand.

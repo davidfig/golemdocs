@@ -72,8 +72,9 @@ const text = (s: string) => new TextEncoder().encode(s);
 const read = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
 const BIG = Array.from({ length: 1_200_000 }, (_, i) => String.fromCharCode(65 + ((i * 7919 + (i >> 9)) % 23))).join('');
 
+let personalKey = '';
 before(async () => {
-  await session.createKey();
+  personalKey = (await session.createKey()).text;
   await session.confirmKeys();
 });
 after(() => session.lock()); // (its idle timer would keep the process going)
@@ -259,8 +260,14 @@ globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unkn
   else if (url.pathname === '/api/folders' && put) answer = json({ ok: ['taxes'], failed: [] });
   else if (url.pathname.endsWith('/versions')) answer = json([version()]);
   else if (url.pathname.endsWith('/versions/1')) {
-    if (put) account.version = { bytes: new Uint8Array(init!.body as Uint8Array), sealed: isSealed(new Uint8Array(init!.body as Uint8Array)) };
-    answer = put ? json(version()) : new Response(account.version.bytes.slice() as BodyInit);
+    if (put) {
+      const bytes = new Uint8Array(init!.body as Uint8Array);
+      if (isSealed(bytes) !== !!account.doc.encrypted) answer = json({ error: 'the wrong form' }, 400);
+      else {
+        account.version = { bytes, sealed: isSealed(bytes) };
+        answer = json(version());
+      }
+    } else answer = new Response(account.version.bytes.slice() as BodyInit);
   } else answer = json([]);
   await account.asked?.();
   return answer;
@@ -346,6 +353,215 @@ for (const way of ['encrypt', 'decrypt'] as const) {
     }
   }
 }
+
+test('what a note showed of documents that stay encrypted is taken out before it is readable, in the account and here, also when it is saved meanwhile', async () => {
+  const { readableCopies } = await import('../src/library.ts');
+  const { clean } = readableCopies;
+  readableCopies.clean = async (key, name, bytes) => {
+    assert.equal(name, 'Plan.txt');
+    assert.ok((await local.getSavedInfo(key))!.encrypted, 'while it is still encrypted here');
+    return text(read(bytes.slice().buffer as ArrayBuffer).replace('+secret', ''));
+  };
+  try {
+    for (const signedIn of [false, true])
+      for (const saved of [false, true]) {
+        const { id, convert } = await toConvert('decrypt', signedIn);
+        await local.saveSaved({ id, name: 'Plan.txt', bytes: text('first+secret') });
+        if (signedIn) await local.markSynced(id, { cloudId: 'c1', syncedAt: (await local.getSavedInfo(id))!.updatedAt, cloudUpdatedAt: 5 });
+        if (saved && signedIn) account.asked = async () => void (account.asked = null, await local.saveSaved({ id, name: 'Plan.txt', bytes: text('typed+secret') }));
+        await convert();
+        account.asked = null;
+        if (signedIn) assert.equal(read(account.file.slice().buffer as ArrayBuffer), 'first');
+        assert.equal(read((await local.getSaved(id, { sealed: true }))!.bytes), saved && signedIn ? 'typed' : 'first');
+        await local.deleteSaved(id);
+      }
+  } finally {
+    readableCopies.clean = clean;
+  }
+});
+
+test('the earlier versions of a note lose what they showed of documents that stay encrypted too, in the account and here', async () => {
+  const { readableCopies } = await import('../src/library.ts');
+  const { clean } = readableCopies;
+  readableCopies.clean = async (_key, _name, bytes) => text(read(bytes.slice().buffer as ArrayBuffer).replace('+secret', ''));
+  const older = () => read(account.version.bytes.slice().buffer as ArrayBuffer);
+  try {
+    for (const signedIn of [false, true]) {
+      const { id, convert } = await toConvert('decrypt', signedIn);
+      await local.saveSaved({ id, name: 'Plan.txt', bytes: text('here+secret') });
+      await local.keepVersion(id, 'Named');
+      if (signedIn) await local.markSynced(id, { cloudId: 'c1', syncedAt: (await local.getSavedInfo(id))!.updatedAt, cloudUpdatedAt: 5 });
+      if (signedIn) account.version = { bytes: await session.sealFileWith(account.doc.wrappedKey!, text('older+secret')), sealed: true };
+      await convert();
+      if (signedIn) assert.equal(older(), 'older');
+      const kept = await Promise.all((await local.listVersions(id)).map(async (v) => read((await local.getVersion(id, v.version))!)));
+      assert.ok(kept.includes('here'), 'kept, without it');
+      assert.ok(!kept.some((v) => v.includes('secret')), kept.join());
+      await local.deleteSaved(id);
+    }
+  } finally {
+    readableCopies.clean = clean;
+  }
+});
+
+test('a note, or a version of it in the account, that can’t be read to take that out: it says so, and all of it stays encrypted as it was', async () => {
+  const { DamagedFile, readableCopies } = await import('../src/library.ts');
+  const { clean } = readableCopies;
+  for (const damaged of ['first', 'older']) {
+    readableCopies.clean = async (_key, _name, bytes) => {
+      if (read(bytes.slice().buffer as ArrayBuffer) === damaged) throw new DamagedFile();
+      return bytes;
+    };
+    try {
+      const { id, convert } = await toConvert('decrypt', true);
+      const before = structuredClone({ doc: account.doc, version: account.version, file: account.file });
+      await assert.rejects(convert(), damaged === 'first' ? /^Error: Plan\.txt couldn’t be read\.$/ : /^Error: An earlier version of “Plan\.txt” \(“[^”]*(1969|1970)[^”]*”\) can’t be read, so the document is still encrypted\. Delete that version/);
+      assert.deepEqual({ doc: account.doc, version: account.version, file: account.file }, before, 'nothing was sent');
+      const now = (await local.getSaved(id, { sealed: true }))!;
+      assert.ok(now.info.encrypted && isSealed(new Uint8Array(now.bytes)));
+      assert.equal(read((await local.getSaved(id))!.bytes), 'first');
+      await local.deleteSaved(id);
+    } finally {
+      readableCopies.clean = clean;
+    }
+  }
+});
+
+test('a decryption cut short before the document is converted changes nothing, and works when it is tried again', async () => {
+  let tried = 0;
+  for (let at = 1; ; at++) {
+    const { id, convert } = await toConvert('decrypt', true);
+    const before = structuredClone({ doc: account.doc, version: account.version });
+    let asked = 0;
+    let after = false;
+    account.asked = async () => {
+      if (++asked !== at) return;
+      after = !account.doc.encrypted;
+      throw new TypeError('Failed to fetch');
+    };
+    await convert().catch(() => undefined);
+    account.asked = null;
+    if (!after) {
+      if (asked >= at) {
+        tried++;
+        assert.deepEqual({ doc: account.doc, version: account.version }, before);
+        await convert();
+      }
+      assert.ok(!account.doc.encrypted);
+      assert.equal(read(account.version.bytes.slice().buffer as ArrayBuffer), 'older');
+    }
+    await local.deleteSaved(id);
+    if (after || asked < at) break;
+  }
+  assert.ok(tried >= 2);
+});
+
+test('a document changed elsewhere just as it is decrypted: its versions are encrypted still, if it is', async () => {
+  for (let at = 1; at <= 5; at++) {
+    const { id, convert } = await toConvert('decrypt', true);
+    let asked = 0;
+    account.asked = async () => void (++asked === at && (account.doc = { ...account.doc, updatedAt: 9 }));
+    const failed = await convert().then(() => false, () => true);
+    account.asked = null;
+    assert.equal(isSealed(account.version.bytes), !!account.doc.encrypted, `changed at request ${at}`);
+    assert.equal(failed, !!account.doc.encrypted);
+    await local.deleteSaved(id);
+  }
+});
+
+test('a version, or the note itself, whose encrypted bytes are damaged is told of the same way; one that only its key keeps closed is not', async () => {
+  const { Unreadable } = await import('../src/library.ts');
+  const spoil = (bytes: Uint8Array) => bytes.with(bytes.length - 1, bytes.at(-1)! ^ 1);
+  {
+    const { id, convert } = await toConvert('decrypt', true);
+    account.version = { ...account.version, bytes: spoil(account.version.bytes) };
+    await assert.rejects(convert(), (error: Error) => error instanceof Unreadable && /^An earlier version of “Plan\.txt”/.test(error.message));
+    assert.ok(account.doc.encrypted && (await local.getSavedInfo(id))!.encrypted);
+    await local.deleteSaved(id);
+  }
+  {
+    // Not here: read from the account.
+    const { id, convert } = await toConvert('decrypt', true);
+    account.file = spoil(await session.sealFileWith(account.doc.wrappedKey!, text('first')));
+    account.doc.updatedAt = 6;
+    await local.deleteSaved(id);
+    await assert.rejects(convert(), (error: Error) => error instanceof Unreadable && error.message === 'Plan.txt couldn’t be read.');
+    assert.ok(account.doc.encrypted);
+  }
+  {
+    const { id, convert } = await toConvert('decrypt', true);
+    const seen: Error[] = [];
+    account.asked = async () => session.lock();
+    await convert().catch((error: Error) => seen.push(error));
+    account.asked = null;
+    await session.unlock(personalKey);
+    assert.ok(seen[0] && !(seen[0] instanceof Unreadable), String(seen[0]));
+    await local.deleteSaved(id);
+  }
+});
+
+test('a failure that says nothing about the file is told as it is: no version is to be deleted for it', async () => {
+  const { readableCopies, Unreadable } = await import('../src/library.ts');
+  const { clean } = readableCopies;
+  readableCopies.clean = async (_key, _name, bytes) => {
+    if (read(bytes.slice().buffer as ArrayBuffer) === 'older') throw new Error('This document was saved by a newer version of the app.');
+    return bytes;
+  };
+  try {
+    const { id, convert } = await toConvert('decrypt', true);
+    await assert.rejects(convert(), (error: Error) => !(error instanceof Unreadable) && error.message === 'This document was saved by a newer version of the app.');
+    assert.ok(account.doc.encrypted && account.version.sealed && (await local.getSavedInfo(id))!.encrypted);
+    await local.deleteSaved(id);
+  } finally {
+    readableCopies.clean = clean;
+  }
+});
+
+test('those that can’t be read keep none of the others of a folder back, and are all told of after them', async () => {
+  const { convertEach } = await import('../src/encryption/convert.ts');
+  const { Unreadable } = await import('../src/library.ts');
+  const done: string[] = [];
+  const convert = (name: string) => {
+    if (name === 'bad' || name === 'worse') throw new Unreadable(name, undefined, null);
+    done.push(name);
+  };
+  const docs = (...names: string[]) => names.map((name) => ({ name }) as never);
+  await assert.rejects(
+    convertEach(docs('a', 'bad', 'c'), async ({ name }) => convert(name)),
+    /^Error: bad couldn’t be read\.$/,
+  );
+  await assert.rejects(
+    convertEach(docs('bad', 'd', 'worse'), async ({ name }) => convert(name)),
+    (error: AggregateError) => error.errors.map((e: Error) => e.message).join(' ') === 'bad couldn’t be read. worse couldn’t be read.',
+  );
+  assert.deepEqual(done, ['a', 'c', 'd']);
+});
+
+test('a folder’s conversion goes on past what is one document’s own trouble, stops for what is not, and names every one it could not do', async () => {
+  const { convertEach } = await import('../src/encryption/convert.ts');
+  const { NotConverted, Unreadable } = await import('../src/library.ts');
+  const { CloudError } = await import('../src/cloud.ts');
+  const { LockedError } = await import('../src/encryption/session.ts');
+  const failures: Record<string, Error> = {
+    bad: new Unreadable('bad', undefined, null),
+    newer: new NotConverted('Saved by a newer version.'),
+    busy: new CloudError(423, 'Being edited.'),
+    offline: new TypeError('No connection.'),
+    locked: new LockedError(),
+  };
+  const run = async (...names: string[]) => {
+    const done: string[] = [];
+    const error = await convertEach(names.map((name) => ({ name }) as never), async ({ name }) => {
+      if (failures[name]) throw failures[name];
+      done.push(name);
+    }).then(() => null, (e: Error) => e);
+    return { done, told: error instanceof AggregateError ? error.errors.map((e: Error) => e.message) : [error?.message] };
+  };
+  assert.deepEqual(await run('bad', 'a', 'newer', 'busy', 'b'), { done: ['a', 'b'], told: ['bad couldn’t be read.', 'newer: Saved by a newer version.', 'busy: Being edited.'] });
+  assert.deepEqual(await run('bad', 'a', 'offline', 'b'), { done: ['a'], told: ['bad couldn’t be read.', 'offline: No connection.'] });
+  assert.deepEqual(await run('locked', 'b'), { done: [], told: ['locked: it is encrypted, and locked'] });
+  assert.deepEqual(await run('newer'), { done: [], told: ['Saved by a newer version.'] });
+});
 
 test('a document deleted here while it is encrypted or decrypted stays deleted', async () => {
   for (const way of ['encrypt', 'decrypt'] as const) {

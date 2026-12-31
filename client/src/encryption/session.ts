@@ -120,8 +120,23 @@ export function noteFolder(info: SealedFolderInfo): void {
   knowKey(info.wrappedKey);
 }
 
+/** Folders being encrypted or decrypted here: the account may not say so yet, though the session does. */
+const changing = new Set<string>();
+export const isChanging = (id: string): boolean => changing.has(id);
+export async function whileChanging<T>(id: string, work: Promise<T>): Promise<T> {
+  changing.add(id);
+  try {
+    return await work;
+  } finally {
+    changing.delete(id);
+  }
+}
+
 /** A folder as the session knows it (null if it does not). */
 export const folderInfo = (id: string): SealedFolderInfo | null => folders.get(id) ?? null;
+
+/** The ids of the folders the session knows. */
+export const knownFolders = (): string[] => [...folders.keys()];
 
 /** Whether what goes into a folder is encrypted: it is encrypted, or inside one that is. */
 export function isEncryptedFolder(folderId: string | null | undefined): boolean {

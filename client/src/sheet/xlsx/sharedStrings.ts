@@ -126,11 +126,38 @@ function nextString(buf: Uint8Array, at: number): { lt: number; name: number; st
   }
 }
 
+/** The size of the pieces that small ones are joined into: compressing one costs much the same however small it is. */
+const PIECE = 65_536;
+
+/** The same bytes in pieces of about `PIECE`; one that is large already goes on as it is. */
+async function* joined(pieces: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+  let held = new Uint8Array(PIECE);
+  let n = 0;
+  for await (const piece of pieces) {
+    if (n && n + piece.length > PIECE) {
+      yield held.subarray(0, n);
+      // (Not filled again: whoever has it may not be done with it.)
+      held = new Uint8Array(PIECE);
+      n = 0;
+    }
+    if (piece.length * 2 > PIECE && !n) yield piece;
+    else {
+      held.set(piece, n);
+      n += piece.length;
+    }
+  }
+  if (n) yield held.subarray(0, n);
+}
+
 /**
  * sharedStrings.xml with only the strings to `keep` (their formatting with them): each other one is empty, in its place.
  * Throws when it does not have `count` strings, or says it has another number of them: what cells name is then not certain.
  */
-export async function* siftStrings(pieces: AsyncIterable<Uint8Array>, count: number, keep: (id: number) => boolean): AsyncGenerator<Uint8Array> {
+export function siftStrings(pieces: AsyncIterable<Uint8Array>, count: number, keep: (id: number) => boolean): AsyncGenerator<Uint8Array> {
+  return joined(sifted(pieces, count, keep));
+}
+
+async function* sifted(pieces: AsyncIterable<Uint8Array>, count: number, keep: (id: number) => boolean): AsyncGenerator<Uint8Array> {
   const decoder = new TextDecoder();
   let id = 0;
   let head = '';

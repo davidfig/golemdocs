@@ -236,6 +236,25 @@ test('every form of a string counts as one, so those emptied are the ones no cel
   }
 });
 
+test('many strings emptied come out in few pieces, each byte in its place: every piece compressed on its own costs a save its time', async () => {
+  const count = 50_000;
+  const long = 'é'.repeat(100_000);
+  const text = (id: number) => (id === 777 ? long : `name ${id}`);
+  const strings = Array.from({ length: count }, (_, id) => `<si><t>${text(id)}</t></si>`);
+  const source = new TextEncoder().encode(`<sst uniqueCount="${count}">${strings.join('')}</sst>`);
+  for (const [name, keep] of [['none', () => true], ['all', () => false], ['every other', (id: number) => id % 2 === 1], ['all but a few', (id: number) => id % 9999 === 777]] as [string, (id: number) => boolean][]) {
+    const pieces = async function* () {
+      for (let i = 0; i < source.length; i += 65_536) yield source.slice(i, i + 65_536);
+    };
+    const out: Uint8Array[] = [];
+    for await (const piece of siftStrings(pieces(), count, keep)) out.push(piece);
+    // (All kept until the end: no piece is written over by a later one.)
+    const sifted = Buffer.concat(out);
+    assert.ok(sifted.equals(Buffer.from(`<sst uniqueCount="${count}">${strings.map((s, id) => (keep(id) ? s : '<si><t/></si>')).join('')}</sst>`)), name);
+    assert.ok(out.length <= 2 * Math.ceil(sifted.length / 65_536) + 2, `${name}: ${out.length} pieces of ${sifted.length} bytes`);
+  }
+});
+
 test('no string is emptied when it is not certain which are used', async () => {
   const doubts: Record<string, Parameters<typeof full>[0]> = {
     'a number of strings that is not theirs': (change) => change(SST, 'uniqueCount="6"', 'uniqueCount="7"'),

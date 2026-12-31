@@ -232,6 +232,11 @@ export class TextEditorView {
     return !this.el.hidden;
   }
 
+  /** The file as it was opened, exactly as it came; null for one made here, or a room's. */
+  get original(): Uint8Array | null {
+    return this.source.original;
+  }
+
   /** The open file as it is now, in the encoding it was opened in (for saving or downloading it). Untouched, it is the file exactly as it came. */
   snapshot(): Uint8Array | null {
     const doc = this.doc;

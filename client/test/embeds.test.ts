@@ -2,10 +2,11 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { paragraphText, paragraphsIn } from '@golemdocs/docx';
+import { paragraphText, paragraphsIn, WordDocument as WordDocumentClass } from '@golemdocs/docx';
 import type { Block, Hyperlink, WordDocument } from '@golemdocs/docx';
+import { diffDocuments, Replica } from '@golemdocs/ops';
 import { collapseDocument, embedTag } from '../src/formats/embedMarks.ts';
-import { resolveEmbeds, type EmbedLookup } from '../src/formats/embeds.ts';
+import { resolveEmbeds, sameDrawings, withholdEmbeds, type EmbedLookup } from '../src/formats/embeds.ts';
 import { documentToMarkdown, markdownToDocument } from '../src/formats/markdown.ts';
 
 /** A PNG's signature and header, enough to be told a picture's type and size. */
@@ -113,4 +114,60 @@ test('an embedded drawing is its picture with its SVG beside it, and writes back
   assert.equal(first.svg, second.svg, 'one drawing used twice is stored once');
   assert.equal(new TextDecoder().decode(await document.media(first.svg!)), svg);
   assert.equal(roundTrip(document), '![[Sketch.svg]]\n\nAnd ![[Sketch.svg|100]] again.');
+});
+
+test('a picture kept in an embedded note’s own file is shown, unless it may not be: then it is its link', async () => {
+  // As stored: the picture was in the note when it was saved, and is encrypted since.
+  const album = await markdownToDocument('Ours: ![[map.png]] and ![[secret.png|60]]\n');
+  await resolveEmbeds(album, async () => ({ kind: 'image', bytes: png(40, 20) }));
+  const source = '![[Album]]';
+  const shownIn = async (withheld: (title: string) => Promise<boolean>) => {
+    const document = await markdownToDocument(`${source}\n`);
+    await resolveEmbeds(document, async (title) => (title === 'Album' ? { kind: 'document', document: album } : null), withheld);
+    assert.equal(roundTrip(document), source);
+    return { pictures: drawings(document).map((d) => d.kind === 'drawing' && d.name), text: paragraphsIn(document.body).map(paragraphText).join('\n') };
+  };
+  assert.deepEqual(await shownIn(async () => false), { pictures: ['embed:map.png', 'embed:secret.png|60'], text: 'Ours: \ufffc and \ufffc' });
+  const { pictures, text } = await shownIn(async (title) => title === 'secret.png');
+  assert.deepEqual(pictures, ['embed:map.png']);
+  assert.match(text, /and (secret\.png|60)$/);
+});
+
+test('embeds that may no longer be shown are made links where they are, and the others stay as they are', async () => {
+  const document = await markdownToDocument('![[map.png]]\n\n![[Plan#Budget]]\n\n![[Plan]]\n');
+  await resolveEmbeds(document, lookup);
+  await withholdEmbeds(document, async (title) => title === 'Plan');
+  assert.equal(drawings(document).length, 1);
+  assert.equal(paragraphsIn(document.body).map(paragraphText).join('\n').includes('Ten dollars'), false);
+  assert.equal(roundTrip(document), '![[map.png]]\n\n![[Plan#Budget]]\n\n![[Plan]]');
+});
+
+test('a picture or drawing looked up again keeps its part in the file while its bytes are the same', async () => {
+  const drawing = (svg: string): EmbedLookup => async (title) =>
+    title === 'Plan.svg' ? { kind: 'drawing', svg, png: png(20, 10), width: 20, height: 10 } : lookup(title);
+  const document = await markdownToDocument('See ![[map.png]] there\n\n![[map.png]]\n\n![[Plan.svg]]\n');
+  await resolveEmbeds(document, drawing('<svg/>'));
+  const parts = (d: WordDocument) => drawings(d).map((x) => [x.image, x.svg]);
+  const before = parts(document);
+  const again = await WordDocumentClass.read(await document.write());
+  await resolveEmbeds(again, drawing('<svg/>'));
+  assert.deepEqual(parts(again), before);
+  // Changed, they are other parts: what is open may still draw the old ones.
+  await resolveEmbeds(again, async (title) => (title === 'map.png' ? { kind: 'image', bytes: png(300, 200) } : drawing('<svg id="2"/>')(title)));
+  for (const [i, [image, svg]] of parts(again).entries()) assert.ok(image !== before[i]![0] || svg !== before[i]![1]);
+});
+
+test('a picture read from a file and the same one looked up are no difference between an open note and its file', async () => {
+  const source = 'See ![[map.png]] there\n\n![[map.png]]\n';
+  const made = await markdownToDocument(source);
+  await resolveEmbeds(made, lookup);
+  // As a room gives it: read, and not looked up again.
+  const open = await WordDocumentClass.read(await made.write());
+  new Replica(open);
+  const file = await WordDocumentClass.read(await made.write());
+  await resolveEmbeds(file, lookup);
+  const diff = () => diffDocuments(open, file, () => 'new')?.ops ?? null;
+  assert.equal(diff(), null);
+  sameDrawings(file, open);
+  assert.deepEqual(diff(), []);
 });

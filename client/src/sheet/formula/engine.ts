@@ -60,13 +60,23 @@ interface Dep {
 }
 
 /** A dynamic array (or legacy array formula) and the cells it fills. */
-interface Spill {
+export interface Spill {
   sheet: number;
   row: number;
   col: number;
   /** The range filled (or that it wanted to fill, when blocked). */
   range: RangeRef;
   blocked: boolean;
+}
+
+/** What the edit before a recalculation did to cells, for the engine to know which are still a spill's (`History.edited`). */
+export interface EditedCells {
+  /** Cells whose contents it wrote or took away: whatever they hold, it is no spill's. A look, a note or a size writes none. */
+  written: CellBox[];
+  /** Rows or columns inserted (n > 0) or deleted (n < 0): the spills went along. */
+  moved?: { sheet: number; axis: 'row' | 'col'; at: number; n: number };
+  /** The edit was undone: the spills there were before it (`Engine.filled`), whose cells hold again what they held. */
+  undone?: readonly Spill[];
 }
 
 /** References wider than this many columns are kept in one list per sheet rather than under each column. */
@@ -119,6 +129,8 @@ export class Engine implements Host {
   private spilledBy = new Map<number, number>();
   /** Strings results were stored as, so the pool does not grow with every recalculation. */
   private strings = new Map<string, number>();
+  /** Whether formulas that show #SPILL! are to be tried again: none is known here yet, nor what it wants to fill. */
+  private seekBlocked = true;
   private time = 0;
   /** Values written during a recalculation whose readers must be calculated again (spills that changed). */
   private changedDuring: CellBox[] = [];
@@ -133,6 +145,10 @@ export class Engine implements Host {
   private byName = new Map<string, Set<RunAt>>();
   /** Formula cells whose text, or what a name or table in it stands for, changed since the last recalculation. */
   private rewritten: CellBox[] = [];
+  /** In a recalculation after an undo: the arrays calculated so far. */
+  private restored: Set<number> | null = null;
+  /** The cells of spills whose formulas are gone, since the last recalculation. */
+  private emptied: CellBox[] = [];
   /** Sheets new to the formulas, while the formulas that depend on which sheets there are are gathered. */
   private newSheets: { names: Set<string>; runs: Set<RunAt> } | null = null;
 
@@ -155,6 +171,12 @@ export class Engine implements Host {
    */
   afterSheets(): { engine: Engine; changed: CellBox[] } {
     const engine = new Engine(this.book);
+    // (A renamed sheet's formulas are new ones, over the ranges they had.)
+    for (const { sheet, row, col } of this.filled()) {
+      const at = this.sheets[sheet];
+      const run = isWorksheet(at) ? at.grid.columns[col]?.formulaAt(row) : null;
+      if (run && isRange(run.ref)) filling.add(run);
+    }
     const had = new Set(this.sheetNames.map((n) => n.toLowerCase()));
     const gather = (engine.newSheets = { names: new Set(engine.sheetNames.map((n) => n.toLowerCase()).filter((n) => !had.has(n))), runs: new Set<RunAt>() });
     engine.index();
@@ -441,10 +463,14 @@ export class Engine implements Host {
       this.circular.push(key);
     }
     if (has && result instanceof FormulaError && column.kind(row) !== Kind.Error && compiled(run.text).volatile) return this.doubt(key, run); // OFFSET to what is not here.
+    // Versions before 0.71.3 went on saying that an array come down to one value filled what it had: that may be typed since.
+    if (this.leftovers && run.dynamic && isRange(run.ref) && !(result instanceof ArrayValue)) this.keepSingle(key, run);
     if (has && typeof result === 'number' && column.kind(row) === Kind.Number && alike(result, column.value(row))) return;
     if (result instanceof ArrayValue) this.spill(sheet, row, col, run, result);
     else {
       this.unspill(key);
+      // (What it filled is no longer its own: a file that said so would have it empty what is typed there since.)
+      if (run.dynamic && run.ref) this.keepSpillRange(sheet, row, col, run, new RangeRef(sheet, row, col, row, col));
       this.write(sheet, row, col, result);
     }
   }
@@ -458,6 +484,9 @@ export class Engine implements Host {
 
   /** While a file an old version saved is brought up to date (`refreshOld`). */
   private careful: Careful | null = null;
+
+  /** While such a file is calculated, all of it or in part: whether what is in a blocked formula's way may be its own values. */
+  private leftovers = false;
 
   /** Notes that a cell's value (and those of its array) may be old or wrong: what reads it is not worked out from it. */
   private doubt(key: number, run: FormulaRun): void {
@@ -561,7 +590,7 @@ export class Engine implements Host {
         for (const run of column?.formulas ?? []) {
           if (run.kind === 'dataTable') tables.push([cellKeyOf(s, run.first, c), run]);
           if (run.kind === 'dataTable' || compiled(run.text).invalid) continue;
-          if (mayBeOld(parseFormula(run.text))) boxes.push({ sheet: s, r0: run.first, c0: c, r1: run.last, c1: c });
+          if (mayBeOld(parseFormula(run.text)) || (run.dynamic && (isRange(run.ref) || this.isBlocked({ sheet: s, col: c, run })))) boxes.push({ sheet: s, r0: run.first, c0: c, r1: run.last, c1: c });
           // Text those versions lost was read as nothing.
           else column!.forEach(run.first, run.last + 1, (row, kind, value) => void (kind === Kind.String && this.book.strings.get(value) === '' && boxes.push({ sheet: s, r0: row, c0: c, r1: row, c1: c })));
         }
@@ -570,6 +599,7 @@ export class Engine implements Host {
     this.index();
     const sheetsDirty = this.book.sheets.map((sheet) => isWorksheet(sheet) && sheet.dirty.cells);
     const doubt = new Set<number>();
+    this.leftovers = true;
     try {
       for (let tries = 1; ; tries++) {
         this.careful = { running: [], unsure: new Set(), doubts: new Map(), doubt, late: false, pass: 0, whole: new Map(), before: new Map(), formulas: new Map(), sheetsDirty, spills: new Map(this.spills), spilledBy: new Map(this.spilledBy) };
@@ -583,7 +613,39 @@ export class Engine implements Host {
       }
     } finally {
       this.careful = null;
+      this.leftovers = false;
     }
+    this.settleRanges();
+  }
+
+  /**
+   * In a file a version before 0.71.3 saved, a formula come down to one value can still have the range it filled when it had
+   * more, with something typed there since: one that gives a single value now has its own cell only. (No value is changed: those
+   * whose results are in doubt, and all of a file calculated in a way the engine does not, are only looked at.)
+   */
+  settleRanges(): void {
+    this.index();
+    const single: RunAt[] = [];
+    this.book.sheets.forEach((sheet, s) => {
+      if (!isWorksheet(sheet)) return;
+      sheet.grid.columns.forEach((column, c) => {
+        for (const run of column?.formulas ?? []) {
+          if (!run.dynamic || !isRange(run.ref) || compiled(run.text).invalid) continue;
+          const result = this.evaluate(s, run.first, c);
+          if (result instanceof ArrayValue || result === null || (result instanceof FormulaError && !this.holds(column, run.first, result))) continue;
+          single.push({ sheet: s, col: c, run });
+        }
+      });
+    });
+    for (const { sheet, col, run } of single) this.keepSingle(cellKeyOf(sheet, run.first, col), run);
+  }
+
+  /** An array come down to one value: it fills its own cell only, and the others are left as they are. */
+  private keepSingle(key: number, run: FormulaRun): void {
+    const was = this.spills.get(key);
+    if (was) this.forget(key, was);
+    const [sheet, row, col] = [keySheet(key), keyRow(key), keyColumn(key)];
+    this.keepSpillRange(sheet, row, col, run, new RangeRef(sheet, row, col, row, col));
   }
 
   /** Writes a dynamic array's values into the cells below and to the right of its formula, or #SPILL! if they are taken. */
@@ -597,6 +659,8 @@ export class Engine implements Host {
     const old = this.spills.get(key);
     const grid = this.worksheet(sheet)!.grid;
     let blocked = range.r1 - range.r0 + 1 < rows || range.c1 - range.c0 + 1 < cols;
+    // Versions before 0.71.3 also blocked a formula with the values it had filled itself: still the same, they are its own.
+    const leftover = this.leftovers && isRange(run.ref);
     if (!fixed) {
       for (let c = range.c0; c <= range.c1 && !blocked; c++) {
         const column = grid.columns[c];
@@ -604,21 +668,27 @@ export class Engine implements Host {
         column.forEach(range.r0, range.r1 + 1, (r, kind) => {
           if (blocked || (r === row && c === col) || kind === Kind.Empty || kind === Kind.Blank) return;
           const owner = this.spilledBy.get(cellKeyOf(sheet, r, c));
-          if (owner !== key) blocked = true;
+          if (owner !== key && !(leftover && this.holds(column, r, array.get(r - row, c - col)))) blocked = true;
         });
-        if (!blocked) for (const f of column.formulas) if (f.last >= range.r0 && f.first <= range.r1 && !(c === col && f.first <= row && f.last >= row && f.first === f.last)) blocked = true;
+        // (Its own cell can be one of a run filled down.)
+        const from = c === col ? row + 1 : range.r0;
+        if (!blocked && from <= range.r1) for (const f of column.formulas) if (f.last >= from && f.first <= range.r1) blocked = true;
       }
     }
     if (old) this.clearSpill(old, blocked ? null : range);
     if (blocked) {
       this.spills.set(key, { sheet, row, col, range, blocked: true });
       this.write(sheet, row, col, SPILL);
+      // It fills its own cell only, in the file too, which would otherwise not know it for a dynamic one.
+      if (!fixed) this.keepSpillRange(sheet, row, col, run, new RangeRef(sheet, row, col, row, col));
       return;
     }
     this.spills.set(key, { sheet, row, col, range, blocked: false });
     if (!fixed) this.keepSpillRange(sheet, row, col, run, range);
-    // (An old file's is gone over until nothing changes, so an array that came out as it was must not count.)
-    let changes = !this.careful;
+    // One that came out as it was changes nothing for what reads it, nor for itself: it would be gone over again and again.
+    // (Undo put cells back as they were before what reads them was calculated again: the first time then, all count.)
+    let changes = !!this.restored && !this.restored.has(key);
+    if (changes) this.restored!.add(key);
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const v = r < array.rows && c < array.cols ? array.get(r, c) : fixed && (array.rows === 1 || array.cols === 1) ? array.get(array.rows === 1 ? 0 : r, array.cols === 1 ? 0 : c) : FormulaError.all[6];
@@ -634,12 +704,16 @@ export class Engine implements Host {
   /** A dynamic formula that spilled is kept as the file holds one: an array formula over the range it fills. */
   private keepSpillRange(sheet: number, row: number, col: number, run: FormulaRun, range: RangeRef): void {
     const ref = rangeName(range);
-    if (run.kind === 'array' && run.ref === ref && run.first === run.last) return;
+    if (run.kind === 'array' && run.ref === ref && run.first === run.last) {
+      if (isRange(ref)) filling.add(run);
+      return;
+    }
     const target = this.worksheet(sheet)!;
     target.dirty.cells = true;
     const column = target.grid.column(col);
     if (this.careful && !this.careful.formulas.has(column)) this.careful.formulas.set(column, column.formulas);
     column.setFormula(row, { text: row === run.originRow && col === run.originCol ? run.text : shiftFormula(run.text, row - run.originRow, col - run.originCol), originRow: row, originCol: col, kind: 'array', shared: -1, ref, dynamic: true, ...(run.attrs && { attrs: run.attrs }) });
+    if (isRange(ref)) filling.add(column.formulaAt(row)!);
     this.indexed = false;
   }
 
@@ -649,7 +723,7 @@ export class Engine implements Host {
     if (!sheet || old.blocked) return;
     const { grid } = sheet;
     const anchor = cellKeyOf(old.sheet, old.row, old.col);
-    let changes = !this.careful;
+    let changes = false;
     for (let r = old.range.r0; r <= old.range.r1; r++) {
       for (let c = old.range.c0; c <= old.range.c1; c++) {
         if (r === old.row && c === old.col) continue;
@@ -750,6 +824,7 @@ export class Engine implements Host {
       });
     });
     this.known = known;
+    this.seekBlocked = false;
     this.noteNames();
     // Spills of formulas no longer there are forgotten.
     for (const [key, spill] of this.spills) {
@@ -757,6 +832,8 @@ export class Engine implements Host {
       if (!run) {
         this.spills.delete(key);
         this.clearSpill(spill, null);
+        // (What reads the cells emptied is calculated again. Noted apart: the first pass begins with nothing changed.)
+        if (!spill.blocked) this.emptied.push({ sheet: spill.sheet, r0: spill.range.r0, c0: spill.range.c0, r1: spill.range.r1, c1: spill.range.c1 });
       }
     }
   }
@@ -769,6 +846,8 @@ export class Engine implements Host {
     });
     this.knownNames = this.namesNow();
     this.rewritten = [];
+    this.emptied = [];
+    this.seekBlocked = true;
   }
 
   /** What each name and table stands for. */
@@ -830,8 +909,13 @@ export class Engine implements Host {
     }
   }
 
-  /** Whether a dynamic array's formula shows #SPILL!: the cells it once filled hold something else. */
+  /**
+   * Whether a dynamic array's formula shows #SPILL!: the cells it once filled hold something else. (Or it only reads one that
+   * does. The range a file gives it does not tell: versions before 0.71.3 kept that of a blocked one, and what is typed there
+   * would be lost. One given here does.)
+   */
   private isBlocked(at: RunAt): boolean {
+    if (filling.has(at.run)) return false;
     const column = this.worksheet(at.sheet)?.grid.columns[at.col];
     return column?.kind(at.run.first) === Kind.Error && column.value(at.run.first) === SPILL.code;
   }
@@ -841,11 +925,13 @@ export class Engine implements Host {
     if (at.run.kind === 'dataTable') return;
     // A dynamic array read from the file fills the range the file gives it.
     const anchor = cellKeyOf(at.sheet, at.run.first, at.col);
-    if (at.run.dynamic && at.run.ref && !this.spills.has(anchor) && !this.isBlocked(at)) {
-      const r = parseRange(at.run.ref);
-      if (r && (r.r1 > r.r0 || r.c1 > r.c0)) {
-        this.spills.set(anchor, { sheet: at.sheet, row: at.run.first, col: at.col, range: new RangeRef(at.sheet, r.r0, r.c0, r.r1, r.c1), blocked: false });
-        for (let row = r.r0; row <= r.r1; row++) for (let c = r.c0; c <= r.c1; c++) if (row !== at.run.first || c !== at.col) this.spilledBy.set(cellKeyOf(at.sheet, row, c), anchor);
+    if (at.run.dynamic && !this.spills.has(anchor)) {
+      if (this.isBlocked(at)) {
+        // Only calculated is it known which cells it wants: clearing what is in them must reach it.
+        if (this.seekBlocked) this.rewritten.push(boxOf(at));
+      } else if (isRange(at.run.ref)) {
+        const r = parseRange(at.run.ref!);
+        if (r && r.r0 === at.run.first && r.c0 === at.col) this.fills({ sheet: at.sheet, row: at.run.first, col: at.col, range: new RangeRef(at.sheet, r.r0, r.c0, r.r1, r.c1), blocked: false });
       }
     }
     const program = compiled(at.run.text);
@@ -982,7 +1068,7 @@ export class Engine implements Host {
 
   /** Marks out of date every formula cell that reads a changed box, and the cells that read those, and so on. */
   private invalidate(boxes: CellBox[]): void {
-    const queue = boxes.slice();
+    let queue = boxes.slice();
     // What is calculated every time may come out otherwise: so may what reads it.
     for (const at of this.always) {
       for (let r = at.run.first; r <= at.run.last; r++) this.markDirty(cellKeyOf(at.sheet, r, at.col));
@@ -1002,24 +1088,28 @@ export class Engine implements Host {
       if (added) queue.push({ sheet, r0: rows[0], c0: col, r1: rows[1], c1: col });
     };
     while (queue.length) {
-      const box = queue.pop()!;
-      if (box.c1 - box.c0 <= 4 * WIDE) {
-        for (let c = box.c0; c <= box.c1; c++) for (const dep of this.byColumn.get(box.sheet * MAX_COLUMNS + c) ?? []) visit(dep, box.r0, box.r1);
-      } else {
-        // A wide box (whole rows): look only at the columns some formula reads.
-        for (const [k, list] of this.byColumn) {
-          const c = k % MAX_COLUMNS;
-          if (Math.floor(k / MAX_COLUMNS) === box.sheet && c >= box.c0 && c <= box.c1) for (const dep of list) visit(dep, box.r0, box.r1);
+      // (Joined: thousands of rows can each have a formula of their own, or an array.)
+      const next = mergeBoxes(queue);
+      queue = [];
+      for (const box of next) {
+        if (box.c1 - box.c0 <= 4 * WIDE) {
+          for (let c = box.c0; c <= box.c1; c++) for (const dep of this.byColumn.get(box.sheet * MAX_COLUMNS + c) ?? []) visit(dep, box.r0, box.r1);
+        } else {
+          // A wide box (whole rows): look only at the columns some formula reads.
+          for (const [k, list] of this.byColumn) {
+            const c = k % MAX_COLUMNS;
+            if (Math.floor(k / MAX_COLUMNS) === box.sheet && c >= box.c0 && c <= box.c1) for (const dep of list) visit(dep, box.r0, box.r1);
+          }
         }
-      }
-      for (const dep of this.wide.get(box.sheet) ?? []) if (dep.c0 <= box.c1 && dep.c1 >= box.c0) visit(dep, box.r0, box.r1);
-      // A spill whose cells were typed into (or that a cleared cell no longer blocks) is calculated again.
-      for (const [key, spill] of this.spills) {
-        const r = spill.range;
-        if (spill.sheet !== box.sheet || this.dirty.has(key)) continue;
-        if (r.r0 <= box.r1 && r.r1 >= box.r0 && r.c0 <= box.c1 && r.c1 >= box.c0 && !(box.r0 === spill.row && box.r1 === spill.row && box.c0 === spill.col && box.c1 === spill.col)) {
-          this.markDirty(key);
-          queue.push({ sheet: spill.sheet, r0: spill.row, c0: spill.col, r1: spill.row, c1: spill.col });
+        for (const dep of this.wide.get(box.sheet) ?? []) if (dep.c0 <= box.c1 && dep.c1 >= box.c0) visit(dep, box.r0, box.r1);
+        // A spill whose cells were typed into (or that a cleared cell no longer blocks) is calculated again.
+        for (const [key, spill] of this.spills) {
+          const r = spill.range;
+          if (spill.sheet !== box.sheet || this.dirty.has(key)) continue;
+          if (r.r0 <= box.r1 && r.r1 >= box.r0 && r.c0 <= box.c1 && r.c1 >= box.c0 && !(box.r0 === spill.row && box.r1 === spill.row && box.c0 === spill.col && box.c1 === spill.col)) {
+            this.markDirty(key);
+            queue.push({ sheet: spill.sheet, r0: spill.row, c0: spill.col, r1: spill.row, c1: spill.col });
+          }
         }
       }
     }
@@ -1027,36 +1117,34 @@ export class Engine implements Host {
 
   /**
    * Brings every formula up to date after cells changed (and marks the formula cells inside the boxes themselves dirty, for
-   * formulas just typed). Returns the boxes of cells whose values changed.
+   * formulas just typed). `edited`: what the edit did to cells, if one was made. Returns the boxes of cells whose values changed.
    */
-  recalculate(changed: CellBox[]): CellBox[] {
-    const job = this.start(changed);
+  recalculate(changed: CellBox[], edited?: EditedCells): CellBox[] {
+    const job = this.start(changed, edited);
     while (!this.step(job, Infinity));
     return mergeBoxes(job.touched);
   }
 
   /** recalculate(), giving way (`pause`) every 50 ms so the worker answers other requests meanwhile. */
-  async recalculateInSlices(changed: CellBox[], pause: () => Promise<void>): Promise<CellBox[]> {
-    const job = this.start(changed);
+  async recalculateInSlices(changed: CellBox[], pause: () => Promise<void>, edited?: EditedCells): Promise<CellBox[]> {
+    const job = this.start(changed, edited);
     while (!this.step(job, performance.now() + 50)) await pause();
     return mergeBoxes(job.touched);
   }
 
-  private start(edited: CellBox[]): Job {
-    let changed = edited;
-    // Cells written to are let go of before the spills of formulas no longer there are emptied, which would take what was
-    // just pasted over them too. An edit that moved cells gives all from there to the sheet's end: which were a spill's is
-    // known by where they were.
-    const moved = (box: CellBox) => box.r1 >= MAX_ROWS - 1 && box.c1 >= MAX_COLUMNS - 1;
-    this.release(changed.filter((box) => !moved(box)));
+  private start(changed: CellBox[], edited?: EditedCells): Job {
+    // Whose each cell is comes first: emptying the spills of formulas no longer there would take what was just pasted over them too.
+    if (edited) changed = [...changed, ...this.follow(edited)];
     this.index();
+    this.restored = edited?.undone ? new Set() : null;
     this.time = 0;
     this.circular = [];
     this.circularHit.clear();
-    this.release(changed.filter(moved));
     // Formulas the edit rewrote, wherever they are: a range that lost its last rows reads nothing that changed.
-    changed = [...changed, ...mergeBoxes(this.rewritten)];
+    changed = [...changed, ...mergeBoxes(this.rewritten), ...this.emptied];
     this.rewritten = [];
+    const touched = this.emptied;
+    this.emptied = [];
     for (const box of changed) {
       const grid = this.worksheet(box.sheet)?.grid;
       if (!grid) continue;
@@ -1077,7 +1165,7 @@ export class Engine implements Host {
     }
     this.invalidate(changed);
     this.stack = null;
-    return { touched: [], pass: 0 };
+    return { touched, pass: 0 };
   }
 
   /** Works on a recalculation until it is done (true) or the deadline passes (false). */
@@ -1120,7 +1208,103 @@ export class Engine implements Host {
     return out;
   }
 
-  /** Cells typed into are no longer a spill's: a spill reaching them is blocked. */
+  /** The arrays that fill more than their formula's cell: which cells are a spill's now, for undo to know it again. */
+  filled(): Spill[] {
+    // (Until formulas were first gone over, those read from the file are not known.)
+    if (this.seekBlocked) this.index();
+    return [...this.spills.values()].filter(({ blocked, range }) => !blocked && (range.r1 > range.r0 || range.c1 > range.c0));
+  }
+
+  /** Notes a spill, and that the cells it fills are its own. */
+  private fills(spill: Spill): void {
+    const { sheet, row, col, range } = spill;
+    const key = cellKeyOf(sheet, row, col);
+    this.spills.set(key, spill);
+    if (spill.blocked) return;
+    for (let c = range.c0; c <= range.c1; c++) for (let r = range.r0; r <= range.r1; r++) if (r !== row || c !== col) this.spilledBy.set(cellKeyOf(sheet, r, c), key);
+  }
+
+  /** Forgets a spill; its cells keep what they hold. */
+  private forget(key: number, { sheet, range, blocked }: Spill): void {
+    this.spills.delete(key);
+    if (blocked) return;
+    for (let c = range.c0; c <= range.c1; c++) {
+      for (let r = range.r0; r <= range.r1; r++) {
+        const k = cellKeyOf(sheet, r, c);
+        if (this.spilledBy.get(k) === key) this.spilledBy.delete(k);
+      }
+    }
+  }
+
+  /** Brings which cells are a spill's up to date with an edit, or its undo. Returns the cells to calculate for it besides. */
+  private follow({ written, moved, undone }: EditedCells): CellBox[] {
+    if (!undone) {
+      const again = moved ? this.moveSpills(moved) : [];
+      this.release(written);
+      return again;
+    }
+    // Rows and columns moved back: the whole sheet is as it was, so none of its spills are where they are known to be.
+    if (moved) {
+      for (const [key, spill] of this.spills) if (spill.sheet === moved.sheet) this.forget(key, spill);
+      this.seekBlocked = true;
+      this.indexed = false;
+    }
+    this.release(written);
+    const again: CellBox[] = [];
+    for (const was of undone) {
+      const { sheet, row, col, range: a } = was;
+      const now = this.spills.get(cellKeyOf(sheet, row, col));
+      const b = now && !now.blocked ? now.range : null;
+      const same = b && a.r1 === b.r1 && a.c1 === b.c1;
+      if (same && !written.some((w) => w.sheet === sheet && w.r0 <= a.r1 && w.r1 >= a.r0 && w.c0 <= a.c1 && w.c1 >= a.c0)) continue;
+      this.fills(was);
+      if (same) continue;
+      // Cells it fills now and did not then are emptied when it is calculated again.
+      if (b) this.spills.set(cellKeyOf(sheet, row, col), { ...was, range: new RangeRef(sheet, a.r0, a.c0, Math.max(a.r1, b.r1), Math.max(a.c1, b.c1)) });
+      again.push({ sheet, r0: row, c0: col, r1: row, c1: col });
+    }
+    return again;
+  }
+
+  /**
+   * Moves the spills along with inserted or deleted rows or columns. One whose formula was deleted
+   * leaves its other cells: they are emptied. Returns those, and the formulas moved: what blocked one may be gone, or its last cells.
+   */
+  private moveSpills({ sheet, axis, at, n }: NonNullable<EditedCells['moved']>): CellBox[] {
+    const row = axis === 'row';
+    const last = (row ? MAX_ROWS : MAX_COLUMNS) - 1;
+    const gone = (i: number) => n < 0 && i >= at && i < at - n;
+    // Where a range starts, and where it ends: deleted, the next cell after, and the one before.
+    const start = (i: number) => (i < at ? i : gone(i) ? at : i + n);
+    const end = (i: number) => Math.min(last, i < at ? i : gone(i) ? at - 1 : i + n);
+    const along: Spill[] = [];
+    const left: CellBox[] = [];
+    const again: CellBox[] = [];
+    for (const [key, spill] of this.spills) {
+      const { range } = spill;
+      if (spill.sheet !== sheet || (row ? range.r1 : range.c1) < at) continue;
+      this.forget(key, spill);
+      const to = row ? new RangeRef(sheet, start(range.r0), range.c0, end(range.r1), range.c1) : new RangeRef(sheet, range.r0, start(range.c0), range.r1, end(range.c1));
+      if (gone(row ? spill.row : spill.col)) {
+        if (!spill.blocked && to.r1 >= to.r0 && to.c1 >= to.c0) left.push({ sheet, r0: to.r0, c0: to.c0, r1: to.r1, c1: to.c1 });
+      } else if ((row ? to.r0 : to.c0) <= last) along.push({ ...spill, row: row ? start(spill.row) : spill.row, col: row ? spill.col : start(spill.col), range: to });
+    }
+    for (const spill of along) {
+      this.fills(spill);
+      again.push({ sheet, r0: spill.row, c0: spill.col, r1: spill.row, c1: spill.col });
+    }
+    const target = this.worksheet(sheet);
+    for (const box of target ? left : []) {
+      for (let c = box.c0; c <= box.c1; c++) {
+        if (!target!.grid.columns[c]) continue;
+        for (let r = box.r0; r <= box.r1; r++) target!.setEmpty(r, c, target!.styleAt(r, c));
+      }
+      target!.dirty.cells = true;
+    }
+    return [...left, ...again];
+  }
+
+  /** Cells written to are no longer a spill's: a spill reaching them is blocked. */
   private release(boxes: CellBox[]): void {
     if (!this.spilledBy.size) return;
     for (const box of boxes) {
@@ -1136,9 +1320,14 @@ export class Engine implements Host {
     }
   }
 
-  /** Every formula calculated again (Excel's full recalculation). */
-  recalculateAll(): CellBox[] {
-    return this.recalculate(this.allFormulas());
+  /** Every formula calculated again (Excel's full recalculation). `old`: of a file a version before 0.71.3 saved. */
+  recalculateAll(old = false): CellBox[] {
+    this.leftovers = old;
+    try {
+      return this.recalculate(this.allFormulas());
+    } finally {
+      this.leftovers = false;
+    }
   }
 
   /** Every formula cell. */
@@ -1215,6 +1404,12 @@ const hasResult = (column: Column, row: number): boolean => column.kind(row) !==
 
 /** Whether two numbers differ by no more than two programs' ways of working out the same one. */
 const alike = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)) || (!(a && b) && Math.abs(a - b) < 1e-12);
+
+/** Arrays' formulas that an engine here had fill the range they have: an engine made anew (a sheet added, renamed) knows them by it. */
+const filling = new WeakSet<FormulaRun>();
+
+/** Whether the range a file gives an array is more than its formula's cell. */
+const isRange = (ref: string | undefined): boolean => !!ref?.includes(':');
 
 const boxOf = (at: RunAt): CellBox => ({ sheet: at.sheet, r0: at.run.first, c0: at.col, r1: at.run.last, c1: at.col });
 

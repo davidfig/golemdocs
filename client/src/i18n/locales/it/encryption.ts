@@ -55,6 +55,7 @@ export const encryption: Partial<Messages> = {
   'encryption.decryptedDone': 'Decrittografato.',
   'encryption.failed': 'Non è stato possibile terminare: {message}. Riprova: ciò che è fatto resta fatto.',
   'encryption.changedElsewhere': '«{name}» è stato modificato anche su un altro dispositivo, e prima quelle modifiche vanno unite alle tue',
+  'encryption.versionUnreadable': 'Non è possibile leggere una versione precedente di “{name}” (“{version}”), quindi il documento è ancora crittografato. Elimina quella versione in File › Cronologia versioni, poi decrittografa di nuovo il documento.',
   'encryption.checkFailed': 'Golem Docs non può verificare se hai già una chiave, perché il tuo account non è raggiungibile. Riprova quando sei online.',
   'encryption.conflictLocked': 'Questo documento è stato cifrato su un altro dispositivo. Sblocca i documenti cifrati per conservare le modifiche fatte qui: fino ad allora restano in questo browser.',
   'encryption.finishPending': 'Questo documento è in una cartella cifrata ma non è ancora cifrato, quindi non viene inviato finché non lo è, cosa che avviene mentre i tuoi documenti cifrati sono sbloccati. Nel frattempo le sue modifiche restano in questo browser.',

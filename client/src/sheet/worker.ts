@@ -198,21 +198,27 @@ async function open(bytes: Uint8Array, image: Uint8Array | null, name = '', form
     engine?.formulasChanged();
     engine?.remember();
     // A file that asks to be calculated on opening is (its values may be missing), as Excel does.
-    if (book.fullCalcOnLoad) resetEngine();
+    if (book.fullCalcOnLoad) resetEngine(byOldVersion());
     await refreshStale();
     post({ t: 'loaded', info: info(book) });
     // The image of what was just read, for the next open (the page keeps it next to the file).
     const made = workbookImage(book, source, false);
     post({ t: 'image', bytes: made.buffer as ArrayBuffer, sha256: source.sha256 }, [made.buffer as ArrayBuffer]);
-  } else if (book.stale) {
+  } else if (byOldVersion()) {
     await refreshStale();
     post({ t: 'loaded', info: info(book) });
   }
 }
 
+/** Whether a version of this app before 0.71.3 saved the file (`stale`, whichever way it asks to be calculated). */
+const byOldVersion = (): boolean => book!.source?.pkg.stamp === 0;
+
 /** A file whose results may be old: those that can be are calculated once (doubt.ts). Sheets whose results come out otherwise are written with the next save. */
 async function refreshStale(): Promise<void> {
-  if (!book!.stale) return;
+  if (!book!.stale) {
+    if (byOldVersion() && !book!.fullCalcOnLoad) engine!.settleRanges();
+    return;
+  }
   if (!book!.fullCalcOnLoad) {
     // (What-if data tables are calculated with the next edit.)
     await engine!.refreshOld(yieldToEvents);
@@ -254,9 +260,9 @@ function refused(index: number, op: EditOp, written: CellRange[] | null): string
 }
 
 /** A fresh engine for the workbook as it now is, with every formula calculated again: after a sheet is deleted (or comes back). */
-function resetEngine(): void {
+function resetEngine(old = false): void {
   engine = new Engine(book!);
-  engine.recalculateAll();
+  engine.recalculateAll(old);
   calculateDataTables(book!, engine);
   for (let i = 0; i < book!.sheets.length; i++) cache!.forgetOverview(i);
 }
@@ -278,7 +284,7 @@ async function recalculate(sheet: number, changed: Changed): Promise<void> {
     elsewhere.add(changed.cutFrom.sheet);
     cache!.forgetOverview(changed.cutFrom.sheet);
   }
-  const work = engine.recalculateInSlices(boxes, yieldToEvents);
+  const work = engine.recalculateInSlices(boxes, yieldToEvents, history!.edited);
   calculating = work.catch(() => undefined);
   const done = await work.finally(() => (calculating = null));
   done.push(...first);
@@ -402,7 +408,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         const target = book.sheets[m.sheet];
         if (m.op.kind === 'format' && m.op.toggle && target && isWorksheet(target)) m.op.change = untoggled(m.op.change, look(book.styles, book.theme, target.styleAt(m.op.toggle.row, m.op.toggle.col)));
         const written = contentsWritten(m.op, target && isWorksheet(target) ? target.grid : undefined);
-        const changed = history.apply(m.sheet, m.op);
+        const changed = history.apply(m.sheet, m.op, engine?.filled());
         const refusal = refused(m.sheet, m.op, written);
         if (refusal !== null) {
           history.refuse();

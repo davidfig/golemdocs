@@ -44,7 +44,7 @@ globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unkn
 const local = await import('../src/storage/local.ts');
 const session = await import('../src/encryption/session.ts');
 const { sendName } = await import('../src/names.ts');
-const { keepSyncedCopy, openFromCloud, uploadToCloud } = await import('../src/library.ts');
+const { keepSyncedCopy, openFromCloud, readableCopies, uploadToCloud } = await import('../src/library.ts');
 const { text: personalKey } = await session.createKey();
 after(() => session.lock());
 
@@ -238,6 +238,52 @@ test('changed here while it was encrypted on another device: the copy kept besid
   await uploadToCloud(id).catch(() => undefined); // (this account makes no second document)
   assert.equal((await local.getSavedInfo(id))!.encrypted, true);
   await versionsSealed(id);
+});
+
+test('changed here while decrypted on another device: what it showed of documents that stay encrypted is not sent readable', async () => {
+  const { clean } = readableCopies;
+  readableCopies.clean = async (_key, _name, bytes) => words(new TextDecoder().decode(bytes).replace('+secret', ''));
+  try {
+    const key = await session.newKey();
+    const copy = await local.saveFromCloud({ name: 'Tax.md', bytes: await session.sealFileWith(key, words('one')), owner: 'u', cloudId: 'c1', cloudUpdatedAt: 5, wrappedKey: key });
+    await local.saveSaved({ id: copy.id, name: 'Tax.md', bytes: words('older+secret') });
+    await local.keepVersion(copy.id, 'Draft');
+    await local.saveSaved({ id: copy.id, name: 'Tax.md', bytes: words('one more+secret') });
+    [file, accountAt] = [words('one'), 5];
+    await uploadToCloud(copy.id);
+    assert.equal(new TextDecoder().decode(puts.at(-1)!.bytes), 'one more');
+    assert.equal(new TextDecoder().decode((await local.getSaved(copy.id, { sealed: true }))!.bytes), 'one more');
+    const versions = await Promise.all((await local.listVersions(copy.id)).map(async (v) => new TextDecoder().decode((await local.getVersion(copy.id, v.version))!)));
+    assert.ok(versions.includes('older') && !versions.some((v) => v.includes('secret')), versions.join());
+  } finally {
+    readableCopies.clean = clean;
+  }
+});
+
+test('an ordinary copy goes to the account without what it showed of documents encrypted since, and not at all when that can’t be told', async () => {
+  const { toSend } = readableCopies;
+  const stale: boolean[] = [];
+  try {
+    const copy = await local.saveFromCloud({ name: 'Tax.md', bytes: words('one'), owner: 'u', cloudId: 'c1', cloudUpdatedAt: 5 });
+    [file, accountAt] = [words('one'), 5];
+    readableCopies.toSend = async (_note, bytes, old) => {
+      stale.push(old);
+      return words(new TextDecoder().decode(await bytes()).replace('+secret', ''));
+    };
+    await local.saveSaved({ id: copy.id, name: 'Tax.md', bytes: words('two+secret') });
+    await uploadToCloud(copy.id);
+    assert.equal(new TextDecoder().decode(puts.at(-1)!.bytes), 'two');
+    assert.equal(new TextDecoder().decode((await local.getSyncedBase(copy.id))!.bytes), 'two', 'what the next merge starts from');
+    assert.deepEqual(stale, [false], 'saved just now: the account is not asked');
+    const sentBefore = puts.length;
+    readableCopies.toSend = async () => Promise.reject(new Error('can’t be read'));
+    await local.saveSaved({ id: copy.id, name: 'Tax.md', bytes: words('three+secret') });
+    await assert.rejects(uploadToCloud(copy.id), /can’t be read/);
+    assert.equal(puts.length, sentBefore);
+    assert.equal(new TextDecoder().decode((await local.getSaved(copy.id))!.bytes), 'three+secret');
+  } finally {
+    readableCopies.toSend = toSend;
+  }
 });
 
 test('a copy still sealed with the account’s latest version, now decrypted, sends its next change readable', async () => {

@@ -34,9 +34,9 @@ function sheet(...names: string[]) {
   const engine = new Engine(book);
   const type = (ref: string, text: string, sheetIndex = 0) => {
     const range = parseRange(ref)!;
-    history.apply(sheetIndex, { kind: 'input', range, text });
+    history.apply(sheetIndex, { kind: 'input', range, text }, engine.filled());
     engine.formulasChanged();
-    return engine.recalculate([{ sheet: sheetIndex, ...range }]);
+    return engine.recalculate([{ sheet: sheetIndex, ...range }], history.edited);
   };
   const get = (ref: string, sheetIndex = 0): Scalar => {
     const { r0, c0 } = parseRange(ref)!;
@@ -166,6 +166,28 @@ test('a dynamic array spills, is blocked by a value, and spills again when it is
   assert.equal(s.get('A3'), BLANK, 'the spill is taken back');
   s.type('A2', '');
   assert.deepEqual([s.get('A1'), s.get('A2'), s.get('A3')], [1, 2, 3]);
+});
+
+test('an array in each of many rows is calculated once or twice, and not again by an edit elsewhere', () => {
+  const s = sheet('One');
+  const rows = 300;
+  s.history.apply(0, { kind: 'paste', at: { row: 0, col: 0 }, rows: Array.from({ length: rows }, (_, i) => [String(i), 'x', '', `=A${i + 1}:B${i + 1}`]) });
+  const engine = new Engine(s.book);
+  const inside = engine as unknown as { calculate: (key: number) => void; dirty: Set<number> };
+  const calculate = inside.calculate.bind(engine);
+  let count = 0;
+  inside.calculate = (key) => (count++, calculate(key));
+  engine.recalculateAll();
+  // (What filled cells anew is gone over once more: something may have read them before.)
+  assert.ok(count >= rows && count <= 2 * rows, `${count}`);
+  assert.equal(inside.dirty.size, 0, 'nothing is left to do');
+  count = 0;
+  s.history.apply(0, { kind: 'input', range: parseRange('H1')!, text: '1' });
+  engine.recalculate([{ sheet: 0, ...parseRange('H1')! }], s.history.edited);
+  assert.equal(count, 0);
+  s.history.apply(0, { kind: 'input', range: parseRange('A7')!, text: '1' });
+  engine.recalculate([{ sheet: 0, ...parseRange('A7')! }], s.history.edited);
+  assert.ok(count >= 1 && count <= 2, `${count}`);
 });
 
 test('formulas reading a spill recalculate when it changes', () => {

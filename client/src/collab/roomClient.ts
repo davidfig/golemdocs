@@ -283,7 +283,8 @@ export class RoomClient {
   private attach(version: number): void {
     this.attached = true;
     this.mode = 'shared';
-    this.o.host.connect((message) => this.send({ ...message, epoch: this.epoch }), version);
+    // (Someone who may only look changes nothing for the others: an embed hidden here stays an edit of this copy's own.)
+    this.o.host.connect((message) => this.role !== 'viewer' && this.send({ ...message, epoch: this.epoch }), version);
   }
 
   // --- Messages ------------------------------------------------------------------------
@@ -447,7 +448,7 @@ export class RoomClient {
   private checkQuiet(): void {
     if (!this.settling || !this.attached) return;
     const sync = this.o.host.sync();
-    if (sync && sync.unconfirmed === 0) this.send({ type: 'quiet', epoch: this.epoch, version: sync.version });
+    if (sync && (sync.unconfirmed === 0 || this.role === 'viewer')) this.send({ type: 'quiet', epoch: this.epoch, version: sync.version });
   }
 
   presence(selection: Selection | null): void {

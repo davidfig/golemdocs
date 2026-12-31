@@ -54,10 +54,10 @@ export abstract class EditorLinks extends EditorEditing {
   }
 
   /** The address and the shown text of the link under a page point (null when the point is not over one). */
-  linkDetailsUnder(page: PageLayout, x: number, y: number): { url: string; text: string } | null {
+  linkDetailsUnder(page: PageLayout, x: number, y: number): { url: string; text: string; link: Hyperlink } | null {
     const under = this.charUnder(page, x, y);
     const at = under && this.linkAt(under.paragraph, under.offset, false);
-    return at && under ? { url: at.link.url ?? (at.link.anchor ? `#${at.link.anchor}` : ''), text: plainText(under.paragraph, at.from, at.to) } : null;
+    return at && under ? { url: at.link.url ?? (at.link.anchor ? `#${at.link.anchor}` : ''), text: plainText(under.paragraph, at.from, at.to), link: at.link } : null;
   }
 
   /** The paragraph of the task list item whose check box is under the page point (x, y), and whether it is checked. */

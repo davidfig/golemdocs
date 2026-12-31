@@ -15,6 +15,8 @@ import { dialogTitleBar } from './popup.ts';
 export interface LinkTarget {
   url: string;
   text: string;
+  /** It stands for an embed that isn't shown. */
+  embed?: boolean;
   page?: number;
   x?: number;
   y?: number;
@@ -34,7 +36,7 @@ export interface LinkDraft {
 export interface LinkPopoverActions {
   /** Whether the document can be changed (else the form only shows the link, and opens it). */
   editable(): boolean;
-  open(url: string): void;
+  open(url: string, embed?: boolean): void;
   /** The form came back for a link the pointer was on: the choice, or `null` to take the link off. */
   apply(target: LinkTarget, choice: LinkChoice | null): void;
   /** Gives the keyboard back to the document. */
@@ -123,8 +125,9 @@ export class LinkPopover {
     this.unlink.addEventListener('click', () => this.end(null));
     this.open.addEventListener('click', () => {
       const url = linkAddress(this.url.value) ?? this.target?.url;
+      const embed = !!this.target?.embed && url === this.target.url;
       this.end(undefined);
-      if (url) this.actions.open(url);
+      if (url) this.actions.open(url, embed);
     });
     // A press anywhere else closes the form (and cancels what was typed in it).
     document.addEventListener('pointerdown', (e) => !this.root.hidden && !this.root.contains(e.target as Node) && this.hide(), true);

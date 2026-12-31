@@ -55,6 +55,7 @@ export const encryption: Partial<Messages> = {
   'encryption.decryptedDone': '복호화했습니다.',
   'encryption.failed': '끝내지 못했습니다: {message}. 다시 시도하세요. 이미 끝난 것은 그대로 남습니다.',
   'encryption.changedElsewhere': '‘{name}’이(가) 다른 기기에서도 변경되어, 먼저 그 변경 내용을 여기의 변경 내용과 합쳐야 합니다',
+  'encryption.versionUnreadable': '“{name}”의 이전 버전(“{version}”)을 읽을 수 없어 문서가 아직 암호화되어 있습니다. 파일 › 버전 기록에서 해당 버전을 삭제한 다음 문서를 다시 복호화하세요.',
   'encryption.checkFailed': '계정에 연결할 수 없어 이미 키가 있는지 확인할 수 없습니다. 온라인 상태가 되면 다시 시도하세요.',
   'encryption.conflictLocked': '이 문서는 다른 기기에서 암호화되었습니다. 여기서 한 변경 내용을 유지하려면 암호화된 문서의 잠금을 해제하세요. 그때까지는 이 브라우저에 보관됩니다.',
   'encryption.finishPending': '이 문서는 암호화된 폴더에 있지만 아직 암호화되지 않아, 암호화될 때까지 전송되지 않습니다. 암호화는 암호화된 문서의 잠금이 해제되어 있는 동안 이루어집니다. 그동안 변경 내용은 이 브라우저에 보관됩니다.',

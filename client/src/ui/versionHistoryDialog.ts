@@ -3,8 +3,8 @@
 // how long are in history.ts and @golemdocs/ops (versionPolicy.ts); this only shows them.
 
 import { onSessionChange } from '../encryption/session.ts';
-import { getLocale, t } from '../i18n/index.ts';
-import { deleteEntry, loadHistory, renameEntry, saveNamedVersion, type HistoryEntry, type HistoryTarget } from '../history.ts';
+import { t } from '../i18n/index.ts';
+import { deleteEntry, loadHistory, renameEntry, saveNamedVersion, versionWhen, type HistoryEntry, type HistoryTarget } from '../history.ts';
 import { formatSize } from './dashboardFormat.ts';
 import { confirmDelete } from './deleteDialog.ts';
 import { h } from './dom.ts';
@@ -22,8 +22,6 @@ export interface VersionHistoryHost {
   tell(text: string, kind?: ToastKind): void;
   focusEditor(): void;
 }
-
-const when = (version: number): string => new Date(version).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
 
 export class VersionHistoryDialog {
   private dialog: HTMLDialogElement | null = null;
@@ -105,7 +103,7 @@ export class VersionHistoryDialog {
   }
 
   private row(target: HistoryTarget, entry: HistoryEntry, canEdit: boolean, busy: () => boolean, setBusy: (busy: boolean) => void, refresh: () => void): HTMLElement {
-    const label = when(entry.version);
+    const label = versionWhen(entry.version);
     const title = entry.name !== null ? h('span', { class: 'wm-history-name-text', text: entry.name }) : null;
     const meta = h('span', { class: 'wm-history-meta', text: `${label} · ${formatSize(entry.size)}` });
     const source = h('span', { class: 'wm-history-source', text: t(entry.source === 'account' ? 'history.account' : 'history.device') });

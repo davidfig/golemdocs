@@ -4,7 +4,7 @@
 // taken out rather than read as a new document; and writes a note in place of each encrypted folder that isn't shown.
 
 import { isSealedName } from '@golemdocs/ops';
-import { knowKey, openSealedName } from '../encryption/session.ts';
+import { isChanging, isEncryptedFolder, knowKey, knownFolders, LockedError, openSealedName } from '../encryption/session.ts';
 import { t } from '../i18n/index.ts';
 import { safeName } from './vaultPlan.ts';
 
@@ -92,6 +92,54 @@ export function withoutEncrypted<D extends DocLike, F extends FolderLike>(
     tops: [...tops, ...shownTops].map((f) => ({ id: f.id, path: pathOf(f) })),
     decryptedDocs: docs.filter((d) => d.encrypted && inShown(d.folderId)).map((d) => ({ id: d.id, top: topOf(byId.get(d.folderId!)!) })),
   };
+}
+
+/**
+ * The folder in `parentId` (null: the top level) that a folder of the vault is: with an ordinary one and an encrypted one (decrypted into
+ * the vault) of that name in the same place, the encrypted one, so that nothing made in it is made readable.
+ */
+export function folderNamed<F extends FolderLike>(folders: readonly F[], parentId: string | null, name: string, encrypted: (id: string) => boolean): F | undefined {
+  const named = folders.filter((f) => (f.parentId ?? null) === parentId && safeName(f.name) === name);
+  return named.find((f) => encrypted(f.id)) ?? named[0];
+}
+
+/**
+ * Which folders take only what is encrypted, for what the vault makes in them: those the last listing had encrypted, and any encrypted since
+ * by what the session knows. What the session thought of a folder before the listing, and the listing says otherwise, is out of date: it was
+ * decrypted on another device.
+ */
+export class EncryptedFolders {
+  private listed = new Set<string>();
+  private outdated = new Set<string>();
+
+  /** Before the folders are asked for; call what it returns with the answer. */
+  listing(): (folders: readonly FolderLike[]) => void {
+    // (Not one being encrypted here right now, which the answer may be too early for.)
+    const thought = new Set(knownFolders().filter((id) => isEncryptedFolder(id) && !isChanging(id)));
+    return (folders) => {
+      this.listed = new Set(folders.filter((f) => f.encrypted).map((f) => f.id));
+      this.outdated = new Set(folders.map((f) => f.id).filter((id) => thought.has(id) && !this.listed.has(id)));
+    };
+  }
+
+  /** One was made. */
+  add(id: string): void {
+    this.listed.add(id);
+  }
+
+  has(id: string | null | undefined): boolean {
+    return !!id && (this.listed.has(id) || (isEncryptedFolder(id) && !this.outdated.has(id)));
+  }
+}
+
+/**
+ * Before the vault makes a folder at a path: throws `LockedError` where an encrypted folder is that the vault was not told of (`hidden`,
+ * the listing's `encryptedPaths`). What is on disk there was decrypted from it, and it was locked or stopped while a sync ran: made now, it
+ * would be an ordinary folder, its name (and those of the folders in it) readable. The sync tries again once that folder is decrypted.
+ */
+export function refuseHidden(path: readonly string[], hidden: readonly string[]): void {
+  const alike = (name: string) => name.normalize('NFC');
+  if (hidden.some((dir) => alike(dir) === alike(path.join('/')))) throw new LockedError();
 }
 
 /**

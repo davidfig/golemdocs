@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CloudError } from '../src/cloud.ts';
+import { cleanedToSend, DamagedFile, inGoodTime, Unsendable } from '../src/encryption/cleaning.ts';
 import { UploadQueue, type UploadHost } from '../src/uploadQueue.ts';
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -126,4 +127,75 @@ test('settled only once nothing waits to be uploaded or is being uploaded', asyn
   finish();
   await tick();
   assert.equal(q.settled, true);
+});
+
+test('a copy that can’t be got ready is a failure that is told; one that may go another time is tried again by itself', async () => {
+  let broken = true;
+  const { q, sent } = queue(async (id) => {
+    if (id === 'damaged') throw new Unsendable('It couldn’t be read.', false);
+    if (id === 'unlucky' && broken) throw new Unsendable('Not this time.', true);
+  });
+  q.add('damaged', 'unlucky', 'fine');
+  await q.flush();
+  assert.deepEqual([...q.failures], [['damaged', 'It couldn’t be read.'], ['unlucky', 'Not this time.']]);
+  broken = false;
+  await tick(40);
+  assert.deepEqual(sent, ['damaged', 'unlucky', 'fine', 'unlucky']);
+  assert.deepEqual([...q.failures.keys()], ['damaged']);
+});
+
+test('an upload that is slow to get ready lets the others go meanwhile, is never sent twice at once, and is still waited for when deleted', async () => {
+  let finish!: () => void;
+  const { q, sent } = queue((id) => (id === 'stuck' ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve()));
+  q.add('stuck', 'a', 'b');
+  const flushed = q.flush();
+  await tick();
+  q.stepAside('a'); // (not the one being sent)
+  await tick();
+  assert.deepEqual(sent, ['stuck']);
+  q.stepAside('stuck');
+  await flushed;
+  assert.deepEqual(sent, ['stuck', 'a', 'b']);
+  assert.ok(q.pending('stuck') && !q.settled);
+  q.add('stuck'); // saved again
+  await q.flush();
+  assert.equal(sent.length, 3);
+  finish();
+  await tick(5);
+  assert.deepEqual(sent, ['stuck', 'a', 'b', 'stuck']);
+  q.stepAside('stuck');
+  await tick();
+  let done = false;
+  void q.asideDone().then(() => (done = true)); // as signing out does
+  let forgotten = false;
+  void q.forget(['stuck']).then(() => (forgotten = true));
+  await tick(5);
+  assert.ok(!forgotten && !done);
+  finish();
+  await tick(5);
+  assert.ok(forgotten && done && q.settled);
+});
+
+test('a worker that never answers is a failure in the end, and the others are told not to wait before that', async () => {
+  let slow = 0;
+  await assert.rejects(inGoodTime(new Promise(() => {}), 'Note.md', 1, () => slow++, { asideMs: 5, timeoutMs: 20 }), /Note\.md/);
+  assert.equal(slow, 1);
+  assert.equal(await inGoodTime(Promise.resolve(3), 'Note.md', 1, () => slow++, { asideMs: 5, timeoutMs: 20 }), 3);
+  await tick(10);
+  assert.equal(slow, 1);
+});
+
+test('what can’t be cleaned is sent as it is only when nothing is encrypted by a list just asked for', async () => {
+  const fails = (error: Error) => async () => Promise.reject(error);
+  const failures = [new DamagedFile('bad'), new Error('the worker failed, or took too long')];
+  for (const error of failures) {
+    let asked = 0;
+    assert.equal(await cleanedToSend(fails(error), () => false, async () => void asked++), null);
+    assert.equal(asked, 1);
+    const kept = (e: unknown) => e instanceof Unsendable && e.message === error.message && e.again === !(error instanceof DamagedFile);
+    await assert.rejects(cleanedToSend(fails(error), () => true, async () => {}), kept);
+    let known = false;
+    await assert.rejects(cleanedToSend(fails(error), () => known, async () => void (known = true)), kept, 'the list says something is');
+    await assert.rejects(cleanedToSend(fails(error), () => false, fails(new TypeError('offline'))), TypeError);
+  }
 });

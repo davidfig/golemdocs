@@ -7,6 +7,7 @@
 // The queue keeps the state; what an upload does (and what it changes on screen) is the host's.
 
 import { CloudError } from './cloud.ts';
+import { Unsendable } from './encryption/cleaning.ts';
 
 export interface UploadHost {
   /** Whether anything can be uploaded: signed in, with sync. */
@@ -40,6 +41,11 @@ export class UploadQueue {
   private flushing: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Uploads that take long to get ready (`stepAside`): the next ones go meanwhile. */
+  private readonly aside = new Map<string, Promise<void>>();
+  private passOn: () => void = () => {};
+  /** Copies that couldn't be sent and are tried again by themselves: how often they were, and when the next is. */
+  private readonly again = new Map<string, { tries: number; timer: ReturnType<typeof setTimeout> }>();
   /** The copy being uploaded now, if any. */
   uploading: string | null = null;
   /** Uploads failed because the account couldn't be reached. */
@@ -83,10 +89,43 @@ export class UploadQueue {
     // Copies saved during an upload join the set, and are visited too.
     for (const id of this.dirty) {
       if (this.waiting) break;
-      if (this.batching.has(id)) continue;
+      if (this.batching.has(id) || this.aside.has(id)) continue;
       this.dirty.delete(id);
-      await this.upload(id);
+      let gone = false;
+      const passed = new Promise<void>((resolve) => (this.passOn = resolve));
+      const sending = this.upload(id).finally(() => (gone = true));
+      await Promise.race([sending, passed]);
+      if (gone) continue;
+      this.uploading = null;
+      const done = sending.finally(() => {
+        this.aside.delete(id);
+        // Saved again meanwhile. (Put last, for a round under way that has passed it.)
+        if (this.dirty.delete(id)) this.schedule(id, 0);
+      });
+      this.aside.set(id, done);
     }
+  }
+
+  /** The upload of `id`, if it is the one under way, will take a while to get ready: the others need not wait for it. */
+  stepAside(id: string | undefined): void {
+    if (id !== undefined && this.uploading === id) this.passOn();
+  }
+
+  /** Waits for the uploads of these (or of all) that stepped aside (a flush doesn't). */
+  async asideDone(ids: Iterable<string> = this.aside.keys()): Promise<void> {
+    await Promise.all([...ids].map((id) => this.aside.get(id)));
+  }
+
+  /** Tries a copy again after a while, longer each time. */
+  private later(id: string): void {
+    const tries = (this.again.get(id)?.tries ?? 0) + 1;
+    clearTimeout(this.again.get(id)?.timer);
+    this.again.set(id, { tries, timer: setTimeout(() => this.schedule(id, 0), this.timing.offlineRetryMs * 2 ** Math.min(tries - 1, 5)) });
+  }
+
+  private forgetRetry(id: string): void {
+    clearTimeout(this.again.get(id)?.timer);
+    this.again.delete(id);
   }
 
   private async upload(id: string): Promise<void> {
@@ -95,6 +134,7 @@ export class UploadQueue {
     try {
       await this.host.send(id);
       this.failures.delete(id);
+      this.forgetRetry(id);
     } catch (e) {
       if (e instanceof CloudError && e.status === 401) {
         this.signedOut = true;
@@ -109,10 +149,13 @@ export class UploadQueue {
         // Several people are editing it and the server is saving it: nothing to send from here.
       } else if (e instanceof CloudError) {
         this.failures.set(id, e.message);
+      } else if (e instanceof Unsendable) {
+        this.failures.set(id, e.message);
+        if (e.again) this.later(id);
       }
       // Anything else: the copy was deleted meanwhile, so there's nothing to send.
     } finally {
-      this.uploading = null;
+      if (this.uploading === id) this.uploading = null;
       await this.host.settled(id);
     }
   }
@@ -131,12 +174,12 @@ export class UploadQueue {
 
   /** Whether nothing is waiting to be uploaded or being uploaded. */
   get settled(): boolean {
-    return this.dirty.size === 0 && this.uploading === null && this.flushing === null && this.batching.size === 0;
+    return this.dirty.size === 0 && this.uploading === null && this.flushing === null && this.batching.size === 0 && this.aside.size === 0;
   }
 
   /** Whether `id` is waiting to be uploaded, or being uploaded now. */
   pending(id: string): boolean {
-    return this.dirty.has(id) || this.uploading === id;
+    return this.dirty.has(id) || this.uploading === id || this.aside.has(id);
   }
 
   /**
@@ -149,9 +192,11 @@ export class UploadQueue {
     for (const id of gone) {
       this.dirty.delete(id);
       this.failures.delete(id);
+      this.forgetRetry(id);
       if (this.batching.delete(id)) inBatch = true;
     }
     if (this.uploading !== null && gone.has(this.uploading)) await this.flushing;
+    await this.asideDone(gone);
     if (inBatch) await this.batchSending;
   }
 
@@ -161,6 +206,7 @@ export class UploadQueue {
     clearTimeout(this.retryTimer);
     this.dirty.clear();
     this.batching.clear();
+    for (const id of [...this.again.keys()]) this.forgetRetry(id);
   }
 
   /** Copies to be sent in a batch (by `sendBatch`); queued too, so whatever the batch doesn't take goes the ordinary way. */

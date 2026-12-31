@@ -11,7 +11,7 @@ interface SheetState {
   loaded: boolean;
   active: { row: number; col: number };
   editing: unknown;
-  content: { input: string };
+  content: { input: string; look?: { bold: boolean } };
   copied: { r0: number; c0: number; r1: number; c1: number } | null;
   info: { name: string } | null;
   sheets: string[];
@@ -540,4 +540,25 @@ test('a format’s command pressed before the cell’s contents have come turns 
   await expect.poll(() => look(12)).toEqual({ ...plain, italic: true });
   expect((await cell(page, 12, 6))?.input).toBe('typed');
   expect(await look(13)).toEqual({ ...plain, bold: true });
+});
+
+test('a formula that fills several cells keeps its values when they are made bold and that is undone; a value typed among them blocks it until it is undone', async ({ app, page }) => {
+  await open(app, page);
+  const shown = async () => Promise.all([10, 11, 12].map(async (row) => (await cell(page, row, 6))?.display ?? ''));
+  await clickCell(page, 10, 6);
+  await page.keyboard.type('=SEQUENCE(3)');
+  await page.keyboard.press('Enter');
+  await expect.poll(shown).toEqual(['1', '2', '3']);
+  await clickCell(page, 11, 6);
+  await page.keyboard.press(`${MOD}+b`);
+  await expect.poll(async () => (await state(page)).content.look?.bold).toBe(true);
+  expect(await shown()).toEqual(['1', '2', '3']);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(async () => (await state(page)).content.look?.bold).toBeFalsy();
+  expect(await shown()).toEqual(['1', '2', '3']);
+  await page.keyboard.type('9');
+  await page.keyboard.press('Enter');
+  await expect.poll(shown).toEqual(['#SPILL!', '9', '']);
+  await page.keyboard.press(`${MOD}+z`);
+  await expect.poll(shown).toEqual(['1', '2', '3']);
 });

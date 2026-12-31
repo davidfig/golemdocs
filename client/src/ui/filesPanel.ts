@@ -72,6 +72,8 @@ export interface FilesPanelHost {
   rename(entry: LibraryEntry, name: string): Promise<void>;
   account(): User | null;
   signedIn(): User | null;
+  /** Why a document's changes couldn't be sent to the account, or null (the button at the top right says it of the open one). */
+  unsent?(entry: LibraryEntry): string | null;
   /** The open document's ids, to mark it. */
   current(): { localId: string | null; cloudId: string | null };
   /** The trash, shown as the tree's last entry. */
@@ -425,9 +427,13 @@ export class FilesPanel {
     this.library.update({ folders });
   }
 
-  /** Marks the open document again (another was opened, or it was just saved for the first time). */
+  /** The rows whose changes couldn't be sent, and why, as they were last drawn. */
+  private unsentShown = '';
+
+  /** Marks the open document again (another was opened, or it was just saved for the first time), and those that couldn't be sent. */
   mark(): void {
     if (!this.visible) return;
+    if (this.unsentNow() !== this.unsentShown) this.render();
     const here = this.host.current();
     // Found once, not once per row: this runs whenever saving's progress changes, and a big import
     // makes for thousands of rows.
@@ -468,8 +474,13 @@ export class FilesPanel {
     this.tree.querySelector<HTMLElement>(`[data-row="d:${CSS.escape(entry.key)}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
+  private unsentNow(): string {
+    return JSON.stringify(this.entries.flatMap((e) => this.host.unsent?.(e) ?? []));
+  }
+
   private render(): void {
     if (this.dragged) return void (this.redrawAfterDrag = true);
+    this.unsentShown = this.unsentNow();
     this.redrawAfterDrag = false;
     this.followRenamed();
     const field = this.tree.querySelector<HTMLInputElement>('input.wm-files-rename');
@@ -579,9 +590,12 @@ export class FilesPanel {
     const listed = !folder && this.list !== null;
     const opened = listed && this.list === 'recent' && this.openedAt.has(row.item.key) ? t('panels.files.openedWhen', { when: relativeTime(this.openedAt.get(row.item.key)!) }) : '';
     const where = listed ? this.whereIs(row.item) : '';
-    const notes = [isUnread ? (folder ? t('panels.files.folderHasUnread') : t('panels.files.unread')) : '', where, opened].filter(Boolean);
+    const why = folder ? null : (this.host.unsent?.(row.item) ?? null);
+    const unsent = why === null ? '' : t('dialogs.sync.failedWithReason', { tooltip: t('dialogs.sync.failed.tooltip'), error: why });
+    if (unsent) el.append(h('span', { class: 'wm-files-where wm-files-unsent', attrs: { 'aria-hidden': 'true' } }, unsentIcon()));
+    const notes = [isUnread ? (folder ? t('panels.files.folderHasUnread') : t('panels.files.unread')) : '', unsent, where, opened].filter(Boolean);
     if (notes.length) el.setAttribute('aria-description', notes.join(', '));
-    if (where || opened) el.title = [name, where, opened].filter(Boolean).join('\n');
+    if (unsent || where || opened) el.title = [name, unsent, where, opened].filter(Boolean).join('\n');
     el.style.paddingLeft = `${6 + row.depth * 18}px`;
     this.showPickedOn(el);
     if (folder) el.setAttribute('aria-expanded', String(row.open));
@@ -1494,13 +1508,22 @@ export class FilesPanel {
 
 /** A small computer, beside a file that is on this computer only (drawn, not typed: see AGENTS.md). */
 function computerIcon(): SVGSVGElement {
+  return smallMark('M1.5 2.5h9v6h-9zM4 10.5h4M6 8.5v2');
+}
+
+/** An exclamation mark in a circle, beside a file whose changes couldn't be sent to the account. */
+function unsentIcon(): SVGSVGElement {
+  return smallMark('M6 1.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9zM6 3.6v3M6 8.3v.1');
+}
+
+function smallMark(d: string): SVGSVGElement {
   const NS = 'http://www.w3.org/2000/svg';
   const icon = document.createElementNS(NS, 'svg');
   icon.setAttribute('viewBox', '0 0 12 12');
   icon.setAttribute('width', '12');
   icon.setAttribute('height', '12');
   const path = document.createElementNS(NS, 'path');
-  path.setAttribute('d', 'M1.5 2.5h9v6h-9zM4 10.5h4M6 8.5v2');
+  path.setAttribute('d', d);
   icon.append(path);
   return icon;
 }

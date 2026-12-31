@@ -89,6 +89,8 @@ export interface DashboardHost {
     folders(): ReadonlySet<string>;
     mark(entries: Pick<LibraryEntry, 'cloud'>[], read: boolean): void;
   };
+  /** Why a document's changes couldn't be sent to the account, or null. */
+  unsent?(entry: LibraryEntry): string | null;
   /** A conversation with an AI model (docs/ai-chat.md): it shows as a chat, opens in the chat panel, and has Open as Document. */
   isChat?(entry: LibraryEntry): boolean;
   /** Opens a chat as a Markdown document instead of in the chat panel. */
@@ -1143,7 +1145,8 @@ export class Dashboard {
     }
     badges.append(...this.unreadBadge(open, entry));
     const sync = syncBadge(entry.state, this.host.account() !== null);
-    if (sync) badges.append(h('span', { class: `wm-badge wm-badge-${sync.tone}`, text: sync.text }));
+    const why = this.host.unsent?.(entry) ?? null;
+    if (sync) badges.append(h('span', { class: `wm-badge wm-badge-${sync.tone}`, text: sync.text, ...(why !== null && { title: t('dialogs.sync.failedWithReason', { tooltip: t('dialogs.sync.failed.tooltip'), error: why }) }) }));
     // Encrypted (docs/encrypted-folders.md): a padlock, shut while locked (when its name says so too), open while unlocked.
     if (entry.encrypted) badges.append(smallIcon('wm-folder-lock wm-doc-lock', entry.locked ? PADLOCK : PADLOCK_OPEN));
 

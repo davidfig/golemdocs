@@ -2,19 +2,22 @@
 // the account and in this browser; a folder's subfolders and documents.
 //
 // A document is converted in the account first, so this browser's copy never becomes something the account's is not: the save that converts
-// it there keeps no version of what it replaces, then each version is replaced in place. A conversion cut short leaves versions in the
-// old form; `finishVersions` completes them the next time the document is opened with its key.
+// it there keeps no version of what it replaces, then each version is replaced in place. An encryption cut short leaves versions
+// readable; `finishVersions` seals them the next time the document is opened unlocked. A decryption cut short leaves versions sealed whose key
+// the account no longer has.
 
 import { isSealed } from '@golemdocs/ops';
 import { CloudError, convertCloudDocument, downloadCloudVersion, downloadDocument, listCloudVersions, listDocuments, listFolders, listTrash, purgeTrash, putFolders, replaceCloudVersion, throwIfFailed, wrappedKeysInAccount, type CloudDocument } from '../cloud.ts';
 import type { Folder } from '../folders.ts';
+import { versionWhen } from '../history.ts';
 import { t } from '../i18n/index.ts';
-import { openFromCloud, sealDeleted, sealLeft } from '../library.ts';
+import { openFromCloud, sealDeleted, sealLeft, NotConverted, Unreadable, withoutHidden } from '../library.ts';
 import { convertLocalVersions, deleteSearchIndexes, getSaved, getSavedInfo, listLocalFolders, listSaved, listTrashedSaved, markSynced, noteEncrypted, noteTrashed, openInfo, purgeTrashedSaved, saveFromCloudOver, saveSavedOver, sealedWhole, updateLocalFolder, type SavedInfo } from '../storage/local.ts';
 import type { LibraryEntry } from '../sync.ts';
 import { addFoldersToCatalogue, putDocInCatalogue } from '../sync.ts';
 import { opensFromCloud } from '../ui/dashboardFormat.ts';
-import { isEncryptedFolder, isUnlocked, knowDocuments, knowFolders, knowOnlyKeys, newKey, noteFolder, openSealedFile, openSealedName, sealFileWith, sealNameWith } from './session.ts';
+import { SealError } from './crypto.ts';
+import { isEncryptedFolder, isUnlocked, knowDocuments, knowFolders, knowOnlyKeys, LockedError, newKey, noteFolder, openSealedFile, openSealedName, sealFileWith, sealNameWith, whileChanging } from './session.ts';
 
 /** What a conversion needs from the app. */
 export interface ConvertHost {
@@ -84,20 +87,31 @@ async function newest(entry: LibraryEntry, host: ConvertHost): Promise<{ info: S
   throw new DocumentGone();
 }
 
-/** Converts each document in turn, leaving out those gone since they were listed. One changed elsewhere (`ChangedElsewhere`) keeps none of the others back: it is told of after them. */
+/** Whether what stopped one document's conversion is about that document only, not the connection, the key, the account or this browser's storage. */
+const itsOwn = (error: unknown): boolean =>
+  error instanceof ChangedElsewhere || error instanceof Unreadable || error instanceof NotConverted || (error instanceof CloudError && [409, 413, 423].includes(error.status));
+
+/**
+ * Converts each document in turn, leaving out those gone since they were listed. One that can't be for a reason of its own (`itsOwn`) keeps none
+ * of the others back; anything else stops it there. All are told of at the end, each with its document's name (several: an AggregateError of them).
+ */
 export async function convertEach(docs: readonly LibraryEntry[], convert: (entry: LibraryEntry) => Promise<unknown>, progress?: Progress): Promise<void> {
-  let waiting: ChangedElsewhere | undefined;
-  for (let i = 0; i < docs.length; i++) {
+  const failed: Error[] = [];
+  const named = (error: Error, { name }: LibraryEntry): Error =>
+    docs.length === 1 || error instanceof ChangedElsewhere || error instanceof Unreadable ? error : new Error(`${name}: ${error.message}`, { cause: error });
+  let stopped = false;
+  for (let i = 0; i < docs.length && !stopped; i++) {
     progress?.(i, docs.length);
     try {
       await convert(docs[i]!);
     } catch (error) {
-      if (error instanceof ChangedElsewhere) waiting ??= error;
-      else if (!(error instanceof DocumentGone)) throw error;
+      if (error instanceof DocumentGone) continue;
+      failed.push(named(error as Error, docs[i]!));
+      stopped = !itsOwn(error);
     }
   }
-  progress?.(docs.length, docs.length);
-  if (waiting) throw waiting;
+  if (!stopped) progress?.(docs.length, docs.length);
+  if (failed.length) throw failed.length === 1 ? failed[0]! : new AggregateError(failed, failed.map((e) => e.message).join('\n'));
 }
 
 /** Converts the account's document, if its newest version is still `base`; `name`: the document's, readable. */
@@ -206,19 +220,25 @@ export async function encryptAccountDocument(cloud: CloudDocument, owner: string
 /** Decrypts a document: its file, name and every version, in the account and here. The server can read it again. */
 export async function decryptDocument(entry: LibraryEntry, host: ConvertHost): Promise<void> {
   if (!entry.local?.encrypted && !entry.cloud?.encrypted) return;
-  let { info, bytes, base, seen } = await current(entry, host);
+  let { info, bytes, base, seen } = await current(entry, host).catch(damaged(entry.name));
+  bytes = await withoutHidden(entry.key, info.name, bytes);
   const name = info.name; // opened
   const cloudId = cloudIdOf(entry, info);
   let cloudUpdatedAt: number | undefined;
   if (cloudId) {
-    const versions = await listCloudVersions(cloudId);
+    // All are opened before anything is changed: while one can't be read, all of it stays encrypted. (Blobs, which needn't be held in memory.)
+    const versions: { version: number; name?: string; file: Blob }[] = [];
+    for (const v of await listCloudVersions(cloudId)) {
+      const old = new Uint8Array(await downloadCloudVersion(cloudId, v.version));
+      const called = v.name === null ? undefined : await openSealedName(v.name).catch(damaged(name, versionWhen(v.version)));
+      const version = called ?? versionWhen(v.version);
+      const file = await withoutHidden(entry.key, name, isSealed(old) ? await openSealedFile(old).catch(damaged(name, version)) : old, version);
+      versions.push({ version: v.version, name: called, file: new Blob([file as Uint8Array<ArrayBuffer>]) });
+    }
     const doc = await convertInAccount(cloudId, name, bytes, { decrypt: true, name }, base);
     putDocInCatalogue(doc);
     cloudUpdatedAt = doc.updatedAt;
-    for (const v of versions) {
-      const old = new Uint8Array(await downloadCloudVersion(cloudId, v.version));
-      await replaceCloudVersion(cloudId, v.version, isSealed(old) ? await openSealedFile(old) : old, v.name === null ? undefined : await openSealedName(v.name));
-    }
+    for (const v of versions) await replaceCloudVersion(cloudId, v.version, new Uint8Array(await v.file.arrayBuffer()), v.name);
   }
   const converted = seen;
   let changed = false;
@@ -228,26 +248,36 @@ export async function decryptDocument(entry: LibraryEntry, host: ConvertHost): P
     if (cloudId && !(await getSavedInfo(info.id))) return; // deleted
     ({ info, bytes, seen } = await current({ ...entry, cloud: null, local: seen }, host));
     if (!seen.encrypted && !seen.encryptedThere) break; // in another tab
+    bytes = await withoutHidden(entry.key, info.name, bytes);
   }
   if (changed && cloudId) await basedOnConverted(converted, undefined, cloudId, cloudUpdatedAt);
-  await convertLocalVersions(info.id, async (old, versionName) => ({
-    bytes: isSealed(old) ? await openSealedFile(old) : old,
-    name: versionName === null ? null : await openSealedName(versionName),
-  }));
+  await convertLocalVersions(info.id, async (old, versionName) => {
+    // (One that can't be read stays as it is, with the key it needs.)
+    try {
+      const file = await withoutHidden(entry.key, name, isSealed(old) ? await openSealedFile(old) : old);
+      return { bytes: file, name: versionName === null ? null : await openSealedName(versionName) };
+    } catch (error) {
+      if (error instanceof LockedError) throw error;
+      return null;
+    }
+  });
 }
 
+/** Tells sealed bytes that don't open with their own key as what they are: a document, or a version of it, that can't be read. */
+const damaged = (name: string, version?: string) => (error: unknown): never => {
+  throw error instanceof SealError ? new Unreadable(name, version, error) : error;
+};
+
 /**
- * Finishes converting the account's versions of a document whose conversion was cut short: the ones not yet in its form now (sealed for an
- * encrypted document, readable for an ordinary one). Quietly does nothing it cannot do now (locked, offline).
+ * Finishes sealing the account's versions of a document whose encryption was cut short, with its `key`. Quietly does nothing it cannot do now
+ * (locked, offline).
  */
-export async function finishVersions(cloudId: string, key: string | null): Promise<void> {
+export async function finishVersions(cloudId: string, key: string): Promise<void> {
   const versions = await listCloudVersions(cloudId).catch(() => []);
   for (const v of versions) {
-    if (!!v.sealed === !!key) continue;
+    if (v.sealed) continue;
     const old = new Uint8Array(await downloadCloudVersion(cloudId, v.version));
-    const bytes = key ? await sealFileWith(key, old) : isSealed(old) ? await openSealedFile(old) : old;
-    const name = v.name === null ? undefined : key ? await sealNameWith(key, v.name) : await openSealedName(v.name);
-    await replaceCloudVersion(cloudId, v.version, bytes, name);
+    await replaceCloudVersion(cloudId, v.version, await sealFileWith(key, old), v.name === null ? undefined : await sealNameWith(key, v.name));
   }
 }
 
@@ -353,7 +383,7 @@ export function entriesIn(folder: Folder, folders: readonly Folder[], entries: r
 async function setFolder(folder: Folder, change: { encrypted: true; wrappedKey: string; name: string } | { encrypted: false; name: string }, host: ConvertHost): Promise<void> {
   noteFolder({ id: folder.id, parentId: folder.parentId, ...(change.encrypted ? { encrypted: true, wrappedKey: change.wrappedKey } : {}) });
   if (host.cloud) {
-    const result = await putFolders([{ id: folder.id, name: change.name, encrypted: change.encrypted, ...(change.encrypted ? { wrappedKey: change.wrappedKey } : {}) }]);
+    const result = await whileChanging(folder.id, putFolders([{ id: folder.id, name: change.name, encrypted: change.encrypted, ...(change.encrypted ? { wrappedKey: change.wrappedKey } : {}) }]));
     throwIfFailed(result);
     addFoldersToCatalogue(result.ok);
     return;

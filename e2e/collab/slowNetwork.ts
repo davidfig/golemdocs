@@ -21,6 +21,10 @@ export class SlowNetwork {
   list: Delay = 0;
   /** What a room says once its document has been fetched from it (the edits made since that copy first), on top of `ws`. */
   after: Delay = 0;
+  /** Everything said in a room, each way. */
+  line = 0;
+  /** How many connections to rooms were made, and how much was said in them, each way. */
+  rooms = { opened: 0, sent: 0, received: 0 };
   /** What was asked for since it was last emptied: `GET /api/documents/<id>`. */
   asked: string[] = [];
   private held = new Set<() => void>();
@@ -51,15 +55,23 @@ export class SlowNetwork {
         const lines = Object.entries(headers(req.headers)).map(([k, v]) => `${k}: ${String(v)}`);
         up.write(`${req.method} ${req.url} HTTP/1.1\r\n${lines.join('\r\n')}\r\n\r\n`);
         if (head.length) up.write(head);
+        const room = req.url!.startsWith('/api/rooms/');
+        if (room) slow.rooms.opened++;
+        const later = (go: () => void) => (room && slow.line ? setTimeout(go, slow.line) : go());
         // In turn, however long each waits.
         let turn = Promise.resolve();
         const from = slow.asked.length;
         up.on('data', (data) => {
           const late = !!slow.after && slow.asked.slice(from).some((r) => /^GET \/api\/rooms\/.*\/document/.test(r));
-          turn = turn.then(() => (late ? slow.wait(() => slow.after) : undefined)).then(() => void socket.write(data));
+          turn = turn.then(() => (late ? slow.wait(() => slow.after) : undefined)).then(() => void later(() => socket.write(data)));
+          if (room) slow.rooms.received++;
         });
-        up.on('end', () => void turn.then(() => socket.end()));
-        socket.pipe(up);
+        up.on('end', () => void turn.then(() => later(() => socket.end())));
+        socket.on('data', (data) => {
+          if (room) slow.rooms.sent++;
+          later(() => up.write(data));
+        });
+        socket.on('end', () => later(() => up.end()));
       });
       up.on('error', () => socket.destroy());
       socket.on('close', () => up.destroy());
@@ -73,7 +85,7 @@ export class SlowNetwork {
 
   /** The connection is fast again: what was held goes on. */
   fast(): void {
-    this.http = this.ws = this.file = this.list = this.after = 0;
+    this.http = this.ws = this.file = this.list = this.after = this.line = 0;
     this.release();
   }
 

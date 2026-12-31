@@ -118,6 +118,43 @@ test('results left blank for text that is still in the file, on a sheet not writ
   assert.equal(await inFile(await save(), 0, 'A1'), 'Other!');
 });
 
+test('a formula an old version blocked with the values it had filled itself fills them again; one blocked by something else stays', async () => {
+  // As 0.71.2 saved it after Bold and Undo on C1:C3: #SPILL!, with its own values under it.
+  const blocked = async (c2: string, full = false) => {
+    const bytes = await file({ A: { A1: '5', A2: '6', A3: '7', C1: '=UNIQUE(A1:A3)' } });
+    return changed(bytes, async (pkg) => {
+      await replaced(pkg, 'xl/worksheets/sheet1.xml', /(<c r="C1")([^>]*>)(<f[^>]*>[^<]*<\/f>)<v>5<\/v>/, '$1 t="e"$2$3<v>#SPILL!</v>');
+      if (c2 !== '6') await replaced(pkg, 'xl/worksheets/sheet1.xml', /(<c r="C2"[^>]*><v>)6/, `$1${c2}`);
+      if (full) await replaced(pkg, 'xl/workbook.xml', '<calcPr', '<calcPr fullCalcOnLoad="1"');
+    });
+  };
+  const column = async () => [await shows(0, 'C1'), await shows(0, 'C2'), await shows(0, 'C3')];
+  for (const full of [false, true]) {
+    await open(await blocked('6', full));
+    assert.deepEqual(await column(), ['5', '6', '7'], `${full}`);
+    await edit(0, { kind: 'input', range: at('A2'), text: '8' });
+    assert.deepEqual(await column(), ['5', '8', '7'], `${full}`);
+    await open(await blocked('99', full));
+    await edit(0, { kind: 'input', range: at('A2'), text: '8' });
+    assert.deepEqual((await column()).slice(0, 2), ['#SPILL!', '99'], `${full}`);
+  }
+});
+
+test('what was typed under an array that had come down to one value stays, though an old version’s file says the array fills it', async () => {
+  for (const [formula, first, then, calc] of [['=UNIQUE(A1:A3)', '5', '6', ''], ['=UNIQUE(A1:A3)', '5', '6', 'fullCalcOnLoad="1"'], ['=UNIQUE(A1:A3)', '5', '6', 'calcMode="manual"'], ['=UNIQUE(A1:A3)', '5', '6', 'calcMode="manual" fullCalcOnLoad="1"'], ['=IF(A1=5,A1,SEQUENCE(3))', '5', '#SPILL!', 'iterate="1"'], ['=IF(A1=5,A1,SEQUENCE(3))', '5', '#SPILL!', ''], ['=IF(A1=5,A1,SEQUENCE(3)+TODAY())', '5', '#SPILL!', '']] as const) {
+    const bytes = await file({ A: { A1: '5', A2: '5', A3: '5', C1: '=IF(A1,1)', C2: 'mine' } });
+    await open(
+      await changed(bytes, async (pkg) => {
+        await replaced(pkg, 'xl/worksheets/sheet1.xml', /<c r="C1"([^>]*)>.*?<\/c>/, `<c r="C1" cm="1"><f t="array" ref="C1:C2">${formula.slice(1).replace('UNIQUE', '_xlfn.UNIQUE').replace('SEQUENCE', '_xlfn.SEQUENCE')}</f><v>5</v></c>`);
+        if (calc) await replaced(pkg, 'xl/workbook.xml', '<calcPr', `<calcPr ${calc}`);
+      }),
+    );
+    assert.deepEqual([await shows(0, 'C1'), await shows(0, 'C2')], [first, 'mine'], `${formula} ${calc}`);
+    for (const cell of ['A1', 'A2', 'A3']) await edit(0, { kind: 'input', range: at(cell), text: '6' });
+    assert.deepEqual([await shows(0, 'C1'), await shows(0, 'C2')], [then, 'mine'], `${formula} ${calc}`);
+  }
+});
+
 /** `file`, with changes to its parts. */
 async function changed(bytes: Uint8Array, change: (pkg: OpcPackage) => Promise<void>): Promise<Uint8Array> {
   const pkg = await OpcPackage.read(bytes);

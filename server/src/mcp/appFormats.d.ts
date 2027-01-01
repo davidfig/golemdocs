@@ -22,7 +22,7 @@ export function isConversation(markdown: string): boolean;
 export function isConversationFile(name: string, bytes: Uint8Array): boolean;
 
 export function splitFrontMatter(source: string): { frontMatter: string | null; body: string };
-export function documentToMarkdown(doc: WordDocument): string;
+export function markdownFile(document: WordDocument, extensions: Wdoc['extensions']): Promise<string>;
 export function markdownHeadings(source: string): Promise<{ level: number; text: string; line: number; next: number }[]>;
 export function markdownToDocument(source: string): Promise<WordDocument>;
 export function mergeMarkdownWdoc(previous: Uint8Array, file: Uint8Array | string): Promise<Uint8Array | null>;
@@ -34,7 +34,7 @@ export interface Wdoc {
   document: Uint8Array | null;
   original: Uint8Array | null;
   delimited?: Uint8Array | null;
-  extensions: { md?: { frontMatter?: string } };
+  extensions: { md?: { frontMatter?: string }; mdSource?: { text: string } };
 }
 export const WDOC_VERSION: number;
 export function isWdoc(input: Uint8Array): boolean;

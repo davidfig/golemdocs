@@ -11,7 +11,7 @@ import type { Block, Hyperlink, Inline, XmlElement, ZipInput } from '@golemdocs/
 import { liveOpen, liveOpenTag } from '../live/markdownMarks.ts';
 import { fileLiveFields } from '../live/pdfFileTags.ts';
 import { isWorkbook } from './docBytes.ts';
-import { isWdoc, readWdoc, writeWdoc, type Wdoc } from './wdoc.ts';
+import { isWdoc, readWdoc, storedExtensions, writeWdoc, type Wdoc } from './wdoc.ts';
 
 /** An embed's body (`Plan#Heading|300`) with the title it names renamed, the rest kept; null when it names none of `renames`. */
 function renamedEmbed(body: string, renames: ReadonlyMap<string, string>): string | null {
@@ -303,7 +303,10 @@ export async function rewriteDocumentLinks(bytes: ArrayBuffer, renames: Readonly
       const doc = await WordDocument.read(docx);
       let inDoc = rewriteEmbeds(doc.body, renames);
       for (const paragraph of paragraphsIn(doc.body)) inDoc += rewriteInlines(paragraph.children, renames);
-      if (inDoc) written = await doc.write();
+      if (inDoc) {
+        written = await doc.write();
+        if (wdoc) wdoc.extensions = await storedExtensions(doc, wdoc.extensions);
+      }
       changed += inDoc;
     }
     if (!changed) return { bytes: null, changed: 0 };

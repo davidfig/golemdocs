@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { paragraphsIn, sha256Hex, sharedMediaPart, WordDocument, writeZip, ZipArchive } from '@golemdocs/docx';
 import { Engine, objectTransaction } from '@golemdocs/ops';
+import { mergeMarkdownWdoc, readWdoc, writeWdoc } from '../src/mcp/appFormats.js';
+import { appNote } from '../src/mcp/note.ts';
 import { applyLog } from '../src/snapshot.ts';
 
 test('applying a log to a document gives the same text as the clients would see', async () => {
@@ -61,6 +63,34 @@ test('a log applied to a stored .wdoc changes its document and keeps the format 
   assert.deepEqual(JSON.parse(await zip.entries.get('manifest.json')!.text()), manifest);
   assert.deepEqual(JSON.parse(await zip.entries.get('extensions/md.json')!.text()), extension);
   assert.match(JSON.stringify((await WordDocument.read(await zip.entries.get('document.docx')!.read())).body), /world/);
+});
+
+test('a shared note’s own text goes along with its document: kept as written, with nothing in it that was taken out', async () => {
+  const note = '# A\n\n```js\na()\n```\n\none\ntwo\n\nSECRET\n\nend\n';
+  const wdoc = await mergeMarkdownWdoc(await appNote('a.md', note), note);
+  const doc = await WordDocument.read((await readWdoc(wdoc!)).document!);
+  const engine = new Engine(doc);
+  const secret = paragraphsIn(doc.body).find((p) => JSON.stringify(p).includes('SECRET'))!;
+  const log = [{ id: 'a:0', client: 'a', ops: [{ type: 'delete' as const, paragraph: engine.index.id(secret), from: 0, to: 6 }] }];
+  const after = await applyLog(wdoc!, log);
+  const { extensions } = await readWdoc(after);
+  assert.equal(extensions.mdSource?.text, note.replace('SECRET\n\n', ''));
+  // More than the server may read: it goes, rather than stay as it was.
+  const big = await mergeMarkdownWdoc(wdoc!, `${note}\n${'words '.repeat(30_000)}\n`);
+  assert.equal((await readWdoc(await applyLog(big!, log))).extensions.mdSource, undefined);
+});
+
+test('a shared note with a table far wider than it is long is saved without being written as Markdown', async () => {
+  const doc = await WordDocument.create();
+  const cell = (span: number) => ({ kind: 'cell', properties: { gridSpan: span }, children: [{ kind: 'paragraph', properties: {}, children: [], attrs: {} }], attrs: {} });
+  const wide = 20_000;
+  doc.body = [{ kind: 'table', properties: {}, grid: [], rows: Array.from({ length: 100 }, () => ({ kind: 'row', properties: {}, cells: [cell(wide), cell(1)], attrs: {} })), attrs: {} } as never];
+  const wdoc = await writeWdoc({ ...(await readWdoc(await appNote('a.md', 'end\n'))), document: await doc.write(), extensions: { mdSource: { text: 'end\n' } } });
+  const start = performance.now();
+  const after = await readWdoc(await applyLog(wdoc, []));
+  assert.equal(after.extensions.mdSource, undefined);
+  assert.ok(after.document);
+  assert.ok(performance.now() - start < 2000);
 });
 
 test('a .wdoc with no document in it is left as it is', async () => {

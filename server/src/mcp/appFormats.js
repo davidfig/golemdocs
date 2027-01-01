@@ -5,7 +5,7 @@ export { isConversation, isConversationFile } from '../../../client/src/chat/con
 export { makeWebLink } from '../../../client/src/desktop/vaultLink.ts';
 export { folderPaths, pathKey, safeName } from '../../../client/src/desktop/vaultPlan.ts';
 export { splitFrontMatter } from '../../../client/src/formats/frontMatter.ts';
-export { documentToMarkdown, markdownHeadings, markdownToDocument, mergeMarkdownWdoc } from '../../../client/src/formats/markdown.ts';
+export { markdownFile, markdownHeadings, markdownToDocument, mergeMarkdownWdoc } from '../../../client/src/formats/markdown.ts';
 export { sourceFromFile } from '../../../client/src/formats/source.ts';
 export { findByTitle, titleLookup } from '../../../client/src/formats/wikiLinks.ts';
 export { isLiveSourceName } from '../../../client/src/live/liveMarks.ts';

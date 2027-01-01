@@ -8,7 +8,7 @@ import type { Block, Inline, Paragraph, Table } from '@golemdocs/docx';
 import { importDocument, isFormat } from '../formats/convert.ts';
 import { adoptBlocks, sectionOf } from '../formats/embeds.ts';
 import { sourceFromFile } from '../formats/source.ts';
-import { isWdoc, readWdoc, writeWdoc, WDOC_VERSION } from '../formats/wdoc.ts';
+import { isWdoc, readWdoc, storedExtensions, writeWdoc, WDOC_VERSION } from '../formats/wdoc.ts';
 import type { Extensions, Wdoc } from '../formats/wdoc.ts';
 import { normalizeTitle } from '../formats/wikiLinks.ts';
 import { liveTag } from './liveMarks.ts';
@@ -35,14 +35,15 @@ export async function readStoredText(data: Uint8Array, name: string, hostsOnly =
   if (isWdoc(data)) {
     const wdoc: Wdoc = await readWdoc(data);
     if (!wdoc.document || wdoc.delimited) return null;
-    return { doc: await WordDocument.read(wdoc.document), extensions: wdoc.extensions, store: (written) => writeWdoc({ ...wdoc, document: written }) };
+    const doc = await WordDocument.read(wdoc.document);
+    return { doc, extensions: wdoc.extensions, store: async (written) => writeWdoc({ ...wdoc, document: written, extensions: await storedExtensions(doc, wdoc.extensions) }) };
   }
   const kind = sourceFromFile(name, data.slice().buffer)?.kind;
   if (kind === 'docx' && isZip(data)) return { doc: await WordDocument.read(data), extensions: {}, store: async (written) => written };
   // The file as it was uploaded: read as its format, and kept as the app keeps it once saved (vaultCodec.ts, fromVaultFile).
   if (kind && isFormat(kind) && (TEXT_HOSTS.has(kind) || (!hostsOnly && TEXT_SOURCES.has(kind)))) {
     const { document, extensions } = await importDocument(kind, data);
-    return { doc: document, extensions, store: (written) => writeWdoc({ manifest: { version: WDOC_VERSION, lens: kind, origin: kind, pagesCurrent: false }, document: written, original: null, extensions }) };
+    return { doc: document, extensions, store: async (written) => writeWdoc({ manifest: { version: WDOC_VERSION, lens: kind, origin: kind, pagesCurrent: false }, document: written, original: null, extensions: await storedExtensions(document, extensions) }) };
   }
   return null;
 }

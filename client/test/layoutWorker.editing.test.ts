@@ -201,7 +201,7 @@ test('Clear Formatting takes off marks, headings, quotes and lists, and keeps li
   const doc = await openMarkdown('# Head\n\n**bold** *it* `code` ~~s~~ [link](http://x.com)\n\n- item **b**\n\n> quote *i*\n\n---\n\n\n');
   await run(doc, { kind: 'selectAll' });
   await run(doc, { kind: 'format', action: { kind: 'clearFormatting' } });
-  assert.equal(await md(doc), 'Head\n\nbold it code s [link](http://x.com)\n\nitem b\n\nquote i\n\n---\n');
+  assert.equal(await md(doc), 'Head\n\nbold it code s [link](http://x.com)\n\nitem b\n\nquote i\n\n---\n\n\n', 'with the file’s own blank lines at its end');
   await run(doc, { kind: 'undo' });
   assert.match(await md(doc), /^# Head\n\n\*\*bold\*\*/, 'one undo brings it all back');
 });

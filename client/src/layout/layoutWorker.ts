@@ -67,7 +67,7 @@ import { PictureLayers } from './pictureLayers.ts';
 import type { Shape } from '../formats/imageDraw.ts';
 import { ObjectSync, type ObjectHistory } from './objectSync.ts';
 import { withSiteLinks } from '../site.ts';
-import { isWdoc, NewerWdoc, readWdoc, wdocLens, WDOC_VERSION, writeWdoc, type Extensions, type Wdoc } from '../formats/wdoc.ts';
+import { isWdoc, NewerWdoc, readWdoc, storedExtensions, wdocLens, WDOC_VERSION, writeWdoc, type Extensions, type Wdoc } from '../formats/wdoc.ts';
 import type { FormField } from '@golemdocs/pdf';
 import type { PdfAnnotator } from './pdfAnnotator.ts';
 import { getLocale, loadLocale, t } from '../i18n/index.ts';
@@ -424,17 +424,17 @@ async function load(source: DocumentSource, fonts: FontSet): Promise<Loaded> {
     case 'welcome': {
       // Written in Markdown for easy editing, then opened as an ordinary (Word) document.
       const welcome = await welcomeText();
-      const { document, extensions } = await importDocument('md', new TextEncoder().encode(withSiteLinks(welcome.text, source.links ?? {})));
+      const { document } = await importDocument('md', new TextEncoder().encode(withSiteLinks(welcome.text, source.links ?? {})));
       inLanguage(document, welcome.language);
       await addWelcomeIcon(document);
-      return flowing(t('app.welcomeName'), document, 'docx', extensions);
+      return flowing(t('app.welcomeName'), document, 'docx');
     }
     case 'legal': {
       const legal = await legalText(source.page);
-      const { document, extensions } = await importDocument('md', new TextEncoder().encode(legal.text));
+      const { document } = await importDocument('md', new TextEncoder().encode(legal.text));
       inLanguage(document, legal.language);
       await addWelcomeIcon(document);
-      return flowing(t(source.page === 'privacy' ? 'app.privacyName' : 'app.termsName'), document, 'docx', extensions);
+      return flowing(t(source.page === 'privacy' ? 'app.privacyName' : 'app.termsName'), document, 'docx');
     }
   }
 }
@@ -2245,7 +2245,7 @@ class OpenDocument {
       manifest: { version: WDOC_VERSION, lens: this.format, origin: this.origin, pagesCurrent: this.pagesCurrent && !this.edited },
       document: this.document ? await this.document.write() : null,
       ...(await this.storedPdf(extensions)),
-      extensions,
+      extensions: await storedExtensions(this.document, extensions),
     });
   }
 
@@ -2481,7 +2481,7 @@ class OpenDocument {
   /** The document as the room holds it: what it is edited as and what only that format keeps go with it. */
   private async roomDocument(): Promise<Uint8Array> {
     await this.document!.fetchMissingMedia();
-    return writeRoomDocument({ docx: await this.document!.write(), lens: this.format, origin: this.origin, extensions: currentExtensions(this) });
+    return writeRoomDocument({ docx: await this.document!.write(), lens: this.format, origin: this.origin, extensions: await storedExtensions(this.document, currentExtensions(this)) });
   }
 
   /**
@@ -4146,7 +4146,8 @@ async function save(doc: number, request: number, lens?: Format, caughtUp = fals
           })
         : null,
       ...(unlocking ? { original: null } : await open.storedPdf(extensions)),
-      extensions,
+      // (Of the document after it is written: the words of the file it came from fit one that changed meanwhile as well.)
+      extensions: await storedExtensions(document, extensions),
     });
     const buffer = bytes.slice().buffer;
     post({ type: 'saved', request, bytes: buffer, seq, changes, ...(undo !== undefined && { undo, doc }) }, [buffer]);
@@ -4168,7 +4169,7 @@ async function journalCopy(request: number, source: DocumentSource, batches: Ope
       manifest: { version: WDOC_VERSION, lens: loaded.lens, origin: loaded.origin, pagesCurrent: false },
       document: await loaded.document.write(),
       original: loaded.original,
-      extensions: loaded.extensions,
+      extensions: await storedExtensions(loaded.document, loaded.extensions),
     });
     const buffer = bytes.slice().buffer;
     post({ type: 'saved', request, bytes: buffer }, [buffer]);
@@ -4206,7 +4207,7 @@ async function withheldCopy(request: number, source: DocumentSource, from: strin
     };
     if (loaded?.document && loaded.lens === 'md' && (await hidden(loaded.document))) {
       const document = await loaded.document.write();
-      buffer = (await writeWdoc({ manifest: { version: WDOC_VERSION, lens: loaded.lens, origin: loaded.origin, pagesCurrent: loaded.pagesCurrent }, document, original: loaded.original, extensions: loaded.extensions })).slice().buffer;
+      buffer = (await writeWdoc({ manifest: { version: WDOC_VERSION, lens: loaded.lens, origin: loaded.origin, pagesCurrent: loaded.pagesCurrent }, document, original: loaded.original, extensions: await storedExtensions(loaded.document, loaded.extensions) })).slice().buffer;
     }
     post({ type: 'saved', request, bytes: buffer }, buffer ? [buffer] : []);
   } catch (e) {

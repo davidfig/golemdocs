@@ -5,7 +5,7 @@
 // .docx exactly as it always was (so what reads and writes those is unchanged).
 
 import type { Format } from './convert.ts';
-import { isWdoc, readWdoc, writeWdoc, WDOC_VERSION, type Extensions } from './wdoc.ts';
+import { hasExtensions, isWdoc, readWdoc, writeWdoc, WDOC_VERSION, type Extensions } from './wdoc.ts';
 
 /** What a room's document is. */
 export interface RoomContent {
@@ -30,8 +30,6 @@ export const isVectorFormat = (format: Format): boolean => format === 'svg' || f
 
 /** Whether its room shares objects with a host of its own (a picture's shapes, a drawing's nodes) rather than the document's text. */
 export const isLayeredFormat = (format: Format): boolean => PICTURES.has(format) || isVectorFormat(format);
-
-const hasExtensions = (extensions: Extensions): boolean => Object.values(extensions).some((value) => value && Object.keys(value).length);
 
 /** The bytes a room holds for a document. */
 export async function writeRoomDocument({ docx, lens, origin, extensions }: RoomContent): Promise<Uint8Array> {

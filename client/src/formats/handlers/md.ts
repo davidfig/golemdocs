@@ -5,22 +5,20 @@
 import { splitFrontMatter } from '../frontMatter.ts';
 import type { FormatHandler } from '../convert.ts';
 
-const decoder = new TextDecoder('utf-8');
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 const encoder = new TextEncoder();
 
 const handler: FormatHandler = {
   async read(bytes) {
-    const { frontMatter, body } = splitFrontMatter(decoder.decode(bytes));
+    const text = decoder.decode(bytes);
+    const { frontMatter, body } = splitFrontMatter(text);
     const { markdownToDocument } = await import('../markdown.ts');
     const document = await markdownToDocument(body);
-    return { document, extensions: frontMatter === null ? {} : { md: { frontMatter } } };
+    return { document, extensions: { ...(frontMatter !== null && { md: { frontMatter } }), mdSource: { text } } };
   },
   async write(document, extensions) {
-    const { documentToMarkdown } = await import('../markdown.ts');
-    if (extensions.md?.frontMatter !== undefined) {
-      return encoder.encode(`---\n${extensions.md.frontMatter}\n---\n\n${documentToMarkdown(document)}`);
-    }
-    return encoder.encode(documentToMarkdown(document));
+    const { markdownFile } = await import('../markdown.ts');
+    return encoder.encode(await markdownFile(document, extensions));
   },
 };
 

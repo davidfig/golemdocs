@@ -17,17 +17,13 @@ import { editText, isConversation, isConversationFile, isLiveSourceName, type Pa
 import { browserLink, samePath } from './links.ts';
 import { pathOf, type Library, type LibraryDocument } from './library.ts';
 import { isMarkdownName, isNoteName, appNote, newNote, openNote } from './note.ts';
+import { LIST_ITEM, MAX_MARKDOWN, tooMuch } from './proportion.ts';
 import { put, restStays, sectionOf, withSection } from './sections.ts';
 
 export const MAX_EDITS = 20;
 /** Characters one call may send, and a note may have: reading some Markdown takes time that grows with the square of its length. */
 export const MAX_SENT = 60_000;
-const MAX_NOTE = { markdown: 150_000, text: 400_000 };
-/** Cells the tables of a note may come to. A row is filled up to the header's width, so a few characters could ask for millions. */
-const MAX_CELLS = 5_000;
-const MAX_LISTS = 500;
-/** The longest paragraph with link references, times the links there could be to them. */
-const MAX_REFERENCED = 10_000_000;
+const MAX_NOTE = { markdown: MAX_MARKDOWN, text: 400_000 };
 const MAX_NAME = 120;
 const MAX_NAME_BYTES = 200;
 const MAX_NOTE_BYTES = 10 * 1024 * 1024;
@@ -111,40 +107,6 @@ async function unfitRead(name: string, text: string, before: string): Promise<st
   if (!actives(now).length) return null;
   // The text before is built only when there is something to compare, and it is no larger than a new one may be.
   return addsActive(now, (tooMuch(before) ? undefined : await read(before)) ?? '') ? NO_ACTIVES : null;
-}
-
-/** The most cells the tables in the text could come to: in each run of lines, the widest one's times the lines. */
-export function tableCells(text: string): number {
-  let sum = 0;
-  let widest = 1;
-  let lines = 0;
-  // Lines and blank ones as the app's reader has them: a lone \r ends a line, and only spaces and tabs are blank.
-  for (const line of [...text.split(/\r\n?|\n/), '']) {
-    if (/[^ \t]/.test(line)) {
-      lines++;
-      widest = Math.max(widest, line.split('|').length);
-      continue;
-    }
-    if (widest > 1) sum += widest * lines;
-    widest = 1;
-    lines = 0;
-  }
-  return sum;
-}
-
-/** Whether building the Markdown would take memory out of proportion to its length: tables, separate lists, and a long reference used over and over. */
-export function tooMuch(text: string): boolean {
-  if (tableCells(text) > MAX_CELLS) return true;
-  let lists = 0;
-  let inList = false;
-  for (const line of text.split(/\r\n?|\n/)) {
-    const item = LIST_ITEM.test(line);
-    if (item && !inList) lists++;
-    if (item || line.trim()) inList = item || (inList && /^\s/.test(line));
-  }
-  if (lists > MAX_LISTS) return true;
-  const longest = text.split(/\n[ \t]*\n/).reduce((most, part) => (/^[\s>]*\[[^\]]+\]:/m.test(part) ? Math.max(most, part.length) : most), 0);
-  return longest * (text.split('[').length - 1) > MAX_REFERENCED;
 }
 
 const TOO_LONG = 'The document, or a table in it, would be too long.';
@@ -233,7 +195,6 @@ async function wrote(env: Env, userId: string, id: string, startedAt: number, up
   }
 }
 
-const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
 
 /** `text` with more after it: as a paragraph of its own in Markdown, unless both are items of a list. */
 export function appended(text: string, more: string, markdown: boolean): string {
@@ -278,15 +239,6 @@ export function restKept(before: string, wanted: string, after: string): boolean
   const from = before.lastIndexOf('\n\n', head);
   const to = before.indexOf('\n\n', before.length - tail);
   return after.startsWith(from < 0 ? '' : before.slice(0, from)) && after.trimEnd().endsWith(to < 0 ? '' : before.slice(to).trimEnd());
-}
-
-/** What the app's own document could not keep as it was sent, for the model to know and tell: the lines of it that aren't there. */
-export function keptOtherwise(wanted: string, after: string, made = false): string {
-  const there = new Set(after.split('\n').map((line) => line.trim()));
-  const lost = wanted.split('\n').filter((line) => line.trim() && !there.has(line.trim()));
-  if (!lost.length) return '';
-  const shown = lost.slice(0, 5).map((line) => `\n  > ${line.trim().slice(0, 120)}`).join('');
-  return `\n  Not kept quite as sent: ${made ? 'text that starts like another kind of file is kept as a document of the app’s own' : 'this note is a document of the app’s own by now (saved in it, or made here before 2027)'}, which can’t hold everything Markdown can (a code block’s language, a line break alone, a comment). Read it again to see how it is now. ${lost.length === 1 ? 'This line is' : 'These lines are'} different:${shown}${lost.length > 5 ? `\n  and ${lost.length - 5} more` : ''}`;
 }
 
 const PROBLEMS = {
@@ -402,7 +354,7 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, c
     if (!there || !same(new Uint8Array(await new Response(there.body).arrayBuffer()), bytes)) return unsure(new Error('written over'), 'Read the document again');
     const { updatedAt } = (await saved.json()) as { updatedAt: number };
     await wrote(env, userId, doc.id, startedAt, updatedAt);
-    return { done: `Changed “${pathOf(doc)}”. How it was before is in its Version History.\n  version: ${updatedAt}${note.app ? keptOtherwise(wanted, after) : ''}`, version: updatedAt, etag: there.etag, from: live.updated_at, startedAt };
+    return { done: `Changed “${pathOf(doc)}”. How it was before is in its Version History.\n  version: ${updatedAt}`, version: updatedAt, etag: there.etag, from: live.updated_at, startedAt };
   }
 }
 
@@ -446,13 +398,12 @@ export async function createNote(env: Env, userId: string, origin: string, libra
   const misread = await unfitRead(name, content, '');
   if (misread) return refused(misread);
   const bytes = await newNote(name, content);
-  const kept = await openNote(bytes, name);
   if (dry) return { done: at, id: '' };
   try {
     const url = new URL(`https://golemdocs.internal/api/documents?${new URLSearchParams({ name, ...(place.id ? { folder: place.id } : {}) })}`);
     const made = (await (await handleDocuments(new Request(url, { method: 'POST', body: bytes }), env, userId, url, { collection: 'documents' }, later)).json()) as { id: string; updatedAt: number };
     await wrote(env, userId, made.id, 0, made.updatedAt);
-    return { done: `Made “${at}”.\n  id: ${made.id}\n  ${browserLink(origin, made.id)}\n  version: ${made.updatedAt}${kept?.app ? keptOtherwise(content, kept.text, true) : ''}`, id: made.id };
+    return { done: `Made “${at}”.\n  id: ${made.id}\n  ${browserLink(origin, made.id)}\n  version: ${made.updatedAt}`, id: made.id };
   } catch (error) {
     if (!(error instanceof HttpError)) return unsure(error, 'Look for it with list_documents');
     return refused(why(error));

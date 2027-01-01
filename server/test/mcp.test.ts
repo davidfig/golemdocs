@@ -17,13 +17,14 @@ import { cloudPaths } from '../../client/src/desktop/vaultPlan.ts';
 import { smallText } from '../src/http.ts';
 import { inVault, links, vaultFiles } from '../src/mcp/links.ts';
 import { appNote, openNote } from '../src/mcp/note.ts';
-import { WDOC_VERSION, writeWdoc } from '../src/mcp/appFormats.js';
+import { mergeMarkdownWdoc, readWdoc, WDOC_VERSION, writeWdoc } from '../src/mcp/appFormats.js';
 import { pace } from '../src/mcp/search.ts';
 import { brokenLinks } from '../src/mcp/find.ts';
 import { Pattern } from '../src/mcp/pattern.ts';
 import { restStays, sectionOf, sections, withSection } from '../src/mcp/sections.ts';
 import { documentText } from '../src/mcp/text.ts';
-import { appended, BEFORE, givesInstructions, restKept, tableCells, tooMuch } from '../src/mcp/write.ts';
+import { appended, BEFORE, givesInstructions, restKept } from '../src/mcp/write.ts';
+import { tableCells, tooMuch } from '../src/mcp/proportion.ts';
 import { DOCX, ORIGIN, world, type World } from './harness.ts';
 
 /** Measuring coverage makes code that loops a lot several times slower, and more so on GitHub's computers: the limits on time are for the code as it runs. */
@@ -1980,18 +1981,36 @@ test('a new Markdown note is kept exactly as it was given, and so is what is add
   const [two, pk] = [...several.text.matchAll(/id: (\S+)/g)].map((m) => m[1]!);
   assert.equal(await textOf(two!, 'Two.md'), front);
   assert.equal(await textOf(pk!, 'PK.md'), 'PK is a kind of start\n', 'text that starts as a zip does is still a note');
-  const said = (await tool(t, 'create_document', { path: 'PK 2.md', content: 'PK\n\n```js\na()\n```\n' })).text;
-  assert.ok(said.includes('starts like another kind of file') && said.includes('> ```js') && !said.includes('by now'), said);
+  const odd = 'PK\n\n```js\na()\n```\n\none\ntwo\n';
+  assert.equal(await textOf(idIn((await tool(t, 'create_document', { path: 'PK 2.md', content: odd })).text), 'PK 2.md'), odd);
 });
 
-test('what the app’s own document can’t hold is said when it is added to one', async () => {
-  const { id, updatedAt } = await add('Saved.md', await appNote('Saved.md', '# Saved\n\nplain words\n'));
+test('what is added to a note the app has saved is kept as it was sent, too', async () => {
+  const { id } = await add('Saved.md', await appNote('Saved.md', '# Saved\n\nplain words\n'));
   const { access_token: t } = await connect();
-  const done = await tool(t, 'edit_document', { id, append: '```js\na()\n```\n\none\ntwo' });
-  assert.ok(!done.isError && done.text.includes('Not kept quite as sent') && done.text.includes('> ```js') && done.text.includes('> one'), done.text);
-  const plain = await tool(t, 'edit_document', { id, append: 'an ordinary paragraph' });
-  assert.ok(!plain.isError && !plain.text.includes('Not kept'), plain.text);
-  assert.ok(updatedAt);
+  const added = '```js\na()\n```\n\none\ntwo';
+  assert.ok(!(await tool(t, 'edit_document', { id, append: added })).isError);
+  assert.ok(!(await tool(t, 'edit_document', { id, edits: [{ find: 'plain words', replace: 'other words' }] })).isError);
+  assert.equal(await textOf(id, 'Saved.md'), `# Saved\n\nother words\n\n${added}\n`);
+});
+
+test('a saved note with Windows line ends is read and changed with plain ones, and keeps its own', async () => {
+  const file = '\ufeff# A\r\n\r\none\r\ntwo\r\n\r\n```js\r\na()\r\n```\r\n';
+  const stored = (await mergeMarkdownWdoc(await appNote('W.md', '# A\n'), file))!;
+  const note = (await openNote(stored, 'W.md'))!;
+  assert.equal(note.text, '# A\n\none\ntwo\n\n```js\na()\n```\n');
+  const changed = await note.with(note.text.replace('two', 'three'));
+  assert.equal((await readWdoc(changed)).extensions.mdSource?.text, file.replace('two', 'three'));
+  assert.equal((await openNote(changed, 'W.md'))!.text, note.text.replace('two', 'three'));
+});
+
+test('text kept beside a saved note that would take far more memory than it has characters is not read', async () => {
+  const wdoc = await readWdoc(await appNote('B.md', 'hi\n'));
+  const columns = 4000;
+  const text = `${'|a'.repeat(columns)}|\n${'|-'.repeat(columns)}|\n${'|x|\n'.repeat(columns / 2)}`;
+  const start = performance.now();
+  assert.equal((await openNote(await writeWdoc({ ...wdoc, extensions: { mdSource: { text } } }), 'B.md'))!.text, 'hi\n');
+  assert.ok(performance.now() - start < 1000 * SLOWER);
 });
 
 test('a note can’t be made into a conversation with an AI model', async () => {

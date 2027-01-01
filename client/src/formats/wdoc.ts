@@ -17,7 +17,7 @@
 //                         differs from the file's own; `manifest.json` says what it was made from (`lockedWrittenFrom`), and
 //                         one made from another original or other markup is not used. Older readers ignore it.
 
-import { ZipArchive, writeZip } from '@golemdocs/docx';
+import { ZipArchive, writeZip, type WordDocument } from '@golemdocs/docx';
 import type { OdtExtension } from '@golemdocs/odt';
 import type { HtmlExtension } from './html.ts';
 import type { Annotation, FormField, PdfEdit } from '@golemdocs/pdf';
@@ -50,6 +50,7 @@ export interface WdocManifest {
  */
 export interface Extensions {
   md?: MarkdownExtension;
+  mdSource?: MarkdownSourceExtension;
   txt?: TextExtension;
   pdf?: PdfExtension;
   /** What only ODF can express (styles, sections, frames...), see @golemdocs/odt. */
@@ -129,6 +130,11 @@ export interface MarkdownExtension {
   frontMatter?: string;
 }
 
+/** A Markdown file as it was last read or written: what the document can't hold of how it is spelled (markdownKept.ts). */
+export interface MarkdownSourceExtension {
+  text: string;
+}
+
 export interface TextExtension {
   /** Line ending of the original file, when it wasn't '\n'. */
   lineEnding?: '\r\n' | '\r';
@@ -174,7 +180,7 @@ const DELIMITED_ENTRY = 'originals/delimited';
 /** A locked PDF with its markup written in (`Wdoc.lockedWritten`). */
 const LOCKED_WRITTEN_ENTRY = 'originals/locked-written.pdf';
 const MIME_BYTES = encoder.encode(WDOC_MIME);
-const NAMESPACES = ['md', 'txt', 'pdf', 'odt', 'html', 'csv', 'eml', 'ipynb', 'svg', 'img', 'vec'] as const satisfies readonly (keyof Extensions)[];
+const NAMESPACES = ['md', 'mdSource', 'txt', 'pdf', 'odt', 'html', 'csv', 'eml', 'ipynb', 'svg', 'img', 'vec'] as const satisfies readonly (keyof Extensions)[];
 
 /** What the app stores for a CSV or TSV file with a layout: the file itself, and how it looks in the grid. */
 export function delimitedWdoc(file: Uint8Array, kind: 'csv' | 'tsv', layout: SheetLayout): Promise<Uint8Array> {
@@ -195,6 +201,19 @@ export function isWdoc(input: Uint8Array | ArrayBuffer): boolean {
   return true;
 }
 
+/**
+ * A document's extensions as they are to be stored with it. A Markdown file's own text is brought up to what the document says now, so that
+ * nothing taken out of the document stays behind in it.
+ */
+export async function storedExtensions(document: WordDocument | null, extensions: Extensions): Promise<Extensions> {
+  if (!document || !extensions.mdSource) return extensions;
+  const { markdownFile } = await import('./markdown.ts');
+  return { ...extensions, mdSource: { text: await markdownFile(document, extensions) } };
+}
+
+/** Whether a document has something beside it that Word can't hold (a Markdown file's own text is only how it was spelled). */
+export const hasExtensions = ({ mdSource: _source, ...extensions }: Extensions): boolean => Object.values(extensions).some((value) => value && Object.keys(value).length);
+
 export async function writeWdoc(wdoc: Wdoc): Promise<Uint8Array> {
   const json = (value: unknown) => encoder.encode(JSON.stringify(value, null, 2));
   const manifest: WdocManifest & { lockedWrittenFrom?: string } = { ...wdoc.manifest, version: WDOC_VERSION };
@@ -214,6 +233,14 @@ export async function writeWdoc(wdoc: Wdoc): Promise<Uint8Array> {
   if (lockedWritten) entries.push({ name: LOCKED_WRITTEN_ENTRY, data: lockedWritten.bytes, compress: false });
   if (wdoc.delimited) entries.push({ name: DELIMITED_ENTRY, data: wdoc.delimited, compress: false });
   return writeZip(entries);
+}
+
+/** Stored bytes without the Markdown file's own text, so that they are written as the app spells everything: two files that say the same are then the same. */
+export async function withoutOwnSpelling(stored: Uint8Array): Promise<Uint8Array> {
+  if (!isWdoc(stored)) return stored;
+  const wdoc = await readWdoc(stored);
+  const { mdSource, ...extensions } = wdoc.extensions;
+  return mdSource ? writeWdoc({ ...wdoc, extensions }) : stored;
 }
 
 /** The format a .wdoc is edited as, without reading the rest of it. */

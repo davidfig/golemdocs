@@ -204,7 +204,7 @@ test.describe('search with the account index', () => {
     await two.context.close();
   });
 
-  test('D: a document shared with a viewer is found by the viewer', async ({ browser }) => {
+  test('D: a document shared with a viewer is found by the viewer', { tag: '@heavy' }, async ({ browser }) => {
     const owner = await newPerson(browser, 'owner');
     const viewer = await newPerson(browser, 'viewer');
     await viewer.page.goto('/?doc=welcome'); // known to the server, so the owner can share with them

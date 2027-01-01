@@ -137,7 +137,7 @@ test('documents that are only in the account are downloaded too; one that doesn�
   await context.close();
 });
 
-test('on another device, an encrypted folder’s documents come with their own names and folders, never the sealed ones', async ({ browser }) => {
+test('on another device, an encrypted folder’s documents come with their own names and folders, never the sealed ones', { tag: '@heavy' }, async ({ browser }) => {
   const person = await newPerson(browser, 'all-sealed');
   const { page, app } = person;
   await app.goto('?doc=welcome');

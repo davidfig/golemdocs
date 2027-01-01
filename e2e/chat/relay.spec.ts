@@ -108,6 +108,9 @@ test('a browser chats with the models a computer of the same account lends it, t
     await expect(options.getByRole('tab', { name: 'View' })).toBeVisible();
     await expect(options.getByRole('tab', { name: 'AI' })).toHaveCount(0);
     await web.page.keyboard.press('Escape');
+    // Closed, it gives the focus back to the document, which would take what is typed here meanwhile.
+    await expect(options).toHaveCount(0);
+    await expect(web.page.getByRole('textbox', { name: 'Document', exact: true })).toBeFocused();
 
     // Stop in the browser stops the reply on the computer.
     await box.fill('Please take your time');

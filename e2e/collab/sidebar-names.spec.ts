@@ -103,7 +103,7 @@ test('a click opens a document someone shared again when its room was lost for g
 });
 
 for (const shared of [false, true])
-  test(`${shared ? 'a shared document' : 'a document not downloaded'} that asked to sign in again is asked for again from the command palette`, async ({ browser }) => {
+  test(`${shared ? 'a shared document' : 'a document not downloaded'} that asked to sign in again is asked for again from the command palette`, { tag: '@heavy' }, async ({ browser }) => {
     const owner = await newPerson(browser, 'names-expired');
     const reader = shared ? await newPerson(browser, 'names-reader') : owner;
     for (const person of new Set([owner, reader])) await person.app.goto('?doc=welcome');

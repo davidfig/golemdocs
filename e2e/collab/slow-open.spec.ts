@@ -558,6 +558,17 @@ for (const kind of ['docx', 'txt'])
   test(`edits made offline before in a .${kind} since a version not known here, tried again before the room answers, are a conflicted copy`, async ({ browser }) => {
     const { page, app } = me;
     const id = await openedBefore(`Target.${kind}`, kind === 'docx' ? await makeDocx(browser, ['First.', 'Last.']) : Buffer.from('First.\nLast.\n'));
+    // Nothing sent gets there from the start: what the stall holds would be let through with the rest below. Held too, and refused then:
+    // refused at once, it would be a while until the next try.
+    let tried = 0;
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(new RegExp(`/api/documents/${id}`), async (route) => {
+      if (route.request().method() === 'GET') return route.fallback();
+      await answered;
+      if (new URL(route.request().url()).pathname.endsWith(id)) tried++; // (not its thumbnail)
+      await route.abort();
+    });
     slow.http = slow.ws = 'stall';
     await openTimed(page, `Target.${kind}`, 4000);
     await app.press('ControlOrMeta+Home');
@@ -583,13 +594,8 @@ for (const kind of ['docx', 'txt'])
     await other.app.press('ControlOrMeta+End');
     await other.app.type('Theirs.');
     // The account answers, but nothing sent gets there; the room answers only after that was tried.
-    let tried = 0;
-    await page.route(new RegExp(`/api/documents/${id}`), async (route) => {
-      if (route.request().method() === 'GET') return route.fallback();
-      if (new URL(route.request().url()).pathname.endsWith(id)) tried++; // (not its thumbnail)
-      await route.abort();
-    });
     slow.http = 0;
+    answer();
     slow.release();
     await openTimed(page, `Target.${kind}`, 15_000);
     await expect.poll(() => tried, { timeout: 40_000 }).toBeGreaterThan(0);

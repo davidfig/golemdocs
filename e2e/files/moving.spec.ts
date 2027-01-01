@@ -362,7 +362,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
       await expect(folderCard(page, 'Target').locator('.wm-card-meta')).toHaveText('1 item');
     });
 
-    test('Open screen: an earlier change saved just before the drop doesn\'t lose it', async ({ browser, baseURL }) => {
+    test('Open screen: an earlier change saved just before the drop doesn\'t lose it', { tag: '@heavy' }, async ({ browser, baseURL }) => {
       const { page, app } = await start(engine, browser, baseURL, ['alpha.txt']);
       await app.menu('File', 'Open…');
       await dropAsFolderSaveAnswers(page, (name) => newScreenFolder(page, name), 'Target', card(page, 'alpha'), () => folderCard(page, 'Target'));

@@ -1390,6 +1390,8 @@ test('an encrypted chat is put away when it locks: the reply still coming is sto
   // Unlocked, the chat has what came of the reply.
   await app.run('file.unlockEncrypted');
   await unlockWith(page, key);
+  // The dialog closes before the names are open: pressed until then, the folder asks for the key again.
+  await expect(row(/^AI/).first().locator('.wm-files-unlocked')).toBeVisible({ timeout: 15_000 });
   for (const name of [/^AI/, /^Conversations/]) {
     await expect(row(name).first()).toBeVisible();
     if ((await row(name).first().getAttribute('aria-expanded')) === 'false') await row(name).first().click();

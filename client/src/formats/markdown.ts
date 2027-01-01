@@ -39,6 +39,9 @@
 // Initials are not kept (they are made from the author's name on import). Where the document has
 // comments, a literal `{==` or `{>>` in text is backslash-escaped, so it can't be read as one.
 //
+// What the model can't hold of a file's spelling (a code block's language, a line break alone, an HTML comment) is kept in the
+// file's own text beside the document, and put back when it is written (`markdownFile`, markdownKept.ts).
+//
 // Nothing here throws on odd input: unknown syntax degrades to literal text.
 
 import { commentEnd, commentReference, commentStart, isMathInline, mathInline, parseLatex, readMathInline, StyleResolver, toLatex, WordDocument } from '@golemdocs/docx';
@@ -71,7 +74,8 @@ import type { LiveTag } from '../live/liveMarks.ts';
 import { normalizeTag, parseTagAddress, readTag, tagAddress } from '@golemdocs/docx';
 import { mergeDocuments } from './markdownMerge.ts';
 import { splitFrontMatter } from './frontMatter.ts';
-import { readWdoc, writeWdoc } from './wdoc.ts';
+import { readWdoc, writeWdoc, type Extensions } from './wdoc.ts';
+import { asWritten, type MarkdownPart, type MarkdownRead } from './markdownKept.ts';
 
 const MAX_DEPTH = 24;
 const PAGE_TEXT_WIDTH = 9360;
@@ -1029,6 +1033,8 @@ function nodesToInlines(nodes: INode[], used: Set<string>): Inline[] {
 interface Ctx {
   /** Told each heading and its lines (`markdownHeadings`): only those of the document itself, not in a list, a quote or a live block. */
   onHeading?: (heading: MarkdownHeading) => void;
+  /** Told each of the document's own blocks as it starts: its first line, and how many blocks came before it. */
+  onBlock?: (line: number, blocks: number) => void;
   depth: number;
   quote: number;
   level: number;
@@ -1402,6 +1408,7 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
       continue;
     }
     const { cols, idx } = leading(line);
+    ctx.onBlock?.(i, out.length);
 
     // Indented code block.
     if (cols >= 4) {
@@ -1433,14 +1440,14 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
       }
       if (j < n && liveClose(lines[j])) {
         const inner: Block[] = [];
-        parseBlocks(b, lines.slice(i + 1, j), { ...ctx, onHeading: undefined }, inner);
+        parseBlocks(b, lines.slice(i + 1, j), { ...ctx, onHeading: undefined, onBlock: undefined }, inner);
         out.push(liveWrapper(live, inner.length ? inner : [newParagraph({})]));
         i = j + 1;
         continue;
       }
     }
 
-    // Fenced code block (info string is dropped: the model has nowhere to keep it).
+    // Fenced code block (the model has nowhere to keep its info string: a file's own text does, see markdownKept.ts).
     const fence = fenceStart(line, cols, idx);
     if (fence) {
       let j = i + 1;
@@ -1604,6 +1611,7 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
     const from = i;
     i = j;
     let text = partsText.join('\n').trimEnd();
+    const whole = text;
     while (text.startsWith('[')) {
       const m = DEFINITION.exec(text);
       if (!m || m[1].trim() === '' || m[1].trim().startsWith('^')) break;
@@ -1617,6 +1625,8 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
       text = text.slice(m[0].length).trimStart();
     }
     if (!text) continue;
+    // What follows definitions in the same paragraph is a block of its own.
+    if (text !== whole) ctx.onBlock?.(from + partsText.length - text.split('\n').length, out.length);
     if (setext) {
       out.push(b.heading(setext, text));
       ctx.onHeading?.({ level: setext, text, line: from, next: j });
@@ -1657,20 +1667,24 @@ function liveEmbeds(blocks: Block[]): void {
   });
 }
 
+async function readLines(lines: string[], onBlock?: Ctx['onBlock']): Promise<WordDocument> {
+  const doc = await WordDocument.create();
+  const builder = new Builder(doc);
+  const body: Block[] = [];
+  parseBlocks(builder, lines, { depth: 0, quote: 0, level: 0, onBlock }, body);
+  builder.finish();
+  builder.install();
+  doc.body = body.length ? body : [newParagraph({})];
+  liveEmbeds(doc.body);
+  return doc;
+}
+
 export async function markdownToDocument(source: string): Promise<WordDocument> {
   let text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
   text = text.replace(/\r\n?/g, '\n');
   const lines = text.split('\n');
   try {
-    const doc = await WordDocument.create();
-    const builder = new Builder(doc);
-    const body: Block[] = [];
-    parseBlocks(builder, lines, { depth: 0, quote: 0, level: 0 }, body);
-    builder.finish();
-    builder.install();
-    doc.body = body.length ? body : [newParagraph({})];
-    liveEmbeds(doc.body);
-    return doc;
+    return await readLines(lines);
   } catch {
     // Safety net: literal text, one paragraph per line.
     const doc = await WordDocument.create();
@@ -2091,6 +2105,9 @@ class Exporter {
   private readonly resolver: StyleResolver;
   private body: readonly Block[];
   private readonly chunks: string[] = [];
+  /** What was written, each with the blocks it is of (`parts`): by their place among the body's, its first and the one after its last. */
+  private readonly written: { from: number; to: number; text: string; tight: boolean }[] = [];
+  private at = 0;
   private prev: 'none' | 'list' | 'listcont' | 'other' = 'none';
   private levels: ({ id: number; ordered: boolean; parity: number; count: number; col: number; task: boolean } | undefined)[] = [];
   private lastCol = 0;
@@ -2148,6 +2165,8 @@ class Exporter {
   source(blocks: readonly Block[]): string {
     this.body = blocks;
     this.chunks.length = 0;
+    this.written.length = 0;
+    this.at = 0;
     this.prev = 'none';
     this.levels = [];
     this.lastCol = 0;
@@ -2164,6 +2183,7 @@ class Exporter {
     const blocks = this.flatten(this.body);
     let i = 0;
     while (i < blocks.length) {
+      this.reached(i);
       const block = blocks[i];
       if (block.kind === 'table') {
         const text = this.table(block);
@@ -2211,7 +2231,22 @@ class Exporter {
       i++;
       this.paragraph(block, kind);
     }
+    this.reached(i);
     return this.chunks.length ? `${this.chunks.join('')}\n` : '';
+  }
+
+  private reached(block: number): void {
+    const last = this.written[this.written.length - 1];
+    if (last?.from === this.at) last.to = block;
+    this.at = block;
+  }
+
+  /** The document as `run` writes it, and its pieces with the top-level blocks each is of. */
+  parts(): { text: string; written: { from: number; to: number; text: string; tight: boolean }[] } {
+    const text = this.run();
+    // (A live block or an embed is several blocks here, or another one.)
+    const owners = this.body.flatMap((block, i) => this.flatten([block]).map(() => i));
+    return { text, written: this.written.map((w) => ({ ...w, from: owners[w.from]!, to: owners[w.to - 1]! + 1 })) };
   }
 
   private flatten(blocks: readonly Block[], out: Block[] = []): Block[] {
@@ -2245,6 +2280,7 @@ class Exporter {
   private emit(text: string, tight: boolean): void {
     if (this.chunks.length) this.chunks.push(tight ? '\n' : '\n\n');
     this.chunks.push(text);
+    this.written.push({ from: this.at, to: this.at + 1, text, tight });
   }
 
   private reset(): void {
@@ -2429,7 +2465,11 @@ class Exporter {
     const lines = paras.map((p) => this.rawText(p));
     while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
     while (lines.length && lines[0].trim() === '') lines.shift();
-    if (!lines.length) return;
+    if (!lines.length) {
+      this.emit('```\n```', false);
+      this.reset();
+      return;
+    }
     const text = lines.join('\n');
     let longest = 0;
     const re = /`+/g;
@@ -2601,6 +2641,61 @@ export function documentToMarkdown(doc: WordDocument): string {
   return new Exporter(doc).run();
 }
 
+/** A Markdown text as it would be written from the document it makes, with the lines each part of that is from (markdownKept.ts). */
+async function markdownRead(text: string): Promise<MarkdownRead | null> {
+  const lines = text.split('\n');
+  const starts: { line: number; blocks: number }[] = [];
+  let doc: WordDocument;
+  try {
+    doc = await readLines(lines, (line, blocks) => starts.push({ line, blocks }));
+  } catch {
+    return null;
+  }
+  const { text: plain, written } = new Exporter(doc).parts();
+  const ends = starts.map((_, k) => {
+    let end = starts[k + 1]?.line ?? lines.length;
+    while (end > starts[k].line + 1 && isBlank(lines[end - 1])) end--;
+    return end;
+  });
+  const blocksEnd = (k: number): number => starts[k + 1]?.blocks ?? doc.body.length;
+  const parts: (MarkdownPart & { last: number })[] = [];
+  let k = 0;
+  for (const { from, to, text: piece, tight } of written) {
+    while (k < starts.length - 1 && blocksEnd(k) <= from) k++;
+    const first = k;
+    while (k < starts.length - 1 && blocksEnd(k) < to) k++;
+    const before = parts[parts.length - 1];
+    // What the writer puts together (two code blocks in a row), or writes without a blank line between, is one part.
+    if (before && (tight || before.last >= first)) {
+      before.plain += `${tight ? '\n' : '\n\n'}${piece}`;
+      before.last = k;
+      before.to = ends[k];
+    } else parts.push({ from: starts[first].line, to: ends[k], plain: piece, last: k });
+  }
+  // (Several in a row are read as one.)
+  const definitions: MarkdownRead['definitions'] = [];
+  starts.forEach(({ line, blocks }, i) => {
+    if (blocksEnd(i) !== blocks) return;
+    for (let at = line; at < ends[i]; at++) {
+      if (at === line || /^ {0,3}\[/.test(lines[at])) definitions.push({ from: at, to: at + 1 });
+      else definitions[definitions.length - 1].to = at + 1;
+    }
+  });
+  return { plain, parts, definitions };
+}
+
+/** A Markdown document's file: its front matter and its text, in the words of the file it was read from wherever they still fit (markdownKept.ts). */
+export async function markdownFile(document: WordDocument, extensions: Extensions): Promise<string> {
+  const now = documentToMarkdown(document);
+  const front = extensions.md?.frontMatter;
+  const fresh = front === undefined ? '' : `---\n${front}\n---\n\n`;
+  const source = extensions.mdSource?.text;
+  if (source === undefined) return fresh + now;
+  const { frontMatter, body } = splitFrontMatter(source);
+  const head = front !== undefined && frontMatter === front ? source.slice(0, source.length - body.length) : fresh;
+  return head + (await asWritten(body, now, markdownRead));
+}
+
 const RAW_RUN_KEYS = new Set(['style', 'fonts', 'bold', 'boldCs', 'italic', 'italicCs', 'strike', 'lang']);
 
 /** Whether everything in some inlines is something Markdown writes as text: plain and marked text, and links. */
@@ -2687,9 +2782,10 @@ export async function mergeMarkdownWdoc(previous: Uint8Array, file: Uint8Array |
   const wdoc = await readWdoc(previous);
   // Only into a Markdown document: a file renamed to .md from another format starts afresh, without the old one's extras.
   if (!wdoc.document || wdoc.delimited || wdoc.manifest.lens !== 'md') return null;
-  const { frontMatter, body } = splitFrontMatter(typeof file === 'string' ? file : new TextDecoder('utf-8').decode(file));
+  const text = typeof file === 'string' ? file : new TextDecoder('utf-8', { ignoreBOM: true }).decode(file);
+  const { frontMatter, body } = splitFrontMatter(text);
   const document = await mergeMarkdown(await WordDocument.read(wdoc.document), body);
   const { md: _md, ...rest } = wdoc.extensions;
-  const extensions = frontMatter === null ? rest : { ...rest, md: { frontMatter } };
+  const extensions: Extensions = { ...rest, ...(frontMatter !== null && { md: { frontMatter } }), mdSource: { text } };
   return writeWdoc({ ...wdoc, manifest: { ...wdoc.manifest, lens: 'md', pagesCurrent: false }, document: await document.write(), extensions });
 }

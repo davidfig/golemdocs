@@ -2,6 +2,9 @@
 
 import { folderPaths, makeWebLink, pathKey, safeName, sourceFromFile, type PlacedFolder } from './appFormats.js';
 
+/** Whether a document and a folder of these names, in the same place, would be one path in the vault, which most disks can't hold. */
+export const samePath = (a: string, b: string): boolean => pathKey(safeName(a)) === pathKey(safeName(b));
+
 /** Whether the desktop app keeps a document of this name in the vault as a file of that name: `vaultKeeps` in the client, without the converters it brings along. */
 export function inVault(name: string): boolean {
   const kind = sourceFromFile(name, new ArrayBuffer(0))?.kind;

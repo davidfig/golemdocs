@@ -5,9 +5,10 @@ import { readDocument } from '../fileStore.ts';
 import { ID } from '../http.ts';
 import { createFolder, moveDocument, moveFolder } from './arrange.ts';
 import { compareVersions, countLines, readText } from './compare.ts';
-import { findDocuments, findText, brokenLinks, MAX_CONTEXT, MAX_LINES, MAX_TEXT, timeOf } from './find.ts';
+import { findDocuments, findText, brokenLinks, noteSizes, MAX_CONTEXT, MAX_LINES, MAX_TEXT, timeOf } from './find.ts';
 import { links } from './links.ts';
 import { pathOf, readLibrary, within, type LibraryDocument } from './library.ts';
+import { isMarkdownName } from './note.ts';
 import { MAX_FILE_BYTES, fetches, search, searchText } from './search.ts';
 import { createNote, editNote, MAX_CHANGES, MAX_EDITS, MAX_SENT, trashDocument, writeAll, type Change, type Outcome, type Writing } from './write.ts';
 
@@ -160,7 +161,7 @@ export const TOOLS = [
         folder,
         changed_since: { type: 'string', description: 'Changed at this time or later, such as 2027-01-31 or 2027-01-31T09:00:00-08:00. UTC without a zone.' },
         changed_before: { type: 'string', description: 'Changed before this time.' },
-        min_size: { type: 'integer', minimum: 0, description: 'In bytes, of the stored file.' },
+        min_size: { type: 'integer', minimum: 0, description: 'In bytes: of a note’s text, and of any other file as it is stored.' },
         max_size: { type: 'integer', minimum: 0 },
         sort: { type: 'string', enum: ['path', 'recent', 'size'] },
         offset: { type: 'integer', minimum: 0, description: 'How many documents to skip.' },
@@ -328,7 +329,7 @@ export async function callTool(env: Env, userId: string, origin: string, name: s
       const searched = await searchText(env, userId, LINKS_BUDGET_MS);
       const { notes, unsure, word } = brokenLinks(library, await readLibrary(env, userId), searched);
       const row = ({ doc, links }: (typeof notes)[number]) =>
-        `- ${pathOf(doc)}\n  id: ${doc.id}${links.slice(0, MAX_LINKS).map(([from, to]) => `\n  “${from}” is now “${to}”`).join('')}${links.length > MAX_LINKS ? `\n  and ${links.length - MAX_LINKS} more` : ''}`;
+        `- ${pathOf(doc)}\n  id: ${doc.id}${links.slice(0, MAX_LINKS).map(([from, to]) => to === null ? `\n  “${from}” can’t be written for the new place: a name in its path has one of # | [ ] ^, which end such a link` : `\n  “${from}” is now “${to}”`).join('')}${links.length > MAX_LINKS ? `\n  and ${links.length - MAX_LINKS} more` : ''}`;
       note = notes.length
         ? `\n\nLinks and live blocks in ${notes.length} ${notes.length === 1 ? 'note' : 'notes'} don’t find what they did any more, until they are written anew:\n${notes.slice(0, MAX_LINKING).map(row).join('\n')}${notes.length > MAX_LINKING ? `\nand ${notes.length - MAX_LINKING} more.` : ''}`
         : '\n\nNo note was found with a link this breaks.';
@@ -414,7 +415,7 @@ export async function callTool(env: Env, userId: string, origin: string, name: s
     }
     const rest = wanted.slice(next);
     const parts = [
-      `${out.length} of ${wanted.length} ${wanted.length === 1 ? 'document' : 'documents'} read.`,
+      `${out.length} of ${wanted.length + unknown.length} ${wanted.length + unknown.length === 1 ? 'document' : 'documents'} read.`,
       ...out,
       ...(textless.length ? [`Can’t be read here:\n${textless.join('\n')}`] : []),
       ...(rest.length ? [`Not read, as there was no more room: ${rest.length}. Ask for them by id:\n${rest.slice(0, LIST_PAGE).map((d) => `- ${pathOf(d)}\n  id: ${d.id}`).join('\n')}${rest.length > LIST_PAGE ? `\nand ${rest.length - LIST_PAGE} more, which find_documents lists.` : ''}`] : []),
@@ -493,6 +494,8 @@ export async function callTool(env: Env, userId: string, origin: string, name: s
     const before = text(args.changed_before);
     const times = [since, before].map((time) => (time === undefined ? undefined : timeOf(time)));
     if (times.includes(null)) return problem('That time can’t be read. Write it like 2027-01-31 or 2027-01-31T09:00:00-08:00.');
+    const searched = documents.some((d) => isMarkdownName(d.name)) ? await searchText(env, userId, SEARCH_BUDGET_MS) : null;
+    if (searched?.missing) later?.(warm(env, userId));
     return say(
       findDocuments(documents, {
         name: (text(args.name) ?? '').trim().slice(0, MAX_TEXT),
@@ -502,7 +505,7 @@ export async function callTool(env: Env, userId: string, origin: string, name: s
         most: integer(args.max_size, Number.MAX_SAFE_INTEGER, 0, Number.MAX_SAFE_INTEGER),
         sort: args.sort === 'recent' || args.sort === 'size' ? args.sort : 'path',
         offset: integer(args.offset, 0, 0, Number.MAX_SAFE_INTEGER),
-      }) + leftOut,
+      }, searched ? noteSizes(documents, searched) : new Map()) + leftOut,
     );
   }
 
@@ -522,7 +525,9 @@ export async function callTool(env: Env, userId: string, origin: string, name: s
       offset: integer(args.offset, 0, 0, Number.MAX_SAFE_INTEGER),
       documentsOnly: args.documents_only === true,
     });
-    return 'problem' in found ? problem(found.problem) : say(found.answer + leftOut);
+    const over = (value: unknown, most: number) => typeof value === 'number' && value > most;
+    const lowered = [...(over(args.context, MAX_CONTEXT) && args.documents_only !== true ? [`${MAX_CONTEXT} lines around each`] : []), ...(over(args.limit, MAX_LINES) ? [`${MAX_LINES} at once`] : [])];
+    return 'problem' in found ? problem(found.problem) : say(found.answer + (lowered.length ? `\n\n[Less than was asked for: at most ${lowered.join(', and ')}.]` : '') + leftOut);
   }
 
   if (name === 'search_documents') {

@@ -13,21 +13,17 @@ import { historyKey } from '../keys.ts';
 import { hasSync } from '../subscriptions.ts';
 import { existingUserDb, type UserDb } from '../userDb.ts';
 import { checkpoint, removeVersions, type Live, type VersionRow } from '../versions.ts';
-import { editText, isLiveSourceName, type PassageEdit } from './appFormats.js';
-import { browserLink } from './links.ts';
+import { editText, isConversation, isConversationFile, isLiveSourceName, type PassageEdit } from './appFormats.js';
+import { browserLink, samePath } from './links.ts';
 import { pathOf, type Library, type LibraryDocument } from './library.ts';
-import { isMarkdownName, isNoteName, newNote, openNote } from './note.ts';
+import { isMarkdownName, isNoteName, appNote, newNote, openNote } from './note.ts';
+import { LIST_ITEM, MAX_MARKDOWN, tooMuch } from './proportion.ts';
 import { put, restStays, sectionOf, withSection } from './sections.ts';
 
 export const MAX_EDITS = 20;
 /** Characters one call may send, and a note may have: reading some Markdown takes time that grows with the square of its length. */
 export const MAX_SENT = 60_000;
-const MAX_NOTE = { markdown: 150_000, text: 400_000 };
-/** Cells the tables of a note may come to. A row is filled up to the header's width, so a few characters could ask for millions. */
-const MAX_CELLS = 5_000;
-const MAX_LISTS = 500;
-/** The longest paragraph with link references, times the links there could be to them. */
-const MAX_REFERENCED = 10_000_000;
+const MAX_NOTE = { markdown: MAX_MARKDOWN, text: 400_000 };
 const MAX_NAME = 120;
 const MAX_NAME_BYTES = 200;
 const MAX_NOTE_BYTES = 10 * 1024 * 1024;
@@ -105,46 +101,12 @@ function addsActive(text: string, before: string): boolean {
 /** Why the text can't be a note's as the app would read it (one too large to open here again, or with a live part that was escaped), or null. */
 async function unfitRead(name: string, text: string, before: string): Promise<string | null> {
   if (!isMarkdownName(name)) return null;
-  const read = async (t: string) => (await openNote(await newNote(name, t), name))?.text;
+  const read = async (t: string) => (await openNote(await appNote(name, t), name))?.text;
   const now = await read(text);
   if (now === undefined) return TOO_LONG;
   if (!actives(now).length) return null;
   // The text before is built only when there is something to compare, and it is no larger than a new one may be.
   return addsActive(now, (tooMuch(before) ? undefined : await read(before)) ?? '') ? NO_ACTIVES : null;
-}
-
-/** The most cells the tables in the text could come to: in each run of lines, the widest one's times the lines. */
-export function tableCells(text: string): number {
-  let sum = 0;
-  let widest = 1;
-  let lines = 0;
-  // Lines and blank ones as the app's reader has them: a lone \r ends a line, and only spaces and tabs are blank.
-  for (const line of [...text.split(/\r\n?|\n/), '']) {
-    if (/[^ \t]/.test(line)) {
-      lines++;
-      widest = Math.max(widest, line.split('|').length);
-      continue;
-    }
-    if (widest > 1) sum += widest * lines;
-    widest = 1;
-    lines = 0;
-  }
-  return sum;
-}
-
-/** Whether building the Markdown would take memory out of proportion to its length: tables, separate lists, and a long reference used over and over. */
-export function tooMuch(text: string): boolean {
-  if (tableCells(text) > MAX_CELLS) return true;
-  let lists = 0;
-  let inList = false;
-  for (const line of text.split(/\r\n?|\n/)) {
-    const item = LIST_ITEM.test(line);
-    if (item && !inList) lists++;
-    if (item || line.trim()) inList = item || (inList && /^\s/.test(line));
-  }
-  if (lists > MAX_LISTS) return true;
-  const longest = text.split(/\n[ \t]*\n/).reduce((most, part) => (/^[\s>]*\[[^\]]+\]:/m.test(part) ? Math.max(most, part.length) : most), 0);
-  return longest * (text.split('[').length - 1) > MAX_REFERENCED;
 }
 
 const TOO_LONG = 'The document, or a table in it, would be too long.';
@@ -153,6 +115,11 @@ const NO_ACTIVES = 'Live blocks and script buttons can’t be added or changed h
 /** Why this text can't be a note's, or null. `before` is what is there now. */
 function unfit(text: string, before: string, markdown: boolean): string | null {
   if (text.length > (markdown ? MAX_NOTE.markdown : MAX_NOTE.text) || (markdown && tooMuch(text))) return TOO_LONG;
+  // Kept as text, one would open as a chat, with turns nobody had.
+  if (text.includes('\0')) return 'The text has a character in it that a note can’t hold (a zero).';
+  // (The app tells one by the start of its file, and reads all of it when it is opened.)
+  const chat = (t: string) => isConversation(t.replace(/^\ufeff/, '')) || isConversationFile('x.md', new TextEncoder().encode(t));
+  if (markdown && chat(text) && !chat(before)) return 'A conversation with an AI model can only be made in the app.';
   return addsActive(text, before) ? NO_ACTIVES : null;
 }
 
@@ -228,7 +195,6 @@ async function wrote(env: Env, userId: string, id: string, startedAt: number, up
   }
 }
 
-const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
 
 /** `text` with more after it: as a paragraph of its own in Markdown, unless both are items of a list. */
 export function appended(text: string, more: string, markdown: boolean): string {
@@ -392,11 +358,15 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, c
   }
 }
 
+/** One that isn't shown here has the name: not said. */
+export const TAKEN = 'That name can’t be used there. Pick another one.';
+
 /** Why a document or a folder can't have this name, or null. */
 export function unfitName(name: string): string | null {
-  if (name.startsWith('.') || /[\\/\u0000-\u001f\u007f]/.test(name)) return 'That name can’t be used.';
+  if (name.startsWith('.')) return 'A name can’t start with a dot here.';
+  if (/[\\/\u0000-\u001f\u007f]/.test(name)) return 'A name can’t have a slash, a backslash or a control character in it.';
   // Characters that hide or turn others round; the joiners in emoji and in Persian and Indic words are ordinary.
-  if (/[\u2028\u2029]|\p{Cf}/u.test(name.replace(/[\u200c\u200d]/g, ''))) return 'That name can’t be used.';
+  if (/[\u2028\u2029]|\p{Cf}/u.test(name.replace(/[\u200c\u200d]/g, ''))) return 'The name has a character that can’t be seen, or that turns the text around it.';
   // The vault cuts long names short, which could leave another extension at the end.
   if (name.length > MAX_NAME || new TextEncoder().encode(name).length > MAX_NAME_BYTES) return 'That name is too long.';
   return null;
@@ -409,7 +379,7 @@ export async function createNote(env: Env, userId: string, origin: string, libra
   const given = cleanName(parts.pop() ?? null);
   if (!given) return refused('Give the note’s path, such as "Recipes/Lentil soup.md".');
   const name = isNoteName(given) ? given : `${given}.md`;
-  if (/[\\\u0000-\u001f\u007f]/.test(path)) return refused('That name can’t be used.');
+  if (/[\\\u0000-\u001f\u007f]/.test(path)) return refused('A path can’t have a backslash or a control character in it.');
   const unusable = unfitName(name);
   if (unusable) return refused(unusable);
   if (givesInstructions(name)) return refused(`A document called “${name}” would tell AI agents what to do, so only the person can make one.`);
@@ -420,6 +390,8 @@ export async function createNote(env: Env, userId: string, origin: string, libra
   if (!place) return refused(`There is no folder “${folder}” that can be used here. Pick one from list_documents, make it with create_folder if the person wants it, or leave the folder out.`);
   const at = place.path ? `${place.path}/${name}` : name;
   if (library.documents.some((d) => pathOf(d).toLowerCase() === at.toLowerCase())) return refused(`“${at}” is already there. Change it with edit_document, or use another name.`);
+  const taken = (await listFolders<FolderLink & { name: string }>(db)).find((f) => f.parent_id === place.id && samePath(f.name, name));
+  if (taken) return refused(library.places.some((p) => p.id === taken.id) ? `There is a folder “${at}” already, and a note can’t have the same name beside it. Use another one.` : TAKEN);
   if (await othersSee(env, userId, db, null, place.id)) return refused(`Other people can see what is in “${place.path}” (it, or a folder around it, is shared or public), so nothing can be added there.`);
   const wrong = unfit(content, '', isMarkdownName(name));
   if (wrong) return refused(wrong);

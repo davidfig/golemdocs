@@ -6,6 +6,8 @@
 import { applyObjectOps, applyTextOps, Engine, layersOf, MAX_SHARED_TEXT_BYTES, objectOps, textOps, type ObjectLayers, type RoomKind, type Transaction } from '@golemdocs/ops';
 import { SHARED_MEDIA_IN_TEXT, sharedMediaHash, WordDocument, writeZip, ZipArchive } from '@golemdocs/docx';
 import { replaceStoredDocx, storedDocx } from './stored.ts';
+import { markdownFile } from './mcp/appFormats.js';
+import { MAX_TABLE_CELLS, cellsIn, modestSource } from './mcp/proportion.ts';
 
 /** The bytes of a picture people added while editing together, by the hash of its bytes (null: it was never uploaded). */
 export type MediaLookup = (hash: string) => Promise<Uint8Array | null>;
@@ -35,6 +37,9 @@ async function applyText(base: Uint8Array, transactions: readonly Transaction[])
   return bytes;
 }
 
+/** The largest shared document written as Markdown to keep its file's own spelling: many times what a note comes to. */
+const MAX_SPELLED_XML = 4 * 1024 * 1024;
+
 async function applyAll(base: Uint8Array, transactions: readonly Transaction[], media?: MediaLookup): Promise<Uint8Array> {
   const docx = await storedDocx(base);
   if (!docx) throw new Error('the stored document has no text to edit');
@@ -51,7 +56,13 @@ async function applyAll(base: Uint8Array, transactions: readonly Transaction[], 
       if (bytes) doc.setMedia(part, bytes);
     }
   }
-  return replaceStoredDocx(base, await doc.write());
+  const written = await doc.write();
+  return replaceStoredDocx(base, written, async (extensions) => {
+    const modest = modestSource(extensions);
+    // The document as well: running out of memory would stop the room's changes from ever being saved.
+    const size = ZipArchive.read(written).entries.get('word/document.xml')?.size ?? Infinity;
+    return modest.mdSource && size <= MAX_SPELLED_XML && cellsIn(doc.body) <= MAX_TABLE_CELLS ? markdownFile(doc, modest) : null;
+  });
 }
 
 /** The entry of a .wdoc that holds the lists of objects of a document, and which lists (see client/src/formats/wdoc.ts): a PDF's annotations, form fields and edits; a picture's shapes. */

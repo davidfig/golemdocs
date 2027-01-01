@@ -256,6 +256,56 @@ test('Flow pieces end where their text does, so no gap shows between them', skip
   assert.ok((await layoutDocument(doc, fonts!)).pages.every((p) => p.height === 792), 'pages keep their size outside Flow');
 });
 
+test('the space between two paragraphs is the same where a Flow piece ends between them', skip, async () => {
+  const doc = await WordDocument.create();
+  const spacing = { before: 60, after: 300 }; // 18 pt between two of them
+  setReflowWidth(300);
+  try {
+    let cuts = 0;
+    // Short paragraphs of many lengths, so that pieces end at every distance from the last line that fits.
+    for (let size = 16; size <= 32; size++) {
+      doc.body = Array.from({ length: 90 }, (_, i) => {
+        const p = paragraph([run(`${i}`)], { spacing });
+        if (p.children[0].kind === 'run') p.children[0].properties = { size };
+        return p;
+      });
+      const { pages } = await layoutDocument(doc, fonts!);
+      let top = 0;
+      let last: number | null = null;
+      for (const page of pages) {
+        for (const [i, line] of page.lines.entries()) {
+          if (last !== null) assert.ok(Math.abs(top + line.y - last - 18) < 0.01, `${top + line.y - last} pt between paragraphs at size ${size / 2}${i ? '' : ', where a piece ends'}`);
+          if (last !== null && !i) cuts++;
+          last = top + line.y + line.height;
+        }
+        top += page.height;
+      }
+    }
+    assert.ok(cuts > 20, `${cuts} pieces end between paragraphs`);
+  } finally {
+    setReflowWidth(null);
+  }
+});
+
+test('a table row cut in two in Flow stays clear of the piece after it', skip, async () => {
+  const doc = await WordDocument.create();
+  const cell = (text: string) => ({ kind: 'cell' as const, properties: {}, children: [paragraph([run(text)])], attrs: {} });
+  const rows = Array.from({ length: 12 }, (_, i) => ({ kind: 'row' as const, properties: {}, attrs: {}, cells: [cell(LOREM.repeat(1 + (i % 4))), cell(`${i} ${LOREM}`)] }));
+  doc.body = [paragraph([run('before')]), { kind: 'table', properties: {}, grid: [4680, 4680], rows, attrs: {} } as Table, paragraph([run('after')])];
+  setReflowWidth(300);
+  try {
+    const { pages } = await layoutDocument(doc, fonts!);
+    assert.ok(pages.length > 3, 'cut into pieces');
+    for (const page of pages) {
+      const end = Math.max(...page.lines.map((l) => l.y + l.height));
+      assert.ok(page.height >= end - 0.01, `piece ${page.index} is ${page.height} pt tall, its text ${end}`);
+      if (page !== pages.at(-1)) assert.ok(page.height - end < 12, `${page.height - end} pt below the text of piece ${page.index}`);
+    }
+  } finally {
+    setReflowWidth(null);
+  }
+});
+
 test('a Flow piece cut short still holds a picture or text box floating below its last line', skip, async () => {
   const { el } = await import('@golemdocs/docx');
   const doc = await WordDocument.create();

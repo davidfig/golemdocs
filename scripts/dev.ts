@@ -13,12 +13,38 @@
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeWranglerConfig } from './wrangler-config.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+
+/** Whether something listens on a port of this machine, at either of localhost's addresses. */
+async function taken(port: number): Promise<boolean> {
+  const answers = (host: string) =>
+    new Promise<boolean>((resolve) => {
+      const socket = connect({ port, host, timeout: 1000 });
+      const done = (answer: boolean) => {
+        socket.destroy();
+        resolve(answer);
+      };
+      socket.once('connect', () => done(true)).once('error', () => done(false)).once('timeout', () => done(false));
+    });
+  return (await Promise.all(['127.0.0.1', '::1'].map(answers))).includes(true);
+}
+
+// Checked before anything else is done. On another port the page would open but every save would be refused, as the server is told the
+// page is on :5173 (see `x-dev-origin` in client/vite.config.ts).
+if (await taken(5173)) {
+  console.error(
+    '[dev] Port 5173 is already in use, so nothing was started. Golem Docs may already be running: look at http://localhost:5173/\n' +
+      (process.platform === 'win32' ? '[dev] To see what has the port: netstat -ano | findstr :5173' : '[dev] To see what has the port: lsof -nP -iTCP:5173 -sTCP:LISTEN') +
+      '\n[dev] Stop that, then run pnpm dev again.',
+  );
+  process.exit(1);
+}
 
 const vars = path.join(root, 'server/.dev.vars');
 if (!existsSync(vars)) {

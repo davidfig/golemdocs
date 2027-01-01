@@ -29,7 +29,7 @@ import { exportDocument, importDocument, isFormat, type Format } from '../format
 import { withDrawingText } from '../formats/drawingText.ts';
 import { reflow, storedPdfFile } from '../formats/pdfFile.ts';
 import { sourceFromFile } from '../formats/source.ts';
-import { delimitedWdoc, isWdoc, readWdoc, writeWdoc, WDOC_VERSION, type Extensions } from '../formats/wdoc.ts';
+import { delimitedWdoc, hasExtensions, isWdoc, readWdoc, writeWdoc, WDOC_VERSION, type Extensions } from '../formats/wdoc.ts';
 import { vaultFormat, vaultKind, vaultMaps, vaultMerges } from './vaultFormats.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
 import { isConversation } from '../chat/conversation.ts';
@@ -54,8 +54,6 @@ const APP_FONTS: VaultFonts = {
 
 /** The formats whose writers may measure or draw text. */
 const DRAWN: ReadonlySet<Format> = new Set<Format>(['pdf', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz']);
-
-const hasExtensions = (extensions: Extensions): boolean => Object.values(extensions).some((value) => value && Object.keys(value).length);
 
 /** Writes the model as `format`, with the fonts only when the format may need them. */
 async function write(document: WordDocument, extensions: Extensions, format: Format, fonts: VaultFonts): Promise<Uint8Array> {

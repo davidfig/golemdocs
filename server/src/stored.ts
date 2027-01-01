@@ -6,6 +6,13 @@ import { ZipArchive, writeZip } from '@golemdocs/docx';
 
 /** The first entry of a .wdoc, and what it holds. */
 const WDOC_MIME = 'application/x-golem-document';
+/** The Markdown file's own text, kept beside its document (see client/src/formats/markdownKept.ts). */
+const SOURCE = 'extensions/mdSource.json';
+
+export interface MarkdownExtensions {
+  md?: { frontMatter?: string };
+  mdSource?: { text: string };
+}
 
 /**
  * The .docx in a stored file: the one inside a .wdoc, or the bytes themselves when it is a plain .docx
@@ -27,9 +34,10 @@ export async function storedDocx(bytes: Uint8Array): Promise<Uint8Array | null> 
 
 /**
  * A stored file with its document replaced by `docx`. A .wdoc keeps everything else it has (the format the document is
- * edited as, its extensions) exactly as it was; a plain .docx (or anything that isn't a .wdoc) is just replaced.
+ * edited as, its extensions) exactly as it was, but a Markdown file's own text, which `source` brings up to the new document (without it, or
+ * when it can't, the text goes: what was taken out of the document would stay in it); a plain .docx (or anything that isn't a .wdoc) is just replaced.
  */
-export async function replaceStoredDocx(stored: Uint8Array, docx: Uint8Array): Promise<Uint8Array> {
+export async function replaceStoredDocx(stored: Uint8Array, docx: Uint8Array, source?: (extensions: MarkdownExtensions) => Promise<string | null>): Promise<Uint8Array> {
   let zip: ZipArchive;
   try {
     zip = ZipArchive.read(stored);
@@ -38,6 +46,21 @@ export async function replaceStoredDocx(stored: Uint8Array, docx: Uint8Array): P
   }
   const mime = zip.entries.get('mimetype');
   if (!mime || (await mime.text()) !== WDOC_MIME) return docx;
-  // The document is already compressed (a .docx is a ZIP), so it is stored.
-  return writeZip([...zip.entries.values()].map((entry) => (entry.name === 'document.docx' ? { name: entry.name, data: docx, compress: false } : { name: entry.name, entry })));
+  const json = async (name: string) => (zip.entries.has(name) ? JSON.parse(await zip.entries.get(name)!.text()) : undefined);
+  let text: string | null = null;
+  if (source && zip.entries.has(SOURCE)) {
+    try {
+      text = await source({ md: await json('extensions/md.json'), mdSource: await json(SOURCE) });
+    } catch (error) {
+      console.error('bringing a note’s own text up to date failed:', error instanceof Error ? error.name : 'unknown error');
+    }
+  }
+  return writeZip(
+    [...zip.entries.values()].flatMap((entry): Parameters<typeof writeZip>[0] => {
+      // The document is already compressed (a .docx is a ZIP), so it is stored.
+      if (entry.name === 'document.docx') return [{ name: entry.name, data: docx, compress: false }];
+      if (entry.name !== SOURCE) return [{ name: entry.name, entry }];
+      return text === null ? [] : [{ name: SOURCE, data: new TextEncoder().encode(JSON.stringify({ text }, null, 2)) }];
+    }),
+  );
 }

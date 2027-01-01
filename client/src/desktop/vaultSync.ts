@@ -10,6 +10,7 @@
 import { t } from '../i18n/index.ts';
 import { playsInPlace } from '../media/mediaFiles.ts';
 import { asOnDisk, diskIgnoresCase } from './vaultFolderCase.ts';
+import { withoutOwnSpelling } from '../formats/wdoc.ts';
 import { CACHE_BYTES, knownMapped, nameFromFile, placeMapped, type MappedMemory } from './vaultMapped.ts';
 import { followChanges, followMoves, MOST_NEW } from './vaultFollow.ts';
 import { cloudPaths, folderMoves, folderPaths, foldersOf, mayBeRenamed, needsHash, orderMoves, pathKey, planVault, safeName, vanishedFolders, type CloudDoc, type CloudFile, type CloudFolder, type LocalFile, type ManifestEntry, type VaultAction, type VaultPlan, type Watched } from './vaultPlan.ts';
@@ -826,6 +827,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
     }
     return accountHashes.get(id)!;
   };
+  /** What a file would be if the app had written it: a document stored without its own text (an older app's) is written so, however the file is spelled. */
   const writtenHashes = new Map<string, string | null>();
   const writtenHash = async (path: string): Promise<string | null> => {
     if (!writtenHashes.has(path)) {
@@ -834,6 +836,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
       const written = await disk
         .read(path)
         .then((bytes) => codec.fromFile(bytes, name))
+        .then(withoutOwnSpelling)
         .then((stored) => codec.toFile(stored, name))
         .catch(() => null); // not one the app can read
       writtenHashes.set(path, written && (await host.hash(written)));

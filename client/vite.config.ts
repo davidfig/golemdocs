@@ -105,6 +105,8 @@ export default defineConfig({
   },
   server: {
     port: CLIENT_PORT,
+    // Never another port when this one is taken: the proxy below names it, and the server refuses saves from a page on any other.
+    strictPort: true,
     // Forward API calls to the server package during development. The Worker sees its own address
     // (:3001), so it's told the one the browser is on, for origin checks and sign-in redirects.
     proxy: {

@@ -13,8 +13,9 @@ import { HttpError, perChunk } from '../http.ts';
 import { sameFolderName } from '@golemdocs/ops';
 import { hasSync } from '../subscriptions.ts';
 import { existingUserDb, type UserDb } from '../userDb.ts';
+import { samePath } from './links.ts';
 import { pathOf, type Library, type LibraryDocument } from './library.ts';
-import { givesInstructions, othersSee, refused, unfitName, unsure, why, type Defer, type Outcome } from './write.ts';
+import { givesInstructions, othersSee, refused, TAKEN, unfitName, unsure, why, type Defer, type Outcome } from './write.ts';
 
 /** Folders one call may make. */
 const MAX_NEW = 8;
@@ -53,8 +54,6 @@ async function putFolder(env: Env, userId: string, db: UserDb, id: string, body:
 
 const NO_SYNC = 'The subscription has ended, so folders can’t be changed here.';
 
-const TAKEN = 'That name can’t be used there. Pick another one.';
-
 /** Makes the folders of a path that aren't there yet. */
 export async function createFolder(env: Env, userId: string, library: Library, path: string): Promise<Outcome> {
   const db = await existingUserDb(env, userId);
@@ -85,6 +84,8 @@ export async function createFolder(env: Env, userId: string, library: Library, p
   if (at !== null && (await othersSee(env, userId, db, null, at))) return refused(`“${there}” ${SEEN}, so nothing can be added there.`);
   // One that can't be seen here has the name (an encrypted one): not said, and not gone into.
   if (every.some((f) => f.parent_id === at && sameFolderName(f.name, missing[0]!))) return refused(TAKEN);
+  const beside = (await listDocuments(env, userId, db)).find((d) => d.folder_id === at && !d.encrypted && samePath(d.name, missing[0]!));
+  if (beside) return refused(library.documents.some((d) => d.id === beside.id) ? `There is a document “${join(there, beside.name)}” already, and a folder can’t have the same name beside it. Use another one.` : TAKEN);
   const made: string[] = [];
   try {
     for (const name of missing) {
@@ -103,8 +104,9 @@ export async function createFolder(env: Env, userId: string, library: Library, p
   return { done: `Made ${made.length === 1 ? 'the folder' : 'the folders'} ${made.map((m) => `“${m}”`).join(', ')}.` };
 }
 
+const ENDS = 'A name can’t end in a dot or a space.';
 /** Why a folder can't have this name, or null. The vault reads `~` as the home folder. */
-const unfitFolder = (name: string): string | null => (/^~|[. ]$/.test(name) ? 'That name can’t be used.' : unfitName(name));
+const unfitFolder = (name: string): string | null => (name.startsWith('~') ? 'A folder’s name can’t start with ~ here.' : /[. ]$/.test(name) ? ENDS : unfitName(name));
 
 /** The last of a name, from its dot, in small letters: what kind of file it is. */
 const extensionOf = (name: string): string => /\.[a-z0-9]{1,10}$/i.exec(name)?.[0].toLowerCase() ?? '';
@@ -135,7 +137,7 @@ export async function moveDocument(env: Env, userId: string, library: Library, d
       if (/\.[a-z][a-z0-9]{1,9}$/i.test(called)) return refused(`A document stays the kind it is: the new name has to end in “${kind || 'no extension'}”.`);
       called += kind;
     }
-    const unusable = called === kind ? 'Give the new name.' : /[. ]$/.test(called) ? 'That name can’t be used.' : unfitName(called);
+    const unusable = called === kind ? 'Give the new name.' : /[. ]$/.test(called) ? ENDS : unfitName(called);
     if (unusable) return refused(unusable);
     if (configures(called)) return refused(`A file called “${called}” would set up a program, so only the person can name one so.`);
     if (givesInstructions(called)) return refused(`A document called “${called}” would tell AI agents what to do, so only the person can name one so.`);
@@ -147,6 +149,8 @@ export async function moveDocument(env: Env, userId: string, library: Library, d
   // Those that aren't shown here too, whose names aren't told.
   const clash = (await listDocuments(env, userId, db)).find((d) => d.id !== doc.id && d.folder_id === place.id && !d.encrypted && d.name.toLowerCase() === called.toLowerCase());
   if (clash) return refused(library.documents.some((d) => d.id === clash.id) ? `“${path}” is already there.` : TAKEN);
+  const folder = (await listFolders<FolderRow>(db)).find((f) => f.parent_id === place.id && samePath(f.name, called));
+  if (folder) return refused(library.places.some((p) => p.id === folder.id) ? `There is a folder “${path}” already, and a document can’t have the same name beside it.` : TAKEN);
   if (await othersSee(env, userId, db, doc.id, live.folder_id)) return refused(`“${was}” ${SEEN}, so it can’t be moved or renamed here.`);
   if (place.id !== live.folder_id && (await othersSee(env, userId, db, null, place.id))) return refused(`“${place.path}” ${SEEN}, so nothing can be put there.`);
   try {
@@ -196,7 +200,10 @@ export async function moveFolder(env: Env, userId: string, library: Library, fro
   if (inHidden(folder.path) || inHidden(path)) return refused('That place can’t be used.');
   const clash = all.find((f) => f.id !== own.id && f.parent_id === place.id && sameFolderName(f.name, called));
   if (clash) return refused(!library.places.some((p) => p.id === clash.id) ? TAKEN : `There is a folder “${path}” already. Move what is in this one there instead, document by document.`);
-  const documents = (await listDocuments(env, userId, db)).filter((d) => d.folder_id !== null && inside.has(d.folder_id));
+  const every = await listDocuments(env, userId, db);
+  const beside = every.find((d) => d.folder_id === place.id && !d.encrypted && samePath(d.name, called));
+  if (beside) return refused(library.documents.some((d) => d.id === beside.id) ? `There is a document “${join(place.path, beside.name)}” already, and a folder can’t have the same name beside it.` : TAKEN);
+  const documents = every.filter((d) => d.folder_id !== null && inside.has(d.folder_id));
   if ((await othersSee(env, userId, db, null, own.id)) || (await sharedInside(env, userId, new Set(inside.keys()), documents.map((d) => d.id)))) return refused(`“${folder.path}” ${SEEN}, so it can’t be moved or renamed here.`);
   if (place.id !== own.parent_id && (await othersSee(env, userId, db, null, place.id))) return refused(`“${place.path}” ${SEEN}, so nothing can be put there.`);
   // What is in it that does something by its name or its place, as for a document on its own.

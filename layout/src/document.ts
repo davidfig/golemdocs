@@ -1035,8 +1035,9 @@ export class LayoutSession {
         return;
       }
       closeColumns();
-      // Flow: a piece ends where its text does, so the room a line too tall for it left at the bottom shows no gap between pieces.
-      if (flowing && page) page.height = Math.max(1, Math.min(page.height, Math.max(y, lowest, floatBottom)));
+      // Flow: a piece ends where its text does, so the room a line too tall for it left at the bottom shows no gap between pieces. It goes
+      // past the bottom for the space above a paragraph that starts the next piece, which would show smaller there than elsewhere.
+      if (flowing && page) page.height = Math.max(1, y, Math.min(page.height, Math.max(lowest, floatBottom)));
       pageNumber++;
       const area = bodyArea(firstOfSection, pageNumber);
       const block = blocks.block(at.blockIndex);
@@ -1248,7 +1249,10 @@ export class LayoutSession {
             // Nothing fits even on an empty page: take one item from each cell to make progress.
             to = row.cells.map((c, i) => nextItemEnd(c.content, cut[i]));
           }
-          emitRowSlice(page, table, r, columnLeft(), y, { from: cut, to, height: bottom - y });
+          // Flow: a piece ends where its text does (see `newPage`), so the row's share of it is as tall as what it holds.
+          const height = flowing ? Math.max(...row.cells.map((c, i) => Math.min(to[i], c.content.height) - cut[i] + c.marginTop)) : bottom - y;
+          emitRowSlice(page, table, r, columnLeft(), y, { from: cut, to, height });
+          if (flowing) y += height;
           cut = to;
           continuePage(r, false);
         }

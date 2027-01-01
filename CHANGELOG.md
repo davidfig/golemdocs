@@ -15,6 +15,9 @@
 
 ### Fixed
 
+- Editing a Markdown note no longer changes the parts you didn’t touch. Typing one letter used to drop the language of code blocks, join lines, show HTML comments as text, and rewrite callouts, lists and tables in the app’s own way. They now stay as you wrote them, in your vault folder and in downloads too. What an earlier version already dropped can’t be brought back.
+- In Flow view, the space between two paragraphs is the same all the way through a document. Every few screens, one gap could be much smaller than the others.
+- In Flow view, text in a long table row no longer runs over the text below it.
 - A note someone shared with you no longer fills with your own documents. If it embedded a note, picture or drawing (`![[Taxes]]`) and you had one of the same name, yours showed there, and the note’s owner got it when you typed. The same happened with a live link pasted in the note. It now shows only what the owner’s note already shows, and a link for the rest. Notes changed this way before still have what was put in them, and so do their earlier versions.
 - When you encrypt a document that a shared page (HTML) shows part of, itself or through another note, that part is no longer kept in your account for the page’s readers. The page doesn’t show it to you either, even while the document is unlocked. A script on your page can still read an encrypted document that you’ve unlocked, but then nothing is kept for the page’s readers.
 - If an encrypted folder was locked while your vault folder was still syncing, folders you had just made in it could be added to your account without encryption, so their names were readable. They now wait in your vault folder and are encrypted the next time you decrypt the folder into it. If you have a second, unencrypted folder with the same name as an encrypted one that you didn’t make, it came from this: check that it’s empty, then delete it.

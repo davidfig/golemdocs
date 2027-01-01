@@ -7,12 +7,19 @@
 import { paragraphsIn, paragraphText, WordDocument, ZipArchive, writeZip } from '@golemdocs/docx';
 import { bodyChanges, canonical, mergeDocuments } from '@golemdocs/ops';
 import { addsText, changesKept } from './changesKept.ts';
-import { isWdoc } from './wdoc.ts';
+import { merge3 } from './merge3.ts';
+import { isWdoc, storedExtensions, type Extensions } from './wdoc.ts';
 
 /** Formats whose document isn't flowing text: one person edits them at a time, or they are drawn, so there is nothing to merge. */
 const UNMERGED_LENSES = new Set(['pdf', 'png', 'jpeg', 'webp', 'gif', 'svg', 'svgz']);
 const DOCUMENT = 'document.docx';
 const DELIMITED = 'originals/delimited';
+const MARKDOWN = 'extensions/mdSource.json';
+
+function mergedSource(base: Uint8Array | undefined, mine: Uint8Array, theirs: Uint8Array): Uint8Array {
+  const lines = (entry: Uint8Array | undefined): string[] => (entry ? (JSON.parse(new TextDecoder().decode(entry)) as { text: string }).text.split('\n') : []);
+  return new TextEncoder().encode(JSON.stringify({ text: merge3(lines(base), lines(mine), lines(theirs)).join('\n') }, null, 2));
+}
 
 const same = (a: Uint8Array | undefined, b: Uint8Array | undefined): boolean => a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]));
 
@@ -74,6 +81,9 @@ async function mergeFiles(base: Stored, mine: Stored, theirs: Stored): Promise<S
     else if (same(m, b)) take = t;
     // A CSV or TSV file's layout, changed on two computers while the file was not: not worth a conflicted copy.
     else if (name === 'extensions/csv.json' && ours.has(DELIMITED) && same(ours.get(DELIMITED), others.get(DELIMITED))) take = m;
+    // Markdown's own spelling, which each save writes again: both sides' changes to it, and where they meet theirs. What
+    // is taken out of the document goes from it when it is written (`writeStored`).
+    else if (name === MARKDOWN) take = m && t ? mergedSource(b, m, t) : (m ?? t);
     else if (name === DOCUMENT && b && m && t) {
       try {
         const document = mergeDocuments(await documentIn(base), await documentIn(mine), await documentIn(theirs));
@@ -93,7 +103,9 @@ async function mergeFiles(base: Stored, mine: Stored, theirs: Stored): Promise<S
   return merged;
 }
 
-async function writeStored({ wdoc, entries, document }: Stored): Promise<Uint8Array | null> {
+async function writeStored(file: Stored): Promise<Uint8Array | null> {
+  const { wdoc, entries } = file;
+  const document = file.document ?? (entries.has(MARKDOWN) && entries.has(DOCUMENT) ? documentIn(file) : undefined);
   const written = new Map(entries);
   if (entries.get(DOCUMENT) === UNWRITTEN) {
     try {
@@ -103,6 +115,18 @@ async function writeStored({ wdoc, entries, document }: Stored): Promise<Uint8Ar
     }
   }
   if (!wdoc) return written.get(DOCUMENT) ?? null;
+  const source = entries.get(MARKDOWN);
+  if (source && document) {
+    // Two texts merged line by line can hold what the merged document doesn't.
+    const json = (entry: Uint8Array | undefined) => entry && JSON.parse(new TextDecoder().decode(entry));
+    const extensions: Extensions = { md: json(entries.get('extensions/md.json')), mdSource: json(source) };
+    try {
+      const { mdSource } = await storedExtensions(await document, extensions);
+      written.set(MARKDOWN, new TextEncoder().encode(JSON.stringify(mdSource, null, 2)));
+    } catch {
+      return null;
+    }
+  }
   // `mimetype` first and stored, so the file is still recognised by its first bytes; the document is already compressed.
   const names = ['mimetype', ...[...written.keys()].filter((name) => name !== 'mimetype')];
   return writeZip(names.map((name) => ({ name, data: written.get(name)!, compress: name.endsWith('.json') })));
@@ -166,7 +190,7 @@ const PARTS = ['styles', 'section', 'settings', 'headersFooters'] as const;
 async function goneBack(base: Stored, mine: Stored, merged: Stored): Promise<boolean> {
   if (base.wdoc && mine.wdoc) {
     for (const name of new Set([...base.entries.keys(), ...mine.entries.keys()])) {
-      if (name !== DOCUMENT && !same(mine.entries.get(name), base.entries.get(name)) && same(merged.entries.get(name), base.entries.get(name))) return true;
+      if (name !== DOCUMENT && name !== MARKDOWN && !same(mine.entries.get(name), base.entries.get(name)) && same(merged.entries.get(name), base.entries.get(name))) return true;
     }
   }
   const [was, now, put] = [await documentIn(base), await documentIn(mine), await documentIn(merged)];

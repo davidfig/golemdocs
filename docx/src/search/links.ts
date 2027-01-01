@@ -190,7 +190,7 @@ function nextIn(line: string, text: string): (from: number) => number {
   };
 }
 
-interface TextLink {
+export interface TextLink {
   kind: 'link' | 'embed' | 'doc' | 'marker' | 'attribute';
   /** What it names, as written. */
   body: string;
@@ -200,7 +200,7 @@ interface TextLink {
  * The links in a line of plain text: `[[…]]`, `![[…]]`, `](doc:…)`, `<!-- golem:live … -->` and `data-golem-live="…"`. A whole file may be one
  * line, and anyone may have written it, so one left open never has the rest of the line read again (as a regular expression would).
  */
-function* textLinks(line: string): Generator<TextLink> {
+export function* textLinks(line: string): Generator<TextLink> {
   const [bracket, paren, comment, quote, newline] = [']', ')', ' -->', '"', '\n'].map((text) => nextIn(line, text));
   const starts = new RegExp(LINK_START);
   for (let m = starts.exec(line); m; m = starts.exec(line)) {
@@ -232,7 +232,7 @@ export function textLiveTitles(line: string): string[] {
 }
 
 /** A Markdown marker's source as written: `%25` and `%2D` stand for `%` and `-` (client/src/live/markdownMarks.ts). */
-const decodeMarkerSource = (text: string): string => text.replace(/%(25|2D)/gi, (_m, hex: string) => (hex === '25' ? '%' : '-'));
+export const decodeMarkerSource = (text: string): string => text.replace(/%(25|2D)/gi, (_m, hex: string) => (hex === '25' ? '%' : '-'));
 
 function textTitles(line: string, liveOnly: boolean): string[] {
   if (!line.includes('[[') && !line.includes('doc:') && !line.includes('golem')) return [];

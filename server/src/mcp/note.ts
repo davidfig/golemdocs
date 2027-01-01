@@ -81,7 +81,7 @@ export async function newNote(name: string, text: string): Promise<Uint8Array> {
   return (isWdoc(made) && (await mergeMarkdownWdoc(made, text))) || made;
 }
 
-/** The document the app makes of a note with this text, without the text itself (as it was stored until 2027): it reads back as the app would write it. */
+/** The document the app makes of a note with this text, without the text itself (as versions before 0.71.3 stored it): it reads back as the app would write it. */
 export async function appNote(name: string, text: string): Promise<Uint8Array> {
   if (!isMarkdownName(name)) return new TextEncoder().encode(text);
   const { frontMatter, body } = splitFrontMatter(text);

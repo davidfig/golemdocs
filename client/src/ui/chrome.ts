@@ -497,9 +497,9 @@ export class Chrome {
   private shortcut(e: KeyboardEvent): void {
     if (e.defaultPrevented || e.isComposing || this.menuBar.active) return;
     if (modalOpen()) return;
-    // Go Back and Go Forward work everywhere, the Documents screen and a search box included, as a browser's do; their keys never
-    // edit text (⌃- on a Mac; Alt+← and Alt+→ elsewhere, a browser's own Back and Forward).
-    for (const id of ['file.back', 'file.forward']) {
+    // Go Back, Go Forward and Today's Diary Entry work everywhere, the Documents screen and a search box included; their keys never
+    // edit text (⌃- on a Mac; Alt+← and Alt+→ elsewhere, a browser's own Back and Forward; ⌃⌘J or Alt+Shift+J).
+    for (const id of ['file.back', 'file.forward', 'file.today']) {
       const command = this.registry.get(id);
       if (!command.shortcutParsed || !matches(command.shortcutParsed, e)) continue;
       // Alt+← and Alt+→ also resize picked shapes in a drawing, a picture or a deck: there the shapes have the key first, and it goes
@@ -557,6 +557,7 @@ export class Chrome {
       // ⇧⌘N only in the desktop app: a browser keeps it for a new private window.
       a('file.newFolder', t('chrome.file.newFolder'), { kind: 'newFolder' }, { icon: 'newFolder', ...(isDesktopApp() && { shortcut: 'Mod+Shift+N' }) }),
       a('file.newProject', t('chat.project.newMenu'), { kind: 'newProject' }, { tooltip: t('chat.project.newTip'), feature: aiOn }),
+      a('file.today', t('diary.menu'), { kind: 'openToday' }, { tooltip: t('diary.menu.tip'), shortcut: { mac: 'Ctrl+Mod+J', other: 'Alt+Shift+J' }, takesKeyboard: true }),
       a('file.open', t('chrome.file.open'), { kind: 'open' }, { icon: 'open', shortcut: 'Mod+O', tooltip: t('chrome.file.open.tip') }),
       // The documents opened before and after this one (navHistory.ts). ⌃- and ⌃⇧- on a Mac (⌘[ is Shrink Font), Alt+← and Alt+→
       // elsewhere, which a browser takes for its own Back and Forward: either way the same history is stepped through.
@@ -1145,6 +1146,7 @@ export class Chrome {
       cmd('file.new'),
       cmd('file.open'),
       this.openRecentItem(),
+      cmd('file.today'),
       cmd('file.back'),
       cmd('file.forward'),
       cmd('file.openSelection'),
@@ -1248,6 +1250,7 @@ export class Chrome {
           sep,
           cmd('file.open'),
           this.openRecentItem(),
+          cmd('file.today'),
           cmd('file.back'),
           cmd('file.forward'),
           cmd('file.openSelection'),

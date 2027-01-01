@@ -21,6 +21,8 @@ import { flowOptions, LINE_LENGTHS, setFlowOption, TYPEWRITER_POSITIONS, type Fl
 import { footerWordPeriod, setFooterWordPeriod } from './footerWords.ts';
 import { WORD_PERIODS, type WordPeriod } from '../wordHistory.ts';
 import { showDialog } from './popup.ts';
+import { diaryPattern } from '../diary.ts';
+import { askDiaryPattern } from './diaryDialog.ts';
 import { showReplacements } from './replacementsDialog.ts';
 import { LIVE_LIMIT_CHOICES, liveLimitMb, setLiveLimitMb } from '../live/backgroundLimit.ts';
 
@@ -128,12 +130,20 @@ export function optionsPanel(commands?: OptionsCommands, open?: 'ai'): { tabs: H
       h('p', { class: 'wm-hint', text: t('dialogs.options.flowHint') }),
     ),
   );
+  const diaryAt = h('span', {});
+  const showDiary = (): void => {
+    const pattern = diaryPattern();
+    diaryAt.textContent = pattern ? `${pattern.folder}/${pattern.file}` : t('diary.options.unset');
+  };
+  showDiary();
+  const changeDiary = h('button', { class: 'wm-button', text: t('diary.options.change'), attrs: { type: 'button' } });
+  changeDiary.addEventListener('click', () => void askDiaryPattern().then(showDiary));
   const general = pane(
     // The desktop app updates itself; a browser tab is never reloaded on its own.
     ...(isDesktopApp() ? [fieldset(t('update.auto.legend'), row(t('update.auto'), autoUpdate.el), h('p', { class: 'wm-hint', text: t('update.auto.hint') }))] : []),
   );
   const live = pane(fieldset(t('dialogs.options.live'), row(t('dialogs.options.liveLimit'), liveLimit.el), h('p', { class: 'wm-hint', text: t('dialogs.options.liveHint') })));
-  const editing = pane(fieldset(t('dialogs.options.autocorrect'), ...AUTOCORRECT_KEYS.map((rule) => check(t(`dialogs.options.${rule}`), autoCorrectOptions()[rule], (on) => setAutoCorrect(rule, on))), h('div', { class: 'wm-options-row' }, editList)));
+  const editing = pane(fieldset(t('dialogs.options.autocorrect'), ...AUTOCORRECT_KEYS.map((rule) => check(t(`dialogs.options.${rule}`), autoCorrectOptions()[rule], (on) => setAutoCorrect(rule, on))), h('div', { class: 'wm-options-row' }, editList)), fieldset(t('diary.options.legend'), h('div', { class: 'wm-options-row' }, diaryAt, changeDiary)));
   const drawing = pane(
     fieldset(
       t('dialogs.options.drawing'),

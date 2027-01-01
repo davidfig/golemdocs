@@ -26,6 +26,8 @@ import { edgeSpeed, scrollDragsAtEdges } from './ui/edgeScroll.ts';
 import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
 import { navGo, navTargets } from './navHistory.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
+import { DiaryOpener, diaryPattern, findDiaryEntry, earlyEntries, isDiaryFile, keepEarlyEntries, keepUnfiled, unfiledEntries, waitsWhereMade, type DiaryTurn, type Early } from './diary.ts';
+import { askDiaryPattern, showHeldText } from './ui/diaryDialog.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
 import { blocksCleaned, cleanedToSend, inGoodTime } from './encryption/cleaning.ts';
 import { TakeOut } from './encryption/takeOut.ts';
@@ -2462,7 +2464,7 @@ function openSource(source: string, step: 'push' | 'replace' | 'none' = 'push', 
   const ask: OpenAsk = { ...what, pane, key: source, clock: new OpenClock() };
   // The open document opened again in place of itself (its room is back, say) is nothing new, and stays in view.
   const same = !!paneSessions.get(pane)?.doc.localId && source === `local:${paneSessions.get(pane)!.doc.localId}`;
-  if (!same) newAsk(pane);
+  if (!same) newAsk(pane, what.meanwhile);
   openingKeys.set(pane, source);
   if (first) {
     const params = new URLSearchParams(location.search);
@@ -2892,6 +2894,8 @@ let account: User | null = null;
 let userKnown = false;
 /** `connect()` has finished once: until then `account` is only a guess (see `accountForFiles`). */
 let accountResolved = false;
+/** Diary entries made in this page for an account that hadn't been confirmed yet (`releaseEarly`). */
+const madeEarlyHere = new Set<string>();
 /**
  * The account the Files Sidebar lists for. On load, before the server has said who is signed in,
  * that is whoever was last, so the sidebar can show its saved catalogue at once instead of waiting
@@ -3207,6 +3211,8 @@ let firstConnect: Promise<void> = Promise.resolve();
 /** Whether the account syncs is known (`account` is settled): enough to decide whether a document joins its room. */
 let markAccountKnown = (): void => {};
 const accountKnown = new Promise<void>((resolve) => (markAccountKnown = resolve));
+/** The account's settings are here (or it couldn't be reached). */
+let settingsIn: Promise<void> = Promise.resolve();
 
 /**
  * Finds out who is signed in and gets going: signed in, any documents made here while signed out
@@ -3229,10 +3235,11 @@ async function connect(lookup: Promise<User | null> = currentUser()): Promise<vo
   loadLiveOwner();
   // Signed in but no sync (never subscribed, or it ended): what they made here stays in view as this browser's own.
   if (signedIn && !account) await releaseToGuest(signedIn.id).catch(() => {});
+  const early = await releaseEarly();
   // Told its sign-in ran out, a lapsed account isn't also told it is a guest on a shared computer.
   sharedDeviceNotice.update({ signedIn: signedIn !== null || lapsedAccount() !== null });
   // Interface settings follow the account, and what comes from it shows at once; see settingsSync.ts.
-  if (account) void syncSettings(account.id, { applied: showSettingsFromAccount });
+  if (account) settingsIn = syncSettings(account.id, { applied: showSettingsFromAccount });
   else stopSettingsSync();
   if (account) {
     // Folders made before signing in go to the account first, so the documents in them can be filed there.
@@ -3252,6 +3259,8 @@ async function connect(lookup: Promise<User | null> = currentUser()): Promise<vo
   drawnFor = account?.id ?? null;
   await refreshLibrary();
   void connectVault();
+  placeEarly(early);
+  void fileDiary();
   if (account) {
     queueUnsent();
     void flushUploads();
@@ -3287,6 +3296,7 @@ const SETTING_APPLIED: Record<SyncedKey, (() => void) | null> = {
   'word.userDictionary.v1': rereadSpelling,
   'word.spelling.ignored.v1': rereadIgnored,
   'golem.newKinds': () => dashboard.showNewKind(), // the toolbar's New button and the menus ask each time
+  'golem.diary': null, // read each time an entry is asked for (diary.ts)
   'golem.newVersion.off': () => newVersionNotice.rereadOff(),
   'golem.liveBackgroundLimit': null, // read each time a background update starts
   'golem.sharedVaultOff': null, // read by the vault's next sync
@@ -4590,7 +4600,7 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
       }
       const mine = await bytes;
       const both = copyName || !doc.localId ? null : await withSavedElsewhere(doc, on, mine);
-      const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: both ?? mine, owner, folderId, ...(created && doc.newKey && { wrappedKey: doc.newKey }), journal, undo: both ? undefined : undo, blank: doc.sharedOnce ? undefined : blank });
+      const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: both ?? mine, owner: owner ?? (created && !accountResolved ? doc.making?.owner : undefined), folderId, ...(created && doc.newKey && { wrappedKey: doc.newKey }), journal, undo: both ? undefined : undo, blank: doc.sharedOnce ? undefined : blank });
       if (journal) doc.journal?.saved(info.id, info.updatedAt, seq);
       // (Whether or not this one keeps a journal, which an encrypted document doesn't: they would be put in again.)
       if (absorbed && marked) {
@@ -4902,6 +4912,8 @@ async function leaveAccount(user: User): Promise<boolean> {
   await drafts?.removeDraftsOf(user.id).catch(() => {});
   forgetCatalogue();
   takeOut.end();
+  keepUnfiled(unfiledEntries().filter((u) => u.owner !== user.id));
+  keepEarlyEntries(earlyEntries().filter((e) => e.owner !== user.id)); // (the entries themselves went with the account's copies)
   try {
     localStorage.setItem(SIGNED_OUT_KEY, String(Date.now())); // tells this page's other tabs
   } catch {}
@@ -5149,8 +5161,14 @@ function openCopy(saved: { info: SavedInfo; bytes: ArrayBuffer }, kept: Recovery
   // yet the room is joined once it is (the room's own copy replaces this one only if untouched).
   const cloudId = saved.info.cloudId;
   const source = storedSource(saved.info.name, saved.bytes);
+  const was = session.id;
+  // Whoever went on in another pane meanwhile goes on there, once whatever called this is done with the pane it opened in.
+  const goOn = (): void => void (given.meanwhile && queueMicrotask(() => giveBack(was)));
   // A huge text file (imported in a ZIP, say) opens in the viewer, as it does from the computer.
-  if (usesTextEngine(source.kind, saved.bytes.byteLength)) return void openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask: { ...ask, blank: !!saved.info.blank, stored: saved.info } });
+  if (usesTextEngine(source.kind, saved.bytes.byteLength)) {
+    void openLarge(saved.info.name, new Uint8Array(saved.bytes), { localId: id, ask: { ...ask, blank: !!saved.info.blank, stored: saved.info } });
+    return goOn();
+  }
   const whole = openedWhole(saved.info, saved.bytes, source, ask);
   open(source, { localId: id, cloudId, ask: { ...ask, blank: !!saved.info.blank, stored: saved.info } });
   if (session.doc.localId === id && !session.doc.room) session.doc.openedFrom = whole;
@@ -5167,6 +5185,7 @@ function openCopy(saved: { info: SavedInfo; bytes: ArrayBuffer }, kept: Recovery
       session.channel.joinRoom(room);
     });
   }
+  goOn();
 }
 
 /** Where documents are, so a link can name a folder (`[[Notes/Plan]]`), and the open document's folder, for plain titles and `../`. */
@@ -6705,6 +6724,7 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
     if (clock) clock.from = stored ? 'account' : 'copy';
     const source = storedSource(info.name, bytes);
     Object.assign(ask, readAs(info, bytes, kept, base), { stored: stored?.catch(() => undefined) ?? info, downloaded: stored?.catch(() => null) });
+    const was = session.id;
     if (usesTextEngine(source.kind, bytes.byteLength)) openLarge(info.name, new Uint8Array(bytes), { localId: info.id, ask });
     else {
       const whole = openedWhole(info, bytes, source, ask);
@@ -6714,6 +6734,7 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
     }
     fetchMerge();
     rememberInUrl(`local:${info.id}`);
+    if (ask.meanwhile) giveBack(was);
     // Only the lists need the new browser copy, so they catch up after the document is on screen.
     window.setTimeout(() => void library.recent(1000).then(showSync), 1000);
   } catch (e) {
@@ -7485,8 +7506,9 @@ async function convertTo(to: DocumentKind): Promise<void> {
   bytes.catch(() => {});
   const done = saving.then(async () => {
     const kept = keepBook && doc.localId ? ((await getSavedManifest(doc.localId).catch(() => null)) ?? (await getSaved(doc.localId).catch(() => null))) : null;
-    const folderId = kept?.info.folderId;
-    return saveSaved({ id: keepBook ? undefined : (doc.localId ?? undefined), name, bytes: await bytes, owner: account?.id, folderId, ...beside, blank: doc.sharedOnce ? undefined : blank });
+    // One never saved (the blank a new workbook, deck or PDF is made from) is filed now, in the folder it was made in.
+    const folderId = keepBook ? kept?.info.folderId : doc.localId ? undefined : (doc.newFolder ?? undefined);
+    return saveSaved({ id: keepBook ? undefined : (doc.localId ?? undefined), name, bytes: await bytes, owner: account?.id ?? (accountResolved ? undefined : doc.making?.owner), folderId, ...beside, blank: doc.sharedOnce ? undefined : blank });
   });
   saving = done.catch(() => null);
   let info: SavedInfo;
@@ -10510,6 +10532,20 @@ async function typeInto(end: (into: boolean) => void, making: Making): Promise<v
   end(true);
 }
 
+/** Something new is on its way to the active pane: covers it, and holds what is typed for it (`ChromeHost.beginNew`). */
+function beginNew(): Making {
+  const pane = session.id;
+  const mine = newAsk(pane, true);
+  nextOpen(pane); // a document still on its way there gives way to this one
+  const making: Making = { opens: 0, needs: 1, asked: false, pane, current: () => asks.get(pane) === mine && paneSessions.has(pane) };
+  news.set(pane, making);
+  void typeInto(typeAhead.hold(making), making);
+  // The Documents screen, if New was chosen there, goes once the document is here.
+  document.dispatchEvent(new Event('wm-caret-off'));
+  loadingScreen.show(t('panels.dashboard.newBlank'));
+  return making;
+}
+
 // Menu bar and toolbars (./ui); chromeHost.ts maps their actions onto this app.
 const chromeHost = createChromeHost({
   dashboard: () => dashboard.toggle(),
@@ -10531,18 +10567,7 @@ const chromeHost = createChromeHost({
     const here = entries.find((e) => e.local?.id === localId);
     newDocumentFolder = here ? folderOf(here, folders) : null;
   },
-  beginNew: () => {
-    const pane = session.id;
-    const mine = newAsk(pane, true);
-    nextOpen(pane); // a document still on its way there gives way to this one
-    const making: Making = { opens: 0, needs: 1, asked: false, pane, current: () => asks.get(pane) === mine && paneSessions.has(pane) };
-    news.set(pane, making);
-    void typeInto(typeAhead.hold(making), making);
-    // The Documents screen, if New was chosen there, goes once the document is here.
-    document.dispatchEvent(new Event('wm-caret-off'));
-    loadingScreen.show(t('panels.dashboard.newBlank'));
-    return making;
-  },
+  beginNew,
   uncover,
   onceOpen: async (making, run) => {
     const shown = (): DocumentSession | undefined => {
@@ -10790,6 +10815,7 @@ const chromeHost = createChromeHost({
   chatsAvailable: aiOn,
   newFolder,
   newProject,
+  openToday: () => diary.open().catch((error: unknown) => reportError(t('diary.failed', { message: (error as Error)?.message ?? String(error) }))),
   slidesAction: (op) => slidesView.slidesOp(op),
   engine: kindEngine,
   openSelection,
@@ -10901,7 +10927,7 @@ typeAhead.leaves = (e) => {
   // A menu's letter (Alt+F). On a Mac, Option types characters.
   if (e.altKey && !e.ctrlKey && !e.metaKey && !MAC && !e.getModifierState('AltGraph') && [...e.key].length === 1) return true;
   if ((e.ctrlKey || e.metaKey) && !e.altKey && ['n', 'o', 'w'].includes(e.key.toLowerCase())) return true;
-  return ['file.back', 'file.forward', 'tools.commandPalette'].some((id) => {
+  return ['file.back', 'file.forward', 'file.today', 'tools.commandPalette'].some((id) => {
     const { shortcutParsed } = chrome.registry.get(id);
     return !!shortcutParsed && matches(shortcutParsed, e);
   });
@@ -11417,6 +11443,389 @@ function newProject(): void {
   if (!paneShowing('files')) paneSystem?.show('files', { focus: false });
   filesPanel.newProjectHere();
 }
+// --- Today's diary entry (diary.ts) ------------------------------------------------------------------
+
+/** How long the entry is looked for in the vault folder and the account before one is made, at most (a connection that never answers). */
+const DIARY_LOOK_MS = 5000;
+/** The same for one that is in the vault folder, which a sync is about to take in: making another would give the day two. */
+const DIARY_TAKE_IN_MS = 20_000;
+/** How long the account may take to make the entry's folder; after that the entry is made without, and filed later. */
+const DIARY_FOLDER_MS = 3000;
+/** How long another tab looking for it is waited for. */
+const DIARY_TURN_MS = 8000;
+/** How long the account's settings are waited for before the folder is asked for. */
+const DIARY_SETTINGS_MS = 3000;
+/** How long an open may show nothing (uncovered, and not loaded) before it counts as failed: a damaged file. */
+const DIARY_FAILED_MS = 5000;
+/** How long an entry just opened may refuse text (its room or a newer version is being heard from) before the text is offered instead. */
+const DIARY_REFUSED_MS = 8000;
+
+/** How long the entry may take to take the words before it says that they wait. */
+const DIARY_SLOW_MS = 500;
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/** What `work` gives, or undefined when it fails or takes longer. */
+const within = <T>(ms: number, work: Promise<T>): Promise<T | undefined> => Promise.race([work.catch(() => undefined), pause(ms).then(() => undefined)]);
+
+/** Puts text at the end of what a pane shows, wherever the keyboard is; false if it can't be changed now, null if it never can (a PDF, a sheet). */
+async function appendText(s: DocumentSession, text: string): Promise<boolean | null> {
+  const was = session.id;
+  if (s.doc.shared?.role === 'viewer') return null;
+  if (!backInto(s.id)) return false;
+  try {
+    if (textView.active) return textView.editor?.append(text) ?? false;
+    if (sheetView.active || slidesView.active || mediaView.active || pageView.active || isBook() || isPicture() || isDrawing() || s.doc.kind === 'pdf') return null;
+  } finally {
+    giveBack(was);
+  }
+  commandsSent++; // the caret is put somewhere: not where it was left
+  const doc = s.doc;
+  // The worker says which it is, however late: past the time it is given it refuses the text itself. No answer comes from one that has stopped.
+  let waiting = true;
+  const gone = (async () => {
+    while (waiting && sessionShowing(doc) && !doc.failed) await pause(100);
+    if (waiting && !doc.failed) await pause(2000);
+    return false;
+  })();
+  const done = await Promise.race([s.channel.appendText(text, Date.now() + DIARY_REFUSED_MS).catch(() => false), gone]);
+  waiting = false;
+  const now = sessionShowing(doc);
+  if (done && text && now) documentEdited(now);
+  return done;
+}
+
+/** Offers back what was typed and has nowhere to go, once the person has stopped typing; one after another. */
+let offering: Promise<void> = Promise.resolve();
+function offerText(text: () => string, forNew = false): void {
+  offering = offering.then(async () => {
+    await typeAhead.paused();
+    const words = text();
+    const at = document.activeElement;
+    if (words.trim()) await showHeldText(words, forNew, (dialog) => typeAhead.settle(dialog, undefined, true));
+    if (!dashboard.visible) focusInput();
+    else if (at instanceof HTMLElement && !isDocumentField(at)) at.focus();
+  });
+}
+
+/** One press of File › Today's Diary Entry, in the active pane. What is typed there from now on is held until the entry takes it. */
+function beginDiary(): DiaryTurn {
+  const pane = session.id;
+  let mine = newAsk(pane, true);
+  nextOpen(pane); // a document still on its way there gives way to this one
+  const current = (): boolean => asks.get(pane) === mine && paneSessions.has(pane);
+  const here = (): boolean => session.id === pane;
+  const making: Making = { opens: 0, needs: 1, asked: false, pane, current, owner: accountForFiles()?.id };
+  news.set(pane, making);
+  // Held until the turn ends, however long that takes. Let go of (the person went on in another pane, or to another document), it is kept here.
+  let words = '';
+  const typing = { asked: false, pane };
+  const replay = typeAhead.hold(typing, (text) => void (words += text), (text) => offerText(() => text, true));
+  // Pressed in a search box or a list: what is typed next is for the entry. In the document's own input, so that dead keys and input methods work.
+  const from = document.activeElement;
+  if (!isDocumentField(from) && !modalOpen()) focusTextInput(input);
+  /** Nothing opened: the keyboard goes back to where it was on the Documents screen, not to the document behind it. */
+  const backToDocuments = (): void => {
+    if (!dashboard.visible || !isDocumentField(document.activeElement)) return;
+    if (from instanceof HTMLElement && from !== document.body && !isDocumentField(from) && from.isConnected) from.focus();
+    else (document.activeElement as HTMLElement).blur();
+  };
+  let ended = false;
+  const uncovered = (): void => {
+    if (paneSessions.get(pane)?.editors.loading?.visible) uncover(pane);
+  };
+  const finish = (): void => {
+    if (ended) return;
+    ended = true;
+    notComing(making);
+    const offered = words.trim() || typeAhead.holds(typing);
+    if (!offered || !here()) {
+      if (waitingFor) waitingFor.hide();
+      if (current()) uncovered();
+    }
+    // Still held as long as the person types on: it is the rest of the same words. It says so meanwhile.
+    if (offered) {
+      const s = paneSessions.get(pane);
+      if (s && current() && here()) sayWaiting(s);
+      offerText(() => {
+        if (waitingFor && current()) {
+          waitingFor.hide();
+          uncovered();
+        }
+        const text = words + typeAhead.take(typing);
+        if (here()) backToDocuments();
+        return text;
+      });
+    } else {
+      typeAhead.take(typing);
+      if (here()) backToDocuments();
+      if (current() && here() && !dashboard.visible) focusInput();
+    }
+  };
+  /** The entry is there and can't take the words yet: covered, saying that they wait, so nothing is typed unseen. */
+  let waitingFor: LoadingScreen | null = null;
+  const sayWaiting = (s: DocumentSession): void => {
+    const { loading } = s.editors;
+    if (!loading) return;
+    waitingFor = loading;
+    if (!loading.visible) loading.show(t('diary.title'), true);
+    loading.update(t('diary.waiting'));
+  };
+  /** Waits for what was asked for to open in the pane; null when something else took its place, or it can't be opened. */
+  const opened = async (isIt: (s: DocumentSession) => boolean, coming: (s: DocumentSession) => boolean): Promise<DocumentSession | null> => {
+    let given = performance.now();
+    for (;;) {
+      const s = paneSessions.get(pane);
+      if (!s || !current()) return null;
+      const covered = !!s.editors.loading?.visible;
+      if (isIt(s) && s.loaded && !covered) return s;
+      // (Between one step of an open and the next, neither may show for a moment.)
+      if (covered) given = performance.now();
+      else if (performance.now() - given > (coming(s) ? DIARY_FAILED_MS : 1000)) return null;
+      await pause(10);
+    }
+  };
+  /** Puts what was typed at the end of the entry, and the caret after it (`caret`: with nothing typed too), then lets go of the keyboard. */
+  const deliver = async (s: DocumentSession, caret: boolean): Promise<void> => {
+    const { doc } = s;
+    const until = performance.now() + DIARY_REFUSED_MS;
+    // The worker may be slow even to say that it can't.
+    let asking = true;
+    const slow = window.setInterval(() => {
+      const showing = sessionShowing(doc);
+      if (asking && showing && (words || typeAhead.holds(typing)) && performance.now() > until - DIARY_REFUSED_MS + DIARY_SLOW_MS) sayWaiting(showing);
+    }, 100);
+    for (;;) {
+      const typed = words || typeAhead.any;
+      if (!typed && !caret) break;
+      const showing = sessionShowing(doc) ?? (current() ? paneSessions.get(pane) : undefined);
+      if (!showing || showing.doc.failed) break;
+      // A newer version of it is about to come in, and where both changed the same place it wins: the words wait for it.
+      const newer = !!typed && (!!showing.doc.behind || !!showing.doc.merging || (!!showing.doc.localId && newerVersions.has(showing.doc.localId)));
+      const ready = !newer && showing.loaded && (await appendText(showing, ''));
+      if (ready === null) break;
+      if (!ready && typed) sayWaiting(showing);
+      if (ready) {
+        asking = false;
+        waitingFor?.hide(); // before the holding ends: a key pressed on a covered document goes nowhere
+        const text = words + typeAhead.take(typing);
+        words = text && !(await appendText(showing, text)) ? text : '';
+        break;
+      }
+      if (!typed || performance.now() > until) break;
+      await pause(50);
+    }
+    window.clearInterval(slow);
+    finish();
+  };
+  return {
+    current,
+    here,
+    cover: (on) => {
+      const s = paneSessions.get(pane);
+      if (!s || !current()) return;
+      if (!on) return void s.editors.loading?.hide();
+      if (here()) document.dispatchEvent(new Event('wm-caret-off'));
+      if (!s.editors.loading?.visible) s.editors.loading?.show(t('diary.title'));
+    },
+    end: finish,
+    open: async (entry) => {
+      notComing(making);
+      const shown = entry.local && sessions().find((s) => s.doc.localId === entry.local!.id && !opensNext(s));
+      if (shown) {
+        uncovered();
+        if (here()) {
+          activate(shown, { quiet: true });
+          dashboard.hide();
+          focusInput();
+        }
+        return deliver(shown, false);
+      }
+      const was = session.id;
+      const before = paneSessions.get(pane)?.doc;
+      if (!backInto(pane)) return finish();
+      libraryHost.open(entry, { pane, meanwhile: true });
+      mine = asks.get(pane)!;
+      giveBack(was);
+      const s = await opened((x) => x.doc !== before, (x) => opensNext(x) || x.doc !== before);
+      if (s) await deliver(s, true);
+      else finish();
+    },
+    make: async (path, parentId) => {
+      const place = findDiaryEntry(path, library.entries, library.folders);
+      await chromeHost.perform({ kind: 'new', folderId: parentId, docKind: path.kind, name: path.name, making });
+      const s = await opened((x) => x.doc.making === making && making.opens >= making.needs, () => making.needs > 0);
+      if (!s) return finish();
+      const { doc } = s;
+      const takes = (): boolean => (textView.editor ?? sheetView.editor)?.takesTyping !== false;
+      const failed = performance.now() + DIARY_FAILED_MS;
+      while (here() && !takes() && current() && performance.now() < failed) await pause(10);
+      // In a PDF, a picture or a drawing the keys would pick tools.
+      const typedInto = takes() && !isPicture(s) && !isDrawing(s) && doc.kind !== 'pdf';
+      // Blank, so every key can be typed again as it was pressed; unless the person has gone on to something else meanwhile.
+      if (typedInto && !words && typeAhead.any && here() && current() && !modalOpen() && !(isFormField(document.activeElement) && !isDocumentField(document.activeElement))) {
+        focusInput();
+        replay(true);
+      }
+      if (words || typeAhead.any) await deliver(s, false);
+      else finish();
+      // Under way until it is listed, so asking again finds it.
+      const until = performance.now() + TYPE_AHEAD_MS;
+      while (sessionShowing(doc) && !doc.localId && performance.now() < until) await pause(50);
+      await saving;
+      if (!doc.localId) return;
+      const owner = accountForFiles(); // (who is signed in may not be heard yet)
+      if (owner && place.at === 'none' && place.missing.length) {
+        keepUnfiled([...unfiledEntries(), { id: doc.localId, owner: owner.id, at: parentId, folders: path.folders, name: path.name }]);
+        showToast(t('diary.unfiled', { folder: path.folders.join('/') }), 'info');
+        if (folderCame) void fileDiary(); // it came while the entry was being made
+      }
+      // Saved for whoever was signed in last, before the server said who is: looked at again once it has.
+      const savedFor = (await getSavedInfo(doc.localId))?.owner;
+      if (savedFor && (!accountResolved || savedFor !== account?.id)) {
+        madeEarlyHere.add(doc.localId);
+        keepEarlyEntries([...earlyEntries().filter((e) => e.id !== doc.localId), { id: doc.localId, owner: savedFor, folders: path.folders, name: path.name }]);
+        if (accountResolved) {
+          const early = await releaseEarly();
+          await refreshLibrary();
+          placeEarly(early);
+          void fileDiary();
+        }
+      }
+      while (sessionShowing(doc) && !library.entries.some((e) => e.local?.id === doc.localId) && performance.now() < until) await pause(50);
+    },
+  };
+}
+
+/** The account has answered with a folder for an entry since it was given up waiting for. */
+let folderCame = false;
+
+/** File › Today's Diary Entry. */
+const diary = new DiaryOpener({
+  now: () => new Date(),
+  pattern: diaryPattern,
+  settings: async () => void (await within(DIARY_SETTINGS_MS, accountKnown.then(() => settingsIn))),
+  // What is typed as it opens is held with the rest, for the entry.
+  ask: () => askDiaryPattern(async (dialog) => void (await typeAhead.settle(dialog))),
+  paused: () => typeAhead.paused(),
+  notSynced: () => showToast(t('diary.notSynced'), 'info'),
+  library: () => ({ entries: library.entries, folders: library.folders, unfiled: unfiledEntries().filter((u) => u.owner === (accountForFiles()?.id ?? null)) }),
+  unlocked: isUnlocked,
+  unlock: () => showUnlock(),
+  stillLocked: () => showToast(t('diary.locked'), 'info'),
+  several: (count) => showToast(t('diary.several', { count: String(count) }), 'info'),
+  made: () => {
+    if (!accountForFiles() && lapsedAccount()) showToast(t('diary.lapsed'), 'info');
+  },
+  begin: beginDiary,
+  refresh: async (path, fresh) => {
+    const user = accountForFiles();
+    let answered = !user;
+    // A list asked for a moment ago (as the page opened, say) will do; other tabs' copies are read again.
+    const listed = (fresh || !user ? refreshLibrary() : library.recent(2000).then(() => library.reloadLocal())).then(() => (answered ||= !library.problem));
+    // A file put in the vault folder a moment ago (by an agent, say) isn't in the library until a sync takes it in.
+    const vault = fresh ? null : vaultService;
+    const there = async (): Promise<boolean> => (await within(DIARY_LOOK_MS, vault?.has((file) => isDiaryFile(path, file)) ?? Promise.resolve(false))) ?? false;
+    const missing = (): boolean => findDiaryEntry(path, library.entries, library.folders).at === 'none';
+    let [onDisk] = await Promise.all([there(), within(DIARY_LOOK_MS, listed)]);
+    if (onDisk && missing()) {
+      await within(DIARY_TAKE_IN_MS, vault!.syncAfterCurrent().then(refreshLibrary));
+      onDisk = missing() && (await there());
+    }
+    return { answered, onDisk };
+  },
+  folders: async (missing, parentId) => {
+    if (!accountForFiles()) return vaultFolder(missing, parentId);
+    folderCame = false;
+    let late = false;
+    const making = vaultFolder(missing, parentId);
+    making.then(() => {
+      if (!late) return;
+      folderCame = true;
+      void fileDiary();
+    }, () => undefined);
+    const folder = await within(DIARY_FOLDER_MS, making);
+    late = folder === undefined;
+    return folder ?? null;
+  },
+  alone: async (work) => {
+    if (!navigator.locks) return work();
+    let started = false;
+    const mine = (): Promise<void> => ((started = true), work());
+    try {
+      await navigator.locks.request('golem-diary', { signal: AbortSignal.timeout(DIARY_TURN_MS) }, mine);
+    } catch (e) {
+      if (started) throw e;
+      await work(); // another tab has it, and is stuck
+    }
+  },
+});
+
+/** Now that it is known who is signed in: entries made for an account that isn't, or has no sync, become this browser's own (`Early`). */
+async function releaseEarly(): Promise<Early[]> {
+  const entries = earlyEntries();
+  const released: Early[] = [];
+  const kept: Early[] = [];
+  for (const entry of entries) {
+    if (entry.owner === account?.id) continue;
+    // One left by an earlier page may be someone else's than whoever is here now: it stays its account's, unless that one is signed in
+    // without sync.
+    if (entry.owner !== signedIn?.id && !madeEarlyHere.has(entry.id)) {
+      kept.push(entry);
+      continue;
+    }
+    try {
+      await releaseToGuest(entry.owner, entry.id);
+      released.push(entry);
+    } catch {
+      return released; // tried again the next time the page opens
+    }
+  }
+  if (entries.length) keepEarlyEntries(kept);
+  // (Someone else is signed in: what was made in this page is theirs, as anything made here before that is.)
+  if (released.length && account) await adoptGuestDocuments(account.id).catch(() => []);
+  return released;
+}
+
+/** The folder a released entry was in is the account's. It is today's wherever it shows, and goes in a folder of the same name. */
+function placeEarly(released: readonly Early[]): void {
+  for (const { id, folders, name } of released) {
+    const entry = library.entries.find((e) => e.local?.id === id);
+    if (entry) keepUnfiled([...unfiledEntries().filter((u) => u.id !== id), { id, owner: account?.id ?? null, at: folderOf(entry, library.folders), folders, name }]);
+  }
+  if (released.length && !account && lapsedAccount()) showToast(t('diary.lapsed'), 'info');
+}
+
+/** Entries made while their folder couldn't be are put in it, now the account answers. */
+let filingDiary: Promise<void> | null = null;
+function fileDiary(): Promise<void> {
+  return (filingDiary ??= fileDiaryNow()
+    .catch(() => undefined) // offline again: tried as the connection comes back
+    .finally(() => (filingDiary = null)));
+}
+async function fileDiaryNow(): Promise<void> {
+  for (const unfiled of unfiledEntries()) {
+    if (unfiled.owner !== (account?.id ?? null) || library.problem) continue;
+    const done = (): void => keepUnfiled(unfiledEntries().filter((u) => u.id !== unfiled.id));
+    await library.reloadLocal();
+    const entry = library.entries.find((e) => e.local?.id === unfiled.id);
+    // Deleted, or moved or renamed by the person: it is where they want it.
+    if (!entry || (!entry.locked && !waitsWhereMade(unfiled, entry, library.folders))) {
+      done();
+      continue;
+    }
+    const place = findDiaryEntry({ ...unfiled, kind: 'md' }, library.entries, library.folders);
+    if (entry.locked || place.at === 'locked') continue; // which folder is its own can't be told until it is unlocked
+    const to = await vaultFolder(unfiled.folders);
+    if (to === unfiled.at) done();
+    // An ordinary document is only encrypted when the person says so: it stays where it is, and is still found there.
+    else if (!crossesEncryption([{ kind: 'doc', entry }], to)) {
+      await moveEntries([entry], to);
+      done();
+      await refreshLibrary();
+    }
+  }
+}
+
 /** A new project's notes, copied from `AI/Project Template.md` when the vault has one. */
 const PROJECT_TEMPLATE = 'AI/Project Template.md';
 /** Writes a new project's Project.md in `folderId`: the vault's template when there is one, else the built-in one. */
@@ -11622,7 +12031,7 @@ const libraryHost = {
       return;
     }
     newDocumentFolder = null;
-    newAsk(ask.pane); // the one already open too, which openSource takes for a reopening of the app's own
+    newAsk(ask.pane, ask.meanwhile); // the one already open too, which openSource takes for a reopening of the app's own
     showLoading(entry.name);
     // Someone else's (Recent lists those shared with the person): opened as the Documents screen opens it, from what is known of it.
     if (isSharedWithMe(entry)) sharedDocs.set(entry.cloud!.id, entry.cloud!);

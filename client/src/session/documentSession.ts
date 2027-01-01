@@ -53,7 +53,7 @@ export type EditedPicture = { source: string; at: { paragraph: number; offset: n
  * what it becomes). `asked`: its open has been asked for, so any other document that opens after that has taken its place.
  * `current`: whether nothing else has been asked for in its pane since; a New overtaken is given up, so it never opens over what came after it.
  */
-export type Making = { opens: number; needs: number; asked: boolean; readonly pane: string; current(): boolean };
+export type Making = { opens: number; needs: number; asked: boolean; readonly pane: string; /** The account it is for, when who is signed in may not be heard yet (today's diary entry). */ readonly owner?: string; current(): boolean };
 
 /**
  * What an open is for, besides the document: the source it was asked for by (taken as the session's `viewKey`), and where to go or what to say
@@ -76,6 +76,8 @@ export type OpenAsk = {
   newDrawing?: Set<string>;
   /** What opens is still a new document's blank: stored as one (`SavedInfo.blank`), or made from one. A New's own first document always is. */
   blank?: boolean;
+  /** What is typed while it is on its way is held for it, and the person may go on in another pane, which keeps the keyboard (today's diary entry). */
+  meanwhile?: boolean;
   /** The File › New that is making it, for what is typed meanwhile. */
   making?: Making;
   /** What was typed into it before its room was heard from, where others are editing it: put into the room's copy once that is open. */

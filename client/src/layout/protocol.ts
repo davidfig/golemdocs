@@ -375,6 +375,8 @@ export type ToWorker =
   | { type: 'linkAt'; doc: number; request: number; page: number; x: number; y: number }
   /** Copy as Live Link: the part of the document at the caret, as an address's part after `#` (live/partAddress.ts). */
   | { type: 'livePart'; doc: number; request: number }
+  /** Puts text at the end of the document, on a line of its own, with the caret after it ('': only the caret goes there): answered with `appendText`. */
+  | { type: 'appendText'; doc: number; request: number; text: string; /** Refused when its turn comes later than this (`Date.now()`). */ until: number }
   /** The automation API (`window.golem`, automation.ts): the open document's paragraphs in order, with what kind each is. */
   | { type: 'outline'; doc: number; request: number }
   /** The automation API's `waitIdle`: answered once every message sent before it has been handled. */
@@ -676,6 +678,8 @@ export type FromWorker =
   /** `embed`: the link stands for an embed whose document isn't shown. */
   | { type: 'linkAt'; request: number; url: string | null; text: string; checkbox: boolean; embed?: boolean }
   | { type: 'livePart'; request: number; part: string | null }
+  /** Whether the text an `appendText` gave is in the document (it can't be changed otherwise, or not yet). */
+  | { type: 'appendText'; request: number; done: boolean }
   /** The answer to `outline`: null when no document is open in the worker (a PDF, a plain text file, a workbook). */
   | { type: 'outline'; request: number; nodes: OutlineNode[] | null }
   /** The document's headings for the outline panel, or null when it has none to give. */

@@ -7,6 +7,7 @@ import { app } from './app.ts';
 import { chrome } from './chrome.ts';
 import { columns } from './columns.ts';
 import { dialogs } from './dialogs.ts';
+import { diary } from './diary.ts';
 import { encryption } from './encryption.ts';
 import { history } from './history.ts';
 import { textEditor } from './textEditor.ts';
@@ -36,4 +37,4 @@ import { chat } from './chat.ts';
 import { pageSetup } from './pageSetup.ts';
 import { wordCount } from './wordCount.ts';
 
-export const messages: Partial<Messages> = { ...a11y, ...a11ySheet, ...app, ...chrome, ...columns, ...dialogs, ...encryption, ...history, ...textEditor, ...sheet, ...shapes, ...slides, ...link, ...live, ...scripts, ...math, ...media, ...menus, ...panels, ...panes, ...picture, ...spelling, ...table, ...vault, ...vector, ...viewer, ...wordCount, ...pages, ...pageSetup, ...properties, ...pasteSpecial, ...format, ...paragraph, ...chat };
+export const messages: Partial<Messages> = { ...a11y, ...a11ySheet, ...app, ...chrome, ...columns, ...dialogs, ...diary, ...encryption, ...history, ...textEditor, ...sheet, ...shapes, ...slides, ...link, ...live, ...scripts, ...math, ...media, ...menus, ...panels, ...panes, ...picture, ...spelling, ...table, ...vault, ...vector, ...viewer, ...wordCount, ...pages, ...pageSetup, ...properties, ...pasteSpecial, ...format, ...paragraph, ...chat };

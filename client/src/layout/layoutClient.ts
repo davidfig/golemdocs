@@ -377,6 +377,12 @@ export class LayoutChannel {
     return this.connection.ask((request) => ({ type: 'textAt', doc, request, page, x, y }), (answer) => (answer as Extract<Answer, { type: 'textAt' }>).place);
   }
 
+  /** Puts text at the end of the document, on a line of its own, with the caret after it; false if the document can't be changed (now), or not before `until` (`Date.now()`). */
+  appendText(text: string, until: number): Promise<boolean> {
+    const doc = this.doc;
+    return this.connection.ask((request) => ({ type: 'appendText', doc, request, text, until }), (answer) => (answer as Extract<Answer, { type: 'appendText' }>).done);
+  }
+
   /** The part of the document at the caret, as an address's part after `#` (Copy as Live Link), or null when there is none. */
   livePart(): Promise<string | null> {
     const doc = this.doc;

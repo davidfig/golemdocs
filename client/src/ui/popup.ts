@@ -217,9 +217,10 @@ export function showDialog(title: string, body: Node, onClose?: () => void, opti
 /**
  * A modal form with the shared dialog parts (a password, a key): resolves with what `submit` returns, or null for Cancel, Escape or
  * the close button. `submit` is run on Enter or the main button; it returns null to keep the dialog open, after showing a message with
- * `show` (a wrong password). `className` is added to the dialog's (`wm-form-dialog` is always there).
+ * `show` (a wrong password). `className` is added to the dialog's (`wm-form-dialog` is always there). `focus` has the keyboard in place of
+ * the first input. `settle`: the dialog itself has the keyboard until this resolves (the person may still be typing for the document).
  */
-export function showForm<T>(title: string, body: Node[], action: string, submit: (show: (message: string) => void) => Promise<T | null>, options: { className?: string } = {}): Promise<T | null> {
+export function showForm<T>(title: string, body: Node[], action: string, submit: (show: (message: string) => void) => Promise<T | null>, options: { className?: string; focus?: HTMLElement; settle?: (dialog: HTMLElement) => Promise<void> } = {}): Promise<T | null> {
   return new Promise((resolve) => {
     const dialog = h('dialog', { class: `wm-dialog wm-form-dialog${options.className ? ` ${options.className}` : ''}`, attrs: { 'aria-label': title } });
     const message = h('div', { class: 'wm-find-message', attrs: { role: 'alert' } });
@@ -247,9 +248,19 @@ export function showForm<T>(title: string, body: Node[], action: string, submit:
       resolve(result);
     });
     document.body.append(dialog);
-    dialog.showModal();
     // The first field that shows (a username a password manager files a key under is hidden).
-    [...dialog.querySelectorAll<HTMLInputElement>('input')].find((input) => input.offsetParent !== null)?.focus();
+    const start = (): void => (options.focus ?? [...dialog.querySelectorAll<HTMLInputElement>('input')].find((input) => input.offsetParent !== null))?.focus();
+    if (options.settle) {
+      dialog.tabIndex = -1;
+      dialog.autofocus = true;
+      dialog.showModal();
+      dialog.focus();
+      // (Unless a field was pressed meanwhile.)
+      void options.settle(dialog).then(() => dialog.contains(document.activeElement) && document.activeElement !== dialog ? undefined : start());
+    } else {
+      dialog.showModal();
+      start();
+    }
   });
 }
 

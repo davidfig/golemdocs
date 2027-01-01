@@ -1,7 +1,8 @@
 // Interface settings kept in the account, so a person finds the app as they left it on another computer.
 // The settings are the browser-storage keys below; the layout of the toolbars, the sizes and positions
 // of panels and icons, and what each document remembers (zoom, scroll) stay on the device, as screens differ.
-// A phone has settings of its own: a profile ('mobile') kept apart from a computer's ('desktop').
+// A phone has settings of its own: a profile ('mobile') kept apart from a computer's ('desktop'). What says where files are, rather than
+// how the app looks, is one setting for both (`EVERYWHERE`), kept in the computer's profile.
 //
 // On load the account's settings are compared with this browser's (`planSync`): what the account has
 // that this browser hasn't changed since the last sync is applied, and the page is told which keys came
@@ -26,6 +27,7 @@ const KEYS = [
   'word.userDictionary.v1',
   'word.spelling.ignored.v1', // what is ignored in each document, by the document's account id
   'golem.newKinds', // the types File › New offers, last used first
+  'golem.diary', // the folder and file name of diary entries (File › Today's Diary Entry)
   'golem.newVersion.off', // "Don't show again" on the new-version note
   'word.viewMode', // the view every kind of file shared before each kept its own: still the default for a paged kind with none
   'word.viewModes', // View › Print Layout / Flow, for each kind of file
@@ -63,6 +65,8 @@ const KEYS = [
 
 export type SyncedKey = (typeof KEYS)[number];
 export const SYNCED_KEYS: readonly string[] = KEYS;
+/** The keys a phone shares with a computer: two folders for one diary would give a day two entries. */
+const EVERYWHERE: readonly string[] = ['golem.diary'];
 
 /** A phone or tablet (a touch screen with nothing to hover with), whose settings are its own. */
 export function settingsProfile(): Profile {
@@ -177,6 +181,22 @@ export const serverSettings: SettingsApi = {
   },
 };
 
+/** The account's settings for a profile, with those that are the same everywhere. */
+async function getAll(api: SettingsApi, profile: Profile): Promise<Values> {
+  const [own, desktop] = await Promise.all([api.get(profile), profile === 'desktop' ? null : api.get('desktop')]);
+  const values: Values = {};
+  for (const [key, entry] of Object.entries(own)) if (!desktop || !EVERYWHERE.includes(key)) values[key] = entry.value;
+  if (desktop) for (const key of EVERYWHERE) if (key in desktop) values[key] = desktop[key]!.value;
+  return values;
+}
+
+/** Sends settings changed here, each to the profile that keeps it. */
+async function putAll(api: SettingsApi, profile: Profile, values: Values): Promise<void> {
+  if (profile === 'desktop') return api.put(profile, values);
+  const pick = (everywhere: boolean): Values => Object.fromEntries(Object.entries(values).filter(([key]) => EVERYWHERE.includes(key) === everywhere));
+  for (const [to, sent] of [[profile, pick(false)], ['desktop', pick(true)]] as const) if (Object.keys(sent).length) await api.put(to, sent);
+}
+
 const WATCH_MS = 2000;
 /** How often an open page asks the account for settings changed on another device (and whenever it comes back to the front). */
 const PULL_MS = 30_000;
@@ -186,11 +206,10 @@ const PULL_MS = 30_000;
  * browser changed is sent. Returns the new base and the keys taken from the account. Throws when the account can't be reached.
  */
 async function reconcile(user: string, profile: Profile, base: Values | null, api: SettingsApi): Promise<{ base: Values; applied: SyncedKey[] }> {
-  const cloud: Values = {};
-  for (const [key, entry] of Object.entries(await api.get(profile))) cloud[key] = entry.value;
+  const cloud = await getAll(api, profile);
   const local = readLocal();
   const plan = planSync(local, base, cloud);
-  if (Object.keys(plan.push).length) await api.put(profile, plan.push);
+  if (Object.keys(plan.push).length) await putAll(api, profile, plan.push);
   const next: Values = { ...local, ...plan.push };
   const applied: SyncedKey[] = [];
   for (const [key, value] of Object.entries(plan.apply)) {
@@ -254,7 +273,7 @@ async function send(watch: Watch): Promise<void> {
   if (!Object.keys(changed).length) return;
   watch.sending = true;
   try {
-    await watch.api.put(watch.profile, changed);
+    await putAll(watch.api, watch.profile, changed);
     watch.base = { ...watch.base, ...changed };
     writeMeta(watch.user, watch.profile, watch.base);
   } catch {

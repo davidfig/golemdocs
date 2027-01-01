@@ -7,7 +7,7 @@ import type { ToastKind } from './ui/toast.ts';
 import { FORMAT_ACTIONS, TABLE_EDITS, type FormatAction } from './layout/formatting.ts';
 import type { DocumentSource } from './layout/protocol.ts';
 import { WDOC_EXTENSION } from './formats/wdoc.ts';
-import { isZipName, sourceFromFile } from './formats/source.ts';
+import { isZipName, sourceFromFile, stem } from './formats/source.ts';
 import { isMediaName } from './media/mediaFiles.ts';
 import type { DocumentEngine } from './documentEngine.ts';
 import { writeClipboardRich } from './ui/clipboard.ts';
@@ -162,6 +162,8 @@ export interface AppHooks {
   newChatPane(): Promise<void>;
   /** Whether chats can reach a model here (the desktop app). */
   chatsAvailable(): boolean;
+  /** File › Today's Diary Entry. */
+  openToday(): Promise<void>;
   /** File › New Folder: opens the Files sidebar and starts a folder there, ready to be named. */
   newFolder(): void;
   /** File › New Project: a folder with a Project.md in the Files sidebar, ready to be named (docs/ai-chat.md, Projects). */
@@ -277,6 +279,7 @@ const SUPPORTED = new Set<ActionKind>([
   'slides',
   'new',
   'newRecording',
+  'openToday',
   'newFolder',
   'open',
   'close',
@@ -477,7 +480,7 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
         case 'setFormMode':
           return app.setFormMode(action.mode);
         case 'new': {
-          const making = app.beginNew();
+          const making = action.making ?? app.beginNew();
           try {
             await app.prepareNew(action.folderId, making);
             // Something else was asked for meanwhile (another New, a file): opening this one now would replace it.
@@ -485,10 +488,16 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
               making.needs = 0;
               return;
             }
-            const base = t('app.blankDocumentName');
-            untitled = untitledNumber(base, app.documentNames(), untitled);
             const kind = action.docKind ?? lastNewKind();
-            const { source, converted } = blankSource(kind, `${base}${untitled}`);
+            let name = action.name && stem(action.name);
+            if (!name) {
+              const base = t('app.blankDocumentName');
+              untitled = untitledNumber(base, app.documentNames(), untitled);
+              name = `${base}${untitled}`;
+            }
+            const { source, converted } = blankSource(kind, name);
+            // With its extension, so a name with a dot in it ("2026.12.29") isn't taken to end there.
+            if (action.name && source.kind === 'blank') source.name = `${name}.docx`;
             // A conversion opens the blank, then what it becomes.
             if (converted) making.needs = 2;
             // A picture or drawing is made from the blank's pages as a document of its own: the blank is not kept beside it.
@@ -522,6 +531,8 @@ export function createChromeHost(app: AppHooks): ChromeHost & { openFile(file: F
         case 'newRecording':
           await app.prepareNew(undefined);
           return app.newRecording();
+        case 'openToday':
+          return app.openToday();
         case 'newFolder':
           return app.newFolder();
         case 'newProject':

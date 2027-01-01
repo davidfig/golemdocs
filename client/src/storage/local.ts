@@ -885,13 +885,14 @@ export async function adoptGuestDocuments(owner: string): Promise<string[]> {
 
 /**
  * Makes an account's copies in this browser its own again, like a guest's (it has no sync any more),
- * so they stay in view. Their cloud copies are untouched; subscribing again moves them back.
+ * so they stay in view. Their cloud copies are untouched; subscribing again moves them back. `only`: just that one.
  */
-export async function releaseToGuest(owner: string): Promise<void> {
+export async function releaseToGuest(owner: string, only?: string): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(META, 'readwrite');
   const store = tx.objectStore(META);
   for (const info of ownedBy((await done(store.getAll())) as SavedInfo[], owner)) {
+    if (only !== undefined && info.id !== only) continue;
     const { owner: _gone, ...rest } = info;
     store.put({ ...rest, ...(rest.cloudId !== undefined && { releasedFrom: owner }) });
   }

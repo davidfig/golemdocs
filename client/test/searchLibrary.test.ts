@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildIndex, paragraphSegments, type DocIndex } from '@golemdocs/docx';
+import { INDEX_VERSION, buildIndex, paragraphSegments, type DocIndex } from '@golemdocs/docx';
 import { readDocument } from '../src/formats/convert.ts';
 import { segmentsFromBytes } from '../src/formats/docBytes.ts';
 import { indexFromBytes } from '../src/search/indexJob.ts';
@@ -221,4 +221,71 @@ test('documents whose live blocks the index can’t tell of are listed as such, 
   const named = (name: string) => doc(name, name, 'words', 'l:1', { size: 9_000_000 });
   const can = ['Book.docx', 'Old.odt', 'Page.html', 'Sheet.xlsx', 'Form.pdf', 'Map.svg', 'Notes', 'Plan v1.2', 'Notes for J.Smith', 'Data.csv', 'Data.tsv'];
   assert.deepEqual(await keys([...can, 'Photo.png', 'Photo.HEIC', 'Song.mp3', 'Deck.pptx', 'Files.zip', 'Disk.dmg', 'Budget.ods', 'Layers.psd'].map(named)), can);
+});
+
+/** Lets passes nobody waits for get to their end. */
+const settled = async (lib: SearchLibrary): Promise<void> => {
+  for (let quiet = 0; quiet < 3; quiet = lib.busy ? 0 : quiet + 1) await new Promise((resolve) => setTimeout(resolve, 5));
+};
+const index = { v: INDEX_VERSION, p: ['zebrafish'], t: { zebrafish: [0] } } as unknown as DocIndex;
+/** Documents only the account has, each taking a moment to come. */
+const remotes = (count: number, asked: string[] = []) =>
+  Array.from({ length: count }, (_, i) =>
+    doc(`r${i}`, `R${i}.md`, '', 'c:1', { remote: true, fromCloud: async () => (asked.push(`r${i}`), await new Promise((resolve) => setTimeout(resolve, 5)), { index, at: 1 }) }),
+  );
+
+test('a smaller pass doesn’t keep a search from seeing every document: what it cut short is carried on', async () => {
+  const store = memoryStore();
+  const lib = new SearchLibrary(store, indexFromBytes);
+  const here = doc('a', 'Here.md', 'words');
+  const docs = [here, ...remotes(20)];
+  const whole = lib.sync(docs);
+  await new Promise((resolve) => setTimeout(resolve, 8));
+  await lib.sync(docs, { remote: false });
+  await whole;
+  assert.ok(store.rows.size < 21); // (whoever asked for the smaller one doesn't wait for the rest)
+  await settled(lib);
+  assert.equal(store.rows.size, 21);
+  // Nothing owed any more: another small pass stays small.
+  const asked: string[] = [];
+  const more = [...docs, doc('new', 'New.md', '', 'c:1', { remote: true, fromCloud: async () => (asked.push('new'), { index, at: 1 }) })];
+  await lib.sync(more, { remote: false });
+  await settled(lib);
+  assert.deepEqual(asked, []);
+});
+
+test('a pass over some documents leaves the others’ indexes, and carries on a search’s over all of them', async () => {
+  const store = memoryStore();
+  const lib = new SearchLibrary(store, indexFromBytes);
+  const own = doc('a', 'Own.md', 'words');
+  const all = [own, ...remotes(6)];
+  await lib.sync(all);
+  await lib.sync([own], { known: all });
+  assert.equal(store.rows.size, 7);
+  const grown = [own, ...remotes(20)];
+  void lib.sync(grown);
+  await new Promise((resolve) => setTimeout(resolve, 3));
+  await lib.sync([own], { known: grown });
+  await settled(lib);
+  assert.equal(store.rows.size, 21);
+  await lib.sync([own], { known: [own] });
+  assert.equal(store.rows.size, 1); // gone for real
+});
+
+test('a document no index can be made of isn’t asked for again in the background until it changes; one that couldn’t be had is', async () => {
+  const lib = new SearchLibrary(memoryStore(), () => Promise.reject(new Error('unreadable')));
+  let asked = 0;
+  let offline = false;
+  const broken = (stamp: string) => doc('a', 'Broken.md', '', stamp, { remote: true, bytes: async () => { asked++; if (offline) throw new Error('offline'); return new ArrayBuffer(1); } });
+  await lib.sync([broken('c:1')]);
+  await lib.sync([broken('c:1')], { retry: false });
+  assert.equal(asked, 1);
+  await lib.sync([broken('c:2')], { retry: false });
+  assert.equal(asked, 2);
+  await lib.sync([broken('c:2')]);
+  assert.equal(asked, 3);
+  offline = true;
+  await lib.sync([broken('c:3')], { retry: false });
+  await lib.sync([broken('c:3')], { retry: false });
+  assert.equal(asked, 5);
 });

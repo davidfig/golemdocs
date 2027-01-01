@@ -140,6 +140,54 @@ test.describe('search with the account index', () => {
     await two.context.close();
   });
 
+  test('opened before the account’s list of documents has come, it searches them once it has', async ({ browser }) => {
+    const { one } = await firstComputer(browser, 'The zebrafish tank needs cleaning');
+    const two = await anotherComputer(browser, one);
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await two.page.route('**/api/documents', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await two.app.goto('?doc=welcome');
+    await openPanel(two.app);
+    await input(two.page).fill('zebrafish');
+    await expect(panel(two.page).getByText('No document matches.')).toBeVisible();
+    answer();
+    await expect(rows(two.page)).toHaveCount(1);
+    await expect(rows(two.page).first().locator('mark')).toHaveText('zebrafish');
+    await one.context.close();
+    await two.context.close();
+  });
+
+  test('opened as the page loads in an account with many documents, it finds every one, and a save leaves the picked result picked', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const one = await newPerson(browser, 'many');
+    await one.page.goto('/?doc=welcome');
+    const file = await makeDocx(browser, ['The zebrafish tank needs cleaning']);
+    for (let i = 0; i < 24; i++) await uploadDoc(one.page, `Fish ${i}.docx`, file);
+    const two = await anotherComputer(browser, one);
+    // Slow enough that the background indexing (5 s after the list comes) starts while the panel's is under way.
+    await two.page.route('**/api/documents/*/index', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await route.continue();
+    });
+    await two.app.goto('?doc=welcome');
+    await openPanel(two.app);
+    await input(two.page).fill('zebrafish');
+    await expect(rows(two.page)).toHaveCount(24, { timeout: 40_000 });
+
+    for (let i = 0; i < 3; i++) await input(two.page).press('ArrowDown');
+    const picked = await rows(two.page).nth(3).locator('.wm-search-title').textContent();
+    await two.app.focus();
+    await two.app.type('words');
+    await waitSaved(two.page);
+    await two.page.waitForTimeout(6500); // (and indexed in the background)
+    await expect(panel(two.page).locator('.wm-search-row.active .wm-search-title')).toHaveText(picked!);
+    await one.context.close();
+    await two.context.close();
+  });
+
   // The same as B and C, with plain .docx files put in the account through the API (so what the
   // server reads is not the app's own wrapper format), to tell the index machinery from the file format.
   test('E: a plain .docx is indexed by the server; a new version gets a new index and the old words stop matching', async ({ browser }) => {

@@ -79,6 +79,10 @@ export class SearchLibrary {
   /** Bumped by `sync`: a pass that is no longer the latest stops. */
   private pass = 0;
   private running: Promise<void> | null = null;
+  /** Whether a pass over everything, the network included, is still owed: one was asked for, and none has got to its end. */
+  private owed = false;
+  /** The documents no index could be made of (not those that couldn't be had, offline say), with their stamp then. */
+  private readonly failed = new Map<string, string>();
   private readonly listeners = new Set<(progress: IndexProgress | null) => void>();
 
   /**
@@ -125,26 +129,36 @@ export class SearchLibrary {
       const found = await doc.fromCloud().catch(() => null);
       if (found) return { stamp: `c:${found.at}`, index: found.index };
     }
-    return { stamp: doc.stamp, index: await this.build(await doc.bytes()) };
+    const bytes = await doc.bytes();
+    try {
+      return { stamp: doc.stamp, index: await this.build(bytes) };
+    } catch (e) {
+      this.failed.set(doc.key, doc.stamp);
+      throw e;
+    }
   }
 
   /**
    * Brings the indexes up to date for `docs`, a few at a time, and forgets those of documents that are gone.
    * A newer call takes over from one still running. Resolves when this pass is over, however it ended.
-   * With `remote` false, documents that need the network wait (the page does this unasked; a search asks for them).
+   * With `remote` false, documents that need the network wait (the page does this unasked; a search asks for them). `known`: every document
+   * there is, when `docs` are only some of them: the others' indexes stay. `retry` false: not those no index could be made of, until they change.
+   * A pass over everything that is taken over from by a smaller one is made again after it (nobody waits for that).
    */
-  sync(docs: readonly SearchableDocument[], { remote = true }: { remote?: boolean } = {}): Promise<void> {
+  sync(docs: readonly SearchableDocument[], { remote = true, known, retry = true }: { remote?: boolean; known?: readonly SearchableDocument[]; retry?: boolean } = {}): Promise<void> {
     const pass = ++this.pass;
+    const whole = remote && !known;
+    if (whole) this.owed = true;
     const run = async () => {
       const all = await this.load();
-      const keep = new Set(docs.map((d) => d.key));
+      const keep = new Set((known ?? docs).map((d) => d.key));
       const gone = [...all.keys()].filter((k) => !keep.has(k));
       if (gone.length) {
         for (const k of gone) all.delete(k);
         await this.store.remove(gone).catch(() => {});
       }
       // The ones changed most recently first: they are what is searched for most.
-      const todo = (await this.missing(docs)).filter((d) => remote || !d.remote).sort((a, b) => b.updatedAt - a.updatedAt);
+      const todo = (await this.missing(docs)).filter((d) => (remote || !d.remote) && (retry || this.failed.get(d.key) !== d.stamp)).sort((a, b) => b.updatedAt - a.updatedAt);
       if (!todo.length) return;
       let done = 0;
       let next = 0;
@@ -172,6 +186,8 @@ export class SearchLibrary {
       if (this.running === mine) {
         this.running = null;
         this.announce(null);
+        if (whole) this.owed = false;
+        else if (this.owed) void this.sync(known ?? docs).catch(() => {});
       }
     });
     this.running = mine;
@@ -287,6 +303,8 @@ export class SearchLibrary {
   /** Forgets what is kept in memory (a different account is signed in, or the storage was cleared). */
   reset(): void {
     this.pass++;
+    this.owed = false;
+    this.failed.clear();
     this.indexes = null;
   }
 }

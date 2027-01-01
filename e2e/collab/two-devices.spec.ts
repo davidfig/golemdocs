@@ -145,10 +145,13 @@ test.describe('presence', () => {
   test('a remote caret follows the other person moving through the text', async ({ browser }) => {
     const { a, b, context } = await roomPair(browser, 'one two three');
     await expectText(b, 'one two three');
-    await b.press('Home');
     const remoteX = async () => (await others(a.page))[0]?.x;
-    await expect.poll(remoteX).toBeDefined();
-    // The caret may still be on its way from where it joined: its start is where it stops moving.
+    // At the end of the text first, so that what is measured as its start isn't the end, before Home has come.
+    await b.press('End');
+    await expect.poll(async () => (await remoteX()) ?? 0).toBeGreaterThan(100);
+    const end = (await remoteX())!;
+    await b.press('Home');
+    await expect.poll(async () => (await remoteX()) ?? end).toBeLessThan(end - 20);
     let x0 = 0;
     await expect
       .poll(async () => {

@@ -5218,7 +5218,7 @@ function keepLinks(change: LibraryChange, before = librarySnapshot()): (made?: b
 async function updateLinks(before: LibrarySnapshot, after: LibrarySnapshot): Promise<void> {
   await saving; // the open document's links are in its saved copy
   const own = searchableDocuments(library.entries, [], searchSources);
-  await searchLibrary.sync(own);
+  await searchLibrary.sync(own, { known: searchableNow() });
   // By the key each document had in the snapshots: one only in the account is listed under another once it is kept here too (as an update just before this one leaves it).
   const listed = new Map(library.entries.map((e) => [e.key, e]));
   const had = new Set(before.docs.map((d) => d.key));
@@ -5737,7 +5737,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
   },
   async links() {
     const own = searchableDocuments(library.entries, [], searchSources);
-    await searchLibrary.sync(own);
+    await searchLibrary.sync(own, { known: searchableNow() });
     return searchLibrary.links(own, true);
   },
   // Opening a document asks only about it: its own index, not a sync of every document's (which fetches each one the account has).
@@ -12251,12 +12251,15 @@ const searchLibrary = new SearchLibrary({ list: listSearchIndexes, put: putSearc
 const searchSources: SourceDeps = { local: async (id) => (await getSaved(id))?.bytes, download: downloadDocument, index: downloadIndex };
 const searchableNow = () => searchableDocuments(library.entries, signedIn ? library.shared : [], searchSources);
 
-/** How long after the library changes the background indexing starts (editing usually goes on). */
+/**
+ * How long after the library changes the background indexing starts (editing usually goes on). It takes over from any under way, so
+ * while the Search panel shows it does what the panel asked for too: the documents only the account has.
+ */
 const SEARCH_INDEX_DELAY_MS = 5000;
 let searchIndexTimer: number | undefined;
 library.subscribe(() => {
   window.clearTimeout(searchIndexTimer);
-  searchIndexTimer = window.setTimeout(() => void searchLibrary.sync(searchableNow(), { remote: false }).catch((e) => console.error('indexing failed', e)), SEARCH_INDEX_DELAY_MS);
+  searchIndexTimer = window.setTimeout(() => void searchLibrary.sync(searchableNow(), { remote: searchPanel.showing, retry: false }).catch((e) => console.error('indexing failed', e)), SEARCH_INDEX_DELAY_MS);
 });
 
 /** Selects the start of `jump.paragraph` in the open document and finds `jump.find` from there. */
@@ -12470,6 +12473,7 @@ const searchPanel = new SearchPanel({
   tags: (docs) => searchLibrary.tags(docs),
   sync: (docs) => searchLibrary.sync(docs),
   onProgress: (listener) => searchLibrary.subscribe(listener),
+  onDocuments: (listener) => library.subscribe(listener),
   open: (hit, find) => {
     showDocumentPane();
     openSearchHit(hit, find);

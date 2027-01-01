@@ -18,6 +18,8 @@ export interface SearchPanelHost {
   /** Makes sure the indexes are up to date; the listener hears how far it has got (null: done). */
   sync(docs: readonly SearchableDocument[]): Promise<void>;
   onProgress(listener: (progress: IndexProgress | null) => void): () => void;
+  /** Tells when `documents` may have changed: one came, went or was changed. */
+  onDocuments(listener: () => void): () => void;
   /** Opens the document of a result at the paragraph that matched, finding `find` there. */
   open(hit: SearchHit, find: string): void;
   focusEditor(): void;
@@ -55,6 +57,11 @@ export class SearchPanel {
     return document.activeElement === this.input;
   }
 
+  /** Whether it is on the screen: documents only the account has are then indexed in the background too. */
+  get showing(): boolean {
+    return this.visible;
+  }
+
   setVisible(visible: boolean): void {
     if (visible === this.visible) return;
     this.visible = visible;
@@ -74,6 +81,9 @@ export class SearchPanel {
     let result: SearchResult | null = null;
     let rows: { el: HTMLElement; hit: SearchHit }[] = [];
     let active = -1;
+    /** The result picked with the arrow keys or the pointer (none: the first), and what was searched for then. */
+    let picked = '';
+    let searched = '';
     let generation = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -81,6 +91,7 @@ export class SearchPanel {
       active = rows.length ? (index + rows.length) % rows.length : -1;
       rows.forEach((row, i) => row.el.classList.toggle('active', i === active));
       rows[active]?.el.scrollIntoView({ block: 'nearest' });
+      picked = active > 0 ? rows[active]!.hit.key : '';
     };
     const useTag = (tag: string) => {
       input.value = `#${tag}`;
@@ -124,6 +135,9 @@ export class SearchPanel {
     const render = async () => {
       const mine = ++generation;
       const text = input.value.trim();
+      const scrolled = list.scrollTop;
+      if (text !== searched) picked = '';
+      searched = text;
       list.replaceChildren();
       rows = [];
       if (!ready) {
@@ -165,7 +179,10 @@ export class SearchPanel {
           : found.hits.length
             ? t('panels.search.found', { count: found.hits.length })
             : '';
-      setActive(rows.length ? 0 : -1);
+      // Made again while it is read (a document saved, or indexed): the same result stays picked.
+      const again = picked ? rows.findIndex((r) => r.hit.key === picked) : -1;
+      if (again > 0) list.scrollTop = scrolled;
+      setActive(rows.length ? Math.max(again, 0) : -1);
     };
     const run = async () => {
       window.clearTimeout(timer);
@@ -203,10 +220,31 @@ export class SearchPanel {
         if (this.visible) void render();
       });
     });
+    // Documents come after it has opened too (the account's list, as the page loads; another computer's): what is searched is looked up
+    // again, and documents new to it are indexed at once. Those that changed are indexed in the background (`showing`), and told of by `onProgress`.
+    const listed = (of: readonly SearchableDocument[]) => of.map((d) => [d.key, d.name, d.place ?? '', d.remote ? d.stamp : ''].join('\t')).sort().join('\n');
+    const lookAgain = async () => {
+      try {
+        const now = await host.documents();
+        const had = new Set(docs.map((d) => d.key));
+        const same = listed(now) === listed(docs);
+        docs = now;
+        if (same) return;
+        await render();
+        if (now.every((d) => had.has(d.key))) return;
+        await host.sync(now);
+        if (this.visible) await render();
+      } catch {
+        // (offline, say: looked up again with the next change, and as the pane comes into view)
+      }
+    };
+    host.onDocuments(() => {
+      if (this.visible && ready) void lookAgain();
+    });
     // Each time it comes into view, what is searched is looked up again (documents come and go) and brought up to date.
     let starting = false;
     this.start = () => {
-      if (starting) return;
+      if (starting) return void (ready && lookAgain());
       starting = true;
       void (async () => {
         try {

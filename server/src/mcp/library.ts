@@ -15,6 +15,7 @@ export interface LibraryDocument {
   name: string;
   /** The folder it is in, as names joined by `/`; empty at the top level. */
   folder: string;
+  folderId: string | null;
   key: string;
   size: number;
   updatedAt: number;
@@ -25,7 +26,7 @@ export interface Library {
   /** Every folder's path, except encrypted ones and those other people made in a folder this person shares. */
   folders: string[];
   /** The same folders with their ids. */
-  places: { id: string; path: string }[];
+  places: { id: string; path: string; name: string; parentId: string | null }[];
   /** How many documents were left out because they are encrypted. */
   encrypted: number;
   /** How many were left out because someone else added them to a folder this person shares: their words aren't this person's to be read as such. */
@@ -75,13 +76,13 @@ export async function readLibrary(env: Env, userId: string): Promise<Library> {
       byOthers++;
       continue;
     }
-    documents.push({ id: row.id, name: row.name, folder: row.folder_id === null ? '' : pathOf(row.folder_id), key: row.r2_key, size: row.size, updatedAt: row.updated_at });
+    documents.push({ id: row.id, name: row.name, folder: row.folder_id === null ? '' : pathOf(row.folder_id), folderId: row.folder_id ?? null, key: row.r2_key, size: row.size, updatedAt: row.updated_at });
   }
   // A folder someone else made is shown only when it leads to a document of this person's.
   const holding = new Set<string>();
   const own = new Set(documents.map((d) => d.id));
   for (const row of rows) if (own.has(row.id)) for (let id = row.folder_id ?? null; id !== null && !holding.has(id); id = byId.get(id)?.parent_id ?? null) holding.add(id);
-  const places = folders.filter((f) => !sealedFolders.get(f.id) && (!f.created_by || f.created_by === userId || holding.has(f.id))).map((f) => ({ id: f.id, path: pathOf(f.id) })).sort((a, b) => a.path.localeCompare(b.path));
+  const places = folders.filter((f) => !sealedFolders.get(f.id) && (!f.created_by || f.created_by === userId || holding.has(f.id))).map((f) => ({ id: f.id, path: pathOf(f.id), name: f.name, parentId: f.parent_id })).sort((a, b) => a.path.localeCompare(b.path));
   return { documents, folders: places.map((f) => f.path), places, encrypted, byOthers, file: (id) => (files ??= placed()).get(id) };
 }
 

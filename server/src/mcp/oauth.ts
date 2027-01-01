@@ -115,7 +115,8 @@ async function authorize(request: Request, env: Env, url: URL): Promise<Response
         <li>What it reads is sent to Anthropic as part of that conversation.</li>
         <li>It will be able to change your Markdown and text notes and make new ones. Each change keeps the version before it, in Version History.</li>
         <li>It will be able to move documents to the trash, where you can restore them for 30 days. It can’t empty the trash or delete anything for good.</li>
-        <li>It can’t move, rename or share anything, or change or delete what other people can see.</li>
+        <li>It will be able to make folders, and to move and rename documents and folders.</li>
+        <li>It can’t share anything, or change, move or delete what other people can see.</li>
         <li>Encrypted documents and folders are left out, and so are the trash and documents that other people share with you or add to your folders.</li>
       </ul>
       <form method="post" action="/api/oauth/authorize">

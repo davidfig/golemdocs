@@ -2,7 +2,7 @@
 // changed (write.ts). The reading, writing and merging of Markdown are the app's own (client/src/formats), the same the desktop vault uses
 // when an agent edits a .md file there, so a change made here keeps what Markdown can't say: colours, fonts, pictures, comments' dates.
 
-import { WordDocument, ZipArchive, isPlainText } from '@golemdocs/docx';
+import { WordDocument, ZipArchive, isPlainText, type Block } from '@golemdocs/docx';
 import { isSealed } from '@golemdocs/ops';
 import { documentToMarkdown, isWdoc, markdownToDocument, mergeMarkdownWdoc, readWdoc, splitFrontMatter, WDOC_VERSION, writeWdoc } from './appFormats.js';
 import { MAX_MODEL_BYTES, MAX_PART_BYTES, xmlSize } from './text.ts';
@@ -28,6 +28,32 @@ export async function openNote(bytes: Uint8Array, name: string): Promise<Note | 
   }
 }
 
+/** Cells the tables of a note may come to as Markdown, where every row is filled up to the widest: a small file can ask for hundreds of millions. */
+const MAX_TABLE_CELLS = 200_000;
+
+function tableCells(blocks: readonly Block[]): number {
+  let cells = 0;
+  for (const block of blocks) {
+    if (block.kind === 'wrapper') cells += tableCells(block.children);
+    if (block.kind !== 'table') continue;
+    let widest = 1;
+    let rows = 0;
+    for (const row of block.rows) {
+      if (row.kind !== 'row') continue;
+      rows++;
+      let width = 0;
+      for (const cell of row.cells) {
+        if (cell.kind !== 'cell') continue;
+        width += Math.max(1, cell.properties.gridSpan ?? 1);
+        cells += tableCells(cell.children);
+      }
+      widest = Math.max(widest, width);
+    }
+    cells += rows * widest;
+  }
+  return cells;
+}
+
 function textNote(bytes: Uint8Array): Note {
   // Anything but UTF-8 throws: it could not be written back as it was.
   const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -49,7 +75,9 @@ async function markdownNote(bytes: Uint8Array): Promise<Note | null> {
   if (!inner || xmlSize(ZipArchive.read(await inner.read()).entries.values()) > MAX_MODEL_BYTES) return null;
   const wdoc = await readWdoc(bytes);
   if (!wdoc.document || wdoc.delimited || wdoc.manifest.lens !== 'md') return null;
-  const body = documentToMarkdown(await WordDocument.read(wdoc.document));
+  const document = await WordDocument.read(wdoc.document);
+  if (tableCells(document.body) > MAX_TABLE_CELLS) return null;
+  const body = documentToMarkdown(document);
   const front = wdoc.extensions.md?.frontMatter;
   return {
     text: front === undefined ? body : `---\n${front}\n---\n\n${body}`,

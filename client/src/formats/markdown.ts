@@ -1027,6 +1027,8 @@ function nodesToInlines(nodes: INode[], used: Set<string>): Inline[] {
 // --- Block parsing -------------------------------------------------------------------------------
 
 interface Ctx {
+  /** Told each heading and its lines (`markdownHeadings`): only those of the document itself, not in a list, a quote or a live block. */
+  onHeading?: (heading: MarkdownHeading) => void;
   depth: number;
   quote: number;
   level: number;
@@ -1431,7 +1433,7 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
       }
       if (j < n && liveClose(lines[j])) {
         const inner: Block[] = [];
-        parseBlocks(b, lines.slice(i + 1, j), ctx, inner);
+        parseBlocks(b, lines.slice(i + 1, j), { ...ctx, onHeading: undefined }, inner);
         out.push(liveWrapper(live, inner.length ? inner : [newParagraph({})]));
         i = j + 1;
         continue;
@@ -1456,6 +1458,7 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
     const atx = atxHeading(line, cols, idx);
     if (atx) {
       out.push(b.heading(atx.level, atx.text));
+      ctx.onHeading?.({ ...atx, line: i, next: i + 1 });
       i++;
       continue;
     }
@@ -1598,6 +1601,7 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
       partsText.push(ltrim(l));
       j++;
     }
+    const from = i;
     i = j;
     let text = partsText.join('\n').trimEnd();
     while (text.startsWith('[')) {
@@ -1613,8 +1617,10 @@ function parseBlocks(b: Builder, lines: string[], ctx: Ctx, out: Block[]): void 
       text = text.slice(m[0].length).trimStart();
     }
     if (!text) continue;
-    if (setext) out.push(b.heading(setext, text));
-    else out.push(b.paragraph(text, ctx));
+    if (setext) {
+      out.push(b.heading(setext, text));
+      ctx.onHeading?.({ level: setext, text, line: from, next: j });
+    } else out.push(b.paragraph(text, ctx));
   }
 }
 
@@ -1675,6 +1681,22 @@ export async function markdownToDocument(source: string): Promise<WordDocument> 
     });
     return doc;
   }
+}
+
+export interface MarkdownHeading {
+  level: number;
+  text: string;
+  /** Its first line, counted from 0, and the first one after it (an underlined heading has several). */
+  line: number;
+  next: number;
+}
+
+/** The headings `markdownToDocument` finds in the document itself, with where they are, for changing a part by its heading (server/src/mcp/sections.ts). */
+export async function markdownHeadings(source: string): Promise<MarkdownHeading[]> {
+  const found: MarkdownHeading[] = [];
+  const text = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
+  parseBlocks(new Builder(await WordDocument.create()), text.split(/\r\n?|\n/), { depth: 0, quote: 0, level: 0, onHeading: (heading) => found.push(heading) }, []);
+  return found;
 }
 
 // --- Export --------------------------------------------------------------------------------------

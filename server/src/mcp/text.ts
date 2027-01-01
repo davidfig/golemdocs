@@ -9,7 +9,8 @@ import { PdfDocument, extractText, withinBudget } from '@golemdocs/pdf';
 /** Why a document has no text to give. `sealed` is an encrypted file: it is refused by its bytes too, whatever its row says. */
 export type NoText = 'sealed' | 'unsupported' | 'too-large' | 'unreadable';
 
-export type DocumentText = { text: string } | { none: NoText };
+/** `partial`: some of it could not be read, besides what `limit` cut off. */
+export type DocumentText = { text: string; partial?: true } | { none: NoText };
 
 // A Worker has 128 MB of memory for everything it is doing, and a small file can hold a great deal once inflated, by accident or on
 // purpose. So nothing is inflated before its size is known to be reasonable, and a PDF gets a budget.
@@ -123,7 +124,7 @@ async function wordText(bytes: Uint8Array, limit: number, searching: boolean): P
 }
 
 /** A PDF's text, page by page, up to about `limit` characters. */
-function pdfText(bytes: Uint8Array, limit: number, searching: boolean): string {
+function pdfText(bytes: Uint8Array, limit: number, searching: boolean): DocumentText {
   const left = { ...(searching ? PDF_SEARCH : PDF_READ) };
   let short = false;
   /** Runs one step on its share of the budget, and takes what it used off the whole. */
@@ -141,6 +142,8 @@ function pdfText(bytes: Uint8Array, limit: number, searching: boolean): string {
   let loadedAt = left.bytes;
   let pdf: PdfDocument | null = step(() => PdfDocument.load(bytes));
   let out = '';
+  let partial = false;
+  let words = false;
   let pages = step(() => pdf!.pages);
   const count = pages.length;
   for (let i = 0; i < count && out.length < limit && left.tokens > 0; i++) {
@@ -158,20 +161,26 @@ function pdfText(bytes: Uint8Array, limit: number, searching: boolean): string {
       text = step(() => extractText(pages[i]!)).text;
     } catch {
       // One bad page doesn't lose the rest.
+      partial = true;
     }
     // Said in the text, so that nobody takes a part for the whole.
+    if (short) partial = true;
+    if (text.trim()) words = true;
     const note = short && !searching ? '\n[This page has too much on it to read all of it here.]' : '';
     out += `${out ? '\n\n' : ''}[Page ${i + 1}]\n${text}${note}`;
+    if (left.tokens <= 0 && i + 1 < count) partial = true;
     if (left.tokens <= 0 && !searching && i + 1 < count) out += `\n\n[Pages ${i + 2} to ${count} could not be read here: the PDF is too large.]`;
   }
-  return out;
+  // A scan: pictures of pages, with nothing to search.
+  if (searching && !words && !partial) return { none: 'unsupported' };
+  return { ...cut(out, limit), ...(partial ? { partial } : {}) };
 }
 
 /** The text of a stored file, up to about `limit` characters; `searching` reads only its words, more cheaply. Never throws for a file it can't read. */
 export async function documentText(bytes: Uint8Array, name: string, limit = Infinity, searching = false): Promise<DocumentText> {
   if (isSealed(bytes)) return { none: 'sealed' };
   try {
-    if (isPdf(bytes)) return cut(pdfText(bytes, limit, searching), limit);
+    if (isPdf(bytes)) return pdfText(bytes, limit, searching);
     // A drawing is text too, but not text to read.
     if (/\.svgz?$/i.test(name)) return { none: 'unsupported' };
     // For searching, no more is decoded than is kept (a character is at most 3 bytes for each of its UTF-16 units).
@@ -197,7 +206,7 @@ export async function documentText(bytes: Uint8Array, name: string, limit = Infi
     const table = entries.get('originals/delimited');
     if (table) return cut(plainText(await modest(table).read()), limit);
     const pdf = entries.get('originals/source.pdf');
-    if (pdf) return cut(pdfText(await modest(pdf).read(), limit, searching), limit);
+    if (pdf) return pdfText(await modest(pdf).read(), limit, searching);
     return { none: 'unsupported' };
   } catch (error) {
     if (error instanceof TooLarge) return { none: 'too-large' };
@@ -207,4 +216,4 @@ export async function documentText(bytes: Uint8Array, name: string, limit = Infi
   }
 }
 
-const cut = (text: string, limit: number): DocumentText => ({ text: text.length > limit ? text.slice(0, limit) : text });
+const cut = (text: string, limit: number): { text: string } => ({ text: text.length > limit ? text.slice(0, limit) : text });

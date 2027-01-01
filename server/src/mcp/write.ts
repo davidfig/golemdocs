@@ -6,7 +6,7 @@
 
 import type { Env } from '../cf.ts';
 import { handleDocuments } from '../documents.ts';
-import { openDocument } from '../fileStore.ts';
+import { openDocument, readDocument } from '../fileStore.ts';
 import { ancestry, listFolders, type FolderLink } from '../folderShares.ts';
 import { cleanName, HttpError } from '../http.ts';
 import { historyKey } from '../keys.ts';
@@ -17,6 +17,7 @@ import { editText, isLiveSourceName, type PassageEdit } from './appFormats.js';
 import { browserLink } from './links.ts';
 import { pathOf, type Library, type LibraryDocument } from './library.ts';
 import { isMarkdownName, isNoteName, newNote, openNote } from './note.ts';
+import { put, restStays, sectionOf, withSection } from './sections.ts';
 
 export const MAX_EDITS = 20;
 /** Characters one call may send, and a note may have: reading some Markdown takes time that grows with the square of its length. */
@@ -41,11 +42,40 @@ const TRIES = 3;
 
 /** What to tell the model: done, or why not (then nothing was changed). */
 export type Outcome = { done: string } | { refused: string };
-type Defer = ((work: Promise<unknown>) => void) | undefined;
 
-const refused = (why: string): Outcome => ({ refused: `${why} Nothing was changed.` });
+/** What to do to a note: passages and its end, or one of the others. */
+export interface Change {
+  edits?: readonly PassageEdit[];
+  append?: string;
+  /** The whole new text. */
+  content?: string;
+  /** All that is under a heading. */
+  section?: { heading: string; content: string };
+  /** More under a heading, before the next one. */
+  under?: { heading: string; text: string };
+}
+
+/** What a change came to: what there was is given to put it back with, should another of the same call fail. */
+export interface Written {
+  done: string;
+  version: number;
+  /** Of the file it was saved as. */
+  etag: string;
+  /** The version it was made from, which is kept. */
+  from: number;
+  startedAt: number;
+}
+/** The change would go through, on this version. */
+export interface Ready {
+  ready: number;
+  /** Characters read and written for it. */
+  size: number;
+}
+export type Defer = ((work: Promise<unknown>) => void) | undefined;
+
+export const refused = (why: string): { refused: string } => ({ refused: `${why} Nothing was changed.` });
 /** When it can't be told whether it was done: trying again blindly could do it twice. */
-const unsure = (error: unknown, check: string): Outcome => {
+export const unsure = (error: unknown, check: string): { refused: string } => {
   console.error('a change by the connector failed:', error instanceof Error ? error.name : 'unknown error');
   return { refused: `Golem Docs could not confirm whether this was done. ${check} before trying again.` };
 };
@@ -127,7 +157,7 @@ function unfit(text: string, before: string, markdown: boolean): string | null {
 }
 
 /** Whether anyone else can see what is in the document, or in the folder: shared with someone, or by a public link, itself or a folder around it. */
-async function othersSee(env: Env, userId: string, db: UserDb, documentId: string | null, folderId: string | null): Promise<boolean> {
+export async function othersSee(env: Env, userId: string, db: UserDb, documentId: string | null, folderId: string | null): Promise<boolean> {
   const folders = new Map((await listFolders<FolderLink>(db)).map((f) => [f.id, f]));
   const around = new Set(ancestry(folders, folderId));
   const rows = (sql: string, id: string) => env.DIRECTORY.prepare(sql).bind(id).all<{ at: string }>().then((r) => r.results);
@@ -141,7 +171,7 @@ async function othersSee(env: Env, userId: string, db: UserDb, documentId: strin
 }
 
 /** Why the app's own save said no, for the model. */
-function why(error: unknown): string {
+export function why(error: unknown): string {
   if (!(error instanceof HttpError)) throw error;
   if (error.status === 423) return 'Several people are editing this document right now.';
   if (error.status === 507) return 'The account is full.';
@@ -252,7 +282,39 @@ const PROBLEMS = {
   repeats: 'would repeat a line that is already elsewhere in the document. Quote everything being rewritten.',
 };
 
-export async function editNote(env: Env, userId: string, doc: LibraryDocument, edits: readonly PassageEdit[], append: string, later: Defer): Promise<Outcome> {
+const OTHERS = 'That would change other parts of the document too (an unclosed code block, for example).';
+const CHANGED = 'The document has changed since you read it. Read it again, and make the change to what it is now.';
+
+/** The text a change makes of a note's, or why it can't be made. */
+async function changed(text: string, change: Change, markdown: boolean): Promise<{ text: string } | { wrong: string }> {
+  if (change.content !== undefined) return { text: `${change.content.trimEnd()}\n` };
+  const part = change.section ?? change.under;
+  if (part) {
+    if (!markdown) return { wrong: 'Only Markdown notes have headings.' };
+    // Before any of it is built, here and below: a small table can come to millions of cells.
+    const long = (t: string) => t.length > MAX_NOTE.markdown || tooMuch(t);
+    if (long(text) || long(change.section?.content ?? change.under!.text)) return { wrong: TOO_LONG };
+    const section = await sectionOf(text, part.heading);
+    if (typeof section === 'string') return { wrong: section };
+    // As for the end of a note: an item goes on with the list there.
+    const end = change.section ? section.end : section.ownEnd;
+    const made = change.section ? await withSection(text, section, change.section.content) : put(text, section.from, section.ownEnd, appended(text.slice(section.from, section.ownEnd).replace(/^(?:[ \t]*\n)+/, ''), change.under!.text, true).trimEnd());
+    if (long(made)) return { wrong: TOO_LONG };
+    return (await restStays(text, made, section.from, end)) ? { text: made } : { wrong: OTHERS };
+  }
+  const edits = change.edits ?? [];
+  const edited = edits.length ? editText(text, edits) : { text };
+  if ('fail' in edited) return { wrong: `${edits.length > 1 ? `Passage ${edited.at + 1}` : 'The passage'} ${PROBLEMS[edited.fail]}` };
+  return { text: change.append?.trim() ? appended(edited.text, change.append, markdown) : edited.text };
+}
+
+/**
+ * Changes a note. With a `version`, only that one: a document changed since is refused. `dry` does everything but save, to know
+ * whether it would go through.
+ */
+export async function editNote(env: Env, userId: string, doc: LibraryDocument, change: Change, version: number | undefined, later: Defer): Promise<Written | { refused: string }>;
+export async function editNote(env: Env, userId: string, doc: LibraryDocument, change: Change, version: number | undefined, later: Defer, dry: true): Promise<Ready | { refused: string }>;
+export async function editNote(env: Env, userId: string, doc: LibraryDocument, change: Change, version: number | undefined, later: Defer, dry = false): Promise<Written | Ready | { refused: string }> {
   const db = await existingUserDb(env, userId);
   if (!db) return refused('There is no such document.');
   if (!isNoteName(doc.name)) return refused(`Only Markdown and text notes can be changed here, and “${doc.name}” is neither.`);
@@ -263,6 +325,7 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, e
     // The row before the file, so a save in between is noticed: the version no longer matches.
     const live = await db.first<Live & { folder_id: string | null; name: string }>('SELECT * FROM documents WHERE id = ?', [doc.id]);
     if (!live || live.encrypted || givesInstructions(live.name)) return refused('There is no such document.');
+    if (version !== undefined && live.updated_at !== version) return refused(CHANGED);
     if (await othersSee(env, userId, db, live.id, live.folder_id)) return refused(`“${pathOf(doc)}” can be seen by other people (it, or a folder it is in, is shared or public), so it can’t be changed here.`);
     const file = await openDocument(env, live.r2_key, userId, live.id);
     if (!file) return refused('The document’s file is missing.');
@@ -272,9 +335,9 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, e
     const note = await openNote(stored, live.name);
     if (!note) return refused('This document is too large to change here, or isn’t kept as a note.');
 
-    const edited = edits.length ? editText(note.text, edits) : { text: note.text };
-    if ('fail' in edited) return refused(`${edits.length > 1 ? `Passage ${edited.at + 1}` : 'The passage'} ${PROBLEMS[edited.fail]}`);
-    const wanted = append.trim() ? appended(edited.text, append, isMarkdownName(live.name)) : edited.text;
+    const made = await changed(note.text, change, isMarkdownName(live.name));
+    if ('wrong' in made) return refused(made.wrong);
+    const wanted = made.text;
     const wrong = unfit(wanted, note.text, isMarkdownName(live.name));
     if (wrong) return refused(wrong);
     const misread = await unfitRead(live.name, wanted, note.text);
@@ -282,8 +345,9 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, e
     const bytes = await note.with(wanted);
     const after = (await openNote(bytes, live.name))?.text;
     if (after === undefined) return refused('The document would be too long.');
-    if (!restKept(note.text, wanted, after)) return refused('That would change other parts of the document too (an unclosed code block, for example).');
+    if (!restKept(note.text, wanted, after)) return refused(OTHERS);
     if (after === note.text) return refused('The document already reads like that.');
+    if (dry) return { ready: live.updated_at, size: Math.max(note.text.length, wanted.length) };
 
     const url = new URL(`https://golemdocs.internal/api/documents/${doc.id}?base=${live.updated_at}`);
     // Only over the file it was made from: anything else there is a save from elsewhere, whose row may not have changed yet.
@@ -322,29 +386,38 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, e
     // A save from elsewhere can still have come in between the file and its row: then what is there is not Claude's.
     const there = await env.FILES.get(live.r2_key);
     if (!there || !same(new Uint8Array(await new Response(there.body).arrayBuffer()), bytes)) return unsure(new Error('written over'), 'Read the document again');
-    await wrote(env, userId, doc.id, startedAt, ((await saved.json()) as { updatedAt: number }).updatedAt);
-    return { done: `Changed “${pathOf(doc)}”. How it was before is in its Version History.` };
+    const { updatedAt } = (await saved.json()) as { updatedAt: number };
+    await wrote(env, userId, doc.id, startedAt, updatedAt);
+    return { done: `Changed “${pathOf(doc)}”. How it was before is in its Version History.\n  version: ${updatedAt}`, version: updatedAt, etag: there.etag, from: live.updated_at, startedAt };
   }
 }
 
-export async function createNote(env: Env, userId: string, origin: string, library: Library, path: string, content: string, later: Defer): Promise<Outcome> {
+/** Why a document or a folder can't have this name, or null. */
+export function unfitName(name: string): string | null {
+  if (name.startsWith('.') || /[\\/\u0000-\u001f\u007f]/.test(name)) return 'That name can’t be used.';
+  // Characters that hide or turn others round; the joiners in emoji and in Persian and Indic words are ordinary.
+  if (/[\u2028\u2029]|\p{Cf}/u.test(name.replace(/[\u200c\u200d]/g, ''))) return 'That name can’t be used.';
+  // The vault cuts long names short, which could leave another extension at the end.
+  if (name.length > MAX_NAME || new TextEncoder().encode(name).length > MAX_NAME_BYTES) return 'That name is too long.';
+  return null;
+}
+
+export async function createNote(env: Env, userId: string, origin: string, library: Library, path: string, content: string, later: Defer, dry = false): Promise<{ done: string; id: string } | { refused: string }> {
   const db = await existingUserDb(env, userId);
   if (!db) return refused('This account has no documents yet.');
   const parts = path.split('/').map((p) => p.trim()).filter(Boolean);
   const given = cleanName(parts.pop() ?? null);
   if (!given) return refused('Give the note’s path, such as "Recipes/Lentil soup.md".');
   const name = isNoteName(given) ? given : `${given}.md`;
-  if (name.startsWith('.') || /[\\\u0000-\u001f\u007f]/.test(path)) return refused('That name can’t be used.');
-  // Characters that hide or turn others round; the joiners in emoji and in Persian and Indic words are ordinary.
-  if (/[\u2028\u2029]|\p{Cf}/u.test(name.replace(/[\u200c\u200d]/g, ''))) return refused('That name can’t be used.');
-  // The vault cuts long names short, which could leave another extension at the end.
-  if (name.length > MAX_NAME || new TextEncoder().encode(name).length > MAX_NAME_BYTES) return refused('That name is too long.');
+  if (/[\\\u0000-\u001f\u007f]/.test(path)) return refused('That name can’t be used.');
+  const unusable = unfitName(name);
+  if (unusable) return refused(unusable);
   if (givesInstructions(name)) return refused(`A document called “${name}” would tell AI agents what to do, so only the person can make one.`);
   // "Page.html" would become "Page.html.md": more likely a kind of file that can't be made here.
   if (!isNoteName(given) && /\.[a-z][a-z0-9]{1,4}$/i.test(given)) return refused('Only Markdown (.md) and text (.txt) notes can be made here.');
   const folder = parts.join('/');
   const place = folder ? library.places.find((f) => f.path.toLowerCase() === folder.toLowerCase()) : { id: null, path: '' };
-  if (!place) return refused(`There is no folder “${folder}” that can be used here. Pick one from list_documents, or leave the folder out.`);
+  if (!place) return refused(`There is no folder “${folder}” that can be used here. Pick one from list_documents, make it with create_folder if the person wants it, or leave the folder out.`);
   const at = place.path ? `${place.path}/${name}` : name;
   if (library.documents.some((d) => pathOf(d).toLowerCase() === at.toLowerCase())) return refused(`“${at}” is already there. Change it with edit_document, or use another name.`);
   if (await othersSee(env, userId, db, null, place.id)) return refused(`Other people can see what is in “${place.path}” (it, or a folder around it, is shared or public), so nothing can be added there.`);
@@ -353,11 +426,12 @@ export async function createNote(env: Env, userId: string, origin: string, libra
   const misread = await unfitRead(name, content, '');
   if (misread) return refused(misread);
   const bytes = await newNote(name, content);
+  if (dry) return { done: at, id: '' };
   try {
     const url = new URL(`https://golemdocs.internal/api/documents?${new URLSearchParams({ name, ...(place.id ? { folder: place.id } : {}) })}`);
     const made = (await (await handleDocuments(new Request(url, { method: 'POST', body: bytes }), env, userId, url, { collection: 'documents' }, later)).json()) as { id: string; updatedAt: number };
     await wrote(env, userId, made.id, 0, made.updatedAt);
-    return { done: `Made “${at}”.\n  id: ${made.id}\n  ${browserLink(origin, made.id)}` };
+    return { done: `Made “${at}”.\n  id: ${made.id}\n  ${browserLink(origin, made.id)}\n  version: ${made.updatedAt}`, id: made.id };
   } catch (error) {
     if (!(error instanceof HttpError)) return unsure(error, 'Look for it with list_documents');
     return refused(why(error));
@@ -383,4 +457,114 @@ export async function trashDocument(env: Env, userId: string, doc: LibraryDocume
     return refused(why(error));
   }
   return { done: `Moved “${pathOf(doc)}” to the trash. The person can restore it in Golem Docs for 30 days.` };
+}
+
+/** Changes and new notes one call may make: each takes over a dozen requests to the accounts' databases, which are limited for all accounts together. */
+export const MAX_CHANGES = 10;
+/** Characters the notes one call changes may have together: the server's time has to do for trying them all and making them. */
+const MAX_TOGETHER = 250_000;
+
+export type Writing = { doc: LibraryDocument; change: Change; version: number | undefined } | { path: string; content: string };
+
+/**
+ * Several changes and new notes, all or none. There is no transaction over several files, so each is tried without saving first, which
+ * finds nearly everything that can be wrong; then they are made, each on the very version it was tried on; and if one fails all the same, those
+ * made before it are put back. What can't be put back is said. (A server that stops in the middle leaves those it had made.)
+ */
+export async function writeAll(env: Env, userId: string, origin: string, library: Library, writings: readonly Writing[], later: Defer): Promise<Outcome> {
+  const which = (i: number) => (writings.length > 1 ? `Change ${i + 1}: ` : '');
+  const versions: number[] = [];
+  let size = 0;
+  const paths = new Set<string>();
+  for (const [i, writing] of writings.entries()) {
+    if ('path' in writing) {
+      const tried = await createNote(env, userId, origin, library, writing.path, writing.content, later, true);
+      if ('refused' in tried) return { refused: which(i) + tried.refused };
+      if (paths.has(tried.done.toLowerCase())) return refused(`${which(i)}“${tried.done}” is made twice.`);
+      paths.add(tried.done.toLowerCase());
+      versions.push(0);
+      continue;
+    }
+    const tried = await editNote(env, userId, writing.doc, writing.change, writing.version, later, true);
+    if ('refused' in tried) return { refused: which(i) + tried.refused };
+    versions.push(tried.ready);
+    if ((size += tried.size) > MAX_TOGETHER) return refused('These notes are too long to change together. Change fewer at once.');
+  }
+
+  const made: { said: string; undo: () => Promise<Undone>; name: string }[] = [];
+  for (const [i, writing] of writings.entries()) {
+    let failed: string;
+    try {
+      if ('path' in writing) {
+        const note = await createNote(env, userId, origin, library, writing.path, writing.content, later);
+        if (!('refused' in note)) {
+          made.push({ said: note.done, name: `“${writing.path}”`, undo: () => unmake(env, userId, note.id, later) });
+          continue;
+        }
+        failed = note.refused;
+      } else {
+        const note = await editNote(env, userId, writing.doc, writing.change, versions[i], later);
+        if (!('refused' in note)) {
+          made.push({ said: note.done, name: `“${pathOf(writing.doc)}”`, undo: () => putBack(env, userId, writing.doc, note, later) });
+          continue;
+        }
+        failed = note.refused;
+      }
+    } catch (error) {
+      failed = unsure(error, 'Read the document again').refused;
+    }
+    if (!made.length) return { refused: which(i) + failed };
+    const undone = new Map<Undone, string[]>([['back', []], ['theirs', []], ['gone', []], ['stuck', []]]);
+    for (const one of made.reverse()) undone.get(await one.undo())!.push(one.name);
+    const [back, theirs, gone, stuck] = (['back', 'theirs', 'gone', 'stuck'] as const).map((what) => undone.get(what)!) as [string[], string[], string[], string[]];
+    return {
+      refused: [
+        `${which(i)}${failed.replace(/ Nothing was changed\.$/, '')} The others were made before it, and this is what became of them.`,
+        ...(back.length ? [`Put back as they were (a new note is in the trash): ${back.join(', ')}. Read a note again before changing it: it has a new version.`] : []),
+        ...(theirs.length ? [`Changed by someone else since, so left alone, and your change may still be in it: ${theirs.join(', ')}.`] : []),
+        ...(gone.length ? [`Deleted by someone else since: ${gone.join(', ')}.`] : []),
+        ...(stuck.length ? [`Could not be confirmed as put back, so your change may still be there: ${stuck.join(', ')}. Read again, and tell the person.`] : []),
+      ].join('\n'),
+    };
+  }
+  return { done: made.map((one) => one.said).join('\n\n') };
+}
+
+/** What became of a change taken back: undone, changed by someone else meanwhile (and left alone), or still there. */
+type Undone = 'back' | 'theirs' | 'gone' | 'stuck';
+
+/** Puts the text from before a change back, if the document is still as the change left it. */
+async function putBack(env: Env, userId: string, doc: LibraryDocument, written: Written, later: Defer): Promise<Undone> {
+  try {
+    // From the version kept, rather than held all the while: ten notes' files are more than the server's memory.
+    const before = await readDocument(env, historyKey(userId, doc.id, written.from), userId, doc.id, MAX_NOTE_BYTES);
+    if (!before || before === 'too-large') return 'stuck';
+    const url = new URL(`https://golemdocs.internal/api/documents/${doc.id}?base=${written.version}`);
+    const saved = await handleDocuments(new Request(url, { method: 'PUT', body: before }), env, userId, url, { collection: 'documents', id: doc.id, madeFrom: written.etag }, later);
+    await wrote(env, userId, doc.id, written.startedAt, ((await saved.json()) as { updatedAt: number }).updatedAt);
+    return 'back';
+  } catch (error) {
+    console.error('putting a change back failed:', error instanceof Error ? error.name : 'unknown error');
+    if (!(error instanceof HttpError) || error.code === 'encrypted') return 'stuck';
+    return error.status === 404 ? 'gone' : error.status === 409 ? 'theirs' : 'stuck';
+  }
+}
+
+/** Moves a note just made to the trash, if nobody has changed it since. */
+async function unmake(env: Env, userId: string, id: string, later: Defer): Promise<Undone> {
+  try {
+    const db = await existingUserDb(env, userId);
+    const ours = await env.DIRECTORY.prepare('SELECT updated_at FROM mcp_written WHERE user_id = ? AND document_id = ?').bind(userId, id).first<{ updated_at: number }>();
+    const live = await db?.first<{ updated_at: number }>('SELECT updated_at FROM documents WHERE id = ?', [id]);
+    if (!live) return 'gone';
+    // Not noted as Claude's: it can't be told whose it is.
+    if (!ours) return 'stuck';
+    if (live.updated_at !== ours.updated_at) return 'theirs';
+    const url = new URL(`https://golemdocs.internal/api/documents/${id}`);
+    await handleDocuments(new Request(url, { method: 'DELETE' }), env, userId, url, { collection: 'documents', id }, later);
+    return 'back';
+  } catch (error) {
+    console.error('removing a new note failed:', error instanceof Error ? error.name : 'unknown error');
+    return 'stuck';
+  }
 }

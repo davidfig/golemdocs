@@ -11,16 +11,17 @@
 // etag): whoever deletes the object after that makes the write fail, and whatever changed before that was seen. An empty object is
 // made first when there is none, and each has a random `nonce`, so no two have the same etag (R2's comes from the content).
 
-import { fold, tokenize } from '@golemdocs/docx';
+import { fold, isPlainText, tokenize } from '@golemdocs/docx';
 import type { Env } from '../cf.ts';
 import { randomToken } from '../crypto.ts';
 import { CHUNKED_FROM, readDocument } from '../fileStore.ts';
 import { mcpSearchKey } from '../keys.ts';
 import { connected } from './grants.ts';
 import { pathOf, readLibrary, type LibraryDocument } from './library.ts';
+import { openNote } from './note.ts';
 import { documentText } from './text.ts';
 
-const VERSION = 2;
+const VERSION = 3;
 /** Files bigger than this aren't read as text, for searching and when asked for. */
 const SEARCH_FILE_BYTES = 10 * 1024 * 1024;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -49,10 +50,17 @@ const KEEP_EVERY = 10;
 const BUSY = Symbol('busy');
 const FAILED = Symbol('failed');
 
-interface Entry {
+export interface Entry {
   /** The document's `updatedAt` when its text was read. */
   at: number;
+  /** A note's exact Markdown, a text file as it is, and the words of anything else. */
   text: string;
+  /** The text is what `read_document` gives, line for line. */
+  exact?: 1;
+  /** Only the beginning of the text is here, or none of it: it is too long, or the file too large. */
+  cut?: 1;
+  /** It isn't a kind of file with text in it, or it is damaged. */
+  none?: 1;
 }
 
 interface Kept {
@@ -66,8 +74,9 @@ export interface SearchText {
   docs: Map<string, Entry>;
   /** How many documents haven't been read yet: only their names are searched. */
   missing: number;
-  /** How many can't be: reading them stopped the server. */
+  /** How many can't be: reading them stopped the server. And which. */
   failed: number;
+  broken: ReadonlySet<string>;
 }
 
 const put = (env: Env, userId: string, docs: ReadonlyMap<string, Entry>, etag?: string) =>
@@ -107,7 +116,9 @@ async function save(env: Env, userId: string, docs: ReadonlyMap<string, Entry>, 
 
 const isPdfName = (doc: LibraryDocument): boolean => /\.pdf$/i.test(doc.name);
 const isHeavy = (doc: LibraryDocument): boolean => isPdfName(doc) || doc.size > LARGE_BYTES;
-const requests = (doc: LibraryDocument): number => doc.size > SEARCH_FILE_BYTES ? 0 : (doc.size >= CHUNKED_FROM ? 1 + Math.ceil(doc.size / CHUNK_BYTES) : 1) + (isHeavy(doc) ? 2 : 0);
+/** Requests to storage that reading a document takes. */
+export const fetches = (doc: LibraryDocument): number => (doc.size >= CHUNKED_FROM ? 1 + Math.ceil(doc.size / CHUNK_BYTES) : 1);
+const requests = (doc: LibraryDocument): number => doc.size > SEARCH_FILE_BYTES ? 0 : fetches(doc) + (isHeavy(doc) ? 2 : 0);
 
 /** The text to search, brought up to date for as long as `budgetMs` allows; the newest documents first. */
 export async function searchText(env: Env, userId: string, budgetMs: number): Promise<SearchText> {
@@ -117,7 +128,7 @@ export async function searchText(env: Env, userId: string, budgetMs: number): Pr
   let written = Date.now();
   if (!(await connected(env, userId))) {
     await env.FILES.delete(mcpSearchKey(userId));
-    return { docs: new Map(), missing: 0, failed: 0 };
+    return { docs: new Map(), missing: 0, failed: 0, broken: new Set() };
   }
   const library = await readLibrary(env, userId);
 
@@ -132,7 +143,7 @@ export async function searchText(env: Env, userId: string, budgetMs: number): Pr
   const stale = library.documents.filter((d) => docs.get(d.id)?.at !== d.updatedAt).sort((a, b) => b.updatedAt - a.updatedAt);
   let left = MAX_REQUESTS;
   let done = 0;
-  let failed = 0;
+  const broken = new Set<string>();
   // Files are fetched side by side but opened one at a time, because of the memory each can take.
   let opening: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
@@ -160,15 +171,16 @@ export async function searchText(env: Env, userId: string, budgetMs: number): Pr
         const doc = list[next++]!;
         left -= requests(doc);
         try {
-          const text = doc.size > SEARCH_FILE_BYTES ? '' : await (isHeavy(doc) ? textOfHeavy : textOf)(env, userId, doc, inTurn);
-          if (typeof text === 'symbol') {
-            if (text === FAILED) failed++;
+          const read = doc.size > SEARCH_FILE_BYTES ? CUT : await (isHeavy(doc) ? textOfHeavy : textOf)(env, userId, doc, inTurn);
+          if (typeof read === 'symbol') {
+            if (read === FAILED) broken.add(doc.id);
             continue;
           }
+          const { text } = read;
           total -= docs.get(doc.id)?.text.length ?? 0;
           // Past the limit only the name is searched.
           const fits = total + text.length <= MAX_TOTAL_CHARS;
-          docs.set(doc.id, { at: doc.updatedAt, text: fits ? text : '' });
+          docs.set(doc.id, { at: doc.updatedAt, ...(fits ? read : CUT) });
           if (fits) total += text.length;
           changed = true;
           done++;
@@ -189,8 +201,11 @@ export async function searchText(env: Env, userId: string, budgetMs: number): Pr
     await keep();
   }
   await keep(true);
-  return { docs, missing: stale.length - done - failed, failed };
+  return { docs, missing: stale.length - done - broken.size, failed: broken.size, broken };
 }
+
+type Read = Omit<Entry, 'at'>;
+const CUT: Read = { text: '', cut: 1 };
 
 type InTurn = <T>(work: () => Promise<T>) => Promise<T>;
 
@@ -198,7 +213,7 @@ type InTurn = <T>(work: () => Promise<T>) => Promise<T>;
  * `textOf`, with a note of it for as long as it takes. A note left behind means the Worker died. BUSY when another search is reading the
  * file now, and FAILED when the Worker has died on it too often: neither is kept as the file's text.
  */
-async function textOfHeavy(env: Env, userId: string, doc: LibraryDocument, inTurn: InTurn): Promise<string | typeof BUSY | typeof FAILED> {
+async function textOfHeavy(env: Env, userId: string, doc: LibraryDocument, inTurn: InTurn): Promise<Read | typeof BUSY | typeof FAILED> {
   const now = Date.now();
   const row = await env.DIRECTORY.prepare(
     `INSERT INTO mcp_reading (user_id, document_id, updated_at, tries, started_at) VALUES (?, ?, ?, 1, ?)
@@ -218,11 +233,19 @@ async function textOfHeavy(env: Env, userId: string, doc: LibraryDocument, inTur
   }
 }
 
-async function textOf(env: Env, userId: string, doc: LibraryDocument, inTurn: InTurn): Promise<string> {
+async function textOf(env: Env, userId: string, doc: LibraryDocument, inTurn: InTurn): Promise<Read> {
   const bytes = await readDocument(env, doc.key, userId, doc.id, SEARCH_FILE_BYTES);
-  if (!bytes || bytes === 'too-large') return '';
-  const read = await inTurn(() => documentText(bytes, doc.name, bytes[0] === 0x25 || isPdfName(doc) ? PDF_CHARS : TEXT_CHARS, true));
-  return 'text' in read ? read.text : '';
+  if (!bytes) return { text: '', none: 1 };
+  if (bytes === 'too-large') return CUT;
+  return inTurn(async () => {
+    // Exactly as it is read and quoted, so that a line found is a line there, links and all.
+    const note = await openNote(bytes, doc.name);
+    if (note) return note.text.length > TEXT_CHARS ? { text: note.text.slice(0, TEXT_CHARS), exact: 1, cut: 1 } : { text: note.text, exact: 1 };
+    const limit = bytes[0] === 0x25 || isPdfName(doc) ? PDF_CHARS : TEXT_CHARS;
+    const read = await documentText(bytes, doc.name, limit, true);
+    if ('none' in read) return read.none === 'too-large' ? CUT : { text: '', none: 1 };
+    return { text: read.text, ...(isPlainText(bytes) ? { exact: 1 as const } : {}), ...(read.partial || read.text.length >= limit ? { cut: 1 as const } : {}) };
+  });
 }
 
 export interface Hit {

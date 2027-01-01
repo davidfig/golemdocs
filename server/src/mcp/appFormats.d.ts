@@ -20,6 +20,7 @@ export function sourceFromFile(name: string, bytes: ArrayBuffer): { kind: string
 
 export function splitFrontMatter(source: string): { frontMatter: string | null; body: string };
 export function documentToMarkdown(doc: WordDocument): string;
+export function markdownHeadings(source: string): Promise<{ level: number; text: string; line: number; next: number }[]>;
 export function markdownToDocument(source: string): Promise<WordDocument>;
 export function mergeMarkdownWdoc(previous: Uint8Array, file: Uint8Array | string): Promise<Uint8Array | null>;
 
@@ -36,3 +37,23 @@ export const WDOC_VERSION: number;
 export function isWdoc(input: Uint8Array): boolean;
 export function readWdoc(bytes: Uint8Array): Promise<Wdoc>;
 export function writeWdoc(wdoc: Wdoc): Promise<Uint8Array>;
+
+export interface PlacedDoc {
+  key: string;
+  name: string;
+  folders: string[];
+}
+export interface LibrarySnapshot {
+  docs: { key: string; name: string; folderId: string | null }[];
+  folders: { id: string; name: string; parentId: string | null }[];
+}
+export type LibraryChange =
+  | { kind: 'folders'; changes: { id: string; name?: string; parentId?: string | null }[] }
+  | { kind: 'move'; keys: string[]; to: string | null }
+  | { kind: 'rename'; key: string; name: string };
+type Renames = Map<string, Map<string, string>>;
+export function afterChange(before: LibrarySnapshot, change: LibraryChange): LibrarySnapshot;
+export function placedDocs(snapshot: LibrarySnapshot): PlacedDoc[];
+export function retargets(before: readonly PlacedDoc[], after: readonly PlacedDoc[], links: ReadonlyMap<string, readonly string[]>): Renames;
+export function folderRetargets(before: LibrarySnapshot, after: LibrarySnapshot, links: ReadonlyMap<string, readonly string[]>): Renames;
+export function mergeRetargets(...plans: ReadonlyMap<string, ReadonlyMap<string, string>>[]): Renames;

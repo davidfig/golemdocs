@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { DELTA } from '../src/fileStore.ts';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -16,7 +17,11 @@ import { cloudPaths } from '../../client/src/desktop/vaultPlan.ts';
 import { smallText } from '../src/http.ts';
 import { inVault, links, vaultFiles } from '../src/mcp/links.ts';
 import { newNote, openNote } from '../src/mcp/note.ts';
+import { WDOC_VERSION, writeWdoc } from '../src/mcp/appFormats.js';
 import { pace } from '../src/mcp/search.ts';
+import { brokenLinks } from '../src/mcp/find.ts';
+import { Pattern } from '../src/mcp/pattern.ts';
+import { restStays, sectionOf, sections, withSection } from '../src/mcp/sections.ts';
 import { documentText } from '../src/mcp/text.ts';
 import { appended, BEFORE, givesInstructions, restKept, tableCells, tooMuch } from '../src/mcp/write.ts';
 import { DOCX, ORIGIN, world, type World } from './harness.ts';
@@ -280,8 +285,8 @@ test('the protocol: initialize, notifications, unknown things and rubbish', asyn
   assert.equal(hello.protocolVersion, '2025-06-18');
   assert.equal((await rpc(t, 'initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, '2025-11-25');
   const { tools } = (await rpc(t, 'tools/list')).result;
-  assert.deepEqual(tools.map((x: any) => x.name), ['search_documents', 'read_document', 'list_documents', 'edit_document', 'create_document', 'delete_document']);
-  assert.deepEqual(tools.map((x: any) => x.annotations.readOnlyHint), [true, true, true, false, false, false]);
+  assert.deepEqual(tools.map((x: any) => x.name), ['search_documents', 'read_document', 'read_documents', 'find_text', 'find_documents', 'compare_versions', 'list_documents', 'edit_document', 'create_document', 'write_documents', 'create_folder', 'move_document', 'move_folder', 'delete_document']);
+  assert.deepEqual(tools.map((x: any) => x.annotations.readOnlyHint), [true, true, true, true, true, true, true, false, false, false, false, false, false, false]);
   assert.equal((await post(t, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   assert.equal((await rpc(t, 'resources/list')).error.code, -32601);
   assert.equal((await rpc(t, 'tools/call', { name: 'delete_everything' })).error.code, -32602);
@@ -1347,7 +1352,7 @@ test('a new note comes with the browser link alone', async () => {
   const { access_token: t } = await connect();
   const { text } = await tool(t, 'create_document', { path: 'Packing.md', content: 'socks' });
   const id = /id: (\S+)/.exec(text)![1]!;
-  assert.equal(text, `Made “Packing.md”.\n  id: ${id}\n  any browser: ${ORIGIN}/?doc=cloud:${id}`);
+  assert.equal(text, `Made “Packing.md”.\n  id: ${id}\n  any browser: ${ORIGIN}/?doc=cloud:${id}\n  version: ${(await place(id)).updatedAt}`);
 });
 
 test('what is encrypted takes no part in the links, and what someone else added does', async () => {
@@ -1402,4 +1407,555 @@ test('the files the links name are where the vault puts them, and thousands of o
 test('the names taken for files of the vault are those the vault keeps', () => {
   const extensions = 'docx docm dotx doc dot odt fodt rtf html htm xhtml epub mht mhtml csv tsv tab tex latex adoc asciidoc asc rst rest org wiki mediawiki textile typ dbk docbook nxml jats fb2 opml xml eml ipynb png jpg jpeg webp gif bmp heic heif svg svgz pdf md markdown txt text wdoc xlsx xlsm xltx xltm pptx pptm potx potm ppsx ppsm mp3 wav flac m4a ogg mp4 mov webm js ts py json yaml toml sh css sql zip env exe bin xls key'.split(' ');
   for (const name of [...extensions.flatMap((e) => [`File.${e}`, `FILE.${e.toUpperCase()}`]), 'Makefile', 'Notes', 'v1.2', '.md', '']) assert.equal(inVault(name), vaultKeeps(name), name);
+});
+
+// --- finding, reading several, comparing
+
+test('every line is found and counted, exactly as the note is read', async () => {
+  const work = await folder('Work');
+  const plan = await add('Plan.md', await newNote('Plan.md', '---\ntags: x\n---\n\n# Plan\n\nSee [[Budget|the budget]] and **very** important things.\n\n- one ferry\n- two Ferries\n'), work);
+  await add('Trip.txt', 'The ferry leaves\r\nat 9:05\r\nno boat', undefined);
+  await add('Report.docx', await word([null, 'A ferry in Word']));
+  await add('Blob.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
+  const { id: secret } = await add('Secret.md', 'a ferry too');
+  await encrypt(secret);
+  const { access_token: t } = await connect();
+
+  const all = await tool(t, 'find_text', { text: 'FERR' });
+  assert.ok(all.text.startsWith('4 lines in 3 documents:'), all.text);
+  assert.ok(all.text.includes('1 file has no text') && all.text.includes('1 encrypted document is left out') && !all.text.includes('Secret'), all.text);
+  assert.ok(all.text.includes('  1: The ferry leaves'));
+  assert.ok(all.text.includes('not numbered') && all.text.includes('A ferry in Word'));
+  // The numbers are those of the note as it is read, and read_document takes them.
+  const at = Number(/(\d+): - one ferry/.exec(all.text)![1]);
+  const read = (await tool(t, 'read_document', { id: plan.id, from_line: at, to_line: at })).text;
+  assert.ok(read.includes('\n- one ferry\n') && read.includes(`[Lines ${at} to ${at} of `), read);
+
+  assert.ok((await tool(t, 'find_text', { text: '[[Budget' })).text.startsWith('1 line in 1 document:'), 'links are there to find');
+  assert.ok((await tool(t, 'find_text', { text: 'ferries', case_sensitive: true })).text.startsWith('No line has it, in 3 documents looked in.'));
+  assert.ok((await tool(t, 'find_text', { text: 'ferr(y|ies)$', regex: true })).text.startsWith('2 lines in 1 document:'));
+  assert.ok((await tool(t, 'find_text', { text: 'ferry', folder: 'Work' })).text.startsWith('1 line in 1 document:'));
+  assert.ok((await tool(t, 'find_text', { text: 'ferry', folder: 'Nowhere' })).isError);
+  const context = (await tool(t, 'find_text', { text: '9:05', context: 1 })).text;
+  assert.ok(context.includes('  1- The ferry leaves\n  2: at 9:05\n  3- no boat'), context);
+  const some = (await tool(t, 'find_text', { text: 'ferr', limit: 2 })).text;
+  assert.ok(some.startsWith('4 lines in 3 documents') && some.includes('use offset 2'), some);
+  const rest = (await tool(t, 'find_text', { text: 'ferr', limit: 2, offset: 2 })).text;
+  assert.equal([...`${some}${rest}`.matchAll(/^ {2}\d*: /gm)].length, 4);
+  const names = (await tool(t, 'find_text', { text: 'ferr', documents_only: true })).text;
+  assert.ok(names.includes('Work/Plan.md') && names.includes('2 lines') && !names.includes('one ferry'));
+  for (const args of [{}, { text: '  ' }, { text: 'a\nb' }, { text: 'x'.repeat(501) }, { text: '(a', regex: true }, { text: '(?=a)', regex: true }]) assert.ok((await tool(t, 'find_text', args)).isError, JSON.stringify(args));
+});
+
+test('what could not be looked in is said, never taken for not there', async () => {
+  const { id } = await add('Long.txt', `${'x\n'.repeat(150_000)}needle`);
+  const { access_token: t } = await connect();
+  const answer = (await tool(t, 'find_text', { text: 'needle' })).text;
+  assert.ok(answer.includes('not whole') && answer.includes('only in part') && answer.includes('Long.txt'), answer);
+  // Changed since it was read, and not to be read now.
+  await w.call(OWNER, 'PUT', `/api/documents/${id}`, { body: bytes('other words'), type: DOCX });
+  const get = w.env.FILES.get;
+  w.env.FILES.get = (async (key: string, ...more: any[]) => {
+    if (key.includes(id)) throw new Error('storage is down');
+    return (get as any).call(w.env.FILES, key, ...more);
+  }) as any;
+  const stale = (await tool(t, 'find_text', { text: 'other' })).text;
+  w.env.FILES.get = get;
+  assert.ok(stale.includes('hasn’t been read yet') && stale.includes('Long.txt'), stale);
+  assert.ok((await tool(t, 'find_text', { text: 'other' })).text.startsWith('1 line in 1 document'));
+});
+
+test('documents are found by name, time and size', async () => {
+  const diary = await folder('Diary');
+  const a = await add('2026-12-30.md', 'x', diary);
+  ahead = 60_000;
+  const b = await add('2026-12-31.md', 'x'.repeat(5000), diary);
+  await add('Other.txt', 'x');
+  const { access_token: t } = await connect();
+  const find = async (args: object) => (await tool(t, 'find_documents', args)).text;
+  assert.ok((await find({})).startsWith('3 documents of 3, as of '));
+  assert.ok((await find({ name: '2026-*.md' })).startsWith('2 documents'));
+  assert.ok((await find({ name: 'diary/*30*' })).startsWith('1 document '));
+  assert.ok((await find({ name: 'oth' })).includes('Other.txt'));
+  const since = await find({ changed_since: new Date(b.updatedAt).toISOString() });
+  assert.ok(since.startsWith('2 documents') && !since.includes(a.id) && since.includes('renamed or moved'));
+  assert.ok((await find({ changed_before: new Date(b.updatedAt).toISOString() })).includes(a.id));
+  const large = await find({ min_size: 4000 });
+  assert.ok(large.startsWith('1 document ') && large.includes('5.0 kB'), large);
+  assert.ok((await tool(t, 'find_documents', { changed_since: 'yesterday' })).isError);
+});
+
+test('several documents are read at once, within a limit that is said', async () => {
+  const work = await folder('Work');
+  const one = await add('One.md', 'first text', work);
+  const two = await add('Two.txt', 'y'.repeat(3000), work);
+  const three = await add('Three.txt', 'third text', work);
+  const secret = await add('Secret.md', 'hidden');
+  await encrypt(secret.id);
+  const { access_token: t } = await connect();
+  const both = (await tool(t, 'read_documents', { ids: [three.id, one.id, secret.id] })).text;
+  assert.ok(both.startsWith('2 of 2 documents read.') && both.indexOf('third text') < both.indexOf('first text') && both.includes('No document that can be read here has this id') && !both.includes('hidden'), both);
+  const inWork = (await tool(t, 'read_documents', { folder: 'work', max_chars: 1000 })).text;
+  // By path: One, Three, Two.
+  assert.ok(inWork.includes('first text') && inWork.includes('third text') && /Characters 0 to \d+ of 3000/.test(inWork), inWork);
+  const short = (await tool(t, 'read_documents', { ids: [two.id, one.id], max_chars: 1000 })).text;
+  assert.ok(short.includes('Not read, as there was no more room: 1') && short.includes(one.id), short);
+  for (const args of [{}, { ids: [one.id], folder: 'Work' }, { folder: 'Nope' }, { ids: Array.from({ length: 51 }, () => crypto.randomUUID()) }]) assert.ok((await tool(t, 'read_documents', args)).isError);
+  const lines = await tool(t, 'read_document', { id: one.id, from_line: 9 });
+  assert.ok(lines.isError && lines.text.includes('only'));
+  assert.ok((await tool(t, 'read_document', { id: one.id, from_line: 1, offset: 2 })).isError);
+});
+
+test('a document is compared with an earlier version, and encrypted ones stay out', async () => {
+  const { id, updatedAt } = await add('Note.md', await newNote('Note.md', 'one\n\ntwo\n\nthree\n'));
+  const { access_token: t } = await connect();
+  ahead = 60_000;
+  assert.ok(!(await tool(t, 'edit_document', { id, edits: [{ find: 'two', replace: 'second' }] })).isError);
+  const list = (await tool(t, 'compare_versions', { id })).text;
+  assert.ok(list.includes(`version ${updatedAt}`) && list.includes(BEFORE), list);
+  const diff = (await tool(t, 'compare_versions', { id, from: String(updatedAt) })).text;
+  assert.ok(diff.includes('1 line added, 1 removed') && diff.includes('\n-two\n+second\n') && diff.includes('@@ -1,'), diff);
+  assert.equal((await tool(t, 'compare_versions', { id, from: new Date(updatedAt + 1000).toISOString() })).text.includes('-two'), true, 'by a time in between');
+  assert.ok((await tool(t, 'compare_versions', { id, from: new Date(Date.now() + 1000).toISOString(), to: new Date(Date.now() + 2000).toISOString() })).text.includes('has not changed since'));
+  assert.ok((await tool(t, 'compare_versions', { id, from: '2001-01-01' })).text.includes('No version from then'));
+  assert.ok((await tool(t, 'compare_versions', { id, from: 'x' })).isError);
+  await encrypt(id);
+  assert.ok((await tool(t, 'compare_versions', { id })).isError);
+});
+
+// --- folders and moving
+
+const place = async (id: string) => ((await (await w.call(OWNER, 'GET', '/api/documents')).json()) as any[]).find((d) => d.id === id);
+const folders = async () => (await (await w.call(OWNER, 'GET', '/api/folders')).json()) as { id: string; name: string; parentId: string | null }[];
+
+test('folders are made along a path, once', async () => {
+  const coach = await folder('Coach');
+  const { access_token: t } = await connect();
+  const made = await tool(t, 'create_folder', { path: '/coach/Me/Ships/' });
+  assert.ok(made.text.includes('“Coach/Me”, “Coach/Me/Ships”'), made.text);
+  assert.ok((await tool(t, 'create_folder', { path: 'Coach/me/Ships' })).text.includes('there already'));
+  const all = await folders();
+  assert.equal(all.length, 3);
+  assert.equal(all.find((f) => f.name === 'Me')!.parentId, coach);
+  assert.ok((await tool(t, 'create_document', { path: 'Coach/Me/Which.md', content: 'x' })).text.startsWith('Made'));
+  for (const path of ['', '/', '.claude/commands', 'Coach/.git', '~', 'a\\b', 'x'.repeat(130), 'a/b/c/d/e/f/g/h/i', 'dots.']) assert.ok((await tool(t, 'create_folder', { path })).isError, path);
+  assert.equal((await folders()).length, 3);
+});
+
+test('a document is moved and renamed, keeps its text, and its links are named', async () => {
+  const work = await folder('Work');
+  const old = await folder('Old');
+  const { id, updatedAt } = await add('Plan.md', 'the plan', old);
+  await add('Plan.md', 'another', work);
+  const linking = await add('Links.txt', 'see [[Old/Plan#Goals|it]] and [x](Old/Plan.md)');
+  await add('Planning.txt', 'see [[Planning]]');
+  const { access_token: t } = await connect();
+  const taken = await tool(t, 'move_document', { id, to_folder: 'work' });
+  assert.ok(taken.isError && taken.text.includes('already there'));
+  const done = await tool(t, 'move_document', { id, to_folder: 'Work', new_name: 'Plan v1.2' });
+  assert.ok(done.text.includes('“Old/Plan.md” is now “Work/Plan v1.2.md”') && done.text.includes(linking.id) && !done.text.includes('Planning'), done.text);
+  const now = await place(id);
+  assert.deepEqual([now.name, now.folderId, now.updatedAt], ['Plan v1.2.md', work, updatedAt]);
+  assert.ok((await tool(t, 'move_document', { id, to_folder: '' })).text.includes('is now “Plan v1.2.md”'));
+  for (const args of [{}, { to_folder: '' }, { to_folder: 'Nope' }, { new_name: 'a.ts' }, { new_name: 'CLAUDE' }, { new_name: 'agents.md' }, { new_name: '.hidden' }, { new_name: 'a/b' }, { new_name: ' ' }]) assert.ok((await tool(t, 'move_document', { id, ...args })).isError, JSON.stringify(args));
+  assert.equal((await place(id)).name, 'Plan v1.2.md');
+});
+
+test('a folder is moved with what is in it, never into itself or over another', async () => {
+  const a = await folder('A');
+  const b = await folder('B', a);
+  const c = await folder('C');
+  await folder('b', c);
+  const inside = await add('In.md', 'x', b);
+  await add('Links.txt', '[[A/B/In]]');
+  const { access_token: t } = await connect();
+  assert.ok((await tool(t, 'move_folder', { folder: 'A', to_folder: 'A/B' })).text.includes('inside itself'));
+  assert.ok((await tool(t, 'move_folder', { folder: 'A/B', to_folder: 'C' })).text.includes('already'));
+  const done = await tool(t, 'move_folder', { folder: 'a/b', to_folder: 'C', new_name: 'New' });
+  assert.ok(done.text.includes('“A/B” is now “C/New”, with the 1 document') && done.text.includes('Links.txt'), done.text);
+  assert.equal((await folders()).find((f) => f.id === b)!.parentId, c);
+  assert.equal((await place(inside.id)).folderId, b);
+  for (const args of [{ folder: '', new_name: 'x' }, { folder: 'A' }, { folder: 'Nope', new_name: 'x' }, { folder: 'A', new_name: 'Scripts' }, { folder: 'A', new_name: '.claude' }]) assert.ok((await tool(t, 'move_folder', args)).isError, JSON.stringify(args));
+});
+
+test('nothing other people can see, encrypted, or that acts is moved, and nothing is put there', async () => {
+  const shared = await folder('Shared');
+  const around = await folder('Around');
+  const inner = await folder('Inner', around);
+  const linked = await folder('Linked');
+  const scripts = await folder('Scripts');
+  const sealedFolder = crypto.randomUUID();
+  const k = key();
+  await w.call(OWNER, 'PUT', `/api/folders/${sealedFolder}`, { body: JSON.stringify({ name: 'Vault', parentId: null, encrypted: true, wrappedKey: k }), type: 'application/json' });
+  const mine = await add('Mine.md', 'x');
+  const given = await add('Given.md', 'x', shared);
+  const open = await add('Open.md', 'x', linked);
+  const agent = await add('CLAUDE.md', 'x');
+  const script = await add('daily.ts', 'export {}', scripts);
+  const loose = await add('loose.ts', 'export {}');
+  for (const f of [shared, inner]) await w.call(OWNER, 'PUT', `/api/folders/${f}/shares`, { body: JSON.stringify({ email: ALICE, role: 'editor' }), type: 'application/json' });
+  assert.ok((await w.call(OWNER, 'PUT', `/api/documents/${open.id}/link`)).ok);
+  const { access_token: t } = await connect();
+  const before = JSON.stringify([await folders(), (await Promise.all([mine, given, open, agent, script, loose].map((d) => place(d.id)))).map((d) => [d.name, d.folderId])]);
+  for (const to of ['Shared', 'Around/Inner', 'Vault', 'Scripts']) assert.ok((await tool(t, 'move_document', { id: mine.id, to_folder: to })).isError, to);
+  for (const { id } of [given, open, agent, script, loose]) assert.ok((await tool(t, 'move_document', { id, new_name: 'Renamed' })).isError, id);
+  assert.ok((await tool(t, 'move_document', { id: given.id, to_folder: '' })).isError);
+  // Shared itself, with something shared in it, or with a document that has a link.
+  for (const f of ['Shared', 'Around', 'Around/Inner', 'Linked', 'Vault', 'Scripts']) assert.ok((await tool(t, 'move_folder', { folder: f, new_name: 'Other' })).isError, f);
+  assert.ok((await tool(t, 'move_folder', { folder: 'Linked', to_folder: 'Shared' })).isError);
+  assert.ok((await tool(t, 'create_folder', { path: 'Shared/New' })).isError);
+  assert.ok((await tool(t, 'create_folder', { path: 'Around/Inner/New' })).isError);
+  assert.equal(JSON.stringify([await folders(), (await Promise.all([mine, given, open, agent, script, loose].map((d) => place(d.id)))).map((d) => [d.name, d.folderId])]), before);
+});
+
+// --- writing by heading, by version, and several at once
+
+const GOALS = '# Plan\n\nIntro.\n\n## Goals\n\nOld goals.\n\n- one\n\n### Later\n\nSome day.\n\n## Notes\n\nKept.\n';
+const versionOf = async (t: string, id: string) => Number(/version: (\d+)/.exec((await tool(t, 'read_document', { id })).text)![1]);
+
+test('a section, or the whole note, is replaced by the version that was read', async () => {
+  const { id } = await add('Plan.md', await newNote('Plan.md', GOALS));
+  const { access_token: t } = await connect();
+  const version = await versionOf(t, id);
+  const done = await tool(t, 'edit_document', { id, version, replace_section: { heading: 'goals', content: '## Goals\n\nNew goals.\n' } });
+  assert.ok(!done.isError, done.text);
+  assert.equal(await textOf(id, 'Plan.md'), '# Plan\n\nIntro.\n\n## Goals\n\nNew goals.\n\n## Notes\n\nKept.\n');
+  // The version read is no longer the one there, and the answer gave the new one.
+  const late = await tool(t, 'edit_document', { id, version, content: 'Everything else' });
+  assert.ok(late.isError && late.text.includes('has changed since you read it'));
+  for (const args of [{ edits: [{ find: 'Kept.', replace: 'x' }] }, { append: 'x' }, { add_under: { heading: 'Notes', text: 'x' } }]) assert.ok((await tool(t, 'edit_document', { id, version, ...args })).isError);
+  const now = Number(/version: (\d+)/.exec(done.text)![1]);
+  assert.ok(!(await tool(t, 'edit_document', { id, version: now, content: '# All new\n\nText' })).isError);
+  assert.equal(await textOf(id, 'Plan.md'), '# All new\n\nText\n');
+  const diff = await tool(t, 'compare_versions', { id, from: String(version) });
+  assert.ok(diff.text.includes('-Old goals.') && diff.text.includes('+# All new'));
+});
+
+test('text is added under a heading, before the next one, and a list goes on', async () => {
+  const { id } = await add('Plan.md', await newNote('Plan.md', GOALS));
+  const { access_token: t } = await connect();
+  assert.ok(!(await tool(t, 'edit_document', { id, add_under: { heading: '## Goals', text: '- two' } })).isError);
+  assert.ok(!(await tool(t, 'edit_document', { id, add_under: { heading: 'Notes', text: 'More.' } })).isError);
+  assert.equal(await textOf(id, 'Plan.md'), GOALS.replace('- one\n', '- one\n- two\n').replace('Kept.\n', 'Kept.\n\nMore.\n'));
+});
+
+test('a change by heading that can’t be told, or has no version, is refused', async () => {
+  const { id } = await add('Plan.md', '# A\n\nx\n\n# A\n\ny\n\n## B\n\nz\n');
+  const text = await add('Plain.txt', '# A\n\nx');
+  const { access_token: t } = await connect();
+  const version = await versionOf(t, id);
+  const cases: [object, string][] = [
+    [{ replace_section: { heading: 'B', content: 'x' } }, 'give the version'],
+    [{ content: 'x' }, 'give the version'],
+    [{ version, content: ' ' }, 'delete_document'],
+    [{ version, replace_section: { heading: 'A', content: 'x' } }, 'lines 1, 5'],
+    [{ version, replace_section: { heading: '# B', content: 'x' } }, 'no heading'],
+    [{ version, add_under: { heading: 'B', text: '' } }, 'needs the heading'],
+    [{ version, content: 'x', append: 'y' }, 'one of'],
+    [{ version: 'new', append: 'y' }, 'number'],
+    [{ version, replace_section: { heading: 'B', content: '![[Budget.xlsx]]' } }, 'Live blocks'],
+    [{ version, replace_section: { heading: 'B', content: 'x'.repeat(60_001) } }, 'At most'],
+  ];
+  for (const [args, why] of cases) {
+    const answer = await tool(t, 'edit_document', { id, ...args });
+    assert.ok(answer.isError && answer.text.includes(why), `${JSON.stringify(args).slice(0, 80)}: ${answer.text}`);
+  }
+  assert.ok((await tool(t, 'edit_document', { id: text.id, add_under: { heading: 'A', text: 'y' } })).text.includes('Only Markdown'));
+  assert.deepEqual(await versions(id), []);
+});
+
+test('headings are found where the app has them', async () => {
+  const text = '---\n# not: one\n---\n\nTitle\n=====\n\na\n\n```\n# code\n```\n\n- item\n---\n\n## Two ##\nb\n\nlong\ntitle\n---\nc\n\n# Three';
+  const found = await sections(text);
+  assert.deepEqual(found.map((s) => [s.title, s.level, s.line, text.slice(s.from, s.ownEnd).trim().split('\n').pop()]), [['Title', 1, 5, '---'], ['Two', 2, 17, 'b'], ['long\ntitle', 2, 20, 'c'], ['Three', 1, 25, '']]);
+  assert.ok(text.slice(found[0]!.from, found[0]!.end).endsWith('c\n\n'));
+  const names = async (t: string) => (await sections(t)).map((s) => s.title);
+  assert.deepEqual(await names('# A\n\n1. ```bash\n   # npm i\n   ```\n\n# B\n'), ['A', 'B']);
+  assert.deepEqual(await names('# A\r\n\r\n    ```\r\n# B\r# C\n- # in a list\n\n> # quoted\n\n# D\u2028x'), ['A', 'B', 'C', 'D\u2028x']);
+  assert.deepEqual(await names('# A\n\n<!-- golem:live @list:X stamp=1 -->\n# in it\n<!-- /golem:live -->\n\n# B'), ['A', 'B']);
+});
+
+test('the rest of a note stays when a section is replaced, however it is written', async () => {
+  const pieces = ['# A', '## B', '# C #', '- item', '1. ```sh', '   ```', '```', '~~~', '    ```', '    code', 'text', '', '', '===', '---', '> # q', '> text', '- # h', '| a | b', '|---|---', '<u>B</u>', '[x]: http://a', '***', '\t# no', '# D\u2028e', '2. more'];
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  let replaced = 0;
+  for (let i = 0; i < 1_500; i++) {
+    const text = Array.from({ length: 4 + random(16) }, () => pieces[random(pieces.length)]).join(['\n', '\r\n', '\r'][random(3)]!);
+    const all = await sections(text);
+    if (!all.length) continue;
+    const s = all[random(all.length)]!;
+    const made = await withSection(text, s, ['new', '', '```\nopen', '### New\n\nx'][random(4)]!);
+    if (!(await restStays(text, made, s.from, s.end))) continue;
+    replaced++;
+    const rest = text.slice(s.end);
+    assert.ok(made.startsWith(text.slice(0, s.from).trimEnd()) && made.endsWith(rest.trim() ? rest : '\n'), JSON.stringify([text, made]));
+    const after = all.filter((o) => o.start >= s.end).map((o) => o.title);
+    assert.deepEqual(after.length ? (await sections(made)).slice(-after.length).map((o) => o.title) : [], after, JSON.stringify([text, made]));
+  }
+  assert.ok(replaced > 500, `${replaced}`);
+  const two = '# A\n\nx\n\n# B\n';
+  const [one] = await sections(two);
+  assert.equal(await restStays(two, await withSection(two, one!, '```\nopen'), one!.from, one!.end), false);
+  assert.equal(await withSection('A\n===\n\nx', (await sections('A\n===\n\nx'))[0]!, 'A\n===\n\ny'), 'A\n===\n\ny\n');
+  const started = performance.now();
+  assert.equal(typeof (await sectionOf(`# a\n\n#${' '.repeat(50_000)}\u2028x`, `#${' '.repeat(900)}\u2028x`)), 'object');
+  await sections('# a\n'.repeat(50_000));
+  assert.ok(performance.now() - started < 3_000, `${performance.now() - started}`);
+});
+
+test('several notes are written together, or none', async () => {
+  const a = await add('A.md', await newNote('A.md', 'alpha\n'));
+  const b = await add('B.md', await newNote('B.md', 'beta\n'));
+  const { access_token: t } = await connect();
+  const change = { edits: [{ find: 'alpha', replace: 'ALPHA' }] };
+  const all = await tool(t, 'write_documents', { changes: [{ id: a.id, ...change }, { id: b.id, append: 'more' }, { path: 'C.md', content: 'see [[A]]' }] });
+  assert.ok(!all.isError && all.text.includes('Changed “A.md”') && all.text.includes('Made “C.md”'), all.text);
+  assert.equal(await textOf(b.id, 'B.md'), 'beta\n\nmore\n');
+
+  const before = [await textOf(a.id, 'A.md'), await textOf(b.id, 'B.md'), (await versions(a.id)).length];
+  const bad: [object[], string][] = [
+    [[{ id: a.id, append: 'x' }, { id: b.id, edits: [{ find: 'nowhere', replace: 'x' }] }], 'Change 2'],
+    [[{ id: a.id, append: 'x' }, { path: 'c.md', content: 'x' }], 'already there'],
+    [[{ id: a.id, append: 'x' }, { id: b.id, version: 1, append: 'x' }], 'changed since'],
+    [[{ id: a.id, append: 'x' }, { id: a.id, append: 'y' }], 'twice'],
+    [[{ path: 'N.md', content: 'x' }, { path: 'n.md', content: 'x' }], 'twice'],
+    [[{ id: a.id, append: 'x' }, { path: 'CLAUDE.md', content: 'x' }], 'AI agents'],
+    [[{ id: a.id, append: 'x' }, { id: crypto.randomUUID(), append: 'x' }], 'no document'],
+    [[{ id: a.id, path: 'D.md', content: 'x' }], 'nothing else'],
+    [Array.from({ length: 11 }, (_, i) => ({ path: `${i}.md`, content: 'x' })), 'At most 10'],
+    [[{ path: '1.md', content: 'x'.repeat(40_000) }, { path: '2.md', content: 'x'.repeat(40_000) }], 'characters'],
+    [[], 'Give the changes'],
+  ];
+  for (const [changes, why] of bad) {
+    const answer = await tool(t, 'write_documents', { changes });
+    assert.ok(answer.isError && answer.text.includes(why), answer.text);
+  }
+  assert.deepEqual([await textOf(a.id, 'A.md'), await textOf(b.id, 'B.md'), (await versions(a.id)).length], before);
+  assert.equal(((await (await w.call(OWNER, 'GET', '/api/documents')).json()) as any[]).length, 3);
+});
+
+test('when one fails while they are being saved, those before it are put back', async () => {
+  const a = await add('A.md', await newNote('A.md', 'alpha\n'));
+  const b = await add('B.md', await newNote('B.md', 'beta\n'));
+  const { access_token: t } = await connect();
+  const put = w.env.FILES.put;
+  const fail = async (also: () => Promise<unknown> = async () => {}) => {
+    w.env.FILES.put = (async (at: string, ...more: any[]) => {
+      // B's own file, not the version kept of it.
+      if (at.includes(b.id) && !at.includes('.history')) {
+        await also();
+        throw new Error('storage is down');
+      }
+      return (put as any).call(w.env.FILES, at, ...more);
+    }) as any;
+    const answer = await tool(t, 'write_documents', { changes: [{ path: 'New.md', content: 'x' }, { id: a.id, append: 'more' }, { id: b.id, append: 'more' }] });
+    w.env.FILES.put = put;
+    return answer;
+  };
+  const answer = await fail();
+  assert.ok(answer.isError && answer.text.startsWith('Change 3') && answer.text.includes('Put back as they were') && answer.text.includes('“A.md”') && !answer.text.includes('Nothing was changed'), answer.text);
+  assert.equal(await textOf(a.id, 'A.md'), 'alpha\n');
+  assert.equal(await textOf(b.id, 'B.md'), 'beta\n');
+  assert.equal(((await (await w.call(OWNER, 'GET', '/api/documents')).json()) as any[]).some((d) => d.name === 'New.md'), false);
+  // Changed by the person in between: theirs stays, and that is said.
+  let once = false;
+  const mixed = await fail(async () => {
+    if (once) return;
+    once = true;
+    assert.ok((await w.call(OWNER, 'PUT', `/api/documents/${a.id}`, { body: (await newNote('A.md', 'mine\n')) as BodyInit, type: DOCX })).ok);
+  });
+  assert.ok(mixed.isError && mixed.text.includes('Changed by someone else since, so left alone, and your change may still be in it: “A.md”'), mixed.text);
+  assert.equal(await textOf(a.id, 'A.md'), 'mine\n');
+});
+
+// --- what a review of these found
+
+test('a note whose table would be huge as Markdown doesn’t slow every search', async () => {
+  const row = (n: number) => `<w:tr>${'<w:tc><w:p/></w:tc>'.repeat(n)}</w:tr>`;
+  const note = async (body: string) => {
+    const document = await writeZip([{ name: 'word/document.xml', data: bytes(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`) }]);
+    return writeWdoc({ manifest: { version: WDOC_VERSION, lens: 'md', origin: 'md', pagesCurrent: false }, document, original: null, extensions: {} });
+  };
+  const { id } = await add('T.md', await note(`<w:tbl>${row(2_000)}${row(1).repeat(3_000)}</w:tbl>`));
+  const wide = await add('W.md', await note(`<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="90000000"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>`));
+  await add('Other.md', 'marmalade');
+  const { access_token: t } = await connect();
+  assert.ok((await tool(t, 'search_documents', { query: 'marmalade' })).text.includes('Other.md'));
+  for (const d of [id, wide.id]) assert.ok((await tool(t, 'read_document', { id: d })).text.length < 100_000);
+});
+
+test('a pattern is stopped by the work it does, in the middle of a document too', async () => {
+  const set = Array.from({ length: 480 }, (_, i) => String.fromCharCode(0x400 + (i % 250))).join('');
+  const all = Array.from({ length: 150_000 }, (_, i) => String.fromCharCode(0x4e00 + (i * 7919) % 20_000)).join('');
+  for (const name of ['One.txt', 'Two.txt', 'Zoo.txt']) await add(name, all);
+  const { access_token: t } = await connect();
+  const started = performance.now();
+  const answer = await tool(t, 'find_text', { text: `[^${set}]{200}☃`, regex: true });
+  assert.ok(performance.now() - started < 8_000, `${performance.now() - started}`);
+  assert.ok(answer.text.includes('takes too much work'), answer.text);
+  const long = await tool(t, 'find_text', { text: '.{200}.{200}.*☃', regex: true });
+  assert.ok(long.text.includes('takes too much work') && /in [0-2] documents? looked in/.test(long.text), long.text);
+  assert.ok(performance.now() - started < 12_000, `${performance.now() - started}`);
+  assert.ok((await tool(t, 'find_text', { text: '[[:alpha:]]', regex: true })).isError);
+});
+
+test('a diff of very many lines is given, and of too many refused', async () => {
+  const { id } = await add('Log.txt', 'a\n'.repeat(140_000));
+  const put = async (text: string) => assert.ok((await w.call(OWNER, 'PUT', `/api/documents/${id}`, { body: text, type: DOCX })).ok);
+  const { access_token: t } = await connect();
+  const from = String(await versionOf(t, id));
+  await put('b\n'.repeat(140_000));
+  const diff = await tool(t, 'compare_versions', { id, from });
+  assert.ok(!diff.isError && diff.text.includes('140000 lines added, 140000 removed'), diff.text.slice(0, 300));
+  await put('b\n'.repeat(900_000));
+  assert.ok((await tool(t, 'compare_versions', { id, from })).text.includes('too long'));
+  const part = await tool(t, 'read_document', { id, from_line: 899_999 });
+  assert.ok(part.text.includes('[Lines 899999 to 900001 of 900001.'), part.text);
+});
+
+test('between two times with no save, it says what there was then, not that it never changed', async () => {
+  const { id } = await add('Log.txt', 'a');
+  const { access_token: t } = await connect();
+  const from = await versionOf(t, id);
+  await new Promise((done) => setTimeout(done, 30));
+  assert.ok((await w.call(OWNER, 'PUT', `/api/documents/${id}`, { body: 'b', type: DOCX })).ok);
+  const quiet = await tool(t, 'compare_versions', { id, from: String(from), to: String(from + 1) });
+  assert.ok(quiet.text.includes('changed since') && !quiet.text.includes('has not changed'), quiet.text);
+});
+
+test('read_documents doesn’t fetch pictures', async () => {
+  const at = await folder('Pictures');
+  const ids = [await add('a.png', new Uint8Array(50).fill(1), at), await add('b.txt', 'words', at)].map((d) => d.id);
+  const { access_token: t } = await connect();
+  const get = w.env.FILES.get;
+  const fetched: string[] = [];
+  w.env.FILES.get = (async (key: string, ...more: any[]) => (fetched.push(key), (get as any).call(w.env.FILES, key, ...more))) as any;
+  const answer = await tool(t, 'read_documents', { folder: 'Pictures' });
+  w.env.FILES.get = get;
+  assert.ok(answer.text.includes('words') && answer.text.includes('by its name') && !fetched.some((k) => k.includes(ids[0]!)), answer.text);
+});
+
+test('the links a move breaks are the ones the app would write anew, and what wasn’t looked at is said', async () => {
+  const a = await folder('A');
+  const b = await folder('Characters');
+  const { id } = await add('Plan.md', await newNote('Plan.md', 'see [[./Other]]'), a);
+  await add('Other.md', await newNote('Other.md', 'x'), a);
+  await add('Near.md', await newNote('Near.md', 'see [[./Plan]]'), a);
+  await add('Far.md', await newNote('Far.md', 'see [[Plan]]'));
+  await add('Long.txt', `${'x'.repeat(200_001)} [[A/Plan]]`);
+  await add('List.txt', '<!-- golem:live @list:Characters?columns=role stamp=1 -->\n<!-- /golem:live -->');
+  const { access_token: t } = await connect();
+  const done = await tool(t, 'move_document', { id, to_folder: 'Characters' });
+  assert.ok(done.text.includes('“./Other” is now “../A/Other”') && done.text.includes('“./Plan” is now “../Characters/Plan”') && !done.text.includes('Far.md'), done.text);
+  assert.ok(done.text.includes('1 document has not been looked at for links, or not whole'), done.text);
+  const renamed = await tool(t, 'move_folder', { folder: 'Characters', new_name: 'People' });
+  assert.ok(renamed.text.includes('List.txt') && renamed.text.includes('“Characters” is now “People”'), renamed.text);
+  assert.equal((await folders()).find((f) => f.id === b)!.name, 'People');
+});
+
+test('a folder that can’t be seen isn’t named, and nothing is said to be made that wasn’t', async () => {
+  const hidden = crypto.randomUUID();
+  await w.call(OWNER, 'PUT', `/api/folders/${hidden}`, { body: JSON.stringify({ name: 'Divorce Papers', parentId: null, encrypted: true, wrappedKey: key() }), type: 'application/json' });
+  await folder('Plain');
+  const { access_token: t } = await connect();
+  for (const answer of [await tool(t, 'create_folder', { path: 'divorce papers' }), await tool(t, 'create_folder', { path: 'divorce papers/Sub' }), await tool(t, 'move_folder', { folder: 'Plain', new_name: 'divorce_papers' })])
+    assert.ok(answer.isError && !/divorce|there is|already|encrypt/i.test(answer.text), answer.text);
+  assert.equal((await folders()).length, 2);
+});
+
+test('a folder with something in it that acts stays, and no name that sets up a program is given', async () => {
+  for (const [name, inside] of [['One', 'CLAUDE.md'], ['Two', 'x.ts'], ['Three', 'package.json']] as const) await add(inside, 'x', await folder(name));
+  await folder('Scripts', await folder('Four'));
+  const data = await add('data.json', '{}');
+  const bare = await add('Notes', 'x');
+  const { access_token: t } = await connect();
+  for (const f of ['One', 'Two', 'Three', 'Four']) assert.ok((await tool(t, 'move_folder', { folder: f, new_name: 'Other' })).isError, f);
+  for (const name of ['opencode.json', 'package.json']) assert.ok((await tool(t, 'move_document', { id: data.id, new_name: name })).isError, name);
+  for (const name of ['CLAUDE.md.', 'daily.ts.']) assert.ok((await tool(t, 'move_document', { id: bare.id, new_name: name })).isError, name);
+});
+
+test('a note kept in pieces is put back whole', async () => {
+  const text = 'alpha\n'.repeat(50);
+  const data = bytes(text);
+  const hash = createHash('sha256').update(data).digest('hex');
+  const header = bytes(JSON.stringify({ manifest: { algo: 'cdc1', size: data.length, chunks: [{ h: hash, n: data.length }] }, supplied: [hash] }));
+  const body = new Uint8Array(4 + header.length + data.length);
+  new DataView(body.buffer).setUint32(0, header.length);
+  body.set(header, 4);
+  body.set(data, 4 + header.length);
+  const response = await w.call(OWNER, 'POST', '/api/documents?name=A.txt', { body, type: DELTA });
+  assert.equal(response.status, 201, await response.clone().text());
+  const a = (await response.json()) as { id: string };
+  const b = await add('B.md', await newNote('B.md', 'beta\n'));
+  const { access_token: t } = await connect();
+  const put = w.env.FILES.put;
+  w.env.FILES.put = (async (at: string, ...more: any[]) => {
+    if (at.includes(b.id) && !at.includes('.history')) throw new Error('storage is down');
+    return (put as any).call(w.env.FILES, at, ...more);
+  }) as any;
+  const answer = await tool(t, 'write_documents', { changes: [{ id: a.id, append: 'more' }, { id: b.id, append: 'more' }] });
+  w.env.FILES.put = put;
+  assert.ok(answer.text.includes('Put back as they were') && answer.text.includes('A.txt'), answer.text);
+  assert.equal(await textOf(a.id, 'A.txt'), text);
+});
+
+test('what is too large is refused before any of it is built, by heading too', async () => {
+  const wide = `${'|a'.repeat(3_000)}\n${'|-'.repeat(3_000)}\n${'x\n'.repeat(3_000)}`;
+  const { id } = await add('A.md', '# A\n\nx\n');
+  const big = await add('Big.md', `# A\n\n${wide}`);
+  const { access_token: t } = await connect();
+  const started = performance.now();
+  for (const args of [{ id, version: await versionOf(t, id), replace_section: { heading: 'A', content: wide } }, { id, add_under: { heading: 'A', text: wide } }, { id: big.id, add_under: { heading: 'A', text: 'x' } }]) {
+    const answer = await tool(t, 'edit_document', args);
+    assert.ok(answer.isError && /too long|too large/.test(answer.text), answer.text);
+  }
+  assert.ok(performance.now() - started < 1_000, `${performance.now() - started}`);
+  const long = await Promise.all(['L1.txt', 'L2.txt'].map((name) => add(name, 'words '.repeat(25_000))));
+  assert.ok((await tool(t, 'write_documents', { changes: long.map((d) => ({ id: d.id, append: 'x' })) })).text.includes('too long to change together'));
+});
+
+test('looking for the links a move breaks is quick in a library of any shape', async () => {
+  const at = 1;
+  const make = (docs: [string, string | null, string][], folders: [string, string][]) => {
+    const places = folders.map(([id, name]) => ({ id, path: name, name, parentId: null }));
+    const documents = docs.map(([name, folderId], i) => ({ id: `d${i}`, name, folder: folderId === null ? '' : folders.find(([id]) => id === folderId)![1], folderId, key: '', updatedAt: at, size: 1 }));
+    return { library: { documents, places } as any, text: { docs: new Map(docs.map(([, , text], i) => [`d${i}`, { at, text, exact: 1 }])), missing: 0, failed: 0, broken: new Set() } as any };
+  };
+  const many = <T>(n: number, of: (i: number) => T) => Array.from({ length: n }, (_, i) => of(i));
+  const timed = (before: any, after: any, text: any) => {
+    const started = performance.now();
+    const found = brokenLinks(before, after, text);
+    assert.ok(performance.now() - started < 6_000, `${performance.now() - started}`);
+    return found;
+  };
+  // Links to nothing, a folder renamed.
+  const dangling = (name: string) => make(many(5_000, (i) => [`N${i}.md`, `f${i % 300}`, i ? many(20, (j) => `[[no ${i}-${j}]]`).join('\n') : '[[Old/N300]] [[N300]]']), many(300, (i) => [`f${i}`, i ? `F${i}` : name]));
+  const a = dangling('Old');
+  const found = timed(a.library, dangling('New').library, a.text);
+  assert.deepEqual([found.notes.map((n) => n.links), found.unsure], [[[['Old/N300', 'New/N300']]], 0]);
+  // One name for all.
+  const readme = (name: string) => make(many(5_000, (i) => [i ? 'README.md' : name, `f${i}`, '[[README]] [[F1/README]]']), many(5_000, (i) => [`f${i}`, `F${i}`]));
+  const b = readme('README.md');
+  assert.ok(timed(b.library, readme('Other.md').library, b.text).unsure > 0);
+});
+
+test('a folder with something hidden that acts stays, without its name', async () => {
+  const around = await folder('Around');
+  const inner = await folder('Inner', around);
+  await add('Affair.ts', 'x', inner);
+  await w.call(OWNER, 'PUT', `/api/folders/${inner}`, { body: JSON.stringify({ encrypted: true, wrappedKey: key() }), type: 'application/json' });
+  const { access_token: t } = await connect();
+  const answer = await tool(t, 'move_folder', { folder: 'Around', new_name: 'Other' });
+  assert.ok(answer.isError && !answer.text.includes('Affair'), answer.text);
+});
+
+test('patterns of many dots or word edges stay small and quick', () => {
+  const line = Array.from({ length: 190_000 }, (_, i) => String.fromCharCode(0x4e00 + (i * 7919) % 20_000)).join('');
+  for (const source of [`${'.'.repeat(498)}☃`, '\\B{200}\\B{200}\\B{200}\\B{190}☃', `${'\\w'.repeat(240)}☃`]) {
+    const pattern = new Pattern(source, false, 100_000_000);
+    const started = performance.now();
+    while (!pattern.spent && performance.now() - started < 8_000) assert.equal(pattern.find(line), -1);
+    assert.ok(pattern.spent && performance.now() - started < 8_000, `${source.slice(0, 20)}: ${performance.now() - started}`);
+  }
 });

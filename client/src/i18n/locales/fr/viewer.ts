@@ -12,7 +12,6 @@ export const viewer: Partial<Messages> = {
   'viewer.actualSize': 'Taille réelle',
   'viewer.find': 'Rechercher',
   'viewer.closeFind': 'Fermer la recherche',
-  'viewer.findUnavailable': 'La recherche n\'est pas encore disponible dans les pages d\'origine d\'un PDF.',
   'viewer.signInToView': 'Connectez-vous pour voir ce document.',
   'viewer.viewOnlyTitle': '{name} (lecture seule)',
   'viewer.download': 'Télécharger',

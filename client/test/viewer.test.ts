@@ -150,6 +150,24 @@ test('the viewer keeps its own keys: zoom, find, select all, and moving through 
   assert.equal(press({ key: 'f', metaKey: true }, { mac: false }), 'host');
 });
 
+test('⌘P prints where there is a Print button, and is the host\'s otherwise', () => {
+  assert.equal(press({ key: 'p', metaKey: true }, { canPrint: true }), 'print');
+  assert.equal(press({ key: 'p', metaKey: true }, { canPrint: true, inField: true }), 'print');
+  assert.equal(press({ key: 'p', ctrlKey: true }, { canPrint: true, mac: false }), 'print');
+  assert.equal(press({ key: 'p', metaKey: true }), 'host');
+  assert.equal(press({ key: 'p' }, { canPrint: true }), 'host');
+  assert.equal(press({ key: 'P', metaKey: true, shiftKey: true }, { canPrint: true }), 'host');
+});
+
+test('a host can ask for Print, and is sent the PDF to print', () => {
+  const bytes = new ArrayBuffer(3);
+  assert.deepEqual(readToViewer({ type: 'golemdocs:open', name: 'a.pdf', bytes, print: true }), { type: 'golemdocs:open', name: 'a.pdf', bytes, print: true });
+  assert.deepEqual(readToViewer({ type: 'golemdocs:open', name: 'a.pdf', bytes, print: 'yes' }), { type: 'golemdocs:open', name: 'a.pdf', bytes });
+  assert.deepEqual(readFromViewer({ type: 'golemdocs:print', name: 'a.pdf', bytes }), { type: 'golemdocs:print', name: 'a.pdf', bytes });
+  assert.equal(readFromViewer({ type: 'golemdocs:print', name: 'a.pdf', bytes: 'no' }), null);
+  assert.deepEqual(readFromViewer({ type: 'golemdocs:printError', message: 'no' }), { type: 'golemdocs:printError', message: 'no' });
+});
+
 test('Escape closes find when it is open, and is the host\'s otherwise; ← → scroll only pages wider than the view', () => {
   assert.equal(press({ key: 'Escape' }, { findOpen: true }), 'closeFind');
   assert.equal(press({ key: 'Escape' }, { findOpen: true, inField: true }), 'closeFind');

@@ -228,8 +228,8 @@ export function showForm<T>(title: string, body: Node[], action: string, submit:
     const ok = h('button', { class: 'wm-button wm-primary', text: action, attrs: { type: 'submit' } });
     const form = h('form', { class: 'wm-dialog-body', attrs: { method: 'dialog', autocomplete: 'on' } }, ...body, message, h('div', { class: 'wm-dialog-buttons' }, cancel, ok));
     let result: T | null = null;
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
+    let submitted = false;
+    const run = (): void => {
       message.textContent = '';
       ok.disabled = true;
       void submit((text) => (message.textContent = text))
@@ -239,6 +239,19 @@ export function showForm<T>(title: string, body: Node[], action: string, submit:
           dialog.close();
         })
         .finally(() => (ok.disabled = false));
+    };
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitted = true;
+      run();
+    });
+    // In a frame sandboxed without `allow-forms` (the viewer in another app) Chromium drops the submit before its event. Enter in a field
+    // presses the button too, so the press is what tells: if no submit came of it, and the fields are valid, the form is run from here.
+    ok.addEventListener('click', () => {
+      submitted = false;
+      setTimeout(() => {
+        if (!submitted && !ok.disabled && dialog.open && form.matches(':valid')) run();
+      });
     });
     dialog.append(dialogTitleBar(title, () => dialog.close()), form);
     dialog.addEventListener('keydown', (e) => e.stopPropagation());

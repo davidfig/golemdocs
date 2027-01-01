@@ -26,9 +26,9 @@ export function hostPage(viewerUrl: string, options: { sandbox?: boolean; dark?:
     if (event.source !== frame.contentWindow) return;
     window.messages.push(event.data);
   });
-  window.openFile = (name, numbers) => {
+  window.openFile = (name, numbers, more) => {
     const bytes = new Uint8Array(numbers).buffer;
-    frame.contentWindow.postMessage({ type: 'golemdocs:open', name, bytes, dark: ${options.dark ? 'true' : 'false'} }, '*', [bytes]);
+    frame.contentWindow.postMessage({ type: 'golemdocs:open', name, bytes, dark: ${options.dark ? 'true' : 'false'}, ...more }, '*', [bytes]);
   };
 </script>
 </body></html>`;
@@ -61,16 +61,21 @@ export class ViewerHost {
   }
 
   /** Sends a file and waits until it is open (or fails), returning what the viewer said. */
-  async open(name: string, bytes: Uint8Array): Promise<ViewerMessage> {
+  async open(name: string, bytes: Uint8Array, more: Record<string, unknown> = {}): Promise<ViewerMessage> {
     const from = (await this.messages()).length;
-    await this.waitFor('golemdocs:ready');
-    await this.page.evaluate(([n, b]) => (window as unknown as { openFile(name: string, bytes: readonly number[]): void }).openFile(n, b), [name, [...bytes]] as const);
+    await this.send(name, bytes, more);
     const handle = await this.page.waitForFunction(
       (f) => (window as unknown as { messages: ViewerMessage[] }).messages.slice(f).find((m) => m.type === 'golemdocs:opened' || m.type === 'golemdocs:error'),
       from,
       { timeout: 30_000 },
     );
     return (await handle.jsonValue()) as ViewerMessage;
+  }
+
+  /** Sends the viewer a file without waiting for it to open (one locked with a password asks first). `more` goes in the message. */
+  async send(name: string, bytes: Uint8Array, more: Record<string, unknown> = {}): Promise<void> {
+    await this.waitFor('golemdocs:ready');
+    await this.page.evaluate(([n, b, m]) => (window as unknown as { openFile(name: string, bytes: readonly number[], more: unknown): void }).openFile(n, b, m), [name, [...bytes], more] as const);
   }
 
   /** Requests to anywhere but `origin`. */

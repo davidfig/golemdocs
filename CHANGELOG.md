@@ -1,5 +1,11 @@
 # What’s New in Golem Docs
 
+## 0.71.4 - Unreleased
+
+### Changed
+
+- Find works in a PDF someone shared with you by link, and ⌘P or Ctrl P prints the shared document instead of the web page around it.
+
 ## 0.71.3 - 2027-01-01
 
 ### Added

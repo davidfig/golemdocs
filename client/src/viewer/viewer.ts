@@ -94,7 +94,7 @@ export interface ViewerOptions {
   waited?: boolean;
   /** Shows a Download button in the bar, which calls this (a public link's page saves the file). */
   onDownload?(): void;
-  /** Shows a Print button in the bar, which calls this (the site's pages print the document as a PDF: `Viewer.pdf`). */
+  /** Shows a Print button in the bar, which calls this, as ⌘/Ctrl P does (the site's pages print the document as a PDF: `Viewer.pdf`). */
   onPrint?(): void;
   /**
    * Shows a Full Screen button in the bar: the page takes the whole screen and everything but the document goes (its header, the bar,
@@ -218,7 +218,7 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
   let userMoved = false;
   /** Opened as a fixed picture (a picture or drawing): fitted whole rather than to its width. */
   let fitWhole = false;
-  /** A PDF shown as its own pages: they can't be searched yet. */
+  /** A PDF shown as its own pages. */
   let fixedPages = false;
   /** What the document was read as (docx, md, pdf...). */
   let format = '';
@@ -777,7 +777,7 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
   function openFind(): void {
     if (editor) return void editor.find?.();
     findBar.hidden = false;
-    findMessage.textContent = fixedPages ? t('viewer.findUnavailable') : '';
+    findMessage.textContent = '';
     if (!query.value && selectedText && !selectedText.includes('\n')) query.value = selectedText;
     query.focus();
     query.select();
@@ -789,10 +789,6 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
   }
 
   function findNext(backward: boolean): void {
-    if (fixedPages) {
-      findMessage.textContent = t('viewer.findUnavailable');
-      return;
-    }
     if (!query.value) return;
     send({ kind: 'find', text: query.value, backward });
   }
@@ -818,6 +814,7 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
       findOpen: !findBar.hidden,
       canScrollSideways: canScrollSideways(camera, bounds, canvas.clientWidth),
       caret: screenReaderOn() && !fixedPages && e.target === input,
+      canPrint: !!printButton && !printButton.hidden,
     });
     if (action === 'browser') return;
     if (action === 'host') return void options.onKey?.(hostKey(e));
@@ -839,6 +836,9 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
         return openFind();
       case 'closeFind':
         return closeFind();
+      case 'print':
+        // Once however long it is held.
+        return e.repeat ? undefined : options.onPrint?.();
       case 'selectAll':
         return send({ kind: 'selectAll' });
       case 'findNext':
@@ -1110,6 +1110,11 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
     if (zoom !== null) {
       e.preventDefault();
       zoomTo(zoom === 0 ? 1 : stepZoom(camera.zoom, zoom));
+      return true;
+    }
+    if (e.key.toLowerCase() === 'p' && !e.shiftKey && printButton && !printButton.hidden) {
+      e.preventDefault();
+      if (!e.repeat) options.onPrint?.();
       return true;
     }
     if (e.key.toLowerCase() === 'f' && editor?.find) {

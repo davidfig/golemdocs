@@ -205,6 +205,70 @@ async function sandboxed(context: BrowserContext) {
     // A PDF's own pages draw from the font set too (its font programs, for writing PDFs, are not bundled and not asked for).
     const pdf = new Uint8Array(readFileSync(path.resolve(CLIENT, '../pdf/test/fixtures/libreoffice.pdf')));
     expect(await viewer.open('paper.pdf', pdf)).toMatchObject({ type: 'golemdocs:opened', format: 'pdf' });
+    await expect(viewer.frame.getByRole('button', { name: 'Print' })).toHaveCount(0);
+
+    // Find works in a PDF's own pages: the match is selected, so it can be copied, and text that isn't there says so.
+    await viewer.open('paper.pdf', pdf, { print: true });
+    await canvas.click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('ControlOrMeta+f');
+    await query.fill('LAZY dog');
+    await query.press('Enter');
+    await expect(viewer.frame.getByText('Found on page 1 of 1')).toBeAttached();
+    await query.fill('nowhere to be seen');
+    await query.press('Enter');
+    await expect(viewer.frame.locator('.wm-find-message')).toHaveText('No matches');
+    await page.keyboard.press('Escape');
+
+    // Print hands the host the PDF: a sandboxed frame can't print.
+    /** The last PDF the host was sent, its bytes as Latin-1 text. */
+    const printed = async (from: number): Promise<{ name: string; text: string }> => {
+      await viewer.waitFor('golemdocs:print', from);
+      return page.evaluate((f) => {
+        const m = (window as unknown as { messages: { type: string; name: string; bytes: ArrayBuffer }[] }).messages.slice(f).find((x) => x.type === 'golemdocs:print')!;
+        return { name: m.name, text: Array.from(new Uint8Array(m.bytes), (b) => String.fromCharCode(b)).join('') };
+      }, from);
+    };
+    let printFrom = (await viewer.messages()).length;
+    await viewer.frame.getByRole('button', { name: 'Print' }).click();
+    const sent = await printed(printFrom);
+    expect(sent.name).toBe('paper.pdf');
+    expect(sent.text).toBe(Buffer.from(pdf).toString('latin1'));
+    // ⌘P too, once however long it is held.
+    printFrom = (await viewer.messages()).length;
+    await page.keyboard.down('ControlOrMeta');
+    for (let i = 0; i < 4; i++) await page.keyboard.down('p');
+    await page.keyboard.up('p');
+    await page.keyboard.up('ControlOrMeta');
+    expect((await printed(printFrom)).name).toBe('paper.pdf');
+    await page.waitForTimeout(500);
+    expect((await viewer.messages()).slice(printFrom).filter((m) => m.type === 'golemdocs:print')).toHaveLength(1);
+    // A print the next file cut short doesn't stop that one from printing.
+    await viewer.frame.getByRole('button', { name: 'Print' }).evaluate((b: HTMLElement) => b.click());
+    await viewer.open('second.pdf', pdf, { print: true });
+    printFrom = (await viewer.messages()).length;
+    await viewer.frame.getByRole('button', { name: 'Print' }).click();
+    expect((await printed(printFrom)).name).toBe('second.pdf');
+
+    // A locked PDF asks for its password. Chromium drops a sandboxed form's submit, and both Enter and the button work all the same.
+    const locked = new Uint8Array(readFileSync(path.resolve(CLIENT, '../pdf/test/fixtures/aes-128.pdf')));
+    const dialog = viewer.frame.getByRole('dialog');
+    const password = dialog.locator('input[type=password]');
+    for (const press of [() => password.press('Enter'), () => dialog.getByRole('button', { name: 'Open' }).click()]) {
+      const lockedFrom = (await viewer.messages()).length;
+      await viewer.send('locked.pdf', locked, { print: true });
+      await password.fill('not it');
+      await press();
+      await expect(dialog.getByRole('alert')).not.toBeEmpty();
+      await password.fill('user');
+      await press();
+      expect(await viewer.waitFor('golemdocs:opened', lockedFrom)).toMatchObject({ format: 'pdf', pages: 1 });
+      await expect(dialog).toHaveCount(0);
+      // It prints without its lock: the browser's print would ask for the password again.
+      await viewer.frame.getByRole('button', { name: 'Print' }).click();
+      const unlocked = await printed(lockedFrom);
+      expect(unlocked.text.startsWith('%PDF-')).toBe(true);
+      expect(unlocked.text).not.toContain('/Encrypt');
+    }
 
     // Drawings and pictures, alone and inside documents, open and are drawn (each shows red), with no `blob:` address to read in
     // the worker or the page, which an opaque origin may not load in WebKit.

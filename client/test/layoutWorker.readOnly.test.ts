@@ -67,6 +67,20 @@ test('a PDF opened read-only can be selected but not marked up', async () => {
   assert.ok(!posted.slice(from).some((m) => m.type === 'notice'), 'refused quietly: there is no one holding it to name');
 });
 
+test('a PDF opened read-only can be searched, round to its first match again', async () => {
+  const doc = await openDoc({ kind: 'pdf', name: 'Sample.pdf', bytes: await samplePdf() }, { readOnly: true });
+  const find = (text: string, backward = false) => run(doc, { kind: 'find', text, backward }, (s) => s.search !== undefined);
+  const first = await find('LINE');
+  assert.equal(first.search?.found, true);
+  assert.equal(first.text, 'line');
+  assert.ok(first.reveal && first.focus, 'scrolled to');
+  const second = await find('line');
+  assert.notDeepEqual(second.rects, first.rects);
+  assert.deepEqual((await find('line')).rects, first.rects);
+  assert.deepEqual((await find('line', true)).rects, second.rects);
+  assert.equal((await find('not in it')).search?.found, false);
+});
+
 test('the worker name carries the viewer\'s font address, and the app\'s worker keeps the site\'s', () => {
   assert.equal(layoutWorkerName(), 'layout');
   assert.equal(layoutWorkerName(FONT_BASE), 'layout');

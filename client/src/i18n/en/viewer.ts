@@ -12,7 +12,6 @@ export const viewer = {
   'viewer.actualSize': 'Actual Size',
   'viewer.find': 'Find',
   'viewer.closeFind': 'Close Find',
-  'viewer.findUnavailable': 'Find isn\'t available in a PDF\'s own pages yet.',
   'viewer.signInToView': 'Sign in to see this document.',
   'viewer.viewOnlyTitle': '{name} (view only)',
   'viewer.download': 'Download',

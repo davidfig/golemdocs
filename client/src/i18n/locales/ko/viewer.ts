@@ -12,7 +12,6 @@ export const viewer: Partial<Messages> = {
   'viewer.actualSize': '실제 크기',
   'viewer.find': '찾기',
   'viewer.closeFind': '찾기 닫기',
-  'viewer.findUnavailable': 'PDF 원본 페이지에서는 아직 찾기를 사용할 수 없습니다.',
   'viewer.signInToView': '이 문서를 보려면 로그인하세요.',
   'viewer.viewOnlyTitle': '{name} (보기 전용)',
   'viewer.download': '다운로드',

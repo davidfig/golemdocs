@@ -24,6 +24,11 @@ export type ToViewer = {
   statusBar?: boolean;
   /** The view to start in, with the status bar: 'print' (the default) or 'flow'. */
   view?: 'print' | 'flow';
+  /**
+   * Show a Print button (⌘/Ctrl P too). A sandboxed frame can't print, so the host does: it is sent the PDF (`golemdocs:print`). A PDF
+   * prints as it is; any other format is made into one, which takes the font programs (`VIEWER_FONT_FILES`).
+   */
+  print?: boolean;
 };
 
 /** Sent by the viewer page to its host (`window.parent`). */
@@ -36,6 +41,10 @@ export type FromViewer =
   | { type: 'golemdocs:error'; message: string }
   /** A link in the document was clicked: the viewer never follows one itself. */
   | { type: 'golemdocs:link'; url: string }
+  /** Print was asked for (`print` in `golemdocs:open`): the document as a PDF, for the host to print. A locked one opens without its password. */
+  | { type: 'golemdocs:print'; name: string; bytes: ArrayBuffer }
+  /** Print was asked for, and the PDF couldn't be made. */
+  | { type: 'golemdocs:printError'; message: string }
   /** A key the viewer has no use for (see `viewerKey`), pressed while the focus was in it: the host's to act on (Escape, say). */
   | ({ type: 'golemdocs:key' } & HostKey);
 
@@ -58,6 +67,7 @@ export type ViewerKey =
   | 'zoomReset'
   | 'find'
   | 'closeFind'
+  | 'print'
   | 'selectAll'
   | 'findNext'
   | 'findPrevious'
@@ -86,12 +96,14 @@ export interface KeyContext {
   canScrollSideways: boolean;
   /** Screen Reader Mode, in a document with text to move through: the arrows, Home and End move a caret (with Shift, select). */
   caret?: boolean;
+  /** There is a Print button: ⌘/Ctrl P is its. Without one the key is the host's. */
+  canPrint?: boolean;
 }
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'FnLock', 'OS', 'Hyper', 'Super', 'NumLock', 'ScrollLock']);
 
 /**
- * What a key press does in the viewer. Its own keys are zoom (⌘/Ctrl + − 0), find (⌘/Ctrl F, F3, ⌘/Ctrl G, and Escape while the find bar
+ * What a key press does in the viewer. Its own keys are zoom (⌘/Ctrl + − 0), print (⌘/Ctrl P, where there is a Print button), find (⌘/Ctrl F, F3, ⌘/Ctrl G, and Escape while the find bar
  * is open), select all (⌘/Ctrl A) and moving through the document (↑ ↓ Page Up/Down Space Home End, and ← → only when the pages are
  * wider than the view). The browser keeps copying and cutting (⌘/Ctrl C, X, V), Tab, every key in a text field but the zoom and find
  * keys, a button's Enter and Space, an input method's composing, and keys that only modify others. Every other key is the host's: Escape with the find bar closed, letters
@@ -107,6 +119,7 @@ export function viewerKey(e: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' 
   if (mod && key === '0') return 'zoomReset';
   if (mod && lower === 'f') return 'find';
   if (key === 'Escape' && context.findOpen) return 'closeFind';
+  if (context.canPrint && mod && lower === 'p' && !e.shiftKey && !e.altKey) return 'print';
   if (context.inField) return 'browser';
   if (mod && lower === 'a') return 'selectAll';
   if (key === 'F3' || (mod && lower === 'g')) return e.shiftKey ? 'findPrevious' : 'findNext';
@@ -163,6 +176,7 @@ export function readToViewer(data: unknown): ToViewer | null {
     ...(typeof m.contrast === 'boolean' && { contrast: m.contrast }),
     ...(typeof m.statusBar === 'boolean' && { statusBar: m.statusBar }),
     ...((m.view === 'print' || m.view === 'flow') && { view: m.view }),
+    ...(typeof m.print === 'boolean' && { print: m.print }),
   };
 }
 
@@ -181,6 +195,10 @@ export function readFromViewer(data: unknown): FromViewer | null {
       const url = linkForHost(typeof m.url === 'string' ? m.url : null);
       return url ? { type: m.type, url } : null;
     }
+    case 'golemdocs:print':
+      return typeof m.name === 'string' && m.bytes instanceof ArrayBuffer ? { type: m.type, name: m.name, bytes: m.bytes } : null;
+    case 'golemdocs:printError':
+      return typeof m.message === 'string' ? { type: m.type, message: m.message } : null;
     case 'golemdocs:key':
       return typeof m.key === 'string' && typeof m.code === 'string'
         ? { type: m.type, key: m.key, code: m.code, shiftKey: m.shiftKey === true, ctrlKey: m.ctrlKey === true, altKey: m.altKey === true, metaKey: m.metaKey === true, repeat: m.repeat === true }

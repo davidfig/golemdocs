@@ -12,7 +12,6 @@ export const viewer: Partial<Messages> = {
   'viewer.actualSize': '实际大小',
   'viewer.find': '查找',
   'viewer.closeFind': '关闭查找',
-  'viewer.findUnavailable': 'PDF 的原始页面中暂时无法查找。',
   'viewer.signInToView': '登录后即可查看此文档。',
   'viewer.viewOnlyTitle': '{name}（仅查看）',
   'viewer.download': '下载',

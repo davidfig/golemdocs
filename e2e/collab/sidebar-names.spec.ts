@@ -63,8 +63,10 @@ test('a locked document asks for the key on a double-click, and its name is not 
   await app.menu('File', 'Encryption', 'Lock encrypted documents');
   await expect(row(page, 'Encrypted document')).toHaveCount(1);
   // With the mouse itself: the dialog the first click opens is over the row by the second.
-  const box = (await row(page, 'Encrypted document').boundingBox())!;
-  await page.mouse.move(box.x + 60, box.y + box.height / 2);
+  // (Locking draws the list again a few times, each row in its place: one just replaced has no box.)
+  let box: { x: number; y: number; width: number; height: number } | null = null;
+  await expect.poll(async () => (box = await row(page, 'Encrypted document').boundingBox())).not.toBeNull();
+  await page.mouse.move(box!.x + 60, box!.y + box!.height / 2);
   for (const clickCount of [1, 2]) {
     await page.mouse.down({ clickCount });
     await page.waitForTimeout(40);

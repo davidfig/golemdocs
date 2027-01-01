@@ -54,8 +54,11 @@ export interface RoomHost {
   people(people: Person[]): void;
   /** Someone's mouse pointer moved. */
   pointers(people: Person[]): void;
-  /** The room can't be reached while we're alone in it: the document goes on as if it had no room (and is saved as usual). */
-  lost(): void;
+  /**
+   * The room can't be reached while we're alone in it: the document goes on as if it had no room (and is saved as usual). `others`: it
+   * can, but the others in it share another document than ours: it is to be joined again at once, and ours put into that.
+   */
+  lost(others?: boolean): void;
   /** A watched room: the holder saved the document (`updatedAt` is its new version); a watcher opens it again. Alone in a room edited together: a save went in (perhaps this session's own). */
   saved?(updatedAt: number): void;
   /** A watched room, to its holder: someone takes over; save what there is, then call `released()`. */
@@ -78,6 +81,8 @@ export type RoomState = {
   watching: boolean;
   /** A watched room saved since what is open here was loaded: it looks but does not edit until the newer one is open (see `refreshed`). */
   catchingUp: boolean;
+  /** Alone again: the account's version of the document as the room left it, which is what is open here. */
+  left?: number;
 };
 
 export type RoomStart =
@@ -98,18 +103,23 @@ export interface RoomClientOptions {
   fetchDocument(): Promise<{ bytes: Uint8Array; epoch: number; version: number }>;
   /** Uploads the document to the cloud (PUT). */
   upload(bytes: Uint8Array): Promise<void>;
-  timing?: { joinMs: number; handoffMs: number; reconnectMs: number[] };
+  /** `sharedMs`: how long to wait for someone else's document (as `joinMs` if not given). */
+  timing?: { joinMs: number; sharedMs?: number; handoffMs: number; reconnectMs: number[] };
 }
 
-const DEFAULT_TIMING = { joinMs: 20_000, handoffMs: 12_000, reconnectMs: [500, 1000, 2000, 4000, 8000] };
+/** How often the room is told that the document is still on its way. */
+const HANDING_MS = 5000;
+/** (The room gives the one it asks for their document half a minute, and a little while for it to be written.) */
+const DEFAULT_TIMING = { joinMs: 20_000, sharedMs: 55_000, handoffMs: 12_000, reconnectMs: [500, 1000, 2000, 4000, 8000] };
 
 export class RoomClient {
   private socket: SocketLike | null = null;
-  private readonly timing;
+  private readonly timing: NonNullable<RoomClientOptions['timing']>;
   private role: RoomRole = 'viewer';
   private people: Person[] = [];
   private mode: RoomState['mode'] = 'solo';
   private epoch = 0;
+  private left: number | undefined;
   /** Whether the host is sending transactions to the room. */
   private attached = false;
   private settling = false;
@@ -120,7 +130,8 @@ export class RoomClient {
   private backlog: MultiplayerServerMessage[] = [];
   private welcome: ((m: Extract<MultiplayerServerMessage, { type: 'welcome' }>) => void) | null = null;
   private whenShared: { resolve: (v: 'shared' | 'solo') => void } | null = null;
-  private handoff: Promise<void> | null = null;
+  /** The document is being given to the room: `given` once it was told so. */
+  private handoff: { given: boolean; end: () => void } | null = null;
   /** What the room's changes are, and so whether it is watched (see ROOM_POLICY). */
   private kind: RoomKind = 'doc';
   /** This session's account, as the room knows it. */
@@ -143,6 +154,7 @@ export class RoomClient {
       holder: this.holder && { client: this.holder.client, name: this.holder.name, mine: this.holder.user === this.user },
       watching: this.watching,
       catchingUp: this.catchingUp,
+      ...(this.mode === 'solo' && this.left !== undefined && { left: this.left }),
     };
   }
 
@@ -196,7 +208,7 @@ export class RoomClient {
 
   /** Connects, and works out where the document to open comes from. Rejects if there is no room to join. */
   async join(): Promise<RoomStart> {
-    const welcome = await this.open();
+    const welcome = await this.open(true);
     this.answered = true;
     this.role = welcome.role;
     this.epoch = welcome.epoch;
@@ -215,7 +227,8 @@ export class RoomClient {
     return { kind: 'room', bytes: doc.bytes, epoch: doc.epoch, version: doc.version };
   }
 
-  private open(): Promise<Extract<MultiplayerServerMessage, { type: 'welcome' }>> {
+  /** Connects and says who we are (`joins`: to open the document from there, not after a drop). */
+  private open(joins = false): Promise<Extract<MultiplayerServerMessage, { type: 'welcome' }>> {
     return new Promise((resolve, reject) => {
       const socket = this.o.connect();
       this.socket = socket;
@@ -230,7 +243,7 @@ export class RoomClient {
         socket.close();
       }, this.timing.joinMs);
       this.welcome = answered;
-      socket.onopen = () => this.send({ type: 'hello', client: this.o.client, name: this.o.name, color: this.o.color, ...(this.o.kind && this.o.kind !== 'doc' && { kind: this.o.kind }) });
+      socket.onopen = () => this.send({ type: 'hello', client: this.o.client, name: this.o.name, color: this.o.color, ...(this.o.kind && this.o.kind !== 'doc' && { kind: this.o.kind }), ...(joins && { joins }) });
       // A socket given up on (it timed out, or we left) can still deliver or close late, even after
       // its replacement opened: only the current one speaks for the room.
       socket.onmessage = (event) => {
@@ -249,7 +262,7 @@ export class RoomClient {
 
   private waitForShared(): Promise<'shared' | 'solo'> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('the room did not finish handing over the document')), this.timing.joinMs);
+      const timer = setTimeout(() => reject(new Error('the room did not finish handing over the document')), this.timing.sharedMs ?? this.timing.joinMs);
       this.whenShared = {
         resolve: (v) => {
           clearTimeout(timer);
@@ -336,11 +349,15 @@ export class RoomClient {
       }
       case 'handoff':
         this.epoch = message.epoch;
-        this.startHandoff();
+        this.startHandoff(!!message.waits);
         break;
       case 'shared':
         this.epoch = message.epoch;
-        if (this.handoff || !this.attached) this.attachAfterHandoff();
+        if (this.attached) break;
+        // It starts from our document only if we said it was there, and nothing was typed since. (Someone who may only look has nothing of
+        // their own.) Otherwise the others have another: ours has to be put into that.
+        if (this.handoff?.given || (!this.handoff && this.role === 'viewer')) this.attachAfterHandoff();
+        else this.standAside();
         break;
       case 'transactions':
         if (message.epoch !== this.epoch || !this.attached) break;
@@ -363,6 +380,8 @@ export class RoomClient {
       case 'solo':
         this.epoch = message.epoch;
         this.settling = false;
+        this.left = message.updatedAt;
+        this.endHandoff();
         this.catchUp?.(false);
         if (this.attached) host.disconnect();
         this.attached = false;
@@ -414,34 +433,59 @@ export class RoomClient {
   }
 
   /** We are alone or someone new is here, and must give the room our document before anyone else can edit. */
-  private startHandoff(): void {
+  private startHandoff(waits: boolean): void {
     if (this.handoff || this.attached) return;
-    const done = (async () => {
+    const { epoch } = this;
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    const handoff = { given: false, end };
+    this.handoff = handoff;
+    // (A big document, or a slow connection: the room waits longer for one it is told is coming.)
+    const telling = setInterval(() => waits && !handoff.given && this.send({ type: 'handing', epoch }), HANDING_MS);
+    const give = async (): Promise<void> => {
       const bytes = await this.o.host.serialize();
       await this.o.upload(bytes);
-      this.send({ type: 'flushed', epoch: this.epoch });
+      // Not told once it is over (the connection was lost, say): the room has gone on without it.
+      if (this.handoff !== handoff) return;
+      handoff.given = true;
+      this.send({ type: 'flushed', epoch });
       // Nothing may be edited until the room says it now takes edits (`shared`), or gives up.
-      await new Promise<void>((resolve) => {
-        this.sharedHook = resolve;
-        setTimeout(resolve, this.timing.handoffMs);
-      });
-    })().catch((error) => console.error('handoff failed', error));
-    this.handoff = done;
+      setTimeout(end, this.timing.handoffMs);
+    };
+    give().catch((error) => {
+      console.error('handoff failed', error);
+      end();
+    });
+    const done = ended.then(() => {
+      clearInterval(telling);
+      if (this.handoff === handoff) this.handoff = null;
+    });
     this.o.host.freeze(done);
-    void done.then(() => (this.handoff = null));
   }
 
-  private sharedHook: (() => void) | null = null;
+  /** Our document isn't what the room goes on from: editing goes on here, as alone. */
+  private endHandoff(): void {
+    const { handoff } = this;
+    this.handoff = null;
+    handoff?.end();
+  }
 
   /** `shared` arrived: our document is the room's starting point (version 0). */
   private attachAfterHandoff(): void {
-    if (!this.attached) {
-      this.attach(0);
-      this.send({ type: 'sync', epoch: this.epoch, version: 0 });
-    }
-    this.sharedHook?.();
-    this.sharedHook = null;
+    this.attach(0);
+    this.send({ type: 'sync', epoch: this.epoch, version: 0 });
+    this.endHandoff();
     this.announce();
+  }
+
+  /**
+   * The others share a document that isn't ours: the room is let go of, as if it could not be reached. The page joins it again, is given
+   * the room's document, and puts what was typed here into it.
+   */
+  private standAside(): void {
+    this.lose(true);
+    this.socket?.close(1000);
+    this.socket = null;
   }
 
   /** When the room is winding down and everything we sent has been confirmed, say so. */
@@ -470,6 +514,8 @@ export class RoomClient {
   private onClose(code: number): void {
     this.socket = null;
     if (this.closedByUs) return;
+    // The room goes on without our document, or already has it: it says which once we are back. Meanwhile nothing waits for it.
+    this.endHandoff();
     // Refused for good: our view is stale, or we were let go.
     const final = code === ROOM_CLOSE.revoked || code === ROOM_CLOSE.badMessage;
     if (final) return this.giveUp();
@@ -504,9 +550,7 @@ export class RoomClient {
       } else if (wasAlone) {
         // Alone, someone arrived while we were away: what we have is ours to save, so the room is let go of (as if it could not be
         // reached) rather than the document made read-only. The next save joins it again, handing our document over as usual.
-        this.lose();
-        this.socket?.close(1000);
-        this.socket = null;
+        this.standAside();
       } else this.giveUp();
     } catch {
       this.onClose(0);
@@ -519,13 +563,15 @@ export class RoomClient {
   }
 
   /** Alone, the room only ever said who else is here: without it the document is edited and saved as if it had none. */
-  private lose(): void {
+  private lose(others = false): void {
     this.closedByUs = true;
-    this.o.host.lost();
+    this.endHandoff();
+    this.o.host.lost(others);
   }
 
   /** The room can't be rejoined: keep what is on screen, but stop editing it. */
   private giveUp(): void {
+    this.endHandoff();
     this.catchUp?.(false);
     if (this.attached) this.o.host.disconnect();
     this.attached = false;
@@ -536,6 +582,7 @@ export class RoomClient {
   /** Leaves the room: on purpose (1000), or, with `pageGone`, because the page is going away and may be back in a moment. */
   leave(pageGone = false): void {
     this.closedByUs = true;
+    this.endHandoff();
     this.catchUp?.(false);
     this.socket?.close(pageGone ? ROOM_CLOSE.pageGone : 1000);
     this.socket = null;

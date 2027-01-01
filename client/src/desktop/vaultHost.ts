@@ -91,7 +91,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       return { id: doc.id, updatedAt: doc.updatedAt };
     }
     // (Made of what the account had, it may hold what a note showed of a document encrypted since.)
-    bytes = (await readableCopies.toSend({ name }, async () => bytes, true)) ?? bytes;
+    bytes = (await readableCopies.toSend({ name, folderId }, async () => bytes, true)) ?? bytes;
     const doc = await createDocument(name, bytes, folderId);
     listed.set(doc.id, { name: doc.name, updatedAt: doc.updatedAt });
     await kept({ id: doc.id, name: doc.name, updatedAt: doc.updatedAt }, bytes);

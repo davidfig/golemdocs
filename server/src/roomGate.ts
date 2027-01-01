@@ -15,11 +15,26 @@ const order = async (env: Env, docId: string, path: string, user?: string): Prom
   await roomFor(env, docId).fetch(new Request(`https://room/${path}${user === undefined ? '' : `?user=${encodeURIComponent(user)}`}`));
 };
 
-/** Whether a client may write the document's file now (false while the room is saving it for several people editing). */
-export async function roomAllowsSave(env: Env, docId: string): Promise<boolean> {
-  if (!env.ROOMS) return true;
-  const state = (await (await roomFor(env, docId).fetch(new Request('https://room/state'))).json()) as { maySave: boolean };
-  return state.maySave;
+/**
+ * Whether a client may write the document's file now. `shared`: no, the room is saving it for several people editing. `handoff`: not yet,
+ * as someone is giving the room the document as they have it, and everyone goes on from that: a save that went in just before or after it
+ * would be in the file and on nobody's screen, or in neither. Theirs is the one of their account that says so (`handing`; `handed` when it
+ * doesn't say what it goes over, which is then kept), or, from a page of before that (0.71.2), the one with no version it is based on.
+ * (A room object from before a deploy doesn't say it is being handed one.) `writing`: it is about to be written, which the room then waits for.
+ * `late`: handed to a room that isn't waiting for it, or no longer (the page was away as it was asked): others have typed in another
+ * document since, which whoever has it open would take this for a newer version of. Its page comes into the room again, and puts in its own.
+ */
+export async function roomAllowsSave(env: Env, docId: string, save: { userId: string; based: boolean; handing: boolean; writing?: boolean }): Promise<'yes' | 'handing' | 'handed' | 'handoff' | 'late' | 'shared'> {
+  const unknown = save.handing && !save.based ? 'handed' : 'yes';
+  if (!env.ROOMS) return unknown;
+  const about = save.handing || !save.based ? `?handing=${encodeURIComponent(save.userId)}${save.writing ? '&writing=1' : ''}` : '';
+  const { maySave, handingOver } = (await (await roomFor(env, docId).fetch(new Request(`https://room/state${about}`))).json()) as { maySave: boolean; handingOver?: string | null };
+  if (!maySave) return 'shared';
+  if (handingOver === null && save.handing) return 'late';
+  if (!handingOver) return unknown;
+  if (save.userId !== handingOver) return 'handoff';
+  if (!save.based) return 'handed';
+  return save.handing ? 'handing' : 'handoff';
 }
 
 /** Tells the document's room a save went in: people watching it (a document one person edits at a time) open it again. */

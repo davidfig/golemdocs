@@ -40,13 +40,15 @@ export interface DocumentListener {
   /** Whether someone else holds the document isn't known yet: it can't be changed for a moment. */
   checking?(on: boolean): void;
   /** The document has no room after all (it could not be joined, or was lost while alone in it). */
-  roomGone(): void;
+  roomGone(others: boolean): void;
   /** A document edited one person at a time: the holder saved it (watching: open it again). */
   roomSaved(updatedAt: number): void;
   /** Holding it, someone takes over: save what there is, then `roomReleased()`. */
   roomRelease(): void;
   /** Holding it, someone started watching: save now. */
   roomFlush(): void;
+  /** Someone else comes into its room, which starts from the document as it is here (`bytes`): it is to be saved in the account. */
+  giveToRoom(bytes: Uint8Array): Promise<void>;
   /** Another person's edit changed the document. */
   remoteEdit(): void;
   /** Embeds became links, as what they showed is encrypted; `stored`: the document's file still shows them. */
@@ -201,10 +203,10 @@ export class LayoutChannel {
   }
 
   /** Opens a document in place of this channel's (cancelling its layout); in a collaboration room if given. */
-  open(source: DocumentSource, listener: DocumentListener, room?: RoomOptions, keepRoom?: boolean, version?: number, pdfPassword?: string, again?: 'changed' | 'same'): void {
+  open(source: DocumentSource, listener: DocumentListener, room?: RoomOptions, keepRoom?: boolean, version?: number, pdfPassword?: string, again?: 'changed' | 'same', theirs = false): void {
     const replaces = this.begin(listener);
     const transfer: Transferable[] = 'bytes' in source ? [source.bytes] : [];
-    this.connection.send({ type: 'open', doc: this.doc, source, room, ...(keepRoom && { keepRoom }), ...(version !== undefined && { version }), replaces, ...(pdfPassword !== undefined && { pdfPassword }), ...(again && { again }) }, transfer);
+    this.connection.send({ type: 'open', doc: this.doc, source, room, ...(keepRoom && { keepRoom }), ...(version !== undefined && { version }), replaces, ...(pdfPassword !== undefined && { pdfPassword }), ...(again && { again }), ...(theirs && { theirs }) }, transfer);
     this.sendFlow();
   }
 
@@ -570,7 +572,7 @@ export class LayoutChannel {
         this.listener.checking?.(message.on);
         break;
       case 'roomGone':
-        this.listener.roomGone();
+        this.listener.roomGone(!!message.others);
         break;
       case 'roomSaved':
         this.listener.roomSaved(message.updatedAt);
@@ -581,6 +583,12 @@ export class LayoutChannel {
       case 'roomFlush':
         this.listener.roomFlush();
         break;
+      case 'giveToRoom': {
+        const { doc, give } = message;
+        const answer = (error?: string) => this.connection.send({ type: 'gaveToRoom', doc, give, ...(error !== undefined && { error }) });
+        this.listener.giveToRoom(message.bytes).then(() => answer(), (e: unknown) => answer((e as Error).message));
+        break;
+      }
       case 'remoteEdit':
         this.listener.remoteEdit();
         break;

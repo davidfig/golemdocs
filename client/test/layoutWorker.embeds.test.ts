@@ -289,44 +289,38 @@ test('in a room, text of an embed deleted, put back, and gone with its embed doe
       }
     }
   }
-  const fetching = globalThis.fetch;
   Object.assign(globalThis, { WebSocket: Room, location: { protocol: 'http:', host: 'room' } });
-  globalThis.fetch = (async (url: string, init?: { method?: string; body?: Uint8Array }) => {
-    if (init?.method !== 'PUT') return fetching(url, init as RequestInit);
-    other = new Replica(await WordDocument.read((await readRoomDocument(init.body!)).docx), { clientId: 'other' });
-    return new Response('{}');
-  }) as typeof fetch;
-  try {
-    send({ type: 'joinRoom', doc, room: { docId: 'r1', user: 'Me', color: 0 } });
-    await waitFor('roomState', (m) => m.doc === doc && m.mode === 'shared');
-    const inbox: Parameters<Replica['receive']>[0][] = [];
-    server.connect((m) => inbox.push(structuredClone(m)));
-    other.connect((m) => server.submit(structuredClone(m)), 0);
-    hold = true;
-    const at = (await text(doc)).split('\n').filter(Boolean).findIndex((p) => p.includes('1234'));
-    command(doc, { kind: 'select', paragraph: at, from: 0, to: 24 } as WireCommand);
-    command(doc, { kind: 'delete', direction: 'backward' } as WireCommand);
-    command(doc, { kind: 'undo' });
-    // (As a change to its file takes it out.)
-    const [before, embed] = other.doc.body;
-    send({ type: 'replayJournal', doc, batches: [[{ type: 'removeBlocks', after: other.id(before as Paragraph), keys: [blockKey(embed!)] }]] });
-    await snapshot(doc);
-    assert.doesNotMatch(await shown(doc), /combination|1234/);
-    assert.ok(held.length, 'nothing of it has reached the room');
-    bindEmbeds(other);
-    const ids = { id: (p: Parameters<Replica['id']>[0]) => other.id(p), newId: () => other.newId() };
-    for (let ops = nextEmbedSwap(other.doc, ids, () => true); ops; ops = nextEmbedSwap(other.doc, ids, () => true)) other.external(ops, { swap: true });
-    await new Promise((r) => setTimeout(r, 100));
-    assert.doesNotMatch(await shown(doc), /combination|1234/);
-    hold = false;
-    for (const m of held.splice(0)) server.submit(m);
-    await new Promise((r) => setTimeout(r, 200));
-    for (const m of inbox.splice(0)) other.receive(m);
-    assert.doesNotMatch(await shown(doc), /combination|1234/);
-    assert.doesNotMatch(paragraphsIn(other.doc.body).map(paragraphText).join('\n'), /combination|1234/);
-  } finally {
-    globalThis.fetch = fetching;
-  }
+  send({ type: 'joinRoom', doc, room: { docId: 'r1', user: 'Me', color: 0 } });
+  // The page saves it in the account for the room to start from; the other one opens that.
+  const given = await waitFor('giveToRoom', (m) => m.doc === doc);
+  other = new Replica(await WordDocument.read((await readRoomDocument(given.bytes)).docx), { clientId: 'other' });
+  send({ type: 'gaveToRoom', doc, give: given.give });
+  await waitFor('roomState', (m) => m.doc === doc && m.mode === 'shared');
+  const inbox: Parameters<Replica['receive']>[0][] = [];
+  server.connect((m) => inbox.push(structuredClone(m)));
+  other.connect((m) => server.submit(structuredClone(m)), 0);
+  hold = true;
+  const at = (await text(doc)).split('\n').filter(Boolean).findIndex((p) => p.includes('1234'));
+  command(doc, { kind: 'select', paragraph: at, from: 0, to: 24 } as WireCommand);
+  command(doc, { kind: 'delete', direction: 'backward' } as WireCommand);
+  command(doc, { kind: 'undo' });
+  // (As a change to its file takes it out.)
+  const [before, embed] = other.doc.body;
+  send({ type: 'replayJournal', doc, batches: [[{ type: 'removeBlocks', after: other.id(before as Paragraph), keys: [blockKey(embed!)] }]] });
+  await snapshot(doc);
+  assert.doesNotMatch(await shown(doc), /combination|1234/);
+  assert.ok(held.length, 'nothing of it has reached the room');
+  bindEmbeds(other);
+  const ids = { id: (p: Parameters<Replica['id']>[0]) => other.id(p), newId: () => other.newId() };
+  for (let ops = nextEmbedSwap(other.doc, ids, () => true); ops; ops = nextEmbedSwap(other.doc, ids, () => true)) other.external(ops, { swap: true });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.doesNotMatch(await shown(doc), /combination|1234/);
+  hold = false;
+  for (const m of held.splice(0)) server.submit(m);
+  await new Promise((r) => setTimeout(r, 200));
+  for (const m of inbox.splice(0)) other.receive(m);
+  assert.doesNotMatch(await shown(doc), /combination|1234/);
+  assert.doesNotMatch(paragraphsIn(other.doc.body).map(paragraphText).join('\n'), /combination|1234/);
 });
 
 /** A file of the note as it is compared with others of it (`alike`). */
@@ -377,3 +371,36 @@ for (const [where, line] of [['in a sentence', 'Bravo ![[Map.png]] line.'], ['al
     assert.equal(await refresh(await writeZip(parts)), true);
     assert.match(await text(doc), /Alpha\. Typed\./);
   });
+
+test('someone else’s note is shown as its file has it: nothing it embeds is asked for here, and it is not changed', async () => {
+  const mine = await openMarkdown('Before\n\n![[Secret]]\n\n![[Map.png]]\n', 'Hub.md');
+  const file = (await snapshot(mine)).bytes;
+  asked = [];
+  const kept = await openDoc({ kind: 'wdoc', name: 'Hub.md', bytes: file.slice(0) }, { theirs: true });
+  assert.match(await text(kept), /1234/, 'what its owner’s file shows stays');
+  const never = await openDoc({ kind: 'md', name: 'Hub.md', bytes: bytes('Before\n\n![[Secret]]\n\n![[Secret#Numbers]]\n\n![[Map.png]]\n') }, { theirs: true });
+  assert.equal(await shown(never), 'Before\nSecret\nSecret#Numbers\nMap.png');
+  assert.deepEqual(asked, []);
+  assert.equal(decode(await convert(never, 'md')), 'Before\n\n![[Secret]]\n\n![[Secret#Numbers]]\n\n![[Map.png]]\n');
+  // Its file read again (an outside change), it is still not looked up.
+  const request = newRequest();
+  send({ type: 'refresh', doc: never, request, source: { kind: 'md', name: 'Hub.md', bytes: bytes('Before\n\n![[Secret]]\n\nMore\n') }, view: null });
+  await waitFor('refreshed', (m) => m.request === request);
+  assert.equal(await shown(never), 'Before\nSecret\nMore');
+  assert.deepEqual(asked, []);
+});
+
+test('a live link pasted takes nothing of an encrypted document, whatever came with it', async () => {
+  const paste = async (doc: number) => {
+    command(doc, { kind: 'move', to: 'documentEnd' });
+    command(doc, { kind: 'pasteHtml', html: '<div data-golem-live="Secret"><p>copied 5678</p></div><p>after</p>', text: '' });
+    await waitFor('embed', (m) => m.for === 'live' && m.doc === doc);
+    await snapshot(doc);
+    return shown(doc);
+  };
+  assert.match(await paste(await openMarkdown('Text\n', 'Hub.md')), /1234/);
+  withheld.add('Secret');
+  const after = await paste(await openMarkdown('Text\n', 'Hub.md'));
+  assert.match(after, /after/);
+  assert.doesNotMatch(after, /1234|5678/);
+});

@@ -48,11 +48,12 @@ async function readNote(file: SourceFile): Promise<Note | null> {
   return { title: stem(file.name.split('/').pop() ?? file.name), frontMatter: stored.extensions.md?.frontMatter ?? '', words };
 }
 
-async function notesIn(lookup: SourceLookup, path: string): Promise<Note[] | null> {
+/** The notes of a folder; `hidden`: some are encrypted, and left out. */
+async function notesIn(lookup: SourceLookup, path: string): Promise<{ notes: Note[]; hidden: boolean } | null> {
   const files = await lookup.folder?.(path).catch(() => null);
   if (!files) return null;
-  const notes = await Promise.all(files.map(readNote));
-  return notes.filter((n): n is Note => n !== null).sort((a, b) => compare(a.title, b.title));
+  const notes = await Promise.all(files.filter((f) => !f.encrypted).map(readNote));
+  return { notes: notes.filter((n): n is Note => n !== null).sort((a, b) => compare(a.title, b.title)), hidden: files.some((f) => f.encrypted) };
 }
 
 const field = (note: Note, key: string): string => (key.toLowerCase() === 'title' ? note.title : (frontMatterField(note.frontMatter, key) ?? ''));
@@ -103,12 +104,14 @@ export async function builtinResult(source: string, lookup: SourceLookup): Promi
     // A document's words, when the target names one; else the folder's notes.
     if (of === 'words') {
       const file = target ? await lookup(target).catch(() => null) : null;
+      if (file?.encrypted) return { kind: 'error', code: 'encrypted' };
       const note = file && !file.cycle ? await readNote(file) : null;
       if (note) count = note.words;
     }
     if (count === null) {
-      const notes = await notesIn(lookup, target);
-      if (!notes) return { kind: 'error', code: 'missing', detail: target };
+      const found = await notesIn(lookup, target);
+      if (!found) return { kind: 'error', code: 'missing', detail: target };
+      const { notes } = found;
       const wanted = notes.filter((n) => matches(n, options.get('where')));
       count = of === 'notes' ? wanted.length : of === 'words' ? wanted.reduce((sum, n) => sum + n.words, 0) : null;
       if (count === null) return { kind: 'error', code: 'unsupported' };
@@ -116,12 +119,15 @@ export async function builtinResult(source: string, lookup: SourceLookup): Promi
     const target_ = goal && NUMERIC.test(goal) ? asNumber(goal) : null;
     return { kind: 'value', text: target_ === null ? formatNumber(count) : `${formatNumber(count)} / ${formatNumber(target_)}` };
   }
-  const notes = await notesIn(lookup, target);
-  if (!notes) return { kind: 'error', code: 'missing', detail: target };
+  const found = await notesIn(lookup, target);
+  if (!found) return { kind: 'error', code: 'missing', detail: target };
+  const { notes, hidden } = found;
+  // (With nothing left to list, the block would keep its last result, which may list those left out.)
+  const nothing: LiveResult = { kind: 'error', code: hidden ? 'encrypted' : 'empty' };
   const wanted = notes.filter((n) => matches(n, options.get('where')));
   const columns = list(options.get('columns'));
   if (kind === 'list') {
-    if (!wanted.length) return { kind: 'error', code: 'empty' };
+    if (!wanted.length) return nothing;
     const rows = sortBy(wanted, options.get('sort')).map((n) => [n.title, ...columns.map((c) => field(n, c))]);
     return table([[folderLabel(target), ...columns], ...rows]);
   }
@@ -132,7 +138,7 @@ export async function builtinResult(source: string, lookup: SourceLookup): Promi
     const key = dateKey(text);
     return key ? [{ n, text, key }] : [];
   });
-  if (!dated.length) return { kind: 'error', code: 'empty' };
+  if (!dated.length) return nothing;
   dated.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : compare(a.n.title, b.n.title)));
   if ((options.get('order') ?? '').toLowerCase() === 'desc') dated.reverse();
   return table([[date, folderLabel(target), ...columns], ...dated.map(({ n, text }) => [text.trim(), n.title, ...columns.map((c) => field(n, c))])]);

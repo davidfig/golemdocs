@@ -7,7 +7,7 @@ import { WordDocument, buildIndex, paragraphSegments } from '@golemdocs/docx';
 import { rewriteDocumentLinks } from '../src/formats/docLinks.ts';
 import { documentToMarkdown, markdownToDocument } from '../src/formats/markdown.ts';
 import type { Folder } from '../src/folders.ts';
-import { afterChange, placedDocs, retargets, type LibrarySnapshot } from '../src/linkRename.ts';
+import { afterChange, folderRetargets, placedDocs, retargets, type LibrarySnapshot } from '../src/linkRename.ts';
 
 const folder = (id: string, name: string, parentId: string | null = null): Folder => ({ id, name, parentId, createdAt: 0, updatedAt: 0 });
 const library = (): LibrarySnapshot => ({
@@ -102,4 +102,69 @@ test('a document with none of the links is left as it is', async () => {
   const { bytes: out, changed } = await rewriteDocumentLinks(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, new Map([['Plan', 'Roadmap']]));
   assert.equal(out, null);
   assert.equal(changed, 0);
+});
+
+test('an encrypted folder’s name isn’t written in a document that can be read', () => {
+  const sealing = { ...folder('p', 'Private'), encrypted: true };
+  const before: LibrarySnapshot = {
+    folders: [folder('n', 'Notes'), sealing],
+    docs: [
+      { key: 'plan', name: 'Plan.md', folderId: 'n' },
+      { key: 'idea', name: 'Idea.md', folderId: 'n' },
+      { key: 'other', name: 'Idea.md', folderId: null },
+      { key: 'home', name: 'Home.md', folderId: null },
+      { key: 'diary', name: 'Diary.md', folderId: 'p', encrypted: true },
+    ],
+  };
+  const links = new Map([
+    ['home', ['Notes/Plan', '/Notes/Plan.md', 'Notes/Idea']],
+    ['diary', ['Notes/Plan', 'Notes/Idea']],
+  ]);
+  const after = afterChange(before, { kind: 'move', keys: ['plan', 'idea'], to: 'p' });
+  const out = retargets(placedDocs(before), placedDocs(after), links);
+  // `Idea` alone would be the other one: left as it is.
+  assert.deepEqual(Object.fromEntries(out.get('home')!), { 'Notes/Plan': 'Plan', '/Notes/Plan.md': 'Plan.md' });
+  assert.deepEqual(Object.fromEntries(out.get('diary')!), { 'Notes/Plan': 'Private/Plan', 'Notes/Idea': 'Private/Idea' });
+
+  const nested = { ...before, folders: [...before.folders, folder('s', 'Sub', 'n')] };
+  const into = afterChange(nested, { kind: 'folders', changes: [{ id: 's', parentId: 'p' }] });
+  const lists = new Map([
+    ['home', ['@list:Notes/Sub']],
+    ['diary', ['@list:Notes/Sub']],
+  ]);
+  const folders = folderRetargets(nested, into, lists);
+  assert.equal(folders.get('home'), undefined);
+  assert.deepEqual([...folders.get('diary')!.values()], ['Private/Sub']);
+});
+
+test('an encrypted document’s new name isn’t written in a document that can be read, renamed alone or moved too', () => {
+  const before: LibrarySnapshot = {
+    folders: [folder('n', 'Notes'), folder('w', 'Work'), { ...folder('p', 'Private'), encrypted: true }],
+    docs: [
+      { key: 'secret', name: 'Secret.md', folderId: 'n', encrypted: true },
+      { key: 'inside', name: 'Inside.md', folderId: 'p', encrypted: true },
+      { key: 'plan', name: 'Plan.md', folderId: 'n' },
+      { key: 'home', name: 'Home.md', folderId: null },
+      { key: 'diary', name: 'Diary.md', folderId: null, encrypted: true },
+    ],
+  };
+  const titles = ['Secret', 'Notes/Secret.md', 'Inside', 'Plan'];
+  const links = new Map([
+    ['home', titles],
+    ['diary', titles],
+  ]);
+  const plan = (...changes: Parameters<typeof afterChange>[1][]) => {
+    const after = changes.reduce(afterChange, before);
+    const out = retargets(placedDocs(before), placedDocs(after), links);
+    return { home: Object.fromEntries(out.get('home') ?? []), diary: Object.fromEntries(out.get('diary') ?? []) };
+  };
+  assert.deepEqual(plan({ kind: 'rename', key: 'secret', name: 'Divorce.md' }), { home: {}, diary: { Secret: 'Divorce', 'Notes/Secret.md': 'Notes/Divorce.md' } });
+  assert.deepEqual(plan({ kind: 'rename', key: 'inside', name: 'Divorce.md' }), { home: {}, diary: { Inside: 'Divorce' } });
+  assert.deepEqual(plan({ kind: 'rename', key: 'secret', name: 'Divorce.md' }, { kind: 'move', keys: ['secret'], to: 'w' }), {
+    home: {},
+    diary: { Secret: 'Divorce', 'Notes/Secret.md': 'Work/Divorce.md' },
+  });
+  // Moved alone, its name is the one the link has already; an ordinary one is followed as ever.
+  assert.deepEqual(plan({ kind: 'move', keys: ['secret'], to: 'w' }).home, { 'Notes/Secret.md': 'Work/Secret.md' });
+  assert.deepEqual(plan({ kind: 'rename', key: 'plan', name: 'Roadmap.md' }).home, { Plan: 'Roadmap' });
 });

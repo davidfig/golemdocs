@@ -40,14 +40,16 @@ export interface PageHost {
   documents(): PageDocument[];
   /** A document's stored bytes. */
   read(key: string): Promise<Uint8Array | null>;
+  /** The same for what the page `fromKey` reads: unless that is encrypted, without what the document holds of one that is; null when that can't be told. */
+  readFor(key: string, fromKey: string | null): Promise<Uint8Array | null>;
   /** A file of the vault as it is on disk, by path (a picture, a stylesheet, a script); null when there is none. */
   file(path: string): Promise<Uint8Array | null>;
   /** A page's HTML from its stored bytes (a page edited as a document is kept as one). */
   html(stored: Uint8Array, name: string): Promise<string>;
   /** What a live block of this address shows in the page `fromKey`, and the vault paths it read. */
   embed(address: string, fromKey: string | null): Promise<{ result: LiveResult; paths: string[] }>;
-  /** What a live block of this address shows, from the top of the vault (a script's `sheet()` and `result()`). */
-  produce(address: string): Promise<LiveResult>;
+  /** What a live block of this address shows in the page `fromKey`, from the top of the vault (a script's `sheet()` and `result()`). */
+  produce(address: string, fromKey: string | null): Promise<LiveResult>;
   /** Stores a document an own page changed (made, with its folders, when new). */
   store(file: ChangedFile): Promise<void>;
   /** A page changed documents: logged as a run of it, with what undoes it. */
@@ -70,8 +72,13 @@ export interface PageHost {
    * page isn't the account's (or isn't theirs), or it couldn't be told.
    */
   setOutside(key: string, outside: boolean): Promise<boolean>;
-  /** Keeps what a page showed for the people it is shared with (a page the account has, shared or not). */
-  keepResults(key: string, results: PageResults): Promise<void>;
+  /** Goes up each time a document is newly encrypted. */
+  turn(): number;
+  /**
+   * Keeps what a page showed for the people it is shared with (a page the account has, shared or not). `turn`: as it was before any of it was
+   * read. False when a document encrypted since may be in it: it isn't kept, and the page is to be shown again.
+   */
+  keepResults(key: string, results: PageResults, turn: number): Promise<boolean>;
   status(text: string): void;
   error(text: string): void;
 }
@@ -97,6 +104,8 @@ interface Shown {
   read: Set<string>;
   /** Its reads' answers, kept for its results. */
   answers: Map<string, unknown>;
+  /** The host's `turn` before any of it was read. */
+  turn: number;
 }
 
 /** Whether the file has, or may have (an old shell can't tell), the system's download mark. */
@@ -147,6 +156,7 @@ export class PageController {
   /** Shows a page; `keepScroll` keeps the place (the page or its trust changed). */
   async open(spec: { key: string | null; name: string; path: string; stored: Uint8Array; origin: Omit<PageOrigin, 'hash' | 'markedHash'> }, keepScroll = false): Promise<void> {
     const ticket = ++this.ticket;
+    const turn = this.host.turn();
     const html = await this.host.html(spec.stored, spec.name);
     const hash = await fingerprint(spec.stored);
     const id = spec.key ?? spec.name;
@@ -169,14 +179,15 @@ export class PageController {
     if (ticket !== this.ticket) return;
     const requests = new PageRequests(
       {
-        vault: this.vault(),
+        vault: this.vault((key) => this.host.readFor(key, spec.key), spec.key),
+        editing: this.vault((key) => this.host.read(key), spec.key),
         embed: (address) => this.resolveEmbed(address, spec.key),
         store: (file) => this.host.store(file),
         logged: (files) => this.host.logged({ path: spec.path, name: spec.name }, files),
       },
       { path: spec.path, name: spec.name, trust },
     );
-    this.shown = { ...spec, hash, html, trust, asks, reads, scripts: policy.scripts, requests, embeds, read, answers: new Map() };
+    this.shown = { ...spec, hash, html, trust, asks, reads, scripts: policy.scripts, requests, embeds, read, answers: new Map(), turn };
     const filled = fillEmbeds(inlined.html, embeds);
     const csp = pageCsp(policy);
     const scroll = keepScroll ? Math.round(this.view.scrollY) : 0;
@@ -235,21 +246,21 @@ export class PageController {
 
   // --- Answers ---------------------------------------------------------------------------------
 
-  private vault() {
+  private vault(readDocument: (key: string) => Promise<Uint8Array | null>, page: string | null) {
     return {
       list: async (folder: string) => {
         const f = normalizeFolder(folder);
         const docs = this.host.documents().filter((d) => within(d.path, [f]) && d.path !== f);
         if (f && !docs.length) return null;
-        const files = await Promise.all(docs.map(async (d) => ({ path: d.path, bytes: await this.host.read(d.key) })));
+        const files = await Promise.all(docs.map(async (d) => ({ path: d.path, bytes: await readDocument(d.key) })));
         return files.filter((x): x is { path: string; bytes: Uint8Array } => x.bytes !== null);
       },
       file: async (path: string) => {
         const doc = this.find(path);
-        const bytes = doc ? await this.host.read(doc.key) : null;
+        const bytes = doc ? await readDocument(doc.key) : null;
         return bytes ? { path: doc!.path, bytes } : null;
       },
-      produce: (address: string) => this.host.produce(address),
+      produce: (address: string) => this.host.produce(address, page),
     };
   }
 
@@ -318,6 +329,12 @@ export class PageController {
     await this.open({ key: s.key, name: s.name, path: s.path, stored, origin: s.origin }, true);
   }
 
+  /** What it shows may hold a document encrypted since: it is shown again, from the start, and kept as it is then for the people it is shared with. */
+  async again(key: string): Promise<void> {
+    const s = this.shown;
+    if (s?.key === key) await this.open({ key: s.key, name: s.name, path: s.path, stored: s.stored, origin: s.origin }, true);
+  }
+
   /** Something it read changed: its embeds are filled again and its scripts told (a page with none is shown again). */
   private async refresh(path: string): Promise<void> {
     const s = this.shown;
@@ -347,7 +364,11 @@ export class PageController {
       if (this.shown !== s || !s.key) return;
       const results: PageResults = { version: 1, hash: s.hash, embeds: Object.fromEntries(s.embeds), answers: Object.fromEntries(s.answers), read: this.readPaths(s) };
       if (JSON.stringify(results).length > MAX_RESULTS_CHARS) return;
-      void this.host.keepResults(s.key, results).catch(() => undefined);
+      const { key } = s;
+      void this.host
+        .keepResults(key, results, s.turn)
+        .then((kept) => (kept || this.shown !== s ? undefined : this.again(key)))
+        .catch(() => undefined);
     }, 3_000);
   }
 

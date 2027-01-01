@@ -203,8 +203,8 @@ cannot reach the owner's vault, so a shared page is **baked**: when the owner sa
 it, resolves every embed and every read it made, and stores the results with the page (an extension of the stored file,
 never the vault's `.html`). The viewer answers the page's `golem` calls from the baked results only, and follows saves as
 it does today. *Built:* the results are `/api/documents/:id/page`, which only the owner may write (an editor's would be their
-own vault's); nothing is kept when the page read an encrypted document (`readsAny` in `keepResults`), since the results are
-plain text on the server. The page runs with an own page's policy but no forms.
+own vault's); the results are plain text on the server, so a page that isn't encrypted is given nothing of an encrypted document by its embeds, `golem.embed`, `golem.sheet` or a
+script's result (they answer `encrypted`), nothing is kept when a script on it read one (`readsAny` in `keepResults`), and what was kept before one was encrypted is deleted (`clearPageResults`, encrypted-folders.md, *Pages*). The page runs with an own page's policy but no forms.
 
 - **Before sharing,** File › Share lists the documents the last run read ("This page shows parts of 6 documents: …"). A
   page shared publicly publishes them.

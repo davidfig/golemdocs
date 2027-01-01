@@ -58,6 +58,7 @@ export const live: Partial<Messages> = {
   'live.error.notSheet': "{source} no tiene ninguna hoja con ese nombre.",
   'live.error.missing': "{source} no está en la bóveda.",
   'live.error.cycle': "{source} depende de este documento, así que no se puede mostrar aquí.",
+  'live.error.encrypted': "Este bloque muestra parte de un documento cifrado. Este documento no está cifrado, así que no se puede mostrar aquí.",
   'live.error.unsupported': "{source} no se puede mostrar en un bloque en vivo.",
   'live.error.script': "{source} no se pudo ejecutar: {detail}",
   'live.error.notAllowed': "{source} no tiene permiso para leer lo que pidió: {detail}",

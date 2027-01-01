@@ -7,6 +7,7 @@
 import type { LiveOptions } from './owner.ts';
 import { isHandWritten } from './owner.ts';
 import { isWdoc, readWdoc } from '../formats/wdoc.ts';
+import { embedsIn } from '../formats/embedMarks.ts';
 import { hasLive } from './liveMarks.ts';
 import { readStoredText } from './textSource.ts';
 import { updateStoredSheet } from './sheetHost.ts';
@@ -33,11 +34,15 @@ export async function updateStoredLive(bytes: ArrayBuffer | Uint8Array, name: st
   let stored: StoredText | null;
   try {
     stored = await readStoredText(data, name);
-  } catch {
+  } catch (e) {
+    // (Its own file, damaged, may hold anything: that is not the same as nothing.)
+    if ((options.sending || options.list) && isWdoc(data)) throw e;
     return none;
   }
-  if (!stored || !hasLive(stored.doc)) return none;
-  const report = await updateLive(stored.doc, lookup, options);
+  if (!stored) return none;
+  const embeds = options.list && embedsIn(stored.doc.body);
+  if (!hasLive(stored.doc)) return embeds ? { bytes: null, report: { ...none.report, embeds } } : none;
+  const report = { ...(await updateLive(stored.doc, lookup, options)), ...(embeds && { embeds }) };
   if (!report.updated) return { bytes: null, report };
   return { bytes: await stored.store(await stored.doc.write()), report };
 }
@@ -83,10 +88,10 @@ export function sourceLookupOf(stored: StoredLookup, drawing: DrawingOf): Source
   // Which document each file handed out is, and its bytes as stored (a live export is made from those).
   const foundFor = new WeakMap<SourceFile, StoredSource>();
   const asFile = async (source: StoredSource, withDrawing: boolean): Promise<SourceFile> => {
-    if (source.cycle) return { name: source.name, bytes: new Uint8Array(), cycle: true };
+    if (source.cycle || source.encrypted) return { name: source.name, bytes: new Uint8Array(), ...(source.cycle ? { cycle: true } : { encrypted: true }) };
     const bytes = await sourceBytes(source.stored);
     const picture = withDrawing && /\.svgz?$/i.test(source.name) ? await drawing(bytes) : null;
-    const file: SourceFile = { name: source.name, bytes, ...(picture && { drawing: picture }) };
+    const file: SourceFile = { name: source.name, bytes, ...(picture && { drawing: picture }), ...(source.withheld && { withheld: true }) };
     foundFor.set(file, source);
     return file;
   };

@@ -115,6 +115,9 @@ export function buildIndex(segments: readonly Segment[]): DocIndex {
   return index;
 }
 
+/** Whether a document had more in it than its index holds: what the index lacks may be there. */
+export const isFullIndex = (index: DocIndex): boolean => index.n > MAX_PARAGRAPHS || [index.t, index.g, index.l, index.s ?? {}].reduce((sum, map) => sum + Object.keys(map).length, 0) >= MAX_TERMS;
+
 export interface ParsedQuery {
   /** The words, as `tokenize` makes them (those of quoted phrases too). */
   words: string[];

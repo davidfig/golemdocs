@@ -78,9 +78,11 @@ export interface Person {
 
 export type MultiplayerClientMessage =
   /** First message: who is joining. */
-  | { type: 'hello'; client: string; name: string; color: number; /** What the document's changes are (the first to join says so for the room). */ kind?: RoomKind }
+  | { type: 'hello'; client: string; name: string; color: number; /** What the document's changes are (the first to join says so for the room). */ kind?: RoomKind; /** It opens the document from here on (not a connection back after a drop, which may be about to answer a `handoff`). */ joins?: boolean }
   /** In answer to `handoff`: the document is uploaded; later edits will be submitted from version 0. */
   | { type: 'flushed'; epoch: number }
+  /** Before that, every few seconds (only to a room that `waits`): the document is still on its way. */
+  | { type: 'handing'; epoch: number }
   /**
    * In shared mode: "my document is at `version`" (the .docx from `GET /api/rooms/:id/document`
    * says which, or 0 for the client that flushed). The room answers with the transactions after it.
@@ -108,11 +110,13 @@ export type MultiplayerServerMessage =
   | { type: 'release' }
   /** To the holder: someone started watching, so save what you have now rather than in a while. */
   | { type: 'flush' }
-  | { type: 'handoff'; epoch: number }
+  /** `waits`: it waits longer while it hears `handing` (a room from before 0.71.3 would close the connection for saying that). */
+  | { type: 'handoff'; epoch: number; waits?: boolean }
   | { type: 'shared'; epoch: number }
   | (ServerMessage & { epoch: number })
   | { type: 'settle'; epoch: number }
-  | { type: 'solo'; epoch: number }
+  /** Saving is handed back: `updatedAt` is the account's version of the document as the room left it, which the next save goes on from. */
+  | { type: 'solo'; epoch: number; updatedAt?: number }
   | { type: 'people'; people: Person[] }
   | { type: 'presence'; client: string; selection: Selection | null }
   | { type: 'pointer'; client: string; pointer: Pointer | null };

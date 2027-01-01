@@ -15,12 +15,16 @@ export interface StoredSource {
   stored: Uint8Array;
   /** It shows, through its own blocks, the document being updated: the block says so instead. */
   cycle?: boolean;
+  /** It is encrypted and the document being updated isn't: only that is said of it (`name`, `key` and `stored` are empty). */
+  encrypted?: boolean;
+  /** It shows, or showed, something encrypted: a part that isn't found in it may have been that. */
+  withheld?: boolean;
 }
 
 export interface StoredLookup {
   /** The source an address's title names, or null. */
   file(title: string): Promise<StoredSource | null>;
-  /** A folder's documents, for built-in blocks (never the document being updated, nor one that shows it). */
+  /** A folder's documents, for built-in blocks (never the document being updated, nor one that shows it; `encrypted` for some left out). */
   folder?(path: string): Promise<StoredSource[] | null>;
   /** A document exported as a PDF, from its stored bytes; null when that can't be done now. */
   exportPdf?(key: string, stored: Uint8Array): Promise<Uint8Array | null>;

@@ -6,7 +6,7 @@ import { clickPane, inner, panes } from '../panes/helpers';
 import { expect, test } from '../fixtures';
 import { CLIENT_ORIGIN } from '../ports.ts';
 import { currentPicture, makePng } from '../layout/helpers';
-import { accountBytes, makeDocx, newPerson, openCloud, sharedAlone } from './helpers';
+import { accountBytes, cloudDocs, makeDocx, newPerson, openCloud, sharedAlone } from './helpers';
 
 const headers = { origin: CLIENT_ORIGIN };
 
@@ -152,5 +152,57 @@ test('New in a shared folder, typed in and left while it is made there: what was
   const id = (await listed())!;
   await expect.poll(async () => inner(await accountBytes(owner.page, id)), { timeout: 20_000 }).toContain('Typed early');
   await context.close();
+  await owner.context.close();
+});
+
+for (const saved of [false, true])
+  test(`changed by its owner’s app, without being opened, while the person has it to themselves${saved ? ' and has saved it before' : ''}: what they type goes with that, and nothing the owner took out comes back`, async ({ browser }) => {
+    const note = (lines: string[]) => Buffer.from(lines.join('\n\n') + '\n');
+    const { owner, bob, id } = await sharedAlone(browser, 'Note.md', note(['One.', 'Taken out.', 'Three.', 'Four.']));
+    const { page, app } = bob;
+    const account = async () => {
+      const file = await accountBytes(owner.page, id);
+      return file.subarray(0, 2).toString() === 'PK' ? inner(file).replace(/<[^>]*>/g, '') : file.toString('utf8');
+    };
+    const end = saved ? 'Four. Mine.' : 'Four.';
+    if (saved) {
+      await app.press('ControlOrMeta+End');
+      await app.type(' Mine.');
+      await expect.poll(account, { timeout: 20_000 }).toContain('Four. Mine.');
+      await page.waitForTimeout(3000);
+    }
+    const { updatedAt } = (await cloudDocs(owner.page)).find((d) => d.id === id)!;
+    const put = await owner.page.request.put(`/api/documents/${id}?base=${updatedAt}`, { data: note(['One, changed.', 'Three.', end]), headers: { ...headers, 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } });
+    expect(put.status()).toBe(200);
+    await page.waitForTimeout(2000);
+    await app.press('ControlOrMeta+End');
+    await app.type(' Typed.');
+    await expect.poll(account, { timeout: 30_000 }).toContain(`${end} Typed.`);
+    await page.waitForTimeout(6000); // and nothing is sent over it after
+    for (const text of [await account(), await app.text()]) {
+      expect(text).toContain('One, changed.');
+      expect(text).toContain(`${end} Typed.`);
+      expect(text).not.toContain('Taken out.');
+    }
+    await bob.context.close();
+    await owner.context.close();
+  });
+
+test('changed by its owner’s app in the very paragraph the person, who has it to themselves, then types in: theirs stays, they are told, and the owner’s is in its history', async ({ browser }) => {
+  const { owner, bob, id } = await sharedAlone(browser, 'Note.md', Buffer.from('One.\n\nTwo.\n'));
+  const { page, app } = bob;
+  const read = (file: Buffer) => (file.subarray(0, 2).toString() === 'PK' ? inner(file).replace(/<[^>]*>/g, '') : file.toString('utf8'));
+  const { updatedAt } = (await cloudDocs(owner.page)).find((d) => d.id === id)!;
+  const put = await owner.page.request.put(`/api/documents/${id}?base=${updatedAt}`, { data: Buffer.from('One.\n\nTwo, the owner’s.\n'), headers: { ...headers, 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' } });
+  expect(put.status()).toBe(200);
+  await page.waitForTimeout(2000);
+  await app.press('ControlOrMeta+End');
+  await app.type(' Typed.');
+  await expect.poll(async () => read(await accountBytes(owner.page, id)), { timeout: 30_000 }).toContain('Two. Typed.');
+  await expect(page.getByText(/was also changed somewhere else, in the same place/).first()).toBeAttached({ timeout: 20_000 });
+  const versions = (await (await owner.page.request.get(`/api/documents/${id}/versions`)).json()) as { version: number }[];
+  const kept = await Promise.all(versions.map(async (v) => read(await (await owner.page.request.get(`/api/documents/${id}/versions/${v.version}`)).body())));
+  expect(kept.some((text) => text.includes('Two, the owner’s.'))).toBe(true);
+  await bob.context.close();
   await owner.context.close();
 });

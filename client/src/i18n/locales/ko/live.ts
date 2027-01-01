@@ -58,6 +58,7 @@ export const live: Partial<Messages> = {
   'live.error.notSheet': "{source}에 그 이름의 시트가 없습니다.",
   'live.error.missing': "{source}이(가) 보관 폴더에 없습니다.",
   'live.error.cycle': "{source}이(가) 이 문서에 의존하므로 여기에 표시할 수 없습니다.",
+  'live.error.encrypted': "이 블록은 암호화된 문서의 일부를 표시합니다. 이 문서는 암호화되어 있지 않으므로 여기에 표시할 수 없습니다.",
   'live.error.unsupported': "{source}은(는) 라이브 블록에 표시할 수 없습니다.",
   'live.error.script': "{source}을(를) 실행할 수 없습니다: {detail}",
   'live.error.notAllowed': "{source}은(는) 요청한 항목을 읽을 권한이 없습니다: {detail}",

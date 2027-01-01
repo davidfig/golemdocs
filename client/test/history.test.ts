@@ -3,9 +3,10 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { isSealedName } from '@golemdocs/ops';
+import { isSealedName, REFUSED_VERSION } from '@golemdocs/ops';
 import { createKey, lock, newKey, sealNameWith, unlock } from '../src/encryption/session.ts';
 import { loadHistory, restoredName, type HistoryDeps } from '../src/history.ts';
+import { loadLocale } from '../src/i18n/index.ts';
 
 // An open key starts the idle lock's timer, which would keep the run going after a failed test.
 afterEach(() => lock());
@@ -28,6 +29,19 @@ test('this browser’s versions and the account’s are one list, newest first, 
   );
   assert.deepEqual(entries.map((e) => [e.source, e.version, e.name]), [['device', 300, 'Sent'], ['account', 200, null], ['device', 100, null]]);
   assert.deepEqual(unreachable, []);
+});
+
+test('what the server called a save it refused shows in the person’s language', async () => {
+  const shown = async () => (await loadHistory({ localId: null, cloudId: 'b' }, deps([], [{ version: 2, size: 1, name: REFUSED_VERSION }, { version: 1, size: 1, name: 'Mine' }]))).entries.map((e) => e.name);
+  assert.deepEqual(await shown(), [REFUSED_VERSION, 'Mine']);
+  await loadLocale('de');
+  try {
+    const [refused, named] = await shown();
+    assert.match(refused!, /^Nicht gespeichert/);
+    assert.equal(named, 'Mine');
+  } finally {
+    await loadLocale('en');
+  }
 });
 
 test('a source that cannot be reached is reported and the other still shows', async () => {

@@ -89,6 +89,8 @@ export type OpenAsk = {
   clock?: OpenClock;
   /** What is known of the copy here when it was read to be opened: whether it is still that one is looked at once it is open. */
   read?: { updatedAt: number; cloudUpdatedAt?: number; /** Its contents, for a merge: not those of a big file. */ bytes?: Uint8Array };
+  /** Someone else's: the version it is opened from, and its bytes (`OpenDocument.holds`, `held`). */
+  holds?: { at: number; bytes: Uint8Array };
   /** It was just downloaded, and the copy here is still being written: settles once it is. */
   downloaded?: Promise<unknown>;
   /** That copy has edits the account hasn't got, from before this opening (`OpenDocument.olderEdits`). */
@@ -113,6 +115,21 @@ export interface TypedEarly {
   version: number | null;
   /** Some of it is from before this opening (offline, say): if it can't be merged it is a "(conflicted copy)", as offline edits are. */
   older: boolean;
+}
+
+/** A version of the account's that a save of an open document takes the place of. */
+export interface Overtaken {
+  cloudId: string;
+  /** Null: still to be fetched from the account's history. */
+  bytes: Uint8Array | null;
+  /** The version both went on from (null: not known). */
+  base: Uint8Array | null;
+  /** The account's history keeps it as this. */
+  version: number | null;
+  /** It was given a name there for this, to be taken away once it is in the document. */
+  named: boolean;
+  /** A save of this page's no answer had come for: it may be that one, which is on screen. */
+  own?: Uint8Array | null;
 }
 
 export interface OpenDocument {
@@ -149,6 +166,23 @@ export interface OpenDocument {
    * own that is too big for `agreed` to have it, until its room is heard from.
    */
   openedFrom?: Uint8Array;
+  /** The account's version what is on screen goes on from: another one there is a save made elsewhere. Not known while the room is the one saving. */
+  holds?: number;
+  /** The bytes of that version, once the copy here has a newer one that isn't on screen yet. */
+  held?: { at: number; bytes: Uint8Array };
+  /** The save of it that is on its way to the account, or that no answer came for (`at`: the copy's `updatedAt`). */
+  sending?: { at: number; bytes: Uint8Array | null };
+  /** Saves made elsewhere that what is on screen went over in the account, unseen: put into it as soon as they can be, or kept apart (`putOvertakenIn`). */
+  overtaken?: Overtaken[];
+  puttingIn?: boolean;
+  /** When it was last asked to give its room the document (`performance.now()`): from then on what others have goes in through the room. */
+  handing?: number;
+  /** What the room was given, or may have been (no answer came): what others have may have begun as this. `in`: it is in the account. */
+  gave?: { bytes: Uint8Array; in: boolean };
+  /** Alone again in a room that doesn't say which version it left (one from before 0.71.3): settles once the account has. */
+  resuming?: Promise<void>;
+  /** What was typed in it goes into its room with the document opened in its place. */
+  handedOn?: boolean;
   /** Whether someone else holds it isn't known yet: it can't be changed for a moment (the worker's `checking`). */
   checking?: boolean;
   /** Its id among the documents saved in this browser (null until first saved). */
@@ -196,6 +230,12 @@ export interface OpenDocument {
   passing?: boolean;
   /** Its copy in this browser as it was opened from, or last saved: another one there now was saved elsewhere (another tab). */
   stored?: Pick<SavedInfo, 'updatedAt' | 'name'>;
+  /**
+   * What is on screen goes on from the copy as it was saved then (its `updatedAt`; undefined: not known), and what that said, and what was
+   * saved from here since (`bases`; not a big one). Another one there when this is saved is another tab's: it is merged, never gone over
+   * (`withSavedElsewhere`). The saves taken from it share it, until what another tab saved is put on screen: that is a new one.
+   */
+  on?: { at: number | undefined; bases: Uint8Array[] };
   /** It has opened, and its editor has taken the keyboard if it was going to. */
   settled?: boolean;
   /** Nothing is open (File › Close): an empty document the No Document screen covers, which nothing can change. */
@@ -239,6 +279,10 @@ export interface SharedState {
   error: string | null;
   known?: Set<string>;
   /** The upload that hasn't begun, which takes newer contents if there are any by then; and when the last one asked for is done. */
+  /** To be tried again by itself: when, how, and how often it has been (`sendSharedAgain`). */
+  again?: number;
+  retry?: () => void;
+  tries?: number;
   waiting?: { bytes: Promise<Uint8Array>; sent: Promise<void> };
   sent?: Promise<void>;
   /** Its contents as last taken before it had an `id`: sent once it has, if it isn't open any more. */

@@ -35,6 +35,11 @@ export interface MergeHost {
   replace(merge: { localId: string; mine: Uint8Array; merged: Uint8Array; write: (begin?: () => boolean) => Promise<boolean> }): Promise<boolean>;
   /** The copy is about to be sent as it is, once this is done: `bytes`, or null for one kept as chunks. (It may arrive though no answer does.) */
   sending?(info: SavedInfo, bytes: Uint8Array | null): Promise<void>;
+  /**
+   * Asked before a copy that can't be merged becomes a conflicted one: whether it is open with others editing it (or opening, which is
+   * waited for). What was changed here goes into their room then, or is kept beside it from there, and must not be kept here as well.
+   */
+  sharedNow?(localId: string): Promise<boolean>;
 }
 
 /** Nobody has the copy open: it is replaced as it is. */
@@ -287,6 +292,7 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
         // It has this very copy, from before something in it was encrypted.
         doc = await saveDocument(info.cloudId, sent().bytes!, info.name, cloud.updatedAt, mine);
       } else {
+        if (!info.encrypted && (await host.sharedNow?.(localId))) throw new CloudError(423, 'its room has these changes'); // as the account answers once the room saves it
         await readable(true);
         doc = await create(await copyName(info), besideOriginal(cloud, info));
         conflictCopy = true;
@@ -791,7 +797,8 @@ export async function sealAllLeft(owner: string | undefined): Promise<SavedInfo[
 }
 
 /** The note a file is of, as far as it is known: its copy here, its document in the account. */
-export type NoteOf = { id?: string; cloudId?: string; name: string };
+/** `folderId`: for one that isn't in the library yet, where it is going. */
+export type NoteOf = { id?: string; cloudId?: string; name: string; folderId?: string | null };
 
 /**
  * What an ordinary note may be made of: its stored file still holds what it showed of documents that are encrypted by now, which it may not

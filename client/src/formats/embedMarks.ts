@@ -193,6 +193,20 @@ export function shownEmbeds(blocks: readonly Block[]): ShownEmbed[] {
   return out;
 }
 
+/** What a document's blocks embed, as written between the brackets, whether it shows now or is a link. */
+export function embedsIn(blocks: readonly Block[]): string[] {
+  const out = new Set(shownEmbeds(blocks).map((embed) => embed.body));
+  const links = (list: readonly Inline[]): void => {
+    for (const inline of list) {
+      const body = inline.kind === 'hyperlink' ? placeholderBody(inline) : null;
+      if (body !== null) out.add(body);
+      if (inline.kind !== 'raw' && inline.kind !== 'run') links(inline.children);
+    }
+  };
+  for (const p of paragraphsIn([...blocks])) links(p.children);
+  return [...out];
+}
+
 /** The ids of the paragraphs that are embedded notes' (their text is another document's). */
 export function embeddedParagraphs(blocks: readonly Block[]): Set<string> {
   const notes = blocks.filter((block) => embedTag(block) !== null);

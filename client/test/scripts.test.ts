@@ -337,3 +337,19 @@ test('a scheduled run whose claim got no answer is asked about again on the next
   await app.tick(new Date(2026, 10, 14, 7, 1)); // asked again: runs
   assert.match((await markdownOf(stored.get('Inbox/a.md')!, 'a.md')).text, /ran/);
 });
+
+test('a producer for a block in a document that isn’t encrypted is given nothing that is', async () => {
+  const names = "export const meta = { name: 'Names', reads: ['/'] };\nexport default async ({ notes }) => (await notes('/')).map((n) => n.title + ' ' + n.text.trim()).join(', ');";
+  const one = "export const meta = { name: 'One', reads: ['/'] };\nexport default async ({ read }) => (await read('Inbox/secret.md'))?.text ?? 'none';";
+  const { host } = memoryHost({ 'Scripts/names.ts': names, 'Scripts/one.ts': one, 'Inbox/a.md': 'open\n', 'Inbox/secret.md': 'hush\n' });
+  host.encrypted = (key) => key === 'Inbox/secret.md';
+  const app = new ScriptsApp(host, nodeChannel);
+  for (const path of ['Scripts/names.ts', 'Scripts/one.ts']) await app.askForBlock(path);
+  assert.deepEqual(await app.produce('Scripts/names.ts', true), { kind: 'value', text: 'a open' });
+  assert.deepEqual(await app.produce('Scripts/one.ts', true), { kind: 'error', code: 'encrypted' });
+  const whole = JSON.stringify(await app.produce('Scripts/names.ts'));
+  assert.match(whole, /secret hush/, 'in an encrypted document it reads them all');
+  assert.match(JSON.stringify(await app.produce('Scripts/one.ts')), /hush/);
+  host.encrypted = (key) => key === 'Scripts/names.ts';
+  assert.deepEqual(await app.produce('Scripts/names.ts', true), { kind: 'error', code: 'encrypted' }, 'what an encrypted script says');
+});

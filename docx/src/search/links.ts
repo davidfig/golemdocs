@@ -178,7 +178,44 @@ export function docLinkTitles(paragraph: Paragraph): string[] {
 /** An embed's address that only a live block can show (kept in step with isLiveSourceName in the client's live/liveMarks.ts). */
 const LIVE_ONLY = /\.(xlsx|xlsm|csv|tsv)\s*(?:[#?]|$)|#\s*(?:table|chart|field):|\.pdf\s*#\s*page:|^\s*@(?:list|count|timeline|run):|^\s*\/?Scripts\/[^?#]+\.m?[tj]s\s*(?:\?|$)/i;
 
-const TEXT_LINK = /!?\[\[([^\]\n]+)\]\]|\]\((doc:[^)\n]+)\)|<!-- golem:live (.+?) -->|data-golem-live="([^"]+)"/gi;
+/** Where each kind of link in plain text starts; `textLinks` finds where it ends. */
+const LINK_START = /(!?\[\[)|(\]\()doc:|(<!-- golem:live )|(data-golem-live=")/gi;
+
+/** Where `text` is next in `line`, asked from places further and further along it: the line is read once for all of them. */
+function nextIn(line: string, text: string): (from: number) => number {
+  let at = -2;
+  return (from) => {
+    if (at !== -1 && at < from) at = line.indexOf(text, Math.max(0, from));
+    return at;
+  };
+}
+
+interface TextLink {
+  kind: 'link' | 'embed' | 'doc' | 'marker' | 'attribute';
+  /** What it names, as written. */
+  body: string;
+}
+
+/**
+ * The links in a line of plain text: `[[…]]`, `![[…]]`, `](doc:…)`, `<!-- golem:live … -->` and `data-golem-live="…"`. A whole file may be one
+ * line, and anyone may have written it, so one left open never has the rest of the line read again (as a regular expression would).
+ */
+function* textLinks(line: string): Generator<TextLink> {
+  const [bracket, paren, comment, quote, newline] = [']', ')', ' -->', '"', '\n'].map((text) => nextIn(line, text));
+  const starts = new RegExp(LINK_START);
+  for (let m = starts.exec(line); m; m = starts.exec(line)) {
+    const from = m.index + (m[2] ?? m[0]).length;
+    // (At least one character, and all but an attribute's on one line.)
+    const end = (m[1] ? bracket : m[2] ? paren : m[3] ? comment : quote)(m[2] ? from + 'doc:'.length : m[3] ? from + 1 : from);
+    const broken = m[4] ? -1 : newline(from);
+    if (end <= from || (broken >= 0 && broken < end) || (m[1] && line[end + 1] !== ']') || (m[2] && end === from + 'doc:'.length)) {
+      starts.lastIndex = m.index + 1;
+      continue;
+    }
+    yield { kind: m[1] ? (m[1].startsWith('!') ? 'embed' : 'link') : m[2] ? 'doc' : m[3] ? 'marker' : 'attribute', body: line.slice(from, end) };
+    starts.lastIndex = end + (m[1] ? 2 : 1);
+  }
+}
 
 /**
  * The titles a line of a file kept as plain text links to, as it is written there: `[[Title]]` and `![[Title]]` (wiki links and
@@ -200,10 +237,15 @@ const decodeMarkerSource = (text: string): string => text.replace(/%(25|2D)/gi, 
 function textTitles(line: string, liveOnly: boolean): string[] {
   if (!line.includes('[[') && !line.includes('doc:') && !line.includes('golem')) return [];
   const found = new Set<string>();
-  for (const m of line.matchAll(TEXT_LINK)) {
+  for (const { kind, body } of textLinks(line)) {
     // A plain embed is a live block's source only when only a live block can show it (Markdown reads it as one).
-    if (liveOnly && m[3] === undefined && m[4] === undefined && !(m[1] !== undefined && m[0].startsWith('!') && LIVE_ONLY.test(m[1].split('|')[0]))) continue;
-    const title = m[1] !== undefined ? embedTitle(m[1]) : m[2] !== undefined ? parseDocAddress(m[2])?.title : liveTitle(LIVE_PREFIX + (m[3] !== undefined ? decodeMarkerSource(m[3]) : m[4].replace(/&amp;/g, '&').replace(/&quot;/g, '"')));
+    if (liveOnly && (kind === 'link' || kind === 'doc' || (kind === 'embed' && !LIVE_ONLY.test(body.split('|')[0])))) continue;
+    const title =
+      kind === 'doc'
+        ? parseDocAddress(body)?.title
+        : kind === 'marker' || kind === 'attribute'
+          ? liveTitle(LIVE_PREFIX + (kind === 'marker' ? decodeMarkerSource(body) : body.replace(/&amp;/g, '&').replace(/&quot;/g, '"')))
+          : embedTitle(body);
     // A live block's source as written (a built-in block's whole address: the graph reads it); a link's, as a rename sees it.
     if (title) found.add(liveOnly ? title : linkTitle(title));
   }

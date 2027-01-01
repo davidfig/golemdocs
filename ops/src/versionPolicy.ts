@@ -19,7 +19,15 @@ export interface VersionStamp {
   size: number;
   /** A version the person saved on purpose: never thinned by age, only by the count cap. */
   named?: boolean;
+  /** A save the account refused (`REFUSED_VERSION`): kept as a named one is, but counted on its own. */
+  refused?: boolean;
 }
+
+/**
+ * The name the account keeps a save under that it refused, from a page that won't send it again. In English, as the server doesn't know the
+ * page's language: the app shows it in the person's (`app.versionNotSaved`).
+ */
+export const REFUSED_VERSION = 'Not saved: someone else was joining';
 
 export interface VersionLimits {
   /** Most unnamed versions kept. */
@@ -28,12 +36,14 @@ export interface VersionLimits {
   maxBytes: number;
   /** Most named versions kept. */
   maxNamed: number;
+  /** Most refused saves kept, beside those the person named: none of these goes for them. */
+  maxRefused: number;
 }
 
 /** The server's limits for one document; the byte budget is worked out per document by `byteBudget`. */
-export const CLOUD_LIMITS: Omit<VersionLimits, 'maxBytes'> = { maxUnnamed: 50, maxNamed: 100 };
+export const CLOUD_LIMITS: Omit<VersionLimits, 'maxBytes'> = { maxUnnamed: 50, maxNamed: 100, maxRefused: 20 };
 /** The browser's: smaller, because its space is the person's own and can be cleared by the browser. */
-export const LOCAL_LIMITS: Omit<VersionLimits, 'maxBytes'> = { maxUnnamed: 20, maxNamed: 50 };
+export const LOCAL_LIMITS: Omit<VersionLimits, 'maxBytes'> = { maxUnnamed: 20, maxNamed: 50, maxRefused: 20 };
 
 /** How long a save leaves between checkpoints. */
 export const CHECKPOINT_GAP = 10 * MINUTE;
@@ -84,7 +94,7 @@ function bucketOf(age: number): number {
 /**
  * The versions to remove: those older than the retention window (the newest three unnamed aside), all but the newest in each hour (a day old), day (a month old) or
  * week (three months old) bucket, then the oldest beyond the count and byte limits. Named versions are exempt from age and bytes and
- * only the oldest beyond `maxNamed` go. Returns the `at` of each version to drop.
+ * only the oldest beyond `maxNamed` (`maxRefused` for refused saves) go. Returns the `at` of each version to drop.
  */
 export function versionsToDrop(versions: readonly VersionStamp[], now: number, limits: VersionLimits): number[] {
   const drop = new Set<number>();
@@ -118,6 +128,7 @@ export function versionsToDrop(versions: readonly VersionStamp[], now: number, l
     if (index >= limits.maxUnnamed || bytes > limits.maxBytes) drop.add(v.at);
   });
   const named = versions.filter((v) => v.named).sort((a, b) => b.at - a.at);
-  for (const v of named.slice(limits.maxNamed)) drop.add(v.at);
+  for (const v of named.filter((v) => !v.refused).slice(limits.maxNamed)) drop.add(v.at);
+  for (const v of named.filter((v) => v.refused).slice(limits.maxRefused)) drop.add(v.at);
   return [...drop];
 }

@@ -46,7 +46,7 @@ test('an encrypted document is shown only in an encrypted one, unlocked or locke
 
 test('a document is known again when its name is hidden, whatever it is called and wherever it is kept by then', () => {
   const { state, access } = library([{ name: 'Secret', local: 's' }]);
-  const hub: Note = { encrypted: false, shared: true };
+  const hub = note();
   assert.equal((access.ask('Secret', hub) as Entry).name, 'Secret');
   state.entries = [{ name: 'Encrypted document', cloud: 'c', local: 's', encrypted: true }];
   state.locked = true;
@@ -56,9 +56,26 @@ test('a document is known again when its name is hidden, whatever it is called a
   assert.equal((access.ask('Secret', hub) as Entry).name, 'Secret', 'decrypted');
 });
 
-test('what someone else’s note embeds is not taken for a hidden document of one’s own', () => {
-  const { state, access } = library([{ name: 'Secret', local: 's', encrypted: true }]);
+test('what someone else’s note embeds is none of one’s own documents, encrypted or not', () => {
+  const { state, access } = library([{ name: 'Secret', local: 's', encrypted: true }, { name: 'Plan', local: 'p' }]);
+  const theirs: Note = { encrypted: false, shared: true };
+  assert.equal(access.ask('Plan', theirs), null);
+  assert.equal(access.ask('Secret', theirs), null);
+  assert.equal((access.ask('Plan', note()) as Entry).name, 'Plan', 'one’s own note shows it');
   state.locked = true;
   assert.equal(access.ask('Their picture', { encrypted: false, shared: true }), null);
   assert.equal(access.ask('Their picture', note()), 'withheld');
+});
+
+test('a live block of a document that isn’t found keeps what it has, unless that is known to be a hidden one', () => {
+  const { state, access } = library([{ name: 'Secret', local: 's', encrypted: true }]);
+  state.locked = true;
+  assert.equal(access.ask('Gone', note(), undefined, true), null);
+  assert.equal(access.ask('Gone', note()), 'withheld', 'an embed is shown from the document itself: none is shown for certain');
+  const known = new EmbedAccess<Entry, Note>({
+    find: () => undefined, ids: () => [], entries: () => state.entries, encrypted: (e) => !!e.encrypted, askerEncrypted: (d) => d.encrypted, askerShared: () => false,
+    known: (title) => (title === 'Secret' ? state.entries[0] : undefined),
+    namesHidden: () => true,
+  });
+  assert.equal(known.ask('Secret', note(), undefined, true), 'withheld');
 });

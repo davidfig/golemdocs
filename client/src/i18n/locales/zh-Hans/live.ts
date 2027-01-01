@@ -58,6 +58,7 @@ export const live: Partial<Messages> = {
   'live.error.notSheet': "{source} 中没有该名称的工作表。",
   'live.error.missing': "{source} 不在保管库中。",
   'live.error.cycle': "{source} 依赖此文档，因此无法在此显示。",
+  'live.error.encrypted': "此块显示的是一个加密文档的一部分。本文档未加密，因此无法在此显示。",
   'live.error.unsupported': "{source} 无法显示在实时块中。",
   'live.error.script': "{source} 无法运行：{detail}",
   'live.error.notAllowed': "{source} 无权读取它请求的内容：{detail}",

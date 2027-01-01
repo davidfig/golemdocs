@@ -11,6 +11,8 @@ import { ownership } from './owner.ts';
 import { paragraphText, paragraphsIn } from '@golemdocs/docx';
 import type { GroupNode, ImageNode, Scene, SceneNode, TextNode } from '../vector/model.ts';
 import { isWdoc, readWdoc } from '../formats/wdoc.ts';
+import { staysWhenSent } from './hiddenTitles.ts';
+import { WITHHELD, WITHHELD_PICTURE, WITHHELD_STAMP } from './result.ts';
 import type { LiveResult } from './result.ts';
 import { resultOf, stampOf } from './sources.ts';
 import type { SourceLookup } from './sources.ts';
@@ -80,6 +82,14 @@ export function fillGroup(group: GroupNode, result: LiveResult, stamp: string): 
   return true;
 }
 
+/** Empties a live group whose source is encrypted, keeping the box or the place and style of what it showed. */
+function withholdGroup(group: GroupNode): void {
+  const current = group.children[filled(group)] as SceneNode | undefined;
+  if (current?.kind !== 'image') return void fillGroup(group, { kind: 'value', text: WITHHELD }, WITHHELD_STAMP);
+  putFilled(group, { ...current, href: `data:image/png;base64,${WITHHELD_PICTURE}` });
+  group.attrs = { ...group.attrs, [STAMP_ATTR]: WITHHELD_STAMP };
+}
+
 /** Brings a drawing's live groups up to date, in place; what happened to each. */
 export async function updateSceneLive(scene: Scene, lookup: SourceLookup, options: LiveOptions = {}): Promise<UpdateReport> {
   const report: UpdateReport = { updated: 0, problems: [] };
@@ -93,11 +103,18 @@ export async function updateSceneLive(scene: Scene, lookup: SourceLookup, option
       report.problems.push({ source, code: 'foreign' });
       continue;
     }
+    const held = group.children[filled(group)] as SceneNode | undefined;
+    if (staysWhenSent(source, () => (held?.kind === 'text' ? held.runs.map((r) => r.text) : []), options.sending)) continue;
     let found = results.get(source);
     if (!found) results.set(source, (found = resultOf(source, lookup, files)));
     const result = await found;
     if (result.kind === 'error') {
       report.problems.push({ source, code: result.code, ...(result.detail !== undefined && { detail: result.detail }) });
+      if (result.code === 'encrypted' && group.attrs[STAMP_ATTR] !== WITHHELD_STAMP) {
+        withholdGroup(group);
+        report.updated++;
+        report.withheld = (report.withheld ?? 0) + 1;
+      }
       continue;
     }
     const stamp = stampOf(result);
@@ -105,6 +122,7 @@ export async function updateSceneLive(scene: Scene, lookup: SourceLookup, option
     if (fillGroup(group, result, stamp)) {
       if (own.by) group.attrs[BY_ATTR] = own.by;
       report.updated++;
+      if (options.sending) report.withheld = (report.withheld ?? 0) + 1;
     }
     else report.problems.push({ source, code: 'unsupported' });
   }

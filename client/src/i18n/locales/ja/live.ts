@@ -58,6 +58,7 @@ export const live: Partial<Messages> = {
   'live.error.notSheet': "{source} にその名前のシートはありません。",
   'live.error.missing': "{source} が保管庫にありません。",
   'live.error.cycle': "{source} はこの文書に依存しているため、ここには表示できません。",
+  'live.error.encrypted': "このブロックは暗号化された文書の一部を表示するものです。この文書は暗号化されていないため、ここには表示できません。",
   'live.error.unsupported': "{source} はライブブロックに表示できません。",
   'live.error.script': "{source} を実行できませんでした: {detail}",
   'live.error.notAllowed': "{source} は要求したものを読み取る許可がありません: {detail}",

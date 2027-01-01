@@ -27,8 +27,12 @@ export interface ScriptsHost {
   /** Every document this device has, with its path. */
   documents(): VaultDocument[];
   read(key: string): Promise<Uint8Array | null>;
-  /** What a live block of this address shows (a sheet's range), its path from the top of the vault. */
-  produce(address: string): Promise<LiveResult>;
+  /** Whether a document is encrypted; none is when missing. */
+  encrypted?(key: string): boolean;
+  /** A document as it is read for one that isn't encrypted: without what it still holds of one that is (as `read` when missing). */
+  readOrdinary?(key: string): Promise<Uint8Array | null>;
+  /** What a live block of this address shows (a sheet's range), its path from the top of the vault; `ordinary`: in a document that isn't encrypted. */
+  produce(address: string, ordinary?: boolean): Promise<LiveResult>;
   /** Saves the open document, so an action reads what is on screen. */
   saveOpen(): Promise<void>;
   /** Stores a document's new bytes (made, with its folders, when `key` is null); its key. */
@@ -126,22 +130,22 @@ export class ScriptsApp {
   };
 
   private vault(): ScriptVault {
-    const fileOf = async (doc: VaultDocument): Promise<VaultFile | null> => {
-      const bytes = await this.host.read(doc.key);
+    const fileOf = async (doc: VaultDocument, ordinary = false): Promise<VaultFile | null> => {
+      const bytes = await (ordinary && this.host.readOrdinary ? this.host.readOrdinary(doc.key) : this.host.read(doc.key));
       return bytes ? { path: doc.path, bytes } : null;
     };
     return {
-      list: async (folder) => {
+      list: async (folder, skip) => {
         const f = normalizeFolder(folder);
         const docs = this.host.documents().filter((d) => within(d.path, [f]) && d.path !== f);
         if (f && !docs.length) return null;
-        return (await Promise.all(docs.map(fileOf))).filter((x): x is VaultFile => x !== null);
+        return (await Promise.all(docs.filter((d) => !skip?.(d.path)).map((d) => fileOf(d, !!skip)))).filter((x): x is VaultFile => x !== null);
       },
-      file: async (path) => {
+      file: async (path, ordinary) => {
         const doc = this.find(path);
-        return doc ? fileOf(doc) : null;
+        return doc ? fileOf(doc, ordinary) : null;
       },
-      produce: (address) => this.host.produce(address),
+      produce: (address, ordinary) => this.host.produce(address, ordinary),
       fetch: (url, init) => this.host.fetch(url, init),
     };
   }
@@ -188,12 +192,16 @@ export class ScriptsApp {
 
   // --- Producers ---------------------------------------------------------------------------------
 
-  /** A producer's result for a block (never asks: a block updates in the background). */
-  async produce(path: string): Promise<LiveResult> {
+  /** A producer's result for a block (never asks: a block updates in the background); `ordinary`: in a document that isn't encrypted. */
+  async produce(path: string, ordinary = false): Promise<LiveResult> {
     const p = normalizeFolder(path);
     if (!scriptState.runs(p)) return { kind: 'error', code: 'script', detail: this.host.say.off(p) };
     const runner = await this.load();
-    const result = await runner.produce(p);
+    const encrypted = (at: string): boolean => {
+      const doc = this.find(at);
+      return !!doc && this.host.encrypted?.(doc.key) === true;
+    };
+    const result = await runner.produce(p, ordinary ? { encrypted } : {});
     scriptState.setReads(p, runner.reads(p));
     return result;
   }

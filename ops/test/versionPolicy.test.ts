@@ -80,6 +80,13 @@ test('only the oldest named versions beyond the cap go', () => {
   assert.deepEqual(versionsToDrop(named, NOW, { ...limits, maxNamed: 2 }), [NOW - 3 * MIN]);
 });
 
+test('refused saves have a limit of their own, outlive their age, and push out nothing the person named', () => {
+  const named = [v(40 * MIN, 1, true), v(50 * MIN, 1, true)];
+  const refused = [v(MIN), v(2 * MIN), v(200 * DAY)].map((one) => ({ ...one, named: true, refused: true }));
+  assert.deepEqual(versionsToDrop([...named, ...refused], NOW, { ...limits, maxNamed: 2, maxRefused: 3 }), []);
+  assert.deepEqual(versionsToDrop([...named, ...refused], NOW, { ...limits, maxNamed: 2, maxRefused: 2 }), [NOW - 200 * DAY]);
+});
+
 test('a document’s byte budget grows with its size but has a floor', () => {
   assert.equal(byteBudget(10), 5 * 1024 * 1024);
   assert.equal(byteBudget(10 * 1024 * 1024), 80 * 1024 * 1024);

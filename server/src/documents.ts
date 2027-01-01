@@ -13,7 +13,7 @@ import { checkMove, type FolderRow } from './folders.ts';
 import { folderEncrypts, refuseEncrypted, requireOpen, requireSealedWith, sealedName, wrappedKey } from './sealed.ts';
 import { describeTrashed, purge, purgeExpired, PURGING, trashStatements, untrash, type TrashRow } from './trash.ts';
 import { handleWordCounts, versionWords } from './wordCounts.ts';
-import { checkpoint, chunksToDelete, describeVersion, prune, removeVersions, replaceVersion, retainedChunks, storedSize, versionsOf, type VersionRow } from './versions.ts';
+import { checkpoint, chunksToDelete, describeVersion, keepRefused, prune, removeVersions, replaceVersion, retainedChunks, storedSize, versionsOf, type VersionRow } from './versions.ts';
 import { editableFolder, forgetFolders } from './folderShares.ts';
 import { accessFor, canWrite, dropPublicLink, dropSharing, forgetDocuments, makePublicLink, person, publicLinkOf, sharer, publicShare, registerOwner, registerOwners, sharedWith, sharesOf, shareWith, unshare, userByEmail, viewShare, viewTokenFor, type Access, type Role, type ShareRole } from './sharing.ts';
 import { dropPublicListeners, endRooms, kickFromRoom, listenToRoom, rejoinRoom, roomAllowsSave, roomSaved } from './roomGate.ts';
@@ -142,6 +142,9 @@ export async function readBody(request: Request, limit: number, what: string, al
   if (bytes.byteLength === 0 && !allowEmpty) throw new HttpError(400, 'empty body');
   return bytes;
 }
+
+/** For how long the room's answer to whether a save may go in counts, ms. */
+const ROOM_ANSWER_MS = 250;
 
 /**
  * Most bytes one batch upload may carry: as much as one document may, and no more, because a Worker
@@ -909,11 +912,31 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     requireStorage();
     // While several people are editing, the room writes the file; an upload would be overwritten.
     // (423, not 409: 409 already means "changed elsewhere", which clients answer with a copy.)
-    if (!(await roomAllowsSave(env, id))) {
-      throw new HttpError(423, 'this document is being edited by several people; the server is saving it');
-    }
     const base = url.searchParams.get('base');
-    if (base !== null && Number(base) !== row.updated_at) throw new HttpError(409, 'changed elsewhere');
+    const handing = url.searchParams.get('handoff') === '1';
+    let refused: ArrayBuffer | undefined;
+    const askRoom = async (writing = false) => {
+      const allowed = await roomAllowsSave(env, id, { userId, based: base !== null, handing, writing });
+      if (allowed === 'shared') throw new HttpError(423, 'this document is being edited by several people; the server is saving it');
+      if (allowed === 'handoff') {
+        // A page that knows of this sends it again (`waits=1`). One from before (0.71.2) takes it that the others have it, and drops it: it is
+        // kept in the document's history.
+        if (!url.searchParams.has('waits') && !handing && !url.searchParams.has('encrypt') && !url.searchParams.has('decrypt') && !row.encrypted && !(row.folder_id !== null && (await folderEncrypts(db, row.folder_id)))) {
+          refused ??= isDelta(request) ? await readBody(request, MAX_DELTA_BYTES, 'document') : await readDocx(request);
+          await keepRefused(env, ownerId, db, row, refused, isDelta(request), MAX_BYTES);
+        }
+        throw new HttpError(423, 'this document is about to be edited by several people; try again in a moment', 'handoff');
+      }
+      if (allowed === 'late') throw new HttpError(423, 'the room no longer waits for this document');
+      return allowed;
+    };
+    const allowed = await askRoom();
+    const asked = Date.now();
+    // Handing the document to its room, its page may ask that a version it hasn't seen is kept under this name, and gone over: it then puts
+    // that in from there, rather than keeping everyone waiting for it.
+    const keep = allowed === 'handing' && !row.encrypted && !isDelta(request) ? cleanName(url.searchParams.get('keep')) : null;
+    const unseen = base !== null && Number(base) !== row.updated_at;
+    if (unseen && keep === null) throw new HttpError(409, 'changed elsewhere');
     // Converting (docs/encrypted-folders.md): `encrypt=<wrapped key>` makes it an encrypted document, `decrypt=1` an ordinary one. The owner's
     // call, the file and name sent whole and as they will be kept, and what they replace is not kept as a version (it would be the readable,
     // or the sealed, copy); the browser then converts each kept version (PUT .../versions/:version).
@@ -944,6 +967,9 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     if (renaming !== null && renaming !== row.name && access.folder && row.created_by !== userId) throw new HttpError(403, 'only the owner can rename this document');
     const delta = isDelta(request);
     const body = delta ? await readBody(request, MAX_DELTA_BYTES, 'document') : await readDocx(request);
+    refused = body;
+    // It took a while to come (a big one, a slow connection): someone may have come into the room meanwhile, which wouldn't have it.
+    if (Date.now() - asked > ROOM_ANSWER_MS && !handing) await askRoom();
     if (encrypted && !delta) requireSealedWith(body, key);
     if (decrypting) requireOpen(body);
     const name = renaming ?? row.name;
@@ -961,13 +987,25 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     let added: string[] = [];
     let dropped: string[] = [];
     // Keep what this save replaces, when the rules say it is due (versions.ts). Before the bytes go in, and never a reason to refuse the save.
+    // (An older page's document for its room says nothing of what it goes over, which may be a save it never saw: always kept. So is what
+    // someone else saved last when any save doesn't say: once, as the next one goes over the same person's own.)
     // A save from outside the app (`mine=1` is the owner's app sending what they wrote) over a version the owner had seen keeps that version
     // until they see a newer one, so the app can show what changed since (docs/unread.md).
     const mine = url.searchParams.get('mine') === '1' && userId === ownerId;
     const pin = !converting && !mine && (await sawVersion(db, id, row.updated_at).catch(() => false));
     // The blank a new document started from is no version of it: the owner's app says so (`blank=1`) of the very version it is based on.
     const overBlank = url.searchParams.get('blank') === '1' && base !== null && userId === ownerId;
-    if (!converting && !overBlank) await checkpoint(env, ownerId, db, row, { nextSize, ...(current ? { etag: current.etag } : {}), ...(pin ? { pin: true } : {}) });
+    // The room must not go on without the document it is handed while that goes in: it would go in under what the others started from.
+    if ((handing || allowed === 'handed') && (await askRoom(true)) !== 'handing' && unseen) throw new HttpError(409, 'changed elsewhere');
+    // The owner's page of 0.71.2 (it doesn't say `waits`) names no version when it gives a room the document, which it may do long after the
+    // room has gone on without it.
+    const givenByOlder = base === null && !url.searchParams.has('waits') && userId === ownerId;
+    let replaced: { version: number; named: boolean } | undefined;
+    if (unseen) {
+      const named = (await db.first<{ name: string | null }>('SELECT name FROM versions WHERE doc_id = ? AND version = ?', [id, row.updated_at]))?.name != null;
+      if (!(await checkpoint(env, ownerId, db, row, { nextSize, force: true, ...(named ? {} : { name: keep! }), ...(current ? { etag: current.etag } : {}) }))) throw new HttpError(409, 'changed elsewhere');
+      replaced = { version: row.updated_at, named: !named };
+    } else if (!converting && !overBlank) await checkpoint(env, ownerId, db, row, { nextSize, ...(current ? { etag: current.etag } : {}), ...(pin ? { pin: true } : {}), ...(allowed === 'handed' || givenByOlder || (base === null && (row.saved_by ?? ownerId) !== userId) ? { force: true } : {}) });
     if (delta) {
       const saved = await applyDelta(env, ownerId, id, row.r2_key, body, await previousManifest(env, row.r2_key), { maxBytes: MAX_BYTES, ...(encrypted ? { sealedWith: key } : {}), ...(current ? { etagMatches: current.etag } : {}) });
       ({ added, dropped } = saved);
@@ -1020,7 +1058,7 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     await roomSaved(env, id, updated[0].updated_at).catch((error) => console.error('telling the room failed', error));
     if (defer) defer(cleanup);
     else await cleanup;
-    return json(describe({ ...row, name, size, encrypted: encrypted ? 1 : 0, wrapped_key: key, ...(encrypting !== null ? { thumb_at: null } : {}), updated_at: updated[0].updated_at }, role));
+    return json({ ...describe({ ...row, name, size, encrypted: encrypted ? 1 : 0, wrapped_key: key, ...(encrypting !== null ? { thumb_at: null } : {}), updated_at: updated[0].updated_at }, role), ...(replaced && { replaced }) });
   }
 
   // PATCH /api/documents/:id { folderId?, name? }: moves it to a folder (null: the top level),

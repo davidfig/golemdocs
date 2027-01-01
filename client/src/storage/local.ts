@@ -992,6 +992,8 @@ export interface StoredIndex {
   /** The version of the document it describes (see ../search/searchLibrary.ts). */
   stamp: string;
   index: DocIndex;
+  /** What its live blocks show was read from the document itself, which the index can't hold (`SearchLibrary.learnLive`). */
+  looked?: true;
 }
 
 /** The search index kept for a document (null if none): `key` is the library entry's. */
@@ -1539,6 +1541,18 @@ function keepBase(tx: IDBTransaction, id: string, bytes: Uint8Array | null, clou
   const store = tx.objectStore(BASES);
   if (bytes && cloudUpdatedAt !== undefined && bytes.byteLength < CHUNK_MIN_FILE) store.put({ cloudUpdatedAt, bytes: own(bytes) } satisfies SyncedBase, id);
   else store.delete(id);
+}
+
+/**
+ * The bytes of the account's version the copy here goes on from, where that version is known but they weren't (a room saved it): the next merge's
+ * starting point. Only while it is that one (`cloudUpdatedAt`) of that document, and readable.
+ */
+export async function keepSyncedBase(id: string, cloudId: string, cloudUpdatedAt: number, bytes: Uint8Array): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([META, BASES], 'readwrite');
+  const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
+  if (info && info.cloudId === cloudId && info.cloudUpdatedAt === cloudUpdatedAt && !info.encrypted && !info.encryptedThere) keepBase(tx, id, bytes, cloudUpdatedAt);
+  await finished(tx);
 }
 
 export async function getSyncedBase(id: string): Promise<SyncedBase | null> {

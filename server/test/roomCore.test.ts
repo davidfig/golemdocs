@@ -31,11 +31,13 @@ const textOf = async (bytes: Uint8Array) =>
     .map((p) => JSON.stringify(p.children))
     .join('');
 
-async function setup(options: { graceMs?: number } = {}) {
+async function setup(options: { graceMs?: number; uploaded?: Uint8Array } = {}) {
   const { bytes, paragraph } = await sample();
   const store = new MemoryStore();
-  let file: Uint8Array | null = bytes;
+  let file: Uint8Array | null = options.uploaded ?? bytes;
   let writes = 0;
+  /** What happens while the room asks which version it left. */
+  const during: { asked?: () => Promise<void> } = {};
   const clock = { now: 1000, alarm: null as number | null };
   const core = new RoomCore(
     store,
@@ -47,6 +49,7 @@ async function setup(options: { graceMs?: number } = {}) {
         return true;
       },
       media: async () => null,
+      version: async () => (await during.asked?.(), 7000 + writes),
       clearMedia: async () => {},
     },
     { now: () => clock.now, alarm: (at) => (clock.alarm = at), log: () => {} },
@@ -54,7 +57,7 @@ async function setup(options: { graceMs?: number } = {}) {
   );
 
   const peers: (Peer & { inbox: MultiplayerServerMessage[]; closed: number | null; name: string })[] = [];
-  const join = async (name: string, role: 'owner' | 'editor' | 'viewer' = 'editor', kind?: RoomKind, user = name) => {
+  const join = async (name: string, role: 'owner' | 'editor' | 'viewer' = 'editor', kind?: RoomKind, user = name, joins = false) => {
     const peer: Peer & { inbox: MultiplayerServerMessage[]; closed: number | null; name: string } = {
       name,
       inbox: [],
@@ -71,13 +74,13 @@ async function setup(options: { graceMs?: number } = {}) {
     };
     peers.push(peer);
     core.add(peer);
-    await core.message(peer, { type: 'hello', client: name, name, color: 1, ...(kind && { kind }) });
+    await core.message(peer, { type: 'hello', client: name, name, color: 1, ...(kind && { kind }), ...(joins && { joins }) });
     return peer;
   };
   const types = (p: { inbox: MultiplayerServerMessage[] }) => p.inbox.map((m) => m.type);
   const insert = (offset: number, text: string): Operation[] => [{ type: 'insertText', paragraph, offset, text }];
   const tx = (id: string, ops: Operation[]): Transaction => ({ id, client: id.split(':')[0]!, ops });
-  return { core, store, clock, join, types, insert, tx, file: () => file, writes: () => writes, bytes };
+  return { core, store, clock, during, join, types, insert, tx, file: () => file, writes: () => writes, bytes };
 }
 
 /** Two editors in a shared room, both synced at version 0. */
@@ -123,12 +126,14 @@ test('a second person makes the first upload their document, then everyone is to
   assert.deepEqual(t.types(a), ['welcome', 'people', 'handoff']);
   assert.equal((b.inbox[0] as any).mode, 'solo', 'the newcomer is welcomed before the handoff starts, and told when it is done');
   assert.equal(t.core.clientsMaySave, true, 'the first person must still be able to upload');
+  assert.equal(t.core.handingOver, 'a', 'and only they');
 
   await t.core.message(b, { type: 'flushed', epoch: 0 });
   assert.ok(!t.types(a).includes('shared'), 'only the person asked can answer');
   await t.core.message(a, { type: 'flushed', epoch: 0 });
   assert.ok(t.types(a).includes('shared') && t.types(b).includes('shared'));
   assert.equal(t.core.clientsMaySave, false, 'the room writes the file now');
+  assert.equal(t.core.handingOver, null);
 });
 
 test('a viewer joining a solo editor needs no handoff; an editor joining a solo viewer neither', async () => {
@@ -234,8 +239,23 @@ test('when one person is left the room settles: final file, log dropped, saving 
 
   assert.match(await textOf(t.file()!), /Hello!/);
   assert.deepEqual([t.store.m.mode, t.store.m.epoch, t.store.length()], ['solo', 1, 0]);
-  assert.deepEqual(t.a.inbox.at(-1), { type: 'solo', epoch: 1 });
+  assert.deepEqual(t.a.inbox.at(-1), { type: 'solo', epoch: 1, updatedAt: 7001 }, 'and which version that is, so what is saved next goes over no later one');
   assert.equal(t.core.clientsMaySave, true);
+});
+
+test('what is typed while the room winds down is not lost', async () => {
+  const t = await shared();
+  await t.core.message(t.a, { type: 'submit', epoch: 0, version: 0, transactions: [t.tx('a:0', t.insert(5, '!'))] });
+  await t.core.disconnect(t.b);
+  t.during.asked = async () => {
+    t.during.asked = undefined;
+    await t.core.message(t.a, { type: 'submit', epoch: 0, version: 1, transactions: [t.tx('a:1', t.insert(6, '?'))] });
+  };
+  await t.core.message(t.a, { type: 'quiet', epoch: 0, version: 1 });
+  assert.equal(t.store.m.mode, 'shared');
+  await t.core.message(t.a, { type: 'quiet', epoch: 0, version: 2 });
+  assert.equal(t.store.m.mode, 'solo');
+  assert.match(await textOf(t.file()!), /Hello!\?/);
 });
 
 test('everyone leaving writes the file and resets the room', async () => {
@@ -247,17 +267,159 @@ test('everyone leaving writes the file and resets the room', async () => {
   assert.deepEqual([t.store.m.mode, t.store.m.epoch], ['solo', 1]);
 });
 
-test('a handoff that is never answered gives up on the first person and carries on', async () => {
-  const t = await setup();
+test('a handoff from a slow connection that doesn’t finish gives up on the first person: the others start from the account’s file, and it is never asked for twice', async () => {
+  const t = await setup({ graceMs: 30_000 });
   const a = await t.join('a');
   const b = await t.join('b');
   assert.equal(t.clock.alarm, 1000 + 15_000);
+  await t.core.message(a, { type: 'handing', epoch: 0 });
   t.clock.now += 15_000;
   await t.core.tick();
   assert.equal(a.closed, ROOM_CLOSE.handoffFailed);
-  assert.equal(t.store.m.mode, 'solo');
+  assert.equal(t.store.m.mode, 'shared', 'two slow ones would otherwise ask each other for it in turn, for ever');
   assert.equal(b.closed, null);
-  assert.equal(t.types(b).at(-1), 'solo');
+  assert.equal(t.types(b).at(-1), 'shared');
+  // Back, the first finds it shared, and puts what it had into it.
+  const again = await t.join('a');
+  assert.equal((again.inbox[0] as any).mode, 'shared');
+  assert.ok(!t.types(b).includes('handoff'));
+  assert.equal(t.store.m.settleAt, null);
+});
+
+for (const members of [1, 2])
+  test(`a handoff nothing at all was heard of (its page is offline, and its connection still looks open): ${members === 1 ? 'the one who is left is alone at once, and may save' : 'the others edit together'}`, async () => {
+    const t = await setup({ graceMs: 30_000 });
+    const a = await t.join('a');
+    const b = await t.join('b');
+    if (members === 2) await t.join('c');
+    t.clock.now += 15_000;
+    await t.core.tick();
+    assert.equal(a.closed, ROOM_CLOSE.handoffFailed);
+    assert.equal(t.types(b).at(-1), members === 1 ? 'solo' : 'shared');
+    assert.equal(t.core.clientsMaySave, members === 1, 'encrypting it, say, is a save too');
+  });
+
+test('only what was heard in this handoff counts', async () => {
+  const t = await setup({ graceMs: 30_000 });
+  const a = await t.join('a');
+  const b = await t.join('b');
+  await t.core.message(a, { type: 'handing', epoch: 0 });
+  await t.core.disconnect(b);
+  assert.equal(t.store.m.mode, 'handoff');
+  await t.core.message(a, { type: 'flushed', epoch: 0 });
+  t.clock.now += 30_000;
+  await t.core.tick();
+  await t.core.message(a, { type: 'quiet', epoch: 0, version: 0 });
+  assert.equal(t.store.m.mode, 'solo');
+  const c = await t.join('c');
+  t.clock.now += 15_000;
+  await t.core.tick();
+  assert.equal(t.types(c).at(-1), 'solo');
+});
+
+test('given up on, and not back: the one who is left winds the room down as usual', async () => {
+  const t = await setup({ graceMs: 30_000 });
+  const a = await t.join('a');
+  const b = await t.join('b');
+  await t.core.message(a, { type: 'handing', epoch: 0 });
+  t.clock.now += 15_000;
+  await t.core.tick();
+  await t.core.message(b, { type: 'sync', epoch: 0, version: 0 });
+  assert.equal(t.clock.alarm, t.clock.now + 30_000);
+  t.clock.now += 30_000;
+  await t.core.tick();
+  assert.equal(t.types(b).at(-1), 'settle');
+  await t.core.message(b, { type: 'quiet', epoch: 0, version: 0 });
+  assert.equal(t.store.m.mode, 'solo');
+});
+
+test('a handoff whose document is on its way is waited for longer, but always ends', async () => {
+  const t = await setup({ graceMs: 30_000 });
+  const a = await t.join('a');
+  await t.join('b');
+  t.core.handing('b', false); // not the one asked
+  assert.equal(t.store.m.handoffDeadline, 16_000);
+  t.clock.now += 10_000;
+  t.core.handing('a', false);
+  assert.equal(t.store.m.handoffDeadline, 26_000);
+  t.clock.now += 10_000;
+  await t.core.tick();
+  assert.equal(a.closed, null);
+  t.core.handing('a', false);
+  assert.equal(t.store.m.handoffDeadline, 31_000, 'half a minute in all');
+  // It is being written: the room doesn't go on without it now, or it would go in under what the others have.
+  t.clock.now = 30_500;
+  t.core.handing('a', true);
+  assert.equal(t.store.m.handoffDeadline, 50_500);
+  t.clock.now = 50_000;
+  t.core.handing('a', true);
+  assert.equal(t.store.m.handoffDeadline, 51_000, 'nor for ever');
+  t.clock.now = 51_000;
+  await t.core.tick();
+  assert.equal(a.closed, ROOM_CLOSE.handoffFailed);
+  assert.equal(t.store.m.mode, 'shared');
+});
+
+test('the one handing over is gone while the document is being written: the others wait until it is in', async () => {
+  for (const others of [1, 2]) {
+    const t = await setup({ graceMs: 30_000 });
+    const a = await t.join('a');
+    const b = await t.join('b');
+    if (others === 2) await t.join('c');
+    t.core.handing('a', true);
+    await t.core.disconnect(a);
+    assert.equal(t.store.m.mode, 'handoff');
+    assert.equal(t.core.handingOver, null, 'nobody else hands it over meanwhile');
+    assert.equal(t.core.clientsMaySave, true);
+    await t.core.saved(5000);
+    assert.equal(t.store.m.mode, others === 2 ? 'shared' : 'solo');
+    assert.ok(t.types(b).includes(others === 2 ? 'shared' : 'solo'));
+  }
+  // It never got in.
+  const t = await setup({ graceMs: 30_000 });
+  const a = await t.join('a');
+  await t.join('b');
+  t.core.handing('a', true);
+  await t.core.disconnect(a);
+  t.clock.now += 21_000;
+  await t.core.tick();
+  assert.equal(t.store.m.mode, 'solo');
+});
+
+test('the one asked for the document comes in anew, to be given it: it isn’t waited for any more', async () => {
+  for (const writing of [false, true]) {
+    const t = await setup({ graceMs: 30_000 });
+    await t.join('a');
+    const b = await t.join('b');
+    if (writing) t.core.handing('a', true);
+    const again = await t.join('a', 'editor', undefined, 'a', true); // (its old connection hasn't been heard to drop)
+    if (writing) {
+      assert.equal(t.store.m.mode, 'handoff');
+      await t.core.saved(5000);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(t.store.m.mode, 'shared');
+    assert.equal(t.types(again).at(-1), 'shared');
+    assert.equal(t.types(b).at(-1), 'shared');
+  }
+  // Only connected again, it is still the one: it may yet say it is done.
+  const t = await setup();
+  await t.join('a');
+  await t.join('b');
+  const again = await t.join('a');
+  assert.equal(t.store.m.mode, 'handoff');
+  await t.core.message(again, { type: 'flushed', epoch: 0 });
+  assert.equal(t.store.m.mode, 'shared');
+});
+
+test('the others left while the document was handed over: a room of one winds down', async () => {
+  const t = await setup({ graceMs: 30_000 });
+  const a = await t.join('a');
+  const b = await t.join('b');
+  await t.core.disconnect(b);
+  await t.core.message(a, { type: 'flushed', epoch: 0 });
+  assert.equal(t.store.m.mode, 'shared');
+  assert.equal(t.store.m.settleAt, t.clock.now + 30_000);
 });
 
 test('if the person asked to upload leaves, the others go on without them', async () => {
@@ -586,4 +748,31 @@ test('viewers watch, and never hold the document or take it over', async () => {
   assert.equal(holderOf(a), 'a');
   await t.core.message(v, { type: 'takeOver' });
   assert.ok(!t.types(a).includes('release'));
+});
+
+test('a room is never started from a file no page has made a document of yet (Markdown as it was uploaded): one of those left is asked for it', async () => {
+  for (const others of [1, 2]) {
+    const t = await setup({ graceMs: 30_000, uploaded: new TextEncoder().encode('# Note') });
+    await t.join('a');
+    const b = await t.join('b');
+    if (others === 2) await t.join('c');
+    t.clock.now += 15_000;
+    await t.core.tick();
+    assert.ok(!t.types(b).includes('shared'));
+    assert.ok(t.types(b).includes('solo'), 'it opens its own copy');
+    assert.equal(t.store.m.mode, others === 2 ? 'handoff' : 'solo');
+    if (others === 2) assert.equal(t.types(b).at(-1), 'handoff');
+  }
+});
+
+test('the room waits longer while it is told that the document is on its way, by the one it asked only', async () => {
+  const t = await setup({ graceMs: 30_000 });
+  const a = await t.join('a');
+  const b = await t.join('b');
+  assert.deepEqual(a.inbox.at(-1), { type: 'handoff', epoch: 0, waits: true });
+  t.clock.now += 10_000;
+  await t.core.message(b, { type: 'handing', epoch: 0 });
+  assert.equal(t.store.m.handoffDeadline, 16_000);
+  await t.core.message(a, { type: 'handing', epoch: 0 });
+  assert.equal(t.store.m.handoffDeadline, 26_000);
 });

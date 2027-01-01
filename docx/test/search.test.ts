@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildIndex, decodeIndex, encodeIndex, parseQuery, parseTagAddress, readTag, searchIndex, tagAddress, tagsIn, tagsOf, tokenize, type Segment } from '../src/index.ts';
+import { buildIndex, decodeIndex, encodeIndex, parseQuery, parseTagAddress, readTag, searchIndex, tagAddress, tagsIn, tagsOf, textLinkTitles, textLiveTitles, tokenize, type Segment } from '../src/index.ts';
 
 const seg = (text: string, style?: string): Segment => ({ text, ...(style && { style }) });
 
@@ -127,4 +127,34 @@ test('-word and -#tag leave out the documents that have them', () => {
   assert.equal(searchIndex(index, parseQuery('alpha -bud'))?.paragraph, 1);
   // Nothing to search for but exclusions is nothing.
   assert.equal(searchIndex(index, parseQuery('-budget')), null);
+});
+
+test('a very long line made to be slow to read is read quickly', () => {
+  const size = 1_500_000;
+  const shapes = ['[[', '![[', '[[a', '](doc:', '](doc:a ', '<!-- golem:live ', '<!-- golem:live a --', 'data-golem-live="', '[[a]', '![[ [[a] ', 'golem ', ' by=a stamp=', '#', '.csv   ', '[[a|', '[[x]](doc:y'];
+  for (const shape of shapes) {
+    const line = `golem ![[ ${shape.repeat(Math.ceil(size / shape.length))}`;
+    const from = performance.now();
+    textLiveTitles(line);
+    textLinkTitles(line);
+    textLiveTitles(`<!-- golem:live ${line} -->`);
+    const took = performance.now() - from;
+    assert.ok(took < 5_000, `${shape} took ${Math.round(took)} ms`);
+  }
+  // What is written after such a run is still found.
+  assert.deepEqual(textLiveTitles(`golem ${'](doc:'.repeat(200_000)} <!-- golem:live Plan.md#A -->`), ['Plan.md']);
+});
+
+test('the links of a line of text, however they are nested or left open', () => {
+  const all: [string, string[]][] = [
+    ['[[Plan]] and ![[Map.png|300]]', ['Plan', 'Map.png']],
+    ['[[open [[Plan]]', ['open [[Plan']],
+    ['[[a] [[Plan]]', ['Plan']],
+    ['[[]] [[Plan]]', ['Plan']],
+    ['[x](doc:) [x](doc:My%20Plan#Part)', ['My Plan']],
+    ['[x](doc:open [[Plan]]', ['Plan']],
+    ['<!-- golem:live Plan.md#A stamp=1 --> <!-- golem:live open', ['Plan.md']],
+    ['<p DATA-GOLEM-LIVE="A &amp; B.md"> data-golem-live="" [[Plan]]', ['A & B.md', 'Plan']],
+  ];
+  for (const [line, titles] of all) assert.deepEqual(textLinkTitles(line), titles, line);
 });

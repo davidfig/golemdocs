@@ -264,6 +264,8 @@ export interface RoomState {
    * and of the owner's sessions in the room, the one there longest. No one else can: only the owner has what blocks read.
    */
   liveUpdater: boolean;
+  /** Alone again after it was shared: the account's version of the document as the room left it, which is what is open here (see RoomClient). */
+  left?: number;
 }
 
 /**
@@ -324,6 +326,8 @@ export type ToWorker =
        * shown with them if it came from outside the app (`changed`: a change that edits couldn't make).
        */
       again?: 'changed' | 'same';
+      /** A document someone else shares with the person: what it embeds isn't looked up in their library, but stays as its file has it. */
+      theirs?: boolean;
     }
   /** What was edited here and not saved when the page last went away, to put back into the open document (see storage/editJournal.ts). */
   /** Undo steps kept with the copy just opened (see docs/undo-history.md), to put back before anything else changes it. */
@@ -352,6 +356,8 @@ export type ToWorker =
   | { type: 'takeOver'; doc: number }
   /** Holding a document someone takes over: what there was is saved, so let it go. */
   | { type: 'roomReleased'; doc: number }
+  /** The document is in the account for its room to start from (`giveToRoom`), or couldn't be put there. */
+  | { type: 'gaveToRoom'; doc: number; give: number; error?: string }
   /** Leaving the page: tell the room (of `doc`, or of every open document when left out). */
   | { type: 'leave'; doc?: number }
   /** Leaves the room of `doc`, which stays open: it may join again (`joinRoom`). */
@@ -646,8 +652,11 @@ export type FromWorker =
   | { type: 'roomSaved'; doc: number; updatedAt: number }
   | { type: 'roomRelease'; doc: number }
   | { type: 'roomFlush'; doc: number }
+  /** Someone else comes into the room, which is to be given the document as it is here: save it in the account, then answer `gaveToRoom`. */
+  | { type: 'giveToRoom'; doc: number; give: number; bytes: Uint8Array }
   /** There is no room for the document after all (it could not be joined, or was lost while this user was alone in it): it is edited and saved as if it had none. */
-  | { type: 'roomGone'; doc: number }
+  /** (`others`: but others share another version of it there: see `RoomHost.lost`.) */
+  | { type: 'roomGone'; doc: number; others?: boolean }
   /** Where other people's mouse pointers are (page positions in display order, points). */
   | { type: 'pointers'; doc: number; pointers: { page: number; x: number; y: number; color: number; name: string; picture: string | null }[] }
   /** Someone else's edit changed the document (it needs saving here too). */

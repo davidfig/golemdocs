@@ -14,7 +14,7 @@ import { isBuiltin, readOptions } from './builtinAddress.ts';
 import { queryTable } from './tableQuery.ts';
 import { sheetResult } from './sheetSource.ts';
 import { isTextSourceName, textResult } from './textSource.ts';
-import type { LiveResult } from './result.ts';
+import type { LiveError, LiveResult } from './result.ts';
 
 /** A source as the page hands it over: the stored file's name and bytes, and for a drawing its SVG and a picture of it. */
 export interface SourceFile {
@@ -23,6 +23,10 @@ export interface SourceFile {
   drawing?: { svg: string; png: Uint8Array; width: number; height: number };
   /** The source shows, through its own live blocks, the document being updated: showing it would go round for ever. */
   cycle?: boolean;
+  /** The source is encrypted and the document being updated isn't: nothing of it is handed over, not even its name. */
+  encrypted?: boolean;
+  /** It shows, or showed, something encrypted: a part that isn't found in it may have been that. */
+  withheld?: boolean;
 }
 
 /**
@@ -67,6 +71,7 @@ function csvResult(bytes: Uint8Array, name: string): LiveResult {
 /** The result a source file gives for the part of its address after `#`. */
 export async function produce(file: SourceFile, fragment: string): Promise<LiveResult> {
   if (file.cycle) return { kind: 'error', code: 'cycle' };
+  if (file.encrypted) return { kind: 'error', code: 'encrypted' };
   switch (extension(file.name)) {
     case 'xlsx':
     case 'xlsm':
@@ -95,6 +100,9 @@ export async function produce(file: SourceFile, fragment: string): Promise<LiveR
   }
 }
 
+/** Errors that say a source no longer has the part asked for. */
+const NOT_THERE: readonly LiveError[] = ['empty', 'noTable', 'notFound', 'notSheet'];
+
 /**
  * What a block's source gives: a built-in block worked out from its folder, else the file it names produced for the part after
  * `#`. `files` keeps each file looked up once while updating a document.
@@ -112,7 +120,9 @@ export function resultOf(source: string, lookup: SourceLookup, files = new Map<s
   if (!file) files.set(title, (file = lookup(title).catch(() => null)));
   return file.then(async (f): Promise<LiveResult> => {
     if (!f) return { kind: 'error', code: 'missing', detail: title };
-    const result = await produce(f, fragment);
+    let result = await produce(f, fragment);
+    // (The block would keep that part, as it was.)
+    if (f.withheld && result.kind === 'error' && NOT_THERE.includes(result.code)) result = { kind: 'error', code: 'encrypted' };
     return query ? queryTable(result, readOptions(query)) : result;
   });
 }

@@ -58,6 +58,7 @@ export const live: Partial<Messages> = {
   'live.error.notSheet': "{source} não tem nenhuma planilha com esse nome.",
   'live.error.missing': "{source} não está no cofre.",
   'live.error.cycle': "{source} depende deste documento, então não pode ser mostrado aqui.",
+  'live.error.encrypted': "Este bloco mostra parte de um documento criptografado. Este documento não está criptografado, então ela não pode ser mostrada aqui.",
   'live.error.unsupported': "{source} não pode ser mostrado em um bloco dinâmico.",
   'live.error.script': "{source} não pôde ser executado: {detail}",
   'live.error.notAllowed': "{source} não tem permissão para ler o que pediu: {detail}",

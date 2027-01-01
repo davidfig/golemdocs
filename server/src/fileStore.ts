@@ -190,6 +190,12 @@ function parse(body: ArrayBuffer, maxBytes: number): { manifest: Manifest; suppl
   return { manifest, supplied: bytes };
 }
 
+/** Whether a delta upload is of the very file `manifest` is of. */
+export function sameAsDelta(manifest: Manifest, body: ArrayBuffer, maxBytes: number): boolean {
+  const { chunks } = parse(body, maxBytes).manifest;
+  return chunks.length === manifest.chunks.length && chunks.every((c, i) => c.h === manifest.chunks[i]!.h);
+}
+
 /** The size a delta upload's file will have (its manifest's), without storing anything. */
 export function deltaSize(body: ArrayBuffer, maxBytes: number): number {
   return parse(body, maxBytes).manifest.size;

@@ -13,12 +13,25 @@ import { addFoldersToCatalogue, moveDocsInCatalogue, putDocInCatalogue, updateFo
 
 /** Folders that were not saved by a batch call (the cloud's answer for each), as an error naming the first reason. */
 /**
- * Told before each rename or move of folders and documents: it returns what to call once the change is made, to keep the links to
- * what moved working (main.ts sets it; see linkRename.ts). Not awaited: the links are written in the background.
+ * Told before each rename or move of folders and documents, as soon as it is asked for, since it reads where everything is from the library:
+ * a list that shows a change before it is made shows it after asking for it. It returns what to call once the change is made, to keep the links to
+ * what moved working, or with false when it wasn't made (main.ts sets it; see linkRename.ts, linkUpdates.ts). Not awaited: the links are written in the background.
  */
-let linkKeeper: ((change: LibraryChange) => () => void) | null = null;
+let linkKeeper: ((change: LibraryChange) => (made?: boolean) => void) | null = null;
 export function setLinkKeeper(keeper: typeof linkKeeper): void {
   linkKeeper = keeper;
+}
+
+/** Makes a change, and has the links to what it moved or renamed (`linksAfter`) written once it is made. */
+async function keepingLinks<T>(linksAfter: ((made?: boolean) => void) | undefined, change: () => Promise<T>): Promise<T> {
+  let made = false;
+  try {
+    const result = await change();
+    made = true;
+    return result;
+  } finally {
+    linksAfter?.(made);
+  }
 }
 
 function saved<T extends { id: string }>(result: BatchResult<T>): T[] {
@@ -112,20 +125,22 @@ export async function createFolder(cloud: boolean, name: string, parentId: strin
  * account's. Only what changes is sent: `folder` may be an old copy (from a list shown before the
  * folder was changed elsewhere), and the rest of it would undo that change.
  */
-export async function updateFolders(cloud: boolean, changes: readonly { folder: Folder; name?: string; parentId?: string | null }[]): Promise<Folder[]> {
-  const now = Date.now();
+export function updateFolders(cloud: boolean, changes: readonly { folder: Folder; name?: string; parentId?: string | null }[]): Promise<Folder[]> {
   const linksAfter = linkKeeper?.({ kind: 'folders', changes: changes.map(({ folder, name, parentId }) => ({ id: folder.id, name, parentId })) });
+  return keepingLinks(linksAfter, () => updateNow(cloud, changes));
+}
+
+async function updateNow(cloud: boolean, changes: readonly { folder: Folder; name?: string; parentId?: string | null }[]): Promise<Folder[]> {
+  const now = Date.now();
   if (cloud) {
     // Moved into an encrypted folder, a folder's name goes sealed (cloud.ts seals it): it is sent, whether or not it changed.
     const sent = changes.map(({ folder, name, parentId }) => ({ id: folder.id, name: name ?? (parentId !== undefined && isEncryptedFolder(parentId) ? folder.name : undefined), parentId }));
     const done = saved(await putFolders(sent));
     updateFoldersInCatalogue(done);
-    linksAfter?.();
     return shownAs(done, changes.map(({ folder, name }) => ({ id: folder.id, name: name ?? folder.name })));
   }
   const next: Folder[] = [];
   for (const { folder, ...change } of changes) next.push((await updateLocalFolder(folder.id, change, now)) ?? { ...folder, ...change, updatedAt: now });
-  linksAfter?.();
   return next;
 }
 
@@ -210,11 +225,13 @@ export function withMoved(entries: readonly LibraryEntry[], moved: readonly Libr
 
 /**
  * Moves documents to a folder (null: the top level); the account's in one request. A move of one still being moved waits for that one
- * (`inTurn`), so the last place it was put is the one that stays, here and in the account.
+ * (`inTurn`), so the last place it was put is the one that stays, here and in the account. To show the move at once, call this first, then
+ * change what is listed: the links to keep are worked out from where the documents are listed when it is called.
  */
 export function moveEntries(entries: readonly LibraryEntry[], folderId: string | null): Promise<void> {
   const ids = entries.flatMap((e) => [e.local?.id, e.cloud?.id ?? e.local?.cloudId].filter((id) => id !== undefined));
-  return inTurn(ids, () => moveNow(entries, folderId));
+  const linksAfter = linkKeeper?.({ kind: 'move', keys: entries.map((e) => e.key), to: folderId });
+  return keepingLinks(linksAfter, () => inTurn(ids, () => moveNow(entries, folderId)));
 }
 
 async function moveNow(entries: readonly LibraryEntry[], folderId: string | null): Promise<void> {
@@ -224,7 +241,6 @@ async function moveNow(entries: readonly LibraryEntry[], folderId: string | null
     const id = cloudIdOf(e);
     return id ? [id] : [];
   });
-  const linksAfter = linkKeeper?.({ kind: 'move', keys: entries.map((e) => e.key), to: folderId });
   const result = cloudIds.length ? await moveDocuments(cloudIds, folderId) : { ok: [], failed: [] };
   // What did move is recorded, here too, even when some did not (and that is then reported).
   const refused = new Set(result.failed.map((f) => f.id));
@@ -243,22 +259,20 @@ async function moveNow(entries: readonly LibraryEntry[], folderId: string | null
     if (moved.ok.length) moveDocsInCatalogue(moved.ok, folderId);
     result.failed.push(...moved.failed);
   }
-  // Links are only written for a move that all happened.
-  if (!result.failed.length) linksAfter?.();
-  throwIfFailed(result);
+  throwIfFailed(result); // (links are only written for a move that all happened)
 }
 
 /**
  * Renames a document that is not open (the open one is renamed through the editor, which saves it under the new name). The
  * account's copy is renamed first, so nothing changes here unless it is saved there; the name is all that changes.
  */
-export async function renameEntry(entry: LibraryEntry, name: string): Promise<void> {
-  const linksAfter = linkKeeper?.({ kind: 'rename', key: entry.key, name });
-  // A copy linked to the account is renamed there too, even when the account's list hasn't come yet.
-  const cloudId = entry.cloud?.id ?? entry.local?.cloudId;
-  if (cloudId) putDocInCatalogue(await renameInAccount(cloudId, entry.local?.id, name));
-  else if (entry.local) await setSavedName(entry.local.id, name);
-  linksAfter?.();
+export function renameEntry(entry: LibraryEntry, name: string): Promise<void> {
+  return keepingLinks(linkKeeper?.({ kind: 'rename', key: entry.key, name }), async () => {
+    // A copy linked to the account is renamed there too, even when the account's list hasn't come yet.
+    const cloudId = entry.cloud?.id ?? entry.local?.cloudId;
+    if (cloudId) putDocInCatalogue(await renameInAccount(cloudId, entry.local?.id, name));
+    else if (entry.local) await setSavedName(entry.local.id, name);
+  });
 }
 
 /**

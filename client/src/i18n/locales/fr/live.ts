@@ -58,6 +58,7 @@ export const live: Partial<Messages> = {
   'live.error.notSheet': "{source} n’a aucune feuille de ce nom.",
   'live.error.missing': "{source} n’est pas dans le coffre.",
   'live.error.cycle': "{source} dépend de ce document et ne peut donc pas être affiché ici.",
+  'live.error.encrypted': "Ce bloc montre une partie d’un document chiffré. Ce document-ci n’est pas chiffré : elle ne peut donc pas être affichée ici.",
   'live.error.unsupported': "{source} ne peut pas être affiché dans un bloc dynamique.",
   'live.error.script': "{source} n’a pas pu s’exécuter : {detail}",
   'live.error.notAllowed': "{source} n’est pas autorisé à lire ce qu’il a demandé : {detail}",

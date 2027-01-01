@@ -12,6 +12,7 @@
 // plain text) it counts as the person's own, and is signed the first time it is written. In a Word, OpenDocument, workbook or
 // PDF file only the app writes tags, and it always signs them, so an unsigned one there came from elsewhere.
 
+import type { HiddenTitles } from './hiddenTitles.ts';
 import type { LiveTag } from './liveMarks.ts';
 
 /** The secrets that make a block this person's: every one they hold, and the one new blocks are signed with. */
@@ -76,4 +77,13 @@ export async function ownership(tag: LiveTag, options: OwnerOptions): Promise<{ 
 export const isHandWritten = (name: string): boolean => /\.(md|markdown|txt|html?|svg)$/i.test(name);
 
 /** How an update runs: `force` rewrites blocks whose stamp still matches (Update Now); the rest says whose blocks to update. */
-export type LiveOptions = OwnerOptions & { force?: boolean };
+export type LiveOptions = OwnerOptions & {
+  force?: boolean;
+  /**
+   * The document is only on its way somewhere readable: what it holds of encrypted documents (those of these names) is taken out, and
+   * nothing else is brought up to date or signed.
+   */
+  sending?: HiddenTitles;
+  /** Nothing is wanted but what the document shows: its embeds are told too (`UpdateReport.embeds`), and a file that can't be read is an error. */
+  list?: true;
+};

@@ -58,6 +58,7 @@ export const live: Partial<Messages> = {
   'live.error.notSheet': "{source} hat kein Blatt mit diesem Namen.",
   'live.error.missing': "{source} ist nicht im Tresor.",
   'live.error.cycle': "{source} hängt von diesem Dokument ab und kann hier nicht gezeigt werden.",
+  'live.error.encrypted': "Dieser Block zeigt einen Teil eines verschlüsselten Dokuments. Dieses Dokument ist nicht verschlüsselt, daher kann er hier nicht angezeigt werden.",
   'live.error.unsupported': "{source} kann nicht in einem Live-Block gezeigt werden.",
   'live.error.script': "{source} konnte nicht ausgeführt werden: {detail}",
   'live.error.notAllowed': "{source} darf nicht lesen, was es angefragt hat: {detail}",

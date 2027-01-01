@@ -1528,9 +1528,10 @@ export class Dashboard {
 
   /** Renames a document, showing its new name at once; if saving fails, the lists fetched again put the old one back. */
   private async renameEntry(entry: LibraryEntry, name: string): Promise<void> {
+    const renamed = this.host.rename(entry, name);
     this.entries = this.entries.map((e) => (e.key === entry.key ? { ...e, name } : e));
     this.render();
-    await this.host.rename(entry, name);
+    await renamed;
   }
 
   private relocate(item: Dragged, to: string | null): Promise<boolean> {
@@ -1542,18 +1543,20 @@ export class Dashboard {
 
   private async relocateEntries(entries: LibraryEntry[], to: string | null): Promise<void> {
     // Shown in their new place at once; if saving fails, the lists fetched again put them back.
+    const moved = moveEntries(entries, to);
     this.entries = withMoved(this.entries, entries, to);
     this.render();
-    await moveEntries(entries, to);
+    await moved;
   }
 
   /** Renames and/or moves folders, and shows them so at once. */
   private async changeFolders(changes: { folder: Folder; name?: string; parentId?: string | null }[]): Promise<void> {
     if (!changes.length) return;
+    const updated = updateFolders(this.host.account() !== null, changes);
     const shown = changes.map(({ folder, ...change }) => ({ ...folder, ...change }));
     this.folders = this.folders.map((f) => shown.find((n) => n.id === f.id) ?? f);
     this.render();
-    const next = await updateFolders(this.host.account() !== null, changes);
+    const next = await updated;
     this.folders = this.folders.map((f) => next.find((n) => n.id === f.id) ?? f);
   }
 

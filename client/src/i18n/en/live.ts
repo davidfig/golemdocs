@@ -57,6 +57,7 @@ export const live = {
   'live.error.notSheet': "{source} has no sheet by that name.",
   'live.error.missing': "{source} isn’t in the vault.",
   'live.error.cycle': "{source} depends on this document, so it can’t be shown here.",
+  'live.error.encrypted': "This block shows part of an encrypted document. This document isn’t encrypted, so it can’t be shown here.",
   'live.error.unsupported': "{source} can’t be shown in a live block.",
   'live.error.script': "{source} could not run: {detail}",
   'live.error.notAllowed': "{source} is not allowed to read what it asked for: {detail}",

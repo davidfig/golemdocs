@@ -57,7 +57,7 @@ export interface World {
   /** Work the worker left running after a response (`waitUntil`); a test awaits it to see the end state. */
   background: Promise<unknown>[];
   /** What the fake rooms answer to /state. */
-  room: { maySave: boolean };
+  room: { maySave: boolean; handingOver?: string | null };
   restore(): void;
 }
 
@@ -96,14 +96,14 @@ export function world(options: { local?: boolean; singleDatabase?: boolean; back
     },
   };
   const roomCalls: World['roomCalls'] = [];
-  const room = { maySave: true };
+  const room: World['room'] = { maySave: true };
   const rooms: any = {
     idFromName: (name: string) => name,
     get: (doc: string) => ({
       async fetch(request: Request) {
         const path = new URL(request.url).pathname;
         roomCalls.push({ doc, path, url: request.url, headers: request.headers });
-        return path === '/state' ? Response.json({ maySave: room.maySave }) : (path === '/document' ? new Response('room') : new Response(null, { status: 204 }));
+        return path === '/state' ? Response.json(room) : (path === '/document' ? new Response('room') : new Response(null, { status: 204 }));
       },
     }),
   };
@@ -166,7 +166,7 @@ export function world(options: { local?: boolean; singleDatabase?: boolean; back
     room,
     call: (as, method, path, init = {}) =>
       worker.fetch(
-        new Request(`${ORIGIN}${path}`, { method, body: init.body, headers: { origin: ORIGIN, ...(init.type ? { 'content-type': init.type } : {}), ...init.headers } }),
+        new Request(`${ORIGIN}${path}`, { method, body: init.body, ...(init.body instanceof ReadableStream && { duplex: 'half' }), headers: { origin: ORIGIN, ...(init.type ? { 'content-type': init.type } : {}), ...init.headers } }),
         { ...env, DEV_USER: as ?? undefined },
         options.background ? { waitUntil: (work) => void background.push(work) } : undefined,
       ),

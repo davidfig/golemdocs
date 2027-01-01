@@ -6,11 +6,11 @@
 // kept for as long as any manifest, live or checkpointed, names them, which is what `chunksInUse` works out. When to checkpoint and what
 // to let go of is decided by the shared rules in `@golemdocs/ops` (versionPolicy.ts), the same ones the browser's own history uses.
 
-import { CLOUD_LIMITS, byteBudget, shouldCheckpoint, versionsToDrop, type VersionStamp } from '@golemdocs/ops';
+import { CLOUD_LIMITS, REFUSED_VERSION, byteBudget, shouldCheckpoint, versionsToDrop, type VersionStamp } from '@golemdocs/ops';
 import type { Env } from './cf.ts';
-import { deleteChunkList, isChunked, previousManifest, type Manifest } from './fileStore.ts';
+import { applyDelta, deleteChunkList, deltaSize, isChunked, previousManifest, sameAsDelta, type Manifest } from './fileStore.ts';
 import { DOCX, docxKey, historyKey, historyPrefix } from './keys.ts';
-import { perChunk } from './http.ts';
+import { HttpError, perChunk } from './http.ts';
 import { roomForHistory } from './storage.ts';
 import type { UserDb } from './userDb.ts';
 
@@ -47,7 +47,7 @@ export interface Live {
  */
 export const storedSize = (row: Pick<VersionRow, 'size' | 'chunked'>): number => (row.chunked ? Math.ceil(row.size / 10) : row.size);
 
-const stampOf = (row: VersionRow): VersionStamp => ({ at: row.version, size: storedSize(row), ...(row.name !== null ? { named: true } : {}) });
+const stampOf = (row: VersionRow): VersionStamp => ({ at: row.version, size: storedSize(row), ...(row.name !== null ? { named: true } : {}), ...(row.name === REFUSED_VERSION ? { refused: true } : {}) });
 
 const manifestHashes = (manifest: Manifest): string[] => manifest.chunks.map((c) => c.h);
 
@@ -144,6 +144,58 @@ export async function checkpoint(env: Env, ownerId: string, db: UserDb, live: Li
   } catch (error) {
     console.error('checkpoint failed', error);
     return false;
+  }
+}
+
+/** Whether the file kept at `key` is what a save (`body`, a whole file or a delta) would make it. One kept whole and one sent as chunks aren't compared. */
+async function sameFile(env: Env, key: string, body: ArrayBuffer, delta: boolean, maxBytes: number): Promise<boolean> {
+  if (delta) {
+    const manifest = await manifestAt(env, key);
+    return !!manifest && sameAsDelta(manifest, body, maxBytes);
+  }
+  const file = await env.FILES.get(key);
+  if (!file) return false;
+  if (isChunked(file)) {
+    await file.body.cancel().catch(() => {});
+    return false;
+  }
+  const now = new Uint8Array(await new Response(file.body).arrayBuffer());
+  return now.length === body.byteLength && new Uint8Array(body).every((byte, i) => byte === now[i]);
+}
+
+/**
+ * Keeps the contents of a save that was refused, from a page that won't send them again, as a version of their own beside those the
+ * document had. Named, as they were never the document: nothing else shows they are there, and they are not thinned out (but have a limit
+ * of their own: `REFUSED_VERSION`). One sent again as it was is kept once. Never the reason a request fails.
+ */
+export async function keepRefused(env: Env, ownerId: string, db: UserDb, live: Live, body: ArrayBuffer, delta: boolean, maxBytes: number): Promise<void> {
+  try {
+    const size = delta ? deltaSize(body, maxBytes) : body.byteLength;
+    if (size === live.size && (await sameFile(env, live.r2_key, body, delta, maxBytes))) return;
+    const last = await db.first<VersionRow>('SELECT * FROM versions WHERE doc_id = ? AND name = ? ORDER BY version DESC LIMIT 1', [live.id, REFUSED_VERSION]);
+    if (last && last.size === size && (await sameFile(env, historyKey(ownerId, live.id, last.version), body, delta, maxBytes))) return;
+    // (The rules take a version this late for one of the file as it is, and would not keep that when it is next replaced.)
+    await checkpoint(env, ownerId, db, live, { force: true });
+    if (!(await roomForHistory(env, ownerId, db, storedSize({ size, chunked: delta ? 1 : 0 })))) return;
+    // The time says which version it is, so it must be nobody else's: its row first, then its bytes.
+    let version = Date.now() - 1;
+    for (; ; version--) {
+      if (version === live.updated_at) continue;
+      const mine = await db.run<{ version: number }>('INSERT OR IGNORE INTO versions (doc_id, version, size, name, chunked, sealed, pinned) VALUES (?, ?, ?, ?, ?, 0, 0) RETURNING version', [live.id, version, size, REFUSED_VERSION, delta ? 1 : 0]);
+      if (mine.length) break;
+    }
+    const key = historyKey(ownerId, live.id, version);
+    try {
+      if (delta) await applyDelta(env, ownerId, live.id, key, body, await previousManifest(env, live.r2_key), { maxBytes });
+      else await env.FILES.put(key, body, { httpMetadata: { contentType: DOCX } });
+    } catch (error) {
+      await db.run('DELETE FROM versions WHERE doc_id = ? AND version = ?', [live.id, version]);
+      throw error;
+    }
+  } catch (error) {
+    // (The page is to send every chunk.)
+    if (error instanceof HttpError && error.code === 'missing-chunks') throw error;
+    console.error('keeping a refused save failed', error);
   }
 }
 

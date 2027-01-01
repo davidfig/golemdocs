@@ -43,7 +43,7 @@ const welcome = (over: Partial<Extract<MultiplayerServerMessage, { type: 'welcom
 });
 const txs = (epoch: number, version = 0): MultiplayerServerMessage => ({ type: 'transactions', epoch, version, transactions: [] });
 
-function setup(timing = { joinMs: 100, handoffMs: 100, reconnectMs: [5, 5] }) {
+function setup(timing: { joinMs: number; sharedMs?: number; handoffMs: number; reconnectMs: number[] } = { joinMs: 100, handoffMs: 100, reconnectMs: [5, 5] }, upload = async (): Promise<void> => {}) {
   const sockets: FakeSocket[] = [];
   const log: string[] = [];
   const states: RoomState[] = [];
@@ -87,7 +87,7 @@ function setup(timing = { joinMs: 100, handoffMs: 100, reconnectMs: [5, 5] }) {
       return s;
     },
     fetchDocument: async () => ({ bytes: new Uint8Array([9]), epoch: 3, version: 5 }),
-    upload: async (b) => void uploads.push(b),
+    upload: (b) => (uploads.push(b), upload()),
     timing,
   });
   return {
@@ -121,7 +121,7 @@ test('joining says hello with who we are; alone, we open our own copy', async ()
   const t = setup();
   const start = await t.join();
   assert.deepEqual(start, { kind: 'own' });
-  assert.deepEqual(t.socket.sent[0], { type: 'hello', client: 'me', name: 'Me', color: 7 });
+  assert.deepEqual(t.socket.sent[0], { type: 'hello', client: 'me', name: 'Me', color: 7, joins: true });
   assert.equal(t.client.state.mode, 'solo');
   assert.equal(t.client.state.role, 'editor');
   assert.deepEqual(t.client.state.people, [{ client: 'me', name: 'me', picture: null, color: 1 }]);
@@ -310,7 +310,7 @@ test('when the room winds down we say we are quiet only once everything we sent 
 test('when the others leave, the host stops sending and we save to the cloud again', async () => {
   const t = setup();
   t.client.ready(await t.join(welcome({ mode: 'shared', people: [person('me'), person('ann')] })));
-  t.socket.deliver({ type: 'solo', epoch: 4 });
+  t.socket.deliver({ type: 'solo', epoch: 4, updatedAt: 77 });
   assert.deepEqual(t.log, ['connect@5', 'disconnect']);
   assert.equal(t.client.state.mode, 'solo');
   t.socket.deliver(txs(4));
@@ -480,18 +480,82 @@ test('our socket let go of by the room as a ghost (we connected again elsewhere)
   assert.equal(t.client.canEdit, true);
 });
 
-test('alone while handing the document over, a lost room is not let go of (the room may have it)', async () => {
+test('the connection lost while handing the document over: typing goes on at once, and the room is let go of as when alone', async () => {
   const t = setup({ joinMs: 100, handoffMs: 200, reconnectMs: [5] });
   t.client.ready(await t.join());
   (t.client as any).o.upload = () => new Promise(() => {}); // the upload never finishes
   t.socket.deliver({ type: 'handoff', epoch: 2 });
   assert.equal(t.client.handingOver, true);
   t.socket.drop(1006);
+  await t.frozen;
+  assert.equal(t.client.handingOver, false);
   await tick(10);
   t.socket.drop(1006);
   await tick(10);
-  assert.ok(!t.log.includes('lost'));
-  assert.equal(t.client.state.mode, 'offline');
+  assert.ok(t.log.includes('lost'), 'the page saves it as if it had no room, and joins again');
+  assert.notEqual(t.client.state.mode, 'offline');
+});
+
+/** Asked for the document by the room, its upload hanging until `finish`. */
+async function handing(timing?: Parameters<typeof setup>[0]) {
+  const t = setup(timing ?? { joinMs: 100, handoffMs: 200, reconnectMs: [5, 5] });
+  t.client.ready(await t.join());
+  let finish!: () => void;
+  (t.client as any).o.upload = () => new Promise<void>((resolve) => (finish = resolve));
+  t.socket.deliver({ type: 'people', people: [person('me'), person('ann')] });
+  t.socket.deliver({ type: 'handoff', epoch: 1 });
+  await tick(5);
+  return { ...t, get socket() { return t.sockets.at(-1)!; }, finish: () => finish() };
+}
+
+test('a hand-over not done in time: what the others share is never taken for our document', async () => {
+  // The room tells of it as soon as we are back, or as it is handed the document by the other.
+  for (const mode of ['solo', 'handoff', 'shared'] as const) {
+    const t = await handing();
+    t.socket.drop(ROOM_CLOSE.handoffFailed);
+    await tick(20);
+    const back = t.socket;
+    back.onopen?.();
+    back.deliver(welcome({ epoch: 2, mode, people: [person('me'), person('ann')] }));
+    t.finish(); // the upload is done after all
+    await tick(5);
+    back.deliver({ type: 'shared', epoch: 2 });
+    assert.ok(!t.log.some((l) => l.startsWith('connect')), `never attached (${mode})`);
+    assert.deepEqual(t.log.filter((l) => l === 'lost'), ['lost'], 'the page joins again, to be given the room’s document');
+    assert.equal(t.sockets.flatMap((s) => s.of('flushed')).length, 0);
+    assert.equal(back.closed, 1000);
+    assert.notEqual(t.client.state.mode, 'offline');
+  }
+});
+
+test('shared before we said our document is there (or long after): we are not its starting point', async () => {
+  const t = await handing();
+  t.socket.deliver({ type: 'shared', epoch: 1 });
+  assert.ok(!t.log.some((l) => l.startsWith('connect')));
+  assert.ok(t.log.includes('lost'));
+  // Said, but the room took so long that editing went on here.
+  const late = await handing({ joinMs: 100, handoffMs: 10, reconnectMs: [] });
+  late.finish();
+  await late.frozen;
+  await tick(20);
+  late.socket.deliver({ type: 'shared', epoch: 1 });
+  assert.ok(!late.log.some((l) => l.startsWith('connect')));
+  assert.ok(late.log.includes('lost'));
+});
+
+test('someone who may only look goes on from the document they have when others share it', async () => {
+  const t = setup();
+  t.client.ready(await t.join(welcome({ role: 'viewer' })));
+  t.socket.deliver({ type: 'shared', epoch: 1 });
+  assert.ok(t.log.includes('connect@0'));
+});
+
+test('waiting for someone else’s document takes as long as they are given for it', async () => {
+  const u = setup({ joinMs: 20, sharedMs: 200, handoffMs: 20, reconnectMs: [] });
+  const waiting = u.join(welcome({ people: [person('me'), person('ann')] }));
+  await tick(60);
+  u.socket.deliver({ type: 'shared', epoch: 3 });
+  assert.equal((await waiting).kind, 'room');
 });
 
 test('leaving closes the socket and does not reconnect', async () => {
@@ -632,4 +696,23 @@ test('catching up, a lost room is not let go of (what is open is older than the 
     t.socket.drop(1006);
   }
   assert.ok(!t.log.includes('lost'));
+});
+
+test('a room that waits is told every few seconds that the document is on its way, until it is there; one that doesn’t say so is not', async (c) => {
+  c.mock.timers.enable({ apis: ['setInterval'] });
+  for (const waits of [true, false]) {
+    let there!: () => void;
+    const t = setup(undefined, () => new Promise<void>((resolve) => (there = resolve)));
+    t.client.ready(await t.join(welcome({ people: [person('me')] })));
+    t.socket.deliver({ type: 'handoff', epoch: 0, ...(waits && { waits }) });
+    await tick();
+    c.mock.timers.tick(11_000);
+    assert.equal(t.socket.of('handing').length, waits ? 2 : 0);
+    there();
+    await tick();
+    c.mock.timers.tick(11_000);
+    assert.equal(t.socket.of('handing').length, waits ? 2 : 0);
+    assert.equal(t.socket.of('flushed').length, 1);
+    t.client.leave();
+  }
 });

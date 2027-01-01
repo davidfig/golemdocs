@@ -199,3 +199,26 @@ test('one document’s live sources come from its own index, made if needed, wit
   assert.equal(othersRead, 1);
   assert.equal(store.puts, 3);
 });
+
+test('documents whose live blocks the index can’t tell of are listed as such, and once read are not', async () => {
+  const lib = new SearchLibrary(memoryStore(), indexFromBytes);
+  const big = doc('big', 'Big.md', 'words', 'l:1', { size: 7_000_000 });
+  const failing = doc('bad', 'Bad.md', 'words', 'l:1', { bytes: () => Promise.reject(new Error('offline')) });
+  const docs = [doc('a', 'Note.md', 'words'), big, failing, doc('film', 'Film.mp4', '', 'l:1', { size: 9_000_000 })];
+  const keys = async (list = docs) => (await lib.unlistedLive(list)).map((d) => d.key);
+  assert.deepEqual(await keys(), ['a', 'big', 'bad'], 'none is made yet');
+  const error = console.error;
+  console.error = () => {};
+  await lib.sync(docs);
+  console.error = error;
+  assert.deepEqual(await keys(), ['big', 'bad']);
+  await lib.learnLive(big, ['Secret.md']);
+  await lib.learnLive(failing, []);
+  assert.deepEqual(await keys(), ['bad']);
+  assert.deepEqual((await lib.links(docs, true)).get('big'), ['Secret.md']);
+  assert.deepEqual(await keys([{ ...big, stamp: 'l:2' }]), ['big'], 'changed since');
+  // Only what can hold one is to be read, however little is known of the rest.
+  const named = (name: string) => doc(name, name, 'words', 'l:1', { size: 9_000_000 });
+  const can = ['Book.docx', 'Old.odt', 'Page.html', 'Sheet.xlsx', 'Form.pdf', 'Map.svg', 'Notes', 'Plan v1.2', 'Notes for J.Smith', 'Data.csv', 'Data.tsv'];
+  assert.deepEqual(await keys([...can, 'Photo.png', 'Photo.HEIC', 'Song.mp3', 'Deck.pptx', 'Files.zip', 'Disk.dmg', 'Budget.ods', 'Layers.psd'].map(named)), can);
+});

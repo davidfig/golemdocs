@@ -34,6 +34,15 @@ export async function inGoodTime<T>(work: Promise<T>, name: string, size: number
 }
 
 /**
+ * A copy without what its live blocks hold of encrypted documents (null: as it is), the account's list asked for first when it shows any
+ * and more may be encrypted than is known. All of it is one piece of work, for `inGoodTime`: any step may be stuck, the search index too.
+ */
+export async function blocksCleaned(steps: { mayShow(): Promise<boolean>; listed(): Promise<void>; clean(): Promise<Uint8Array | null> }): Promise<Uint8Array | null> {
+  if (await steps.mayShow()) await steps.listed();
+  return steps.clean();
+}
+
+/**
  * What `clean` makes of a copy to be sent (null: it goes as it is). When it fails, the copy goes as it is only if nothing is encrypted, by an account
  * list just asked for (`listed`, which throws when it can't be had): there is nothing to hide then. Otherwise it throws `Unsendable`.
  */

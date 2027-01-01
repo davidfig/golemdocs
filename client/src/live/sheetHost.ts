@@ -19,10 +19,12 @@ import { writeWorkbook } from '../sheet/xlsx/write.ts';
 import { liveTagText } from './liveMarks.ts';
 import { formulaOf, sheetLiveRanges } from './sheetRanges.ts';
 import type { SheetLive } from './sheetRanges.ts';
-import { externalCellsRead, externalTitle, refreshExternal } from '../sheet/externals.ts';
+import { externalCellsRead, externalTitle, refreshExternal, withholdExternal } from '../sheet/externals.ts';
+import { WITHHELD, WITHHELD_STAMP } from './result.ts';
 import type { LiveNumber, LiveResult } from './result.ts';
 import { resultOf, stampOf } from './sources.ts';
 import type { SourceLookup } from './sources.ts';
+import { staysWhenSent } from './hiddenTitles.ts';
 import type { UpdateReport } from './update.ts';
 
 /** A shown number as the number it is ("2,100", "-3.5"), or null when the text is not just a number (a percentage or a
@@ -108,6 +110,18 @@ function fill(book: Workbook, sheet: Worksheet, old: CellRange, next: CellRange,
   sheet.dirty.cells = true;
 }
 
+/** The text in a live range's cells (its sheet loaded). */
+function heldIn(book: Workbook, live: SheetLive): string[] {
+  const sheet = book.sheets[live.sheet];
+  if (!sheet || !isWorksheet(sheet)) return [];
+  const out: string[] = [];
+  for (let c = live.range.c0; c <= live.range.c1; c++) {
+    const column = sheet.grid.columns[c];
+    if (column) for (let r = live.range.r0; r <= live.range.r1; r++) if (column.kind(r) === Kind.String) out.push(book.strings.get(column.value(r)));
+  }
+  return out;
+}
+
 /** Brings a workbook's live ranges up to date, in place; what happened to each. */
 export async function updateSheetLive(book: Workbook, lookup: SourceLookup, options: LiveOptions = {}): Promise<UpdateReport> {
   const report: UpdateReport = { updated: 0, problems: [] };
@@ -119,9 +133,21 @@ export async function updateSheetLive(book: Workbook, lookup: SourceLookup, opti
       report.problems.push({ source: live.tag.source, code: 'foreign' });
       continue;
     }
+    if (options.sending) await loadSheet(book, live.sheet);
+    if (staysWhenSent(live.tag.source, () => heldIn(book, live), options.sending)) continue;
     const result = await resultOf(live.tag.source, lookup, files);
     if (result.kind === 'error') {
       report.problems.push({ source: live.tag.source, code: result.code, ...(result.detail !== undefined && { detail: result.detail }) });
+      const held = book.sheets[live.sheet];
+      // What it filled from a document encrypted since goes, from every cell. (Never filled, its cell is the person's.)
+      if (result.code !== 'encrypted' || !live.tag.stamp || live.tag.stamp === WITHHELD_STAMP || !held || !isWorksheet(held)) continue;
+      await loadSheet(book, live.sheet);
+      const { r0, c0, r1, c1 } = live.range;
+      fill(book, held, live.range, live.range, Array.from({ length: r1 - r0 + 1 }, () => Array<string>(c1 - c0 + 1).fill(WITHHELD)));
+      live.name.attrs = { ...live.name.attrs, comment: liveTagText({ source: live.tag.source, stamp: WITHHELD_STAMP, by: own.by }) };
+      book.dirty = true;
+      report.updated++;
+      report.withheld = (report.withheld ?? 0) + 1;
       continue;
     }
     const cells = cellsOf(result);
@@ -146,6 +172,7 @@ export async function updateSheetLive(book: Workbook, lookup: SourceLookup, opti
     live.name.attrs = { ...live.name.attrs, comment: liveTagText({ source: live.tag.source, stamp, by: own.by }) };
     book.dirty = true;
     report.updated++;
+    if (options.sending) report.withheld = (report.withheld ?? 0) + 1;
   }
   return report;
 }
@@ -162,8 +189,13 @@ export async function refreshExternals(book: Workbook, lookup: SourceLookup): Pr
   for (const ext of book.externals) {
     const title = externalTitle(ext.target);
     const found = await lookup(title).catch(() => null);
-    if (!found || found.cycle) {
-      report.problems.push({ source: title, code: found?.cycle ? 'cycle' : 'missing', detail: title });
+    if (!found || found.cycle || found.encrypted) {
+      report.problems.push({ source: title, code: found?.encrypted ? 'encrypted' : found?.cycle ? 'cycle' : 'missing', detail: title });
+      if (found?.encrypted && withholdExternal(ext, read.get(ext))) {
+        book.dirty = true;
+        report.updated++;
+        report.withheld = (report.withheld ?? 0) + 1;
+      }
       continue;
     }
     let source: Workbook;
@@ -198,6 +230,7 @@ export async function updateStoredSheet(bytes: Uint8Array, lookup: SourceLookup,
   const report = await updateSheetLive(book, lookup, options);
   const linked = await refreshExternals(book, lookup);
   report.updated += linked.updated;
+  if (linked.withheld) report.withheld = (report.withheld ?? 0) + linked.withheld;
   report.problems.push(...linked.problems);
   if (!report.updated) return { bytes: null, report };
   // Formulas that read the filled cells are worked out again, so what shows the workbook in turn sees their new values.

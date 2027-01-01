@@ -58,6 +58,7 @@ export const live: Partial<Messages> = {
   'live.error.notSheet': "В {source} нет листа с таким именем.",
   'live.error.missing': "{source} нет в хранилище.",
   'live.error.cycle': "{source} зависит от этого документа, поэтому его нельзя показать здесь.",
+  'live.error.encrypted': "Этот блок показывает часть зашифрованного документа. Этот документ не зашифрован, поэтому показать её здесь нельзя.",
   'live.error.unsupported': "{source} нельзя показать в динамическом блоке.",
   'live.error.script': "Не удалось выполнить {source}: {detail}",
   'live.error.notAllowed': "{source} не может читать то, что запросил: {detail}",

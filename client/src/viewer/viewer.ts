@@ -600,6 +600,7 @@ export function mount(el: HTMLElement, options: ViewerOptions): Viewer {
     roomSaved() {},
     roomRelease() {},
     roomFlush() {},
+    giveToRoom: async () => {},
     remoteEdit() {},
     pointers() {},
     shapes() {},

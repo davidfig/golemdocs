@@ -1,6 +1,7 @@
 // A document's history as the app shows it: the versions kept in this browser (storage/local.ts) and, for a document in the account, those the
 // account kept (cloud.ts), as one list. Restoring never overwrites anything: it makes a new document, so nothing is ever lost by looking back.
 
+import { REFUSED_VERSION } from '@golemdocs/ops';
 import { CloudError, deleteCloudVersion, listCloudVersions, nameCloudVersion, restoreCloudVersion, saveCloudVersion, type CloudDocument } from './cloud.ts';
 import { knowVersionKey, openSealedName } from './encryption/session.ts';
 import { getLocale, t } from './i18n/index.ts';
@@ -64,6 +65,7 @@ export async function loadHistory(target: HistoryTarget, deps: HistoryDeps = rea
 /** A version's name as it shows: a sealed one opened, or "Encrypted name" while its key isn't entered (docs/encrypted-folders.md). */
 async function shownVersionName(name: string | null): Promise<{ name: string | null; locked?: true }> {
   if (name === null) return { name };
+  if (name === REFUSED_VERSION) return { name: t('app.versionNotSaved') };
   return openSealedName(name).then(
     (opened) => ({ name: opened }),
     () => ({ name: t('encryption.lockedName'), locked: true as const }),

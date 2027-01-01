@@ -306,7 +306,54 @@ vault folder… in its menu, in the desktop app only, while it has a vault folde
     itself: until then a note open there shows it. A note that isn't open keeps what its file and thumbnail held until it is next opened.
     The earlier versions of a note that was never encrypted, here and in the account, keep it too, and undo steps kept on this device ([undo-history.md](undo-history.md)) may.
   - Following the link of an embed that isn't found while locked asks for the key first (`openDocumentLink`). Any other link offers to make the document.
-  - Live blocks don't follow this: one in an ordinary document still shows what its encrypted source has.
+  - **Someone else's note** shared with the person takes nothing from their own documents, encrypted or not: the text would go to its owner with the next
+    edit. The page opens it as `theirs` (`protocol.ts`), so its embeds aren't looked up (`showEmbeds`): what its owner's file shows stays, any other is a
+    link, and nothing of it is hidden for what the person has encrypted. `EmbedAccess.ask` answers nothing for one either, live links pasted in it included.
+- **Live blocks** ([live-blocks.md](live-blocks.md)). A block's result is content of its document too, so one in a document that isn't encrypted takes nothing
+  from an encrypted one, locked or unlocked, open or closed: no part, value, picture, PDF, name in a list, or formula's value from another workbook. A block in an
+  encrypted document may show either kind.
+  - The keeper refuses (`lookup`, `live/keeper.ts`): an encrypted source is handed out only as `encrypted`, without its name or bytes. The block's problem is
+    `live.error.encrypted`, which doesn't name it. A folder's list, count or timeline leaves encrypted notes out; a script reads folders without them, and
+    has no result when it asks for one of them (`RunOptions.encrypted`).
+  - What the block held goes at that update: `…` takes its place, with the stamp `withheld`, so it is written once and filled again after decryption
+    (a picture in a drawing or a PDF keeps its box, a workbook's cells and formula values from another workbook become `…` and `#REF!`).
+  - **When something is newly encrypted**, here or on another device, `TakeOut` (`encryption/takeOut.ts`, told of every listing by the library subscriber in
+    `main.ts`) has it taken out once on each device: `LiveKeeper.hide` updates every ordinary document that shows it, directly or through others, each after
+    those it shows, and deletes their thumbnails here and in the account first (a new one is sent once the document is next opened). What couldn't be done (offline, a document being typed in) is tried again,
+    and at the next start. What was done is remembered (hashes of ids, `golem.encrypted` in browser storage, for one account and deleted at sign-out), so listing, locking and unlocking ask for nothing.
+    Signing out or changing account ends it (`TakeOut.end`, `still`): nothing more is read or written for the account before. A document others are editing together
+    can't be written meanwhile (the server refuses), so it is tried again for as long as they do, up to half an hour apart.
+  - **Someone a note is shared with** who has it open alone keeps what is on screen there, and each save there sends the whole document, so the text goes back into the account. The owner's app
+    takes it out again as it hears of that save (`LiveKeeper.savedByOthers`, for documents the account lists as last saved by someone else), and keeps what they wrote. While they go on typing,
+    each save puts it back moments later, so it is in the account most of that time; it is gone for good once they stop and one of the owner's devices has seen the last save. While no device of the owner's is open, it stays until one is.
+  - **Not knowing never counts as nothing to take out.** Documents the search index can't tell about (over 6 MB, or their index is missing, failed or out of
+    date: `SearchLibrary.unlistedLive`) are read themselves, if their name is of a kind that can hold a live block (`live/hosts.ts`, a list of what can't: pictures, sound, slides, archives and the like; an ending that isn't known, as in “Notes for J.Smith”, counts as one that can).
+    They are read one after another, after the documents the index knows of and without holding anything else up, each once for each version of it on a device.
+    So a device's first look downloads every such text document, workbook, drawing and PDF over 6 MB once, if anything is encrypted. One that can't be read as what it is (a damaged file)
+    holds up no other: it is read at most three times, and again at the next start; its own text isn't sent meanwhile. A document saved a moment ago is looked at like any other. A list of the folder something was
+    moved out of is looked at for its name.
+  - **A block that names it by where it was** (`Work/Secret.md`, once it was dragged into an encrypted folder: it is encrypted first, then moved) is known to mean it
+    by `TakeOut.named`, which keeps the names and places (hashes) a document had, locked or unlocked. A block naming a folder no such document was in means another, which is gone, and keeps its text.
+    Links and blocks follow a move as always (`linkRename.ts`), but an encrypted folder's name is never written in a readable document: a link there becomes the plain name if that finds the document,
+    else it stays as it was. Nor is an encrypted document's new name: renamed, links to it in readable documents stay as they were. (Links *in* encrypted documents follow no move or rename: they aren't in the search index,
+    which is how a document's links are known.) What is to be taken out just
+    after a move waits for the links to be written, 20 seconds at most (`blocks` in `main.ts`).
+  - Copies on their way to the account go through `readableCopies.toSend`, as for embeds: `LiveKeeper.withoutEncrypted` takes out what their blocks hold, by looking at the
+    bytes being sent, a new file from the vault too. Nothing else in them is brought up to date (`LiveOptions.sending`), and only something taken out blanks the
+    thumbnail. So does an ordinary document read as a source, which may not have been updated yet.
+  - **While the source is locked** its name isn't shown, but a title this device knew it by is still recognized (`TakeOut.named`: hashes, of titles ordinary
+    documents name across loads, of every other only while the page is open), so the text is taken out there too. A title that says a folder (`/Old trips/Secret.md`) is of that document only
+    if it was known there: another document of the name, gone from there, isn't it. A title it never knew is treated as one whose document was deleted: the block
+    keeps its last result, a pasted one too, until a device that knows better sees it, since that text may be all there is of it. A live PDF copy made before its document was encrypted stays as it was. Earlier versions keep what they had.
+  - **Pages.** What an ordinary page shows by an embed, a formula or a script's result is made for it as for an ordinary document: nothing of an encrypted one, directly or through a note
+    that shows or embeds it (`produce` with `ordinary`, `readFor`). A script on it that reads an encrypted document by name still can, on the owner's own screen, and then nothing is kept for readers.
+    When something is newly encrypted, the results kept for readers of each page that showed it are deleted (`clearPageResults`), through any mix of live blocks and plain embeds between them
+    (`LiveKeeper.embedsLeadTo` reads the notes, since the index doesn't list embeds), and a page that is open is shown again and kept as it is then. Results made before the encryption
+    are looked at the same way before they are sent (`TakeOut.turn`), and never sent if a note can't be read. What a page without scripts shows is told from its source in the search index
+    (`addressesIn`, `pages/trust.ts`); only one with scripts costs a request, once for each time something is newly encrypted.
+  - **What isn't covered.** Ordinary documents that show each other in a circle with an encrypted one among them keep “…” in those blocks, even for the ordinary parts, until the circle is broken or the document is
+    decrypted: none can be made clean before the others are. A closed note that *embeds* the document (not a live block) keeps its text in its file until it is opened (*Embeds*, above), and so does a Word or other document
+    showing that note live.
 - **What can't be told yet** (`untold`, `present.ts`): with no list kept from before, a copy that came from the account shows a neutral name until the
   account answers (and isn't offered to be renamed). If the account is out of reach, or hasn't answered in 10 seconds (`ASKING_MS`, `libraryStore.ts`), it shows as locked, but only for someone known here to encrypt anything; anyone else sees
   their documents. A document encrypted elsewhere since the list this browser last saw can't be known until the next list.

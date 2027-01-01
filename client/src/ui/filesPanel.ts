@@ -1044,9 +1044,10 @@ export class FilesPanel {
     await this.run(async () => {
       const entries = moving.flatMap((i) => (i.kind === 'doc' ? [i.entry] : []));
       if (entries.length) {
+        const moved = moveEntries(entries, to);
         this.entries = withMoved(this.entries, entries, to);
         this.render();
-        await moveEntries(entries, to);
+        await moved;
       }
       for (const item of moving) if (item.kind === 'folder') await this.changeFolder(item.folder, { parentId: to });
       if (to !== null) this.toggleFolder(to, true);
@@ -1107,8 +1108,9 @@ export class FilesPanel {
     if (!name) return null;
     return async () => {
       // Shown under its new name at once; if saving fails, the list fetched again puts the old one back.
+      const renamed = this.host.rename(entry, name);
       this.entries = this.entries.map((e) => (e.key === entry.key ? { ...e, name } : e));
-      await this.host.rename(entry, name);
+      await renamed;
     };
   }
 
@@ -1243,9 +1245,10 @@ export class FilesPanel {
   }
 
   private async changeFolder(folder: Folder, change: { name?: string; parentId?: string | null }): Promise<void> {
+    const updated = updateFolder(this.host.account() !== null, folder, change);
     this.folders = this.folders.map((f) => (f.id === folder.id ? { ...f, ...change } : f));
     this.render();
-    const next = await updateFolder(this.host.account() !== null, folder, change);
+    const next = await updated;
     this.folders = this.folders.map((f) => (f.id === next.id ? next : f));
   }
 
@@ -1256,9 +1259,10 @@ export class FilesPanel {
       this.run(async () => {
         if (item.kind === 'folder') await this.changeFolder(item.folder, { parentId: to });
         else {
+          const moved = moveEntries([item.entry], to);
           this.entries = withMoved(this.entries, [item.entry], to);
           this.render();
-          await moveEntries([item.entry], to);
+          await moved;
         }
         if (to !== null) this.toggleFolder(to, true);
       }),

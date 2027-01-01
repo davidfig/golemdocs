@@ -29,12 +29,12 @@ export interface VaultFile {
 
 /** The vault as scripts see it, from the app (or a folder on disk, for the command line). */
 export interface ScriptVault {
-  /** The documents in a folder and its subfolders ('' for the whole vault); null when there is no such folder. */
-  list(folder: string): Promise<VaultFile[] | null>;
-  /** The document at a path, or null. */
-  file(path: string): Promise<VaultFile | null>;
-  /** What a live block of this address shows (a range of a sheet, another script's result). */
-  produce(address: string): Promise<LiveResult>;
+  /** The documents in a folder and its subfolders ('' for the whole vault), without those to `skip`; null when there is no such folder. */
+  list(folder: string, skip?: (path: string) => boolean): Promise<VaultFile[] | null>;
+  /** The document at a path, or null. `ordinary`: for a document that isn't encrypted, so without what it holds of one that is. */
+  file(path: string, ordinary?: boolean): Promise<VaultFile | null>;
+  /** What a live block of this address shows (a range of a sheet, another script's result), in a document that isn't encrypted when `ordinary`. */
+  produce(address: string, ordinary?: boolean): Promise<LiveResult>;
   /** Fetches from a site (an action that asked for it); missing where scripts can't use the network. */
   fetch?(url: string, init: ScriptFetch): Promise<ScriptResponse>;
 }

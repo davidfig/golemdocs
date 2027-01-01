@@ -78,6 +78,23 @@ test('a save says which version it was made from, and a conflicted copy goes bes
   sent.length = 0;
   await cloud.replace('d1', new Uint8Array([3]), 10);
   assert.deepEqual(await cloud.createCopy('d1', new Uint8Array([4])), { id: 'd2', name: 'Notes (conflicted copy).md', updatedAt: 20 });
-  assert.deepEqual(sent, ['PUT /api/documents/d1?base=10', 'POST /api/documents?name=Notes (conflicted copy).md']);
+  assert.deepEqual(sent, ['PUT /api/documents/d1?base=10&waits=1', 'POST /api/documents?name=Notes (conflicted copy).md']);
   assert.equal(cloud.sealed!('d1'), false);
+});
+
+test('a new file from the vault is looked at itself before it is sent, from where it will be', async () => {
+  const { readableCopies } = await import('../src/library.ts');
+  const before = readableCopies.toSend;
+  const asked: unknown[] = [];
+  readableCopies.toSend = async (note) => (asked.push(note), null);
+  try {
+    folderList = [{ id: 'work', name: 'Work', parentId: null, createdAt: 1, updatedAt: 1 }];
+    const cloud = accountCloud();
+    await cloud.list();
+    await cloud.create(['Work'], 'New.md', new Uint8Array([4]));
+    assert.deepEqual(asked, [{ name: 'New.md', folderId: 'work' }]);
+  } finally {
+    readableCopies.toSend = before;
+    folderList = [];
+  }
 });

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CloudError } from '../src/cloud.ts';
-import { cleanedToSend, DamagedFile, inGoodTime, Unsendable } from '../src/encryption/cleaning.ts';
+import { blocksCleaned, cleanedToSend, DamagedFile, inGoodTime, Unsendable } from '../src/encryption/cleaning.ts';
 import { UploadQueue, type UploadHost } from '../src/uploadQueue.ts';
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -43,6 +43,51 @@ test('a scheduled upload goes once editing pauses, once however often it was sav
   await q.flush();
   assert.deepEqual(sent, ['a', 'b']);
   assert.equal(most, 1);
+});
+
+test('refused because its room is being handed the document, or saves it, an upload is tried again: the room may not have what it has', async () => {
+  const realTimeout = globalThis.setTimeout;
+  for (const code of ['handoff', undefined]) {
+    const waits: number[] = [];
+    let refuse = 3;
+    const { q, sent } = queue(async () => {
+      if (refuse-- > 0) throw new CloudError(423, 'wait', code);
+    });
+    globalThis.setTimeout = ((go: () => void, ms = 0) => {
+      if (ms >= 1000) waits.push(ms);
+      return realTimeout(go, ms >= 1000 ? 5 : ms);
+    }) as typeof setTimeout;
+    try {
+      q.add('a');
+      await q.flush();
+      await new Promise((resolve) => realTimeout(resolve, 60));
+    } finally {
+      globalThis.setTimeout = realTimeout;
+    }
+    assert.deepEqual(sent, ['a', 'a', 'a', 'a']);
+    assert.deepEqual(waits, code ? [3000, 6000, 12_000] : [15_000, 15_000, 15_000], 'shared, it is steady: they may be done at any time');
+  }
+});
+
+test('shared for long, an upload is tried less and less often, without a sudden long wait', async () => {
+  const realTimeout = globalThis.setTimeout;
+  const waits: number[] = [];
+  let refuse = 15;
+  const { q } = queue(async () => {
+    if (refuse-- > 0) throw new CloudError(423, 'wait');
+  });
+  globalThis.setTimeout = ((go: () => void, ms = 0) => {
+    if (ms >= 1000) waits.push(ms / 1000);
+    return realTimeout(go, ms >= 1000 ? 1 : ms);
+  }) as typeof setTimeout;
+  try {
+    q.add('a');
+    await q.flush();
+    for (let i = 0; i < 500 && (waits.length < 15 || refuse >= 0); i++) await new Promise((resolve) => realTimeout(resolve, 10));
+  } finally {
+    globalThis.setTimeout = realTimeout;
+  }
+  assert.deepEqual(waits, [...Array(8).fill(15), 30, 60, 120, 240, 480, 960, 960]);
 });
 
 test('unreachable, a copy stays queued, the queue says it is offline, and asks to try again later', async () => {
@@ -198,4 +243,14 @@ test('what can’t be cleaned is sent as it is only when nothing is encrypted by
     await assert.rejects(cleanedToSend(fails(error), () => known, async () => void (known = true)), kept, 'the list says something is');
     await assert.rejects(cleanedToSend(fails(error), () => false, fails(new TypeError('offline'))), TypeError);
   }
+});
+
+test('a search index that never answers fails the one copy that waits for it, and keeps no other waiting', async () => {
+  let slow = 0;
+  const stuck = blocksCleaned({ mayShow: () => new Promise(() => {}), listed: async () => {}, clean: async () => null });
+  await assert.rejects(inGoodTime(stuck, 'Note.md', 1, () => slow++, { asideMs: 1, timeoutMs: 20 }), /Note\.md/);
+  assert.equal(slow, 1);
+  const steps: string[] = [];
+  await blocksCleaned({ mayShow: async () => true, listed: async () => void steps.push('listed'), clean: async () => (steps.push('cleaned'), null) });
+  assert.deepEqual(steps, ['listed', 'cleaned']);
 });

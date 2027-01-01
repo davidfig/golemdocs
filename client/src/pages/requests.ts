@@ -14,7 +14,10 @@ import type { PageTrust } from './compose.ts';
 import { resultHtml } from './embedHtml.ts';
 
 export interface PageRequestDeps {
+  /** What it reads: ordinary documents as an ordinary page may have them. */
   vault: ScriptVault;
+  /** The documents as they are, to be changed. */
+  editing: Pick<ScriptVault, 'file'>;
   /** What an embed's address shows, found as a live block in the page would find it, and the vault paths that read. */
   embed(address: string): Promise<{ result: LiveResult; paths: string[] }>;
   /** Stores an edited document (made, with its folders, when it is new). */
@@ -84,7 +87,7 @@ export class PageRequests {
       case 'edit': {
         if (this.page.trust !== 'own') throw new Error(t('pages.error.foreignEdit', { name: this.page.name }));
         const edit: ScriptEdit = { path: arg, ops: editOps(args[1]), create: args[2] === true };
-        const files = await editedFiles([edit], this.meta, this.deps.vault);
+        const files = await editedFiles([edit], this.meta, this.deps.editing);
         for (const file of files) await this.deps.store(file);
         if (files.length) this.deps.logged(files);
         return files.length;

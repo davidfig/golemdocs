@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import { composePage, embedAddresses, fillEmbeds, frameMessage, inlineFiles, isPageHtml, isRelative, newToken, pageAsks, pageCsp, policyFor, resolvePath, runtimeSource } from '../src/pages/compose.ts';
 import { safeLinks, scopeCss, tableHtml, resultHtml } from '../src/pages/embedHtml.ts';
 import { editOps, PageRequests } from '../src/pages/requests.ts';
-import { fingerprint, PageMemory, readsAny, SessionGrants, shouldReportOutside, trimRecords, trustOf } from '../src/pages/trust.ts';
+import { addressesIn, addressesOf, fingerprint, PageMemory, readsAny, SessionGrants, shouldReportOutside, trimRecords, trustOf } from '../src/pages/trust.ts';
 import { answerKey } from '../src/pages/answers.ts';
 import { openingView } from '../src/pages/detect.ts';
 import type { ScriptVault } from '../src/scripts/vault.ts';
@@ -334,8 +334,13 @@ test("an own page reads and changes the vault; a foreign one's scripts do neithe
   const logged: number[] = [];
   const deps = {
     vault: vault({ 'Books/Dune.md': '---\nauthor: Herbert\n---\n# Dune\n' }),
+    // (Changed as it is, not as a page may read it.)
+    editing: vault({ 'Books/Dune.md': '---\nauthor: Herbert\n---\n# Dune\n\nMore.\n' }),
     embed: async () => ({ result: { kind: 'value' as const, text: '7' }, paths: ['Books/Dune.md'] }),
-    store: async (file: { path: string }) => void stores.push(file.path),
+    store: async (file: { path: string; before: Uint8Array | null }) => {
+      stores.push(file.path);
+      assert.match(new TextDecoder().decode(file.before!), /More/);
+    },
     logged: (files: readonly unknown[]) => void logged.push(files.length),
   };
   const own = new PageRequests(deps, { path: 'Site/index.html', name: 'index.html', trust: 'own' });
@@ -362,4 +367,19 @@ test("a page's edits are only the known operations", () => {
 
 test("a read's answer is kept under its operation and arguments", () => {
   assert.equal(answerKey('notes', ['Books']), 'notes:["Books"]');
+});
+
+test('what a page embeds is told from its lines in the search index, and nothing is told when it may read more', () => {
+  const page = ['<!doctype html>', '<h1>Page</h1>', '<golem-embed src="Budget.xlsx#Total"></golem-embed>', '<golem-embed src="Plan.md"></golem-embed>'];
+  assert.deepEqual(addressesIn(page), ['Budget.xlsx#Total', 'Plan.md']);
+  assert.deepEqual(addressesIn(['<p>Nothing read</p>']), []);
+  for (const more of ['<script>golem.read("Plan.md")</script>', '<p onclick="go()">', `<p>${'x'.repeat(500)}</p>`, "<golem-embed class='x' src='Plan.md'>", '<golem-embed src="A&amp;B.md">']) assert.equal(addressesIn([...page, more]), null, more.slice(0, 40));
+  assert.equal(addressesIn(undefined), null);
+  assert.equal(addressesIn([]), null);
+  assert.equal(addressesIn(['Kept as a document, so not its source']), null);
+});
+
+test('the addresses a page’s results are of: its embeds, and those its scripts asked for', () => {
+  assert.deepEqual(addressesOf({ embeds: { 'Plan.md#A': '<p>' }, answers: { 'embed:["Near.md"]': '', 'read:["Read.md"]': {}, 'embed:["Plan.md#A"]': '', 'embed:broken': '' } }), ['Plan.md#A', 'Near.md']);
+  assert.deepEqual(addressesOf({}), []);
 });

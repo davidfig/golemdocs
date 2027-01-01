@@ -60,6 +60,7 @@ numbers in the note and can add a live block by writing one line.
 5. **Updates run where the edit happened.** The app that saved a source updates what depends on it, on the device (web,
    desktop or phone). The cloud is a later fallback, not the plan (see *Where updates run*).
 6. **Lose nothing.** A block that cannot be updated (source missing, cycle, too large) keeps its last result and says why.
+   The one exception is a source that is encrypted while the document isn't: its last result goes ([encrypted-folders.md](encrypted-folders.md), *Live blocks*).
    Other apps' content is left as it was.
 7. **No dependencies,** as AGENTS.md.
 
@@ -226,7 +227,9 @@ An inline value: `So far we've spent <!-- golem:live Budget.xlsx#Total stamp=3f9
   drawing's `data-golem-live`, a workbook's live range (the comment of its hidden name; only the workbook part's text is
   edited, every other part is copied byte for byte), a PDF's live fields (the ones kept with it, or the file's own, which
   are then kept with it), Edit PDF's text boxes and pictures, and a Live PDF Copy's `pdf.export` tag. Who made the block
-  (`by=`) and its stamp are kept as they were. Renaming or moving a *folder* rewrites the built-in blocks that read it
+  (`by=`) and its stamp are kept as they were. What moved is worked out from where the library lists it when `moveEntries`, `updateFolders` or `renameListed` is called, so
+  a list that shows a change at once shows it after that call. The links are written in the order the changes were asked for, whichever the account answers first
+  (`linkUpdates.ts`); a change or an update that hangs holds up the rest only for a while. Renaming or moving a *folder* rewrites the built-in blocks that read it
   (`@list:Vault/Characters?…`, `@timeline:`, a count of a folder), and those reading a folder inside it
   (`@list:Vault/Characters/Sub`): `folderRetargets` in `linkRename.ts` resolves each path as the block does (`resolveFolder`,
   from the host's folder) before and after, and writes a path that finds the same folder again, escaped as

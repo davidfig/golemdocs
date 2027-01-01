@@ -19,9 +19,11 @@ import { WDOC_VERSION, isWdoc, readWdoc, writeWdoc } from '../formats/wdoc.ts';
 import type { Wdoc } from '../formats/wdoc.ts';
 import { liveTagText, parseLiveTag } from './liveMarks.ts';
 import { fileLiveFields } from './pdfFileTags.ts';
+import { WITHHELD, WITHHELD_PICTURE, WITHHELD_STAMP } from './result.ts';
 import type { LiveResult } from './result.ts';
 import { resultOf, stampOf } from './sources.ts';
 import type { SourceLookup } from './sources.ts';
+import { staysWhenSent } from './hiddenTitles.ts';
 import type { UpdateReport } from './update.ts';
 import type { Scene } from '../vector/model.ts';
 
@@ -132,9 +134,17 @@ export async function updateFieldsLive(fields: FormField[], lookup: SourceLookup
       report.problems.push({ source: tag.source, code: 'foreign' });
       continue;
     }
+    if (staysWhenSent(tag.source, () => [String(field.value ?? '')], options.sending)) continue;
     const result = await resultOf(tag.source, lookup, files);
     if (result.kind === 'error') {
       report.problems.push({ source: tag.source, code: result.code, ...(result.detail !== undefined && { detail: result.detail }) });
+      if (result.code !== 'encrypted' || tag.stamp === WITHHELD_STAMP) continue;
+      // What it showed of a document encrypted since goes.
+      const value = field.kind === 'text' ? WITHHELD : '';
+      for (const other of fields) if (other.name === field.name) other.value = value;
+      field.live = liveTagText({ source: tag.source, stamp: WITHHELD_STAMP, by: own.by });
+      report.updated++;
+      report.withheld = (report.withheld ?? 0) + 1;
       continue;
     }
     const text = textOf(result);
@@ -149,6 +159,7 @@ export async function updateFieldsLive(fields: FormField[], lookup: SourceLookup
     for (const other of fields) if (other.name === field.name) other.value = value;
     field.live = liveTagText({ source: tag.source, stamp, by: own.by });
     report.updated++;
+    if (options.sending) report.withheld = (report.withheld ?? 0) + 1;
   }
   return report;
 }
@@ -176,9 +187,16 @@ export async function updateEditsLive(edits: PdfEdit[], lookup: SourceLookup, op
       report.problems.push({ source: tag.source, code: 'foreign' });
       continue;
     }
+    if (staysWhenSent(tag.source, () => (edit.kind === 'textbox' ? edit.text.split('\n') : []), options.sending)) continue;
     const result = await resultOf(tag.source, lookup, files);
     if (result.kind === 'error') {
       report.problems.push({ source: tag.source, code: result.code, ...(result.detail !== undefined && { detail: result.detail }) });
+      if (result.code !== 'encrypted' || tag.stamp === WITHHELD_STAMP) continue;
+      if (edit.kind === 'textbox') edit.text = WITHHELD;
+      else edit.data = WITHHELD_PICTURE;
+      edit.live = liveTagText({ source: tag.source, stamp: WITHHELD_STAMP, by: own.by });
+      report.updated++;
+      report.withheld = (report.withheld ?? 0) + 1;
       continue;
     }
     // A table's cells side by side: a text box has no tab stops.
@@ -200,6 +218,7 @@ export async function updateEditsLive(edits: PdfEdit[], lookup: SourceLookup, op
     }
     edit.live = liveTagText({ source: tag.source, stamp, by: own.by });
     report.updated++;
+    if (options.sending) report.withheld = (report.withheld ?? 0) + 1;
   }
   return report;
 }
@@ -225,6 +244,7 @@ export async function updateStoredPdf(bytes: Uint8Array, lookup: SourceLookup, o
   for (const part of [fields?.some((f) => f.live) && (await updateFieldsLive(fields!, lookup, options)), edits?.some((e) => 'live' in e && e.live) && (await updateEditsLive(edits!, lookup, options))]) {
     if (!part) continue;
     report.updated += part.updated;
+    if (part.withheld) report.withheld = (report.withheld ?? 0) + part.withheld;
     report.problems.push(...part.problems);
   }
   if (!report.updated) return { bytes: null, report };
@@ -252,6 +272,8 @@ async function updateExport(wdoc: Wdoc, tag: string, lookup: SourceLookup, optio
   const file = await lookup(source).catch(() => null);
   if (!file) return { bytes: null, report: { updated: 0, problems: [{ source, code: 'missing' }] } };
   if (file.cycle) return { bytes: null, report: { updated: 0, problems: [{ source, code: 'cycle' }] } };
+  // (Made before its document was encrypted, the PDF stays as it was then.)
+  if (file.encrypted) return { bytes: null, report: { updated: 0, problems: [{ source, code: 'encrypted' }] } };
   const stamp = documentStamp(file.bytes);
   if (stamp === parsed.stamp && !options.force) return { bytes: null, report };
   const pdf = await lookup.exportPdf?.(file).catch(() => null);

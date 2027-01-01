@@ -96,6 +96,35 @@ export function trimRecords<R extends { imported?: boolean; acceptedDownload?: b
   });
 }
 
+/** The most of a line the search index keeps (docx/src/search/index.ts): one this long may go on. */
+const WHOLE_LINE = 400;
+
+/**
+ * The addresses a page embeds, told from the lines of its source as the search index has them; null when what it reads can't be told so: it
+ * has scripts, or the lines are not all of its source. (`embedAddresses` in compose.ts reads the source itself.)
+ */
+export function addressesIn(lines: readonly string[] | undefined): string[] | null {
+  if (!lines || lines.some((line) => line.length >= WHOLE_LINE)) return null;
+  const html = lines.join('\n');
+  if (!/<[a-z!]/i.test(html) || /<script|<iframe|<object|<embed|\son[a-z]+\s*=|javascript:/i.test(html)) return null;
+  const found = [...html.matchAll(/<golem-embed\s+src="([^"&]+)"\s*\/?>/gi)].map((m) => m[1].trim());
+  return found.length === (html.match(/<golem-embed\b/gi)?.length ?? 0) ? [...new Set(found)] : null;
+}
+
+/** The addresses a page's kept results are of: its embeds, and those its scripts asked for (`answerKey`). */
+export function addressesOf({ embeds = {}, answers = {} }: { embeds?: Record<string, unknown>; answers?: Record<string, unknown> }): string[] {
+  const asked = Object.keys(answers).flatMap((key) => {
+    if (!key.startsWith('embed:')) return [];
+    try {
+      const [address] = JSON.parse(key.slice('embed:'.length)) as unknown[];
+      return typeof address === 'string' ? [address] : [];
+    } catch {
+      return [];
+    }
+  });
+  return [...new Set([...Object.keys(embeds), ...asked])];
+}
+
 /**
  * Whether what a page read (vault paths, and folders ending in `/`, '/' for the whole vault) includes any of `paths`: a page whose
  * results hold an encrypted document's words never has them kept for its viewers.

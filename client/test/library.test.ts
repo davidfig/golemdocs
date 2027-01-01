@@ -637,6 +637,23 @@ test('the same paragraph changed here and in the account is kept as a conflicted
   assert.equal(cloudVersion, 2);
 });
 
+test('a copy that conflicts while it is open with others is left to their room, which keeps its changes: no second conflicted copy', async () => {
+  const id = await openedThenEdited(await docx('Hello world.', 'Other.'), await docx('Hello there, world.', 'Other.'));
+  cloudBytes = await docx('Hello world!', 'Other.');
+  cloudVersion = 2;
+  const asked: string[] = [];
+  const host = (shared: boolean) => ({ replace: ({ write }: { write: () => Promise<boolean> }) => write(), sharedNow: async (one: string) => (asked.push(one), shared) });
+  const before = (await local.getSavedInfo(id))!;
+  await assert.rejects(uploadToCloud(id, true, host(true)), (e: { status?: number }) => e.status === 423);
+  assert.deepEqual(asked, [id]);
+  const after = (await local.getSavedInfo(id))!;
+  assert.equal(after.cloudId, 'c1', 'still the document’s copy');
+  assert.equal(after.name, before.name);
+  assert.equal(after.cloudSyncedAt, before.cloudSyncedAt, 'and its changes still count as unsent');
+  // Alone in it after all: kept as ever.
+  assert.equal((await uploadToCloud(id, true, host(false))).conflictCopy, true);
+});
+
 test('without the version both started from (it was never in step here), nothing is merged', async () => {
   const doc = await local.saveSaved({ name: 'Doc.docx', bytes: await docx('A.', 'B.') });
   await uploadToCloud(doc.id); // c1, version 1, sent from here: that is the common version
@@ -648,6 +665,21 @@ test('without the version both started from (it was never in step here), nothing
   cloudVersion = 2;
   const { conflictCopy } = await uploadToCloud(copy.id);
   assert.equal(conflictCopy, true);
+});
+
+test('a copy left as its room wound down goes on from the version the room left: changed elsewhere since, it is merged', async () => {
+  const id = await openedThenEdited(await docx('One.', 'Two.'), await docx('One.', 'Two, typed there.'));
+  // The room saved that as version 2, and says so; its bytes are fetched, and kept with the copy.
+  await local.markSynced(id, { cloudId: 'c1', syncedAt: 0, cloudUpdatedAt: 2 });
+  await local.keepSyncedBase(id, 'c1', 1, await docx('Old.'));
+  await local.keepSyncedBase(id, 'c2', 2, await docx('Another.'));
+  assert.equal(await local.getSyncedBase(id), null, 'not those of another version, or document');
+  await local.keepSyncedBase(id, 'c1', 2, await docx('One.', 'Two, typed there.'));
+  cloudBytes = await docx('One, offline.', 'Two, typed there.');
+  cloudVersion = 3;
+  const { conflictCopy } = await uploadToCloud(id);
+  assert.equal(conflictCopy, false);
+  assert.deepEqual(await textsOf(cloudBytes), ['One, offline.', 'Two, typed there.']);
 });
 
 test('an upload sent from here keeps what it sent as the next merge’s starting point', async () => {

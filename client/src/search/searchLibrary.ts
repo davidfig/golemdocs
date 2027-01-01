@@ -6,8 +6,9 @@
 // second computer doesn't do the work again. Where documents come from and where indexes are kept
 // is passed in (main.ts knows both), so none of this needs a browser to test.
 
+import { mayHoldLive } from '../live/hosts.ts';
 import { isMediaName } from '../media/mediaFiles.ts';
-import { INDEX_VERSION, buildIndex, parseQuery, searchIndex, tagsOf, type DocIndex, type ParsedQuery } from '@golemdocs/docx';
+import { INDEX_VERSION, buildIndex, isFullIndex, parseQuery, searchIndex, tagsOf, type DocIndex, type ParsedQuery } from '@golemdocs/docx';
 import type { StoredIndex } from '../storage/local.ts';
 
 /** A document that can be searched. */
@@ -208,6 +209,36 @@ export class SearchLibrary {
       if (titles.length) out.set(doc.key, titles);
     }
     return out;
+  }
+
+  /**
+   * Those of `docs` whose live blocks their index can't tell of: it is missing, failed or out of date, or the document is too big for it.
+   * Only those that may have any (live/hosts.ts): they are to be read. Nothing listed for one of these never means that it has none.
+   */
+  async unlistedLive(docs: readonly SearchableDocument[]): Promise<SearchableDocument[]> {
+    const all = await this.load();
+    return docs.filter((doc) => {
+      if (!mayHoldLive(doc.name)) return false;
+      const stored = all.get(doc.key);
+      if (stored?.stamp !== doc.stamp || stored.index.v !== INDEX_VERSION) return true;
+      return !stored.looked && (doc.size > MAX_BYTES || isFullIndex(stored.index));
+    });
+  }
+
+  /** The titles the live blocks of a document too big for its index show, read from the document: listed from now on, until it changes. */
+  async learnLive(doc: SearchableDocument, titles: readonly string[]): Promise<void> {
+    const all = await this.load();
+    const stored = all.get(doc.key);
+    if (stored?.stamp !== doc.stamp || stored.index.v !== INDEX_VERSION) return; // (its index is made another time)
+    const known: StoredIndex = { ...stored, index: { ...stored.index, s: Object.fromEntries(titles.map((title) => [title, [0]])) }, looked: true };
+    all.set(doc.key, known);
+    await this.store.put(doc.key, known).catch(() => {});
+  }
+
+  /** The lines or paragraphs of those of `docs` whose index is up to date, cut short when long. */
+  async linesOf(docs: readonly SearchableDocument[]): Promise<Map<string, readonly string[]>> {
+    const all = await this.load();
+    return new Map(docs.flatMap((doc) => (all.get(doc.key)?.stamp === doc.stamp ? [[doc.key, all.get(doc.key)!.index.p] as const] : [])));
   }
 
   /** Whether documents are being indexed now. */

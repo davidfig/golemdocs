@@ -85,7 +85,8 @@ export function textSegments(bytes: Uint8Array, maxLines = 100_000): Segment[] {
     while (end < text.length && text[end] !== '\n' && text[end] !== '\r') end++;
     const line = text.slice(from, Math.min(end, from + 2000));
     const links = textLinkTitles(line);
-    const live = textLiveTitles(line);
+    // (Of the whole line: an HTML file may be one.)
+    const live = textLiveTitles(text.slice(from, end));
     out.push({ text: line, ...(links.length && { links }), ...(live.length && { live }) });
     from = text[end] === '\r' && text[end + 1] === '\n' ? end + 2 : end + 1;
     if (end >= text.length) break;

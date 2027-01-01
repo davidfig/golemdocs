@@ -30,11 +30,20 @@ export type LiveResult =
   | { kind: 'picture'; bytes: Uint8Array; svg?: string; width: number; height: number }
   /** Part of a text document: its blocks, the document they are from (for their styles and lists), and their pictures' bytes by part. */
   | { kind: 'blocks'; blocks: Block[]; from: WordDocument; pictures: Record<string, Uint8Array> }
-  /** Why there is no result (the block keeps its last one and shows this, through `t('live.error.<code>')`). */
+  /** Why there is no result (the block keeps its last one, except for `encrypted`, and shows this, through `t('live.error.<code>')`). */
   | { kind: 'error'; code: LiveError; detail?: string };
 
 /** Why a block could not be updated. */
-export type LiveError = 'unreadable' | 'empty' | 'noTable' | 'notRange' | 'notFound' | 'notSheet' | 'missing' | 'cycle' | 'unsupported' | 'script' | 'notAllowed' | 'blocked' | 'foreign';
+export type LiveError = 'unreadable' | 'empty' | 'noTable' | 'notRange' | 'notFound' | 'notSheet' | 'missing' | 'cycle' | 'encrypted' | 'unsupported' | 'script' | 'notAllowed' | 'blocked' | 'foreign';
+
+/**
+ * What a block in an ordinary document holds in place of its last result once its source is encrypted (docs/encrypted-folders.md, *Live
+ * blocks*), and the stamp that says so. Some text rather than none, so that what shows this document in turn changes with it.
+ */
+export const WITHHELD = '…';
+export const WITHHELD_STAMP = 'withheld';
+/** The same for a picture whose box is kept: one transparent pixel (a PNG, in base64). */
+export const WITHHELD_PICTURE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
 const HAIRLINE: Border = { val: 'single', sz: 4, space: 0, color: 'BFBFBF' };
 const EMU_PER_PIXEL = 9525;

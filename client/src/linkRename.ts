@@ -16,11 +16,14 @@ export interface PlacedDoc {
   key: string;
   name: string;
   folders: string[];
+  /** It is encrypted; `sealed`: so is a folder it is in, whose name no readable document is to be given. */
+  encrypted?: boolean;
+  sealed?: boolean;
 }
 
 /** The documents as the library has them: each in a folder (null: the top level). */
 export interface LibrarySnapshot {
-  docs: { key: string; name: string; folderId: string | null }[];
+  docs: { key: string; name: string; folderId: string | null; encrypted?: boolean }[];
   folders: Folder[];
 }
 
@@ -51,7 +54,10 @@ export function afterChange(before: LibrarySnapshot, change: LibraryChange): Lib
 
 /** The documents of a snapshot with the names of the folders they are in. */
 export function placedDocs(snapshot: LibrarySnapshot): PlacedDoc[] {
-  return snapshot.docs.map((d) => ({ key: d.key, name: d.name, folders: folderPath(snapshot.folders, d.folderId).map((f) => f.name) }));
+  return snapshot.docs.map((d) => {
+    const path = folderPath(snapshot.folders, d.folderId);
+    return { key: d.key, name: d.name, folders: path.map((f) => f.name), ...(d.encrypted && { encrypted: true }), ...(path.some((f) => f.encrypted) && { sealed: true }) };
+  });
 }
 
 /** Whether any document is under another name or in other folders (`retargets` has nothing to do when none is). */
@@ -123,7 +129,14 @@ export function retargets(before: readonly PlacedDoc[], after: readonly PlacedDo
       const was = findByTitle(title, beforeTitles, fromBefore);
       const now = was && afterByKey.get(was.key);
       if (!was || !now || findByTitle(title, afterTitles, fromAfter)?.key === now.key) continue;
-      const next = titleFor(title, was, now, afterTitles, linkerAfter.folders);
+      // An encrypted document's new name isn't written in a document that can be read: the link stays as it was.
+      if ((now.encrypted || now.sealed) && now.name !== was.name && !linkerAfter.encrypted && !linkerAfter.sealed) continue;
+      let next = titleFor(title, was, now, afterTitles, linkerAfter.folders);
+      if (now.sealed && !linkerAfter.encrypted && !linkerAfter.sealed) {
+        // Its name alone, if that finds it: an encrypted folder's name isn't written in a document that can be read.
+        next = shortestTitle(now, afterTitles, linkerAfter.folders, 0, next.slice(next.lastIndexOf('/') + 1));
+        if (next.includes('/')) continue;
+      }
       if (next === title) continue;
       if (!out.has(key)) out.set(key, new Map());
       out.get(key)!.set(title, next);
@@ -179,6 +192,7 @@ export function folderRetargets(before: LibrarySnapshot, after: LibrarySnapshot,
       if (!target) continue;
       const id = resolveFolder(before.folders, target, linkerBefore.folders);
       if (!id || !kept.has(id) || resolveFolder(after.folders, target, linkerAfter.folders) === id) continue;
+      if (!linkerAfter.encrypted && !linkerAfter.sealed && folderPath(after.folders, id).some((f) => f.encrypted)) continue; // (as in `retargets`)
       const least = target.split('/').filter((s) => s.trim()).length;
       const next = folderPathFor(after.folders, id, linkerAfter.folders, least, target.startsWith('/'));
       if (next === target) continue;

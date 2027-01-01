@@ -1,13 +1,15 @@
 // Updating a document's live blocks (docs/live-blocks.md §1, §6): each block's source is looked up and produced again, and a
 // block whose result changed gets the new one. A block whose source is missing or gives an error keeps its last result
-// (principle 6) and is reported. The document is changed in place; nothing changes when nothing differs.
+// (principle 6) and is reported, unless the source is encrypted and the document isn't: then what it held goes. The document is changed in place; nothing changes when nothing differs.
 
 import type { LiveOptions } from './owner.ts';
 import { ownership } from './owner.ts';
+import { paragraphText, paragraphsIn } from '@golemdocs/docx';
 import type { Block, Drawing, Inline, WordDocument } from '@golemdocs/docx';
+import { staysWhenSent } from './hiddenTitles.ts';
 import { findLiveIn, retag } from './liveMarks.ts';
 import type { LiveAt, LiveTag } from './liveMarks.ts';
-import { resultBlocks, resultInlines } from './result.ts';
+import { resultBlocks, resultInlines, WITHHELD, WITHHELD_STAMP } from './result.ts';
 import type { LiveError, LiveResult } from './result.ts';
 import { resultOf, stampOf } from './sources.ts';
 import { placeBlocks } from './textSource.ts';
@@ -22,6 +24,10 @@ export interface LiveProblem {
 export interface UpdateReport {
   /** Blocks given a new result. */
   updated: number;
+  /** Those of them that held something of an encrypted document, which is gone. */
+  withheld?: number;
+  /** With `LiveOptions.list`: what the document embeds (`![[Note]]`), as written between the brackets, shown or as its link. */
+  embeds?: string[];
   /** Blocks left as they were because their source failed. */
   problems: LiveProblem[];
 }
@@ -39,6 +45,9 @@ function placedSize(nodes: (Block | Inline)[]): { width: number; height: number 
   }
   return undefined;
 }
+
+/** What a block holds now, a line for each paragraph (a table's cells among them). */
+const textOf = (at: LiveAt): string[] => (at.kind === 'block' ? paragraphsIn(at.wrapper.children as Block[]).map(paragraphText) : [paragraphText({ kind: 'paragraph', properties: {}, children: at.wrapper.children as Inline[], attrs: {} })]);
 
 /** Puts a result in a block's place, with its new stamp. */
 function place(at: LiveAt, result: LiveResult, stamp: string, document: WordDocument, by: string | undefined): boolean {
@@ -85,17 +94,22 @@ export async function updateLiveIn(blocks: Block[], document: WordDocument, look
       report.problems.push({ source: at.tag.source, code: 'foreign' });
       continue;
     }
+    if (staysWhenSent(at.tag.source, () => textOf(at), options.sending)) continue;
     // Made the person's now (typed by hand, pasted, Make It Mine): signed even when its source can't be read yet.
-    const signed = !!own.by && own.by !== at.tag.by;
+    const signed = !options.sending && !!own.by && own.by !== at.tag.by;
     if (signed) {
       const tag: LiveTag = { ...at.tag, by: own.by };
       if (at.kind === 'block') at.list[at.index] = retag(at.wrapper, tag, at.wrapper.children);
       else at.list[at.index] = retag(at.wrapper, tag, at.wrapper.children);
     }
     const result = await resultFor(at.tag.source);
-    const stamp = result.kind === 'error' ? null : stampOf(result);
+    const withheld = result.kind === 'error' && result.code === 'encrypted';
+    const shown: LiveResult = withheld ? { kind: 'value', text: WITHHELD } : result;
+    const stamp = withheld ? WITHHELD_STAMP : result.kind === 'error' ? null : stampOf(result);
     if (result.kind === 'error') report.problems.push({ source: at.tag.source, code: result.code, ...(result.detail !== undefined && { detail: result.detail }) });
-    if ((stamp !== null && (stamp !== at.tag.stamp || options.force) && place(at, result, stamp, document, own.by)) || signed) report.updated++;
+    const placed = stamp !== null && (stamp !== at.tag.stamp || (options.force && !withheld)) && place(at, shown, stamp, document, own.by);
+    if (placed || signed) report.updated++;
+    if (placed && (withheld || options.sending)) report.withheld = (report.withheld ?? 0) + 1;
   }
   return report;
 }

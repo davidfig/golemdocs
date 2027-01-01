@@ -146,10 +146,10 @@ test('a second person joining starts a handoff that reaches the first over their
   await room.webSocketMessage(sockets[1]!, hello('c2'));
   assert.ok(sockets[0]!.sent.some((m) => m.type === 'handoff'));
   assert.ok(sockets[0]!.sent.some((m) => m.type === 'people'));
-  assert.deepEqual(await (await call(room, '/state')).json(), { maySave: true }, 'still in handoff: clients may save');
+  assert.deepEqual(await (await call(room, '/state')).json(), { maySave: true, handingOver: 'a' }, 'still in handoff: the one asked may save');
   await room.webSocketMessage(sockets[0]!, JSON.stringify({ type: 'flushed', epoch: 0 }));
   assert.ok(sockets[1]!.sent.some((m) => m.type === 'shared'));
-  assert.deepEqual(await (await call(room, '/state')).json(), { maySave: false });
+  assert.deepEqual(await (await call(room, '/state')).json(), { maySave: false, handingOver: null });
 });
 
 test('sending to a socket that is closing is swallowed; closing removes the peer and tells the others', async () => {
@@ -333,4 +333,24 @@ test('a closed listener is forgotten; /listen without an upgrade header is 426',
   await room.webSocketClose(s.sockets[0]!);
   assert.equal((room as any).listeners.size, 0);
   assert.equal((await call(room, '/listen')).status, 426);
+});
+
+test('a connection the room closed, whose other end never answers, is not in it again after an eviction', async () => {
+  const { room, sockets, db } = await roomWith(['a', 'b']);
+  await room.webSocketMessage(sockets[0]!, hello('ann'));
+  await room.webSocketMessage(sockets[1]!, hello('bob'));
+  // Ann lost her network, and never hands the document over: Bob goes on without her.
+  const now = Date.now;
+  Date.now = () => now() + 16_000;
+  try {
+    await room.alarm();
+  } finally {
+    Date.now = now;
+  }
+  assert.equal(sockets[0]!.closed?.code, ROOM_CLOSE.handoffFailed);
+  const cat = new FakeSocket(peerState('c'));
+  const reborn = new Room(fakeState(db, [...sockets, cat]).ctx, w.env);
+  await reborn.webSocketMessage(cat, hello('cat'));
+  const welcome = cat.sent.find((m) => m.type === 'welcome') as Extract<MultiplayerServerMessage, { type: 'welcome' }>;
+  assert.deepEqual(welcome.people.map((p) => p.name).sort(), ['bob', 'cat']);
 });

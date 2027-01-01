@@ -229,3 +229,26 @@ test('a delta upload of too many bytes is refused', async () => {
   new DataView(length.buffer).setUint32(0, header.length);
   assert.equal((await call('POST', '/api/documents?name=Huge.txt', { body: concat([length, header]) as BodyInit, type: DELTA })).status, 413);
 });
+
+test('a delta refused while the document’s room is handed it, from a page that won’t send it again, is kept as a version that reads back whole', async () => {
+  const [a, b, c, d] = [chunk(1), chunk(2), chunk(3), chunk(4)];
+  const doc = await create([a, b, c]);
+  w.room.handingOver = 'someone else';
+  const original = console.error;
+  console.error = () => {};
+  try {
+    assert.equal((await save(doc, [a, b, d], [])).status, 400, 'asked for the chunks that are missing, as ever');
+  } finally {
+    console.error = original;
+  }
+  assert.equal((await save(doc, [a, b, d], [2])).status, 423);
+  assert.equal((await save(doc, [a, b, d], [2])).status, 423, 'sent again as it was, it is kept once');
+  assert.deepEqual(await bytesOf(doc.id), concat([a, b, c]), 'the file is as it was');
+  // What is saved next lets go of what neither it nor history has.
+  w.room.handingOver = null;
+  assert.equal((await save(doc, [a, chunk(5)], [1])).status, 200);
+  const versions = (await (await call('GET', `/api/documents/${doc.id}/versions`)).json()) as { version: number; name: string | null }[];
+  const refused = versions.find((v) => v.name !== null)!;
+  assert.deepEqual(new Uint8Array(await (await call('GET', `/api/documents/${doc.id}/versions/${refused.version}`)).arrayBuffer()), concat([a, b, d]));
+  assert.equal(versions.length, 2);
+});

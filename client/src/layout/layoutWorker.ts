@@ -201,8 +201,8 @@ const EMBED_ASK_MS = 8000;
 const EMBEDS_MS = 15000;
 
 /** Asks the page for the document of a title, to be shown in `doc` (which says whether it may be). */
-async function askEmbed(title: string, doc: number, live = false): Promise<EmbedFile['file']> {
-  return (await askPage({ title, doc, ...(live && { for: 'live' }) }, { file: null })).file;
+async function askEmbed(title: string, doc: number): Promise<EmbedFile['file']> {
+  return (await askPage({ title, doc }, { file: null })).file;
 }
 
 /** Whether the document of a title may not be shown (`EmbedWithheld`) in `doc`, or in the stored one that is `from` in the library, as one that isn't encrypted. */
@@ -251,7 +251,8 @@ async function embedded(title: string, fonts: FontSet, doc: number): Promise<Emb
 let liveOwner: LiveOwner | null = null;
 
 const liveSource = (doc: number): SourceLookup => async (title) => {
-  const file = await askEmbed(title, doc, true);
+  const { file, withheld } = await askPage({ title, doc, for: 'live' }, { file: null });
+  if (withheld) return { name: '', bytes: new Uint8Array(), encrypted: true };
   if (!file) return null;
   const bytes = new Uint8Array(file.bytes);
   const drawing = /\.svgz?$/i.test(file.name) ? await (await import('../formats/vectorDoc.ts')).storedDrawing(bytes) : null;
@@ -278,8 +279,12 @@ interface ShownBefore {
   outside: boolean;
 }
 
-/** Puts the pictures and notes a Markdown document (open as `doc`) embeds in place. Whatever isn't found in time, or may not be shown in it, stays a link. */
+/**
+ * Puts the pictures and notes a Markdown document (open as `doc`) embeds in place. Whatever isn't found in time, or may not be shown in it, stays a link.
+ * Someone else's (`theirs`) shows only what its own file has: from this library, the person's own documents would go to its owner.
+ */
 async function showEmbeds(document: WordDocument, fonts: FontSet, doc: number): Promise<void> {
+  if (documents.get(doc)?.theirs) return;
   try {
     await Promise.race([resolveEmbeds(document, (title) => embedded(title, fonts, doc), embedWithheld({ doc })), new Promise<void>((resolve) => setTimeout(resolve, EMBEDS_MS))]);
   } catch (e) {
@@ -293,6 +298,8 @@ async function showEmbeds(document: WordDocument, fonts: FontSet, doc: number): 
  * the page says otherwise (`RoomOptions.wait`).
  */
 const OPEN_JOIN_MS = 500;
+/** How long a document someone else is handing to its room is waited for before the copy here is shown. */
+const HANDED_WAIT_MS = 15_000;
 /** How long one that is edited by one person at a time (a PDF, a picture) can't be changed while its room hasn't answered: then it is edited as if it had none. */
 const WATCH_CHECK_MS = 3000;
 /** How long after someone else's edit an open note is looked at for what it may not show. */
@@ -1970,7 +1977,13 @@ class OpenDocument {
     const first = await Promise.race([joining, late]);
     clearTimeout(timer);
     if (first !== 'late') return first;
-    if (this.joining?.answered) return joining;
+    if (this.joining?.answered) {
+      // (It may be long on its way, a big document over a slow connection: then this one is shown, and the room's put in its place.)
+      clearTimeout(timer);
+      const shown = await Promise.race([joining, new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), HANDED_WAIT_MS)))]);
+      clearTimeout(timer);
+      if (shown !== 'late') return shown;
+    }
     // Someone else may hold it: shown, but not changed until that is known (or for as long as it would have waited to be shown).
     let checked: ReturnType<typeof setTimeout> | undefined;
     if (ROOM_POLICY[roomKind(this.format)] === 'watch') {
@@ -2036,6 +2049,8 @@ class OpenDocument {
 
   /** Opened read-only (the embeddable viewer): it can be looked at, selected, searched and copied, never changed. */
   viewOnly = false;
+  /** Someone else's, shared with the person: it takes nothing from their library (`showEmbeds`). */
+  theirs = false;
 
   /** The page has a newer version of it on its way (the `hold` message): nothing is changed until that is in. */
   held = false;
@@ -2098,8 +2113,8 @@ class OpenDocument {
   private postRoomState(): void {
     const net = this.net;
     if (!net) return;
-    const { mode, role, people, holder, watching, catchingUp } = net.state;
-    post({ type: 'roomState', doc: this.doc, mode, role, people: people.map(({ client, name, picture, color }) => ({ name, picture, color, me: client === this.clientId })), unconfirmed: role === 'viewer' ? 0 : this.replica?.sync?.unconfirmed ?? this.layerSync?.unconfirmed ?? 0, holder: holder && { name: holder.name, mine: holder.mine }, watching, catchingUp, liveUpdater: people.find((p) => p.owner)?.client === this.clientId });
+    const { mode, role, people, holder, watching, catchingUp, left } = net.state;
+    post({ type: 'roomState', doc: this.doc, mode, role, people: people.map(({ client, name, picture, color }) => ({ name, picture, color, me: client === this.clientId })), unconfirmed: role === 'viewer' ? 0 : this.replica?.sync?.unconfirmed ?? this.layerSync?.unconfirmed ?? 0, holder: holder && { name: holder.name, mine: holder.mine }, watching, catchingUp, liveUpdater: people.find((p) => p.owner)?.client === this.clientId, ...(left !== undefined && { left }) });
   }
 
   /**
@@ -2119,20 +2134,14 @@ class OpenDocument {
       kind: roomKind(this.format),
       host: forwardingHost(target),
       ...cloudRoomTransport(docId),
-      upload: async (bytes) => {
-        const response = await fetch(`/api/documents/${docId}`, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
-          body: bytes as Uint8Array<ArrayBuffer>,
-        });
-        if (!response.ok) throw new Error(`upload failed (${response.status})`);
-      },
+      // By the page, which knows the account's version this goes on from: one saved since isn't written over unseen.
+      upload: (bytes) => target.entry.giveToRoom(bytes),
     });
     this.joining = net;
     try {
       const start = await net.join();
-      if (this.closed) {
-        // Another document was opened while joining: nobody is left to use this room.
+      if (this.closed || this.joining !== net) {
+        // Another document was opened while joining, or this one left (it is a conflicted copy now, say): nobody is left to use this room.
         net.leave();
         return null;
       }
@@ -2143,13 +2152,33 @@ class OpenDocument {
       console.warn('no multiplayer room:', (error as Error).message);
       net.leave();
       // The page asks again later (once the document is next saved to the account).
-      if (!this.closed) post({ type: 'roomGone', doc: this.doc });
+      if (!this.closed && this.joining === net) post({ type: 'roomGone', doc: this.doc });
       return null;
     }
   }
 
+  /** What the page was asked to put in the account for the room, until it has answered. */
+  private giving = new Map<number, (error?: string) => void>();
+  private gives = 0;
+
+  private giveToRoom(bytes: Uint8Array): Promise<void> {
+    const give = ++this.gives;
+    return new Promise((resolve, reject) => {
+      this.giving.set(give, (error) => (error === undefined ? resolve() : reject(new Error(error))));
+      post({ type: 'giveToRoom', doc: this.doc, give, bytes });
+    });
+  }
+
+  gaveToRoom(give: number, error?: string): void {
+    this.giving.get(give)?.(error);
+    this.giving.delete(give);
+  }
+
   /** Leaves the room and stays open without one: it may join again (see joinLate). */
   leaveRoom(): void {
+    this.joining?.leave();
+    this.joining = null;
+    this.lateRoom = null;
     this.net?.leave();
     this.net = null;
     this.roomTarget = null;
@@ -2158,9 +2187,9 @@ class OpenDocument {
   }
 
   /** The room can't be reached and we were alone in it: the document is edited and saved as if it had no room, until the page joins again. */
-  lostRoom(): void {
+  lostRoom(others = false): void {
     this.leaveRoom();
-    if (!this.closed) post({ type: 'roomGone', doc: this.doc });
+    if (!this.closed) post({ type: 'roomGone', doc: this.doc, others });
   }
 
   /** The original PDF as it is kept: locked again with its password when it came locked. */
@@ -2358,7 +2387,7 @@ class OpenDocument {
   /** What every room host does the same: commands wait for a hand-over, and the other people's carets and pointers are kept and shown. `selections`: the carets are in text, so they are kept and mapped too. */
   private presenceHost(selections: boolean): Pick<RoomHost, 'freeze' | 'people' | 'pointers' | 'lost'> {
     return {
-      lost: () => this.lostRoom(),
+      lost: (others) => this.lostRoom(others),
       // Commands made while the document is being handed over wait for the handover.
       freeze: (until) => this.later(() => until.then(() => {}, () => {})),
       people: (list) => {
@@ -3849,7 +3878,7 @@ function drop(entry: OpenDocument): void {
  * then on, so the messages sent after this one find it. `replaces`: the document it takes the place of (in the same pane), which is
  * dropped; every other document when it names none, as a page with one document has it.
  */
-async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOptions, keepRoom?: boolean, version?: number, readOnly = false, replaces?: number, pdfPassword?: string, again?: 'changed' | 'same'): Promise<void> {
+async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOptions, keepRoom?: boolean, version?: number, readOnly = false, replaces?: number, pdfPassword?: string, again?: 'changed' | 'same', theirs = false): Promise<void> {
   // Read-only from the start: never in a room (there is no one to edit it with).
   if (readOnly) requestedRoom = undefined;
   const replaced = docsFor(replaces);
@@ -3861,6 +3890,7 @@ async function open(doc: number, source: DocumentSource, requestedRoom?: RoomOpt
   for (const entry of replaced) drop(entry);
   const entry = new OpenDocument(doc);
   entry.viewOnly = readOnly;
+  entry.theirs = theirs;
   if (pdfPassword !== undefined) entry.pdfPassword = pdfPassword;
   documents.set(doc, entry);
   latest = entry;
@@ -4353,7 +4383,7 @@ function handleInbox(): void {
         .catch(() => {})
         .then(() => {
           held = false;
-          void open(message.doc, message.source, message.room, message.keepRoom, message.version, message.readOnly, message.replaces, message.pdfPassword, message.again);
+          void open(message.doc, message.source, message.room, message.keepRoom, message.version, message.readOnly, message.replaces, message.pdfPassword, message.again, message.theirs);
           handleInbox();
         });
     } else {
@@ -4388,6 +4418,9 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
       break;
     case 'roomReleased':
       if (target) target.released();
+      break;
+    case 'gaveToRoom':
+      if (target) target.gaveToRoom(message.give, message.error);
       break;
     case 'leave':
       // Only the page going away asks this (main.ts, pagehide): it may be back in a moment, as a reloaded page.

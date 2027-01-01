@@ -29,7 +29,7 @@ interface ListenerState {
 }
 
 /** Messages that change nothing in the document: who is there, where they look, and the room's own bookkeeping. */
-const PASSIVE = new Set<string>(['hello', 'sync', 'presence', 'pointer', 'quiet', 'takeOver', 'released', 'flushed']);
+const PASSIVE = new Set<string>(['hello', 'sync', 'presence', 'pointer', 'quiet', 'takeOver', 'released', 'flushed', 'handing']);
 
 const isListener = (state: unknown): state is ListenerState => (state as ListenerState | null)?.listener === true;
 
@@ -160,6 +160,11 @@ export class CloudFiles implements RoomFiles {
     return true;
   }
 
+  async version(): Promise<number | null> {
+    const db = await userDb(this.env, this.owner());
+    return (await db.first<{ updated_at: number }>('SELECT updated_at FROM documents WHERE id = ?', [this.doc()]))?.updated_at ?? null;
+  }
+
   media(hash: string): Promise<Uint8Array | null> {
     return readMedia(this.env, this.owner(), this.doc(), hash);
   }
@@ -168,6 +173,9 @@ export class CloudFiles implements RoomFiles {
     return deleteMedia(this.env, this.owner(), this.doc());
   }
 }
+
+/** What the socket of a connection the room has closed is kept with. */
+type ClosedState = PeerState & { closed?: boolean };
 
 export class Room {
   private readonly store: SqlStore;
@@ -193,8 +201,10 @@ export class Room {
     this.core = new RoomCore(this.store, files, host, DEFAULT_TIMINGS);
     // After being evicted, the sockets that stayed open are still ours.
     for (const socket of ctx.getWebSockets()) {
-      if (isListener(socket.deserializeAttachment())) this.listeners.add(socket);
-      else this.core.add(this.peer(socket));
+      const state = socket.deserializeAttachment();
+      if (isListener(state)) this.listeners.add(socket);
+      // (One closed from here is among them until the other end answers, which one that lost its network never does.)
+      else if (!(state as ClosedState).closed) this.core.add(this.peer(socket));
     }
   }
 
@@ -227,6 +237,7 @@ export class Room {
     let peer = this.peers.get(socket);
     if (!peer) {
       const core = this.core;
+      let closed = false;
       const made: Peer = {
         state: socket.deserializeAttachment() as PeerState,
         send: (message: MultiplayerServerMessage) => {
@@ -237,14 +248,20 @@ export class Room {
           }
         },
         close: (code, reason) => {
+          closed = true;
           try {
             socket.close(code, reason.slice(0, 100));
           } catch {
             // Already closed.
           }
+          try {
+            socket.serializeAttachment({ ...made.state, closed } satisfies ClosedState);
+          } catch {
+            // Gone altogether.
+          }
           void core.disconnect(made);
         },
-        persist: () => socket.serializeAttachment(made.state),
+        persist: () => void (closed || socket.serializeAttachment(made.state)),
       };
       peer = made;
       this.peers.set(socket, peer);
@@ -296,10 +313,12 @@ export class Room {
         headers: { 'content-type': DOCX, 'x-room-epoch': String(doc.epoch), 'x-room-version': String(doc.version), 'cache-control': 'private, no-store' },
       });
     }
-    if (url.pathname === '/state') return Response.json({ maySave: this.core.clientsMaySave });
+    // `handing`: a save of theirs is on its way in, or (`writing`) about to be written; if it is the document the room is waiting for, it waits for it.
+    if (url.pathname === '/state' && url.searchParams.has('handing')) this.core.handing(url.searchParams.get('handing')!, url.searchParams.has('writing'));
+    if (url.pathname === '/state') return Response.json({ maySave: this.core.clientsMaySave, handingOver: this.core.handingOver });
     if (url.pathname === '/saved') {
       const at = Number(url.searchParams.get('at')) || Date.now();
-      this.core.saved(at);
+      await this.core.saved(at);
       this.tellListeners(at);
       return new Response(null, { status: 204 });
     }

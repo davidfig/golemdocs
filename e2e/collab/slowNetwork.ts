@@ -17,6 +17,8 @@ export class SlowNetwork {
   ws: Delay = 0;
   /** Downloads of documents' files, on top of that. */
   file: Delay = 0;
+  /** How long what a document's save sends takes to get out (a slow uplink), ms. */
+  upload = 0;
   /** The list of the account's documents, on top of that. */
   list: Delay = 0;
   /** What a room says once its document has been fetched from it (the edits made since that copy first), on top of `ws`. */
@@ -27,7 +29,10 @@ export class SlowNetwork {
   rooms = { opened: 0, sent: 0, received: 0 };
   /** What was asked for since it was last emptied: `GET /api/documents/<id>`. */
   asked: string[] = [];
+  /** What is held until `release` (`PUT /api/documents/<id>?base=…`): for what has to come in a certain order. */
+  hold: ((request: string) => boolean) | null = null;
   private held = new Set<() => void>();
+  private lines = new Set<net.Socket>();
 
   private constructor(private readonly server: http.Server) {}
 
@@ -36,6 +41,7 @@ export class SlowNetwork {
     const server = http.createServer(async (req, res) => {
       if (req.url!.startsWith('/api')) {
         slow.asked.push(`${req.method} ${req.url}`);
+        if (slow.hold?.(`${req.method} ${req.url}`)) await slow.wait(() => 'stall');
         await slow.wait(() => slow.http);
         if (req.method === 'GET' && req.url === '/api/documents') await slow.wait(() => slow.list);
         if (req.method === 'GET' && /^\/api\/documents\/[0-9a-f-]{36}$/.test(req.url!)) await slow.wait(() => slow.file);
@@ -45,11 +51,22 @@ export class SlowNetwork {
         r.pipe(res);
       });
       up.on('error', () => res.destroy());
-      req.pipe(up);
+      if (!slow.upload || req.method !== 'PUT' || !/^\/api\/documents\/[0-9a-f-]{36}(\?|$)/.test(req.url!)) return void req.pipe(up);
+      // Bit by bit, as over a slow line: the account hears of it at once, and has it all only then.
+      const body = Buffer.concat(await req.toArray());
+      const steps = 20;
+      for (let i = 0; i < steps && !up.destroyed; i++) {
+        up.write(body.subarray(Math.floor((body.length * i) / steps), Math.floor((body.length * (i + 1)) / steps)));
+        await new Promise((resolve) => setTimeout(resolve, slow.upload / steps));
+      }
+      up.end();
     });
     const slow = new SlowNetwork(server);
     server.on('upgrade', async (req, socket, head) => {
       socket.on('error', () => socket.destroy());
+      // (Not Vite's own, which has the page reload once it is back.)
+      if (req.url!.startsWith('/api')) slow.lines.add(socket as net.Socket);
+      socket.on('close', () => slow.lines.delete(socket as net.Socket));
       if (req.url!.startsWith('/api')) await slow.wait(() => slow.ws);
       const up = net.connect(CLIENT_PORT, 'localhost', () => {
         const lines = Object.entries(headers(req.headers)).map(([k, v]) => `${k}: ${String(v)}`);
@@ -85,7 +102,8 @@ export class SlowNetwork {
 
   /** The connection is fast again: what was held goes on. */
   fast(): void {
-    this.http = this.ws = this.file = this.list = this.after = this.line = 0;
+    this.http = this.ws = this.file = this.list = this.after = this.line = this.upload = 0;
+    this.hold = null;
     this.release();
   }
 
@@ -95,6 +113,11 @@ export class SlowNetwork {
     for (const go of this.held) go();
     this.held.clear();
     return size;
+  }
+
+  /** The connections to rooms are lost, as they are when the network is (a context set offline keeps those it has). */
+  cut(): void {
+    for (const line of this.lines) line.destroy();
   }
 
   close(): void {

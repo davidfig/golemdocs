@@ -26,7 +26,7 @@ import type { ChangedFile, ScriptVault } from './vault.ts';
 /** The app's side, as the runner needs it. */
 export interface RunnerDeps {
   /** The vault: its documents, and what a sheet's range shows. */
-  vault: Omit<ScriptVault, 'produce'> & { produce(address: string): Promise<LiveResult> };
+  vault: ScriptVault;
   /** A fresh channel to a sandboxed worker, for one run. */
   channel(): RuntimeChannel;
   grants: GrantStore;
@@ -49,6 +49,11 @@ export interface RunOptions {
   interactive?: boolean;
   /** What the person allowed for this run already (a second try of an action): covers it without asking again. */
   allowed?: ScriptGrant;
+  /**
+   * For a block in a document that isn't encrypted: which documents (vault paths) are. A folder is read without them; asked for one of them,
+   * the producer's result is the error `encrypted`.
+   */
+  encrypted?: (path: string) => boolean;
 }
 
 /** What an action did: the files it would change, not yet stored. */
@@ -126,11 +131,22 @@ export class ScriptRunner {
       if (e instanceof ScriptError && e.message === say('at', { path, message: say('noScript') })) return { kind: 'error', code: 'missing', detail: path };
       return { kind: 'error', code: 'script', detail: (e as Error).message };
     }
+    const { encrypted } = options;
+    if (encrypted && program.files.some(encrypted)) return { kind: 'error', code: 'encrypted' };
+    let refused = false;
     const vault: ScriptVault = {
-      list: (folder) => this.deps.vault.list(folder),
-      file: (p) => this.deps.vault.file(p),
+      list: async (folder) => (await this.deps.vault.list(folder, encrypted))?.filter((f) => !encrypted?.(f.path)) ?? null,
+      file: async (p) => {
+        if (!encrypted?.(p)) return this.deps.vault.file(p, !!encrypted);
+        refused = true;
+        return null;
+      },
       // Another producer's result runs in this chain; anything else is the app's.
-      produce: (address) => (isScriptPath(normalizeFolder(address)) ? this.produce(address, options, [...chain, path]) : this.deps.vault.produce(address)),
+      produce: async (address) => {
+        const result = await (isScriptPath(normalizeFolder(address)) ? this.produce(address, options, [...chain, path]) : this.deps.vault.produce(address, !!encrypted));
+        if (result.kind === 'error' && result.code === 'encrypted') refused = true;
+        return result;
+      },
     };
     const requests = new ScriptRequests(vault, 'produce');
     const today = scriptToday(this.now());
@@ -146,8 +162,10 @@ export class ScriptRunner {
       });
       if (outcome.usesDate) this.usesDate.add(path);
       else this.usesDate.delete(path);
+      if (refused) return { kind: 'error', code: 'encrypted' };
       return scriptResult(outcome.result);
     } catch (e) {
+      if (refused) return { kind: 'error', code: 'encrypted' };
       if (e instanceof ScriptRunError && e.code === 'denied') return { kind: 'error', code: 'notAllowed', detail: e.message };
       return { kind: 'error', code: 'script', detail: (e as Error).message };
     } finally {

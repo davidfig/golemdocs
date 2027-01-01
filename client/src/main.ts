@@ -8,7 +8,7 @@ import { OpenClock, openTimes } from './openTimes.ts';
 import { FrameMonitor, debugFlags, onDebugFlagsChange } from './debug.ts';
 import { currentUser, forgetLapsedAccount, lapsedAccount, remembered, signOut as signOutOfCloud, type User } from './auth.ts';
 import { createChromeHost } from './chromeHost.ts';
-import { CloudError, createInSharedFolder, deleteDocuments, downloadCloudVersion, downloadDocument, downloadIndex, folderViewUrl, listCloudVersions, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, purgeTrash, restoreFromTrash, saveChunked, saveDocument, sharedFolderTree, uploadThumbnail, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
+import { CloudError, createInSharedFolder, deleteDocuments, downloadCloudVersion, downloadDocument, downloadIndex, folderViewUrl, giveDocument, listCloudVersions, listDocuments, listFolders, listShared, listSharedFolders, listTrash, downloadTrashed, nameCloudVersion, purgeTrash, restoreFromTrash, saveChunked, saveCloudVersion, saveDocument, sharedFolderTree, uploadThumbnail, type CloudDocument, type SharedFolder, type SharedFolderDocument } from './cloud.ts';
 import { CHUNK_MIN_FILE, chunkBytes } from './storage/chunker.ts';
 import { archiveFiles, zipDocuments, type ArchiveDoc } from './storage/archive.ts';
 import { gatherDocuments, isEncryptedEntry as isEncryptedInArchive, keptFolderNames, whileWanted, type Gathered, type GatheredDocument } from './storage/archiveGather.ts';
@@ -17,7 +17,7 @@ import { EditJournal, hasJournal, holdPage, journalDocuments, journalsSupported,
 import { droppedFromFiles, pickedFolder, takeDropped, type Dropped } from './storage/droppedFiles.ts';
 import { incomingBridge, watchIncoming } from './desktop/incoming.ts';
 import { importFiles, readZipFiles, sameBytes, type ZipContents } from './storage/zipImport.ts';
-import { changesKeptSince } from './formats/changesKept.ts';
+import { changesKept, changesKeptSince } from './formats/changesKept.ts';
 import { isCfb } from './formats/cfb.ts';
 import { showProgress, showProgressLate } from './ui/progressToast.ts';
 import { nameList } from './ui/nameList.ts';
@@ -27,7 +27,9 @@ import { blankSource, lastNewKind, rememberOpenedKind } from './ui/newKinds.ts';
 import { navGo, navTargets } from './navHistory.ts';
 import { addressDoc, builtInPageAt, lastDoc, noteAddressDoc, paneDoc, rememberLastDoc, rememberPaneDoc, setUrl, wantedDoc } from './address.ts';
 import { adoptGuestFolders, createFolder, folderAtPath, moveEntries, removeFolderTree, renameEntry, setLinkKeeper, updateFolder } from './folderOps.ts';
-import { cleanedToSend, inGoodTime } from './encryption/cleaning.ts';
+import { blocksCleaned, cleanedToSend, inGoodTime } from './encryption/cleaning.ts';
+import { TakeOut } from './encryption/takeOut.ts';
+import { titleHash } from './live/hiddenTitles.ts';
 import { encryptedDocumentKey, foldersInVault, isEncryptedFolder, isSealedCopy, isUnlocked, knowKey, LockedError, onBeforeLock, onSessionChange, onVaultChange, opens, openSealedFile, openSealedName, setDecryptedInVault, touch as touchEncryption, knowVersionKey, openSealedText, sealTextWith } from './encryption/session.ts';
 import { isSealed, isSealedName, isSealedSize } from '@golemdocs/ops';
 import { crossesEncryption, ensureKey, setEncryptionHost, showUnlock, showUnlockVersion, askAboutHeld, askAboutHeldUnasked, type HeldFiles, leaveReadable, leaveUnreachable, showLeftInVault, type VaultNotice } from './encryption/ui.ts';
@@ -67,6 +69,7 @@ import {
   type SavedInfo,
   addVersion,
   getSyncedBase,
+  keepSyncedBase,
   keepVersion,
   nameVersion,
   saveFromCloudOver,
@@ -157,7 +160,7 @@ import { SpellMenu } from './ui/spellMenu.ts';
 import { ThesaurusDialog } from './ui/thesaurusDialog.ts';
 import { loadIgnored, saveIgnored, withIgnored } from './spelling/ignored.ts';
 import { makeDocumentPane } from './session/documentPaneDom.ts';
-import { DocumentSession, noDocument, type EditedPicture, type Jump, type Making, type OpenAsk, type OpenDocument, type SharedState, type TypedEarly } from './session/documentSession.ts';
+import { DocumentSession, noDocument, type EditedPicture, type Jump, type Making, type OpenAsk, type OpenDocument, type Overtaken, type SharedState, type TypedEarly } from './session/documentSession.ts';
 import { showColumnsDialog } from './ui/columnsDialog.ts';
 import { showParagraphDialog } from './ui/paragraphDialog.ts';
 import { showPageSetupDialog } from './ui/pageSetupDialog.ts';
@@ -217,7 +220,7 @@ import type { PlaceOutcome } from './chat/tools.ts';
 import { aiBridge, aiOn, updateRelay } from './chat/enabled.ts';
 import { openingView } from './pages/detect.ts';
 import { pageBar } from './pages/pageBar.ts';
-import { PageMemory, readsAny } from './pages/trust.ts';
+import { addressesIn, addressesOf, PageMemory, readsAny } from './pages/trust.ts';
 import type { PageOrigin } from './pages/trust.ts';
 import { isMediaName, mediaMime, playsInPlace } from './media/mediaFiles.ts';
 import { formatClock, momentFragment, parseMoment } from './media/timecode.ts';
@@ -256,6 +259,7 @@ import { liveLimitBytes } from './live/backgroundLimit.ts';
 import { learnAccountOwner, liveOwner, newBlockBy, setLiveAccount } from './live/ownerStore.ts';
 import { LiveCheckLog } from './live/checkLog.ts';
 import { afterChange, anyFolderMoved, anyMoved, folderRetargets, mergeRetargets, placedDocs, retargets, shortestTitle, type LibraryChange, type LibrarySnapshot } from './linkRename.ts';
+import { LinkUpdates } from './linkUpdates.ts';
 import { encodeCanvas, toPng, transcode } from './formats/imageCodec.ts';
 import { MAX_PIXELS, MAX_SIDE } from './formats/imagePixels.ts';
 import { formatAllows } from './ui/formats.ts';
@@ -1091,6 +1095,11 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   const name = sniffed ? pictureFileName(named, sniffed) : named;
   saveIfEdited(); // the worker is asked for the bytes now, before it switches documents
   keepEarly(session.doc);
+  // Opened again, it takes along what it is still to be given.
+  const left = session.doc;
+  const overtaken = (options.localId ? options.localId === left.localId : !!options.shared && options.shared.id === left.shared?.id) ? left.overtaken : undefined;
+  if (overtaken) left.overtaken = undefined;
+  else void keepOvertaken(left);
   rememberView();
   if (session.loaded && session.view.cameraPlaced && reflowing() && !editorHolds(session)) session.view.readFlowAt(session.view.camera.zoom);
   closeBook();
@@ -1154,9 +1163,17 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
     kind: kindOfSource(source),
     ...(options.detour && { detour: true }),
     ...(options.none && { none: true }),
+    // The same document in its place goes on from the same version.
+    ...(options.pictureEdit && { holds: session.doc.holds, held: session.doc.held }),
+    ...(overtaken && { overtaken }),
   };
   session = session.next(doc, { pages: keepPages, picture: !!options.pictureEdit });
-  void Promise.resolve(ask.stored).then((stored) => (doc.stored ??= stored));
+  // (One opened again as a drawing or picture was changed goes on from what it did.)
+  const on: NonNullable<OpenDocument['on']> = (doc.on = (options.pictureEdit && left.on) || { at: undefined, bases: ask.read?.bytes ? [ask.read.bytes] : [] });
+  void Promise.resolve(ask.stored).then((stored) => {
+    doc.stored ??= stored;
+    on.at ??= stored?.updatedAt;
+  });
   session.viewKey = ask.key;
   if (ask.key && !encrypted) rememberNavName(ask.key, name);
   paneSessions.set(session.id, session);
@@ -1242,8 +1259,11 @@ function beginOpen(source: DocumentSource, options: OpenOptions): { name: string
   if (older) opening.olderEdits = true;
   if (isHeld(opening.localId)) opening.heldFor = opening.localId!;
   if (from) opening.early = ask.typed?.mine;
+  if (ask.holds) [opening.holds, opening.held] = [ask.holds.at, ask.holds];
+  delete ask.holds;
+  if (overtaken) void nextDocumentReady(30_000, null).then(() => settleOvertaken(opening));
   if (read && opening.localId) {
-    opening.from = read.cloudUpdatedAt;
+    opening.from = opening.holds = read.cloudUpdatedAt;
     // Before anything typed into it is sent: what is typed until its room answers may have to be put into what the others have (`openFromRoom`).
     if (read.cloudUpdatedAt !== undefined) {
       const id = opening.localId;
@@ -1517,13 +1537,14 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       // Its pane's document, whichever pane has the keyboard.
       roomStateChanged(state, paneOf(s)());
     },
-    roomGone() {
-      roomGone(opening);
+    roomGone(others) {
+      roomGone(opening, others);
     },
     roomSaved(updatedAt) {
       if (opening.room?.watching || opening.room?.catchingUp) void refreshWatched(opening, updatedAt);
       else void accountSaved(opening, updatedAt);
     },
+    giveToRoom: (bytes) => giveToRoom(opening, bytes),
     roomRelease() {
       void releaseRoom(opening);
     },
@@ -1580,7 +1601,7 @@ function open(source: DocumentSource, options: OpenOptions = {}): void {
       if (isPicture(s)) whenActive(s, 'pictureBase', () => void loadPictureBase());
       requestRender();
     },
-  }, requestedRoom, keptRoom !== null, keptRoom ? options.version : undefined, options.pdfPassword, options.ask?.again);
+  }, requestedRoom, keptRoom !== null, keptRoom ? options.version : undefined, options.pdfPassword, options.ask?.again, opening.shared !== null);
   if (isHeld(opening.localId)) s.channel.hold(true);
   focusInput();
 }
@@ -1685,10 +1706,16 @@ async function accountSaved(doc: OpenDocument, updatedAt: number): Promise<void>
   await flushUploads().catch(() => {});
   const info = (await getSaved(doc.localId).catch(() => null))?.info;
   if (session.doc !== doc || doc.unsavedSince !== 0 || doc.room?.mode === 'shared' || !info?.cloudId) return;
-  if ((info.cloudUpdatedAt ?? 0) >= updatedAt || info.updatedAt > (info.cloudSyncedAt ?? 0)) return;
+  if (info.updatedAt > (info.cloudSyncedAt ?? 0)) return;
+  if ((info.cloudUpdatedAt ?? 0) >= updatedAt) {
+    // The copy here has it: this page's own save, or one of another tab's, which isn't on screen here (and would be handed to whoever comes without it).
+    if ((doc.holds ?? updatedAt) < updatedAt && !withOthers(doc.localId) && !(await refreshFromStore(doc))) await openStored(doc);
+    return;
+  }
   await refreshLibrary();
   // Never older than the save heard of: the listing may have been overtaken by another before it landed (see `cloudAtLeast`).
   const cloud = cloudAtLeast(library.entries.find((e) => e.local?.id === doc.localId)?.cloud, { id: info.cloudId, name: info.name, updatedAt });
+  await holdBase(doc);
   await openFromCloud(cloud, account.id).catch(() => {});
   if (withOthers(doc.localId)) return; // someone came meanwhile
   if (!newPending() && session.doc === doc && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openStored(doc);
@@ -1737,14 +1764,23 @@ function takeOverEditing(): boolean {
 
 /**
  * The document has no room after all: it could not be joined, or the connection was lost while this person was alone in it. It is
- * edited and saved as if it never had one, and the room is joined again once the document is next saved to the account.
+ * edited and saved as if it never had one, and the room is joined again once the document is next saved to the account. `others`: the
+ * others there share another version of it, which this one goes into: joined again at once.
  */
-function roomGone(doc: OpenDocument): void {
+function roomGone(doc: OpenDocument, others = false): void {
   const s = sessionShowing(doc);
   if (!s) return;
   doc.room = null;
   doc.roomRequested = false;
   if (doc.localId && account) doc.agreed ??= agreedVersion(doc.localId);
+  // Refused while the room was being handed it, which came to nothing.
+  if (doc.handing !== undefined && doc.localId) scheduleUpload(doc.localId);
+  doc.handing = undefined;
+  // (It may have got there: what the others have then began as that.)
+  if (doc.gave) (doc.sentEarly ??= []).push(doc.gave.bytes);
+  doc.gave = undefined;
+  if (others) comeIn(doc);
+  else if (doc.overtaken) void putOvertakenIn(s);
   s.editors.pointers?.update([]);
   requestRender();
   // What the window shows is the active document's.
@@ -1752,6 +1788,13 @@ function roomGone(doc: OpenDocument): void {
   lastRoomText = '';
   showWatch();
   showSync();
+}
+
+/** Joins the room of an open document that has none: others share it there, and it is opened again from that (`openFromRoom`). */
+function comeIn(doc: OpenDocument): void {
+  const s = sessionShowing(doc);
+  const cloudId = doc.shared?.id ?? library.local.find((d) => d.id === doc.localId)?.cloudId;
+  if (s && cloudId && !doc.room) whenActive(s, 'joinRoomOf', () => sessionShowing(doc) === s && joinRoomOf(doc, cloudId));
 }
 
 /** A plain text document opened by the layout worker (one saved by an older version) is given to the text editor, as the text it says. */
@@ -1792,6 +1835,9 @@ function roomStateChanged(state: RoomState, s: DocumentSession = session): void 
   if (state.mode === 'shared') {
     doc.sharedOnce = true;
     doc.blank = false;
+    doc.holds = doc.held = doc.sending = doc.handing = doc.gave = undefined; // the room saves it now
+    if (doc.shared) [doc.shared.dirty, doc.shared.error] = [false, null];
+    if (doc.overtaken) void putOvertakenIn(s);
   }
   // Someone joined while the Markdown source shows: it goes back to the document now, before their edits arrive under it.
   if (state.mode === 'shared' && s.markdownSource?.doc === doc && shown) void leaveMarkdownSource();
@@ -1802,7 +1848,7 @@ function roomStateChanged(state: RoomState, s: DocumentSession = session): void 
   // The server saves while several people are editing: an upload from here would be refused.
   if (state.mode !== 'solo' && doc.localId) void uploads.forget([doc.localId]);
   // Back to saving from here: the server's last version is what this copy now continues from.
-  if (was && was.mode !== 'solo' && state.mode === 'solo') void resumeAfterRoom(doc);
+  if (was && was.mode !== 'solo' && state.mode === 'solo') void resumeAfterRoom(doc, state.left);
   if (state.mode === 'offline') {
     if (shown) notify(t('app.roomLost'));
     if (was?.mode !== 'offline') {
@@ -1913,7 +1959,8 @@ async function joinSheetRoom(doc: OpenDocument, cloudId: string): Promise<void> 
   } catch {
     // No room to be had: the workbook is edited alone, and saved as usual.
     handle.client.leave();
-    if (shown().sheetRoomHandle === handle) shown().sheetRoomHandle = null;
+    if (shown().sheetRoomHandle !== handle) return; // left meanwhile (it may be joining another)
+    shown().sheetRoomHandle = null;
     doc.roomRequested = false;
   }
 }
@@ -1922,6 +1969,9 @@ function leaveTextRoom(s: DocumentSession = session, pageGone = false): void {
   s.textRoomHandle?.client.leave(pageGone);
   s.textRoomHandle = null;
 }
+
+/** The lines of a text file. */
+const linesOf = (bytes: Uint8Array): string[] => new TextDecoder().decode(toUtf8WithEncoding(bytes).bytes).split(/\r?\n/);
 
 /** A big text file in the account is edited together with others in a room of its own (see textEditor/textSync.ts), joined here like a document's room is joined by the layout worker. */
 async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
@@ -1947,13 +1997,10 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
     remoteEdit: () => {
       if (shown().doc === doc) documentEdited(shown());
     },
-    // What the room holds is this session's own editing (alone in it): no copy kept of what it replaces (docs/unread.md).
-    upload: async (bytes) => {
-      await saveDocument(cloudId, bytes, undefined, undefined, true);
-    },
-    lost: () => {
+    upload: (bytes) => giveToRoom(doc, bytes),
+    lost: (others) => {
       if (shown().textRoomHandle === handle) leaveTextRoom(shown());
-      roomGone(doc);
+      roomGone(doc, others);
     },
   });
   shown().textRoomHandle = handle;
@@ -1969,8 +2016,7 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
       const mine = doc.unsavedSince || doc.changed || doc.olderEdits || (info && hasUnsentEdits(info)) ? text.snapshot() : null;
       // Unless the others have it already: it was sent since, say. (With one of the versions they may have started from not known, only if theirs is the same.)
       const bases = mine && (await startedFrom(doc, (await doc.agreed) ?? doc.openedFrom ?? (doc.olderEdits ? null : text.original), info));
-      const lines = (bytes: Uint8Array) => new TextDecoder().decode(toUtf8WithEncoding(bytes).bytes).split(/\r?\n/);
-      if (mine && bases && !changesKeptSince(bases.map((base) => lines(base ?? start.bytes)), lines(mine), lines(start.bytes)) && shown().doc === doc && text.editor === view) {
+      if (mine && bases && !changesKeptSince(bases.map((base) => linesOf(base ?? start.bytes)), linesOf(mine), linesOf(start.bytes)) && shown().doc === doc && text.editor === view) {
         // (Never merged, so it isn't known that they changed the same place, or anything.)
         await keepReplaced(doc, mine, null, !!doc.olderEdits, true);
         replaced = true;
@@ -1986,7 +2032,8 @@ async function joinTextRoom(doc: OpenDocument, cloudId: string): Promise<void> {
     // No room to be had: the file is edited alone, and saved as usual.
     if (shown().doc === doc) view.readOnly = doc.shared?.role === 'viewer' || isHeld(doc.localId);
     handle.client.leave();
-    if (shown().textRoomHandle === handle) shown().textRoomHandle = null;
+    if (shown().textRoomHandle !== handle) return; // left meanwhile (it may be joining another)
+    shown().textRoomHandle = null;
     doc.roomRequested = false;
   }
 }
@@ -2013,22 +2060,59 @@ let lastRoomText = '';
 /**
  * The room stopped saving for us (we are alone again). What is in this browser is the document as
  * the server last saved it, so it continues from the cloud's current version: without this, its next
- * upload would look like it started from an older one and be kept as a "(conflicted copy)".
+ * upload would look like it started from an older one and be kept as a "(conflicted copy)". `left`: the version the room says it left
+ * (a room from before 0.71.3 doesn't): one saved elsewhere since isn't on screen here.
  */
-async function resumeAfterRoom(doc: OpenDocument): Promise<void> {
+async function resumeAfterRoom(doc: OpenDocument, left?: number): Promise<void> {
+  if (left !== undefined) doc.holds = left;
+  if (doc.shared) return resumeShared(doc, left);
   try {
     await saving;
     const info = library.local.find((d) => d.id === doc.localId);
     const cloud = info?.cloudId ? (await listDocuments()).find((d) => d.id === info.cloudId) : undefined;
     if (doc === session.doc && info?.cloudId && cloud) {
-      // Only the version it continues from changes; edits made since still count as unsent.
-      await markSynced(info.id, { cloudId: info.cloudId, syncedAt: info.cloudSyncedAt ?? 0, cloudUpdatedAt: cloud.updatedAt });
+      const at = left ?? cloud.updatedAt;
+      if (doc.room?.mode !== 'shared') doc.holds ??= at;
+      // Only the version it continues from changes; edits made since still count as unsent. (Nothing was saved there: it still has that one's bytes.)
+      if (info.cloudUpdatedAt !== at) {
+        await markSynced(info.id, { cloudId: info.cloudId, syncedAt: info.cloudSyncedAt ?? 0, cloudUpdatedAt: at });
+        void holdLeft(doc, info.cloudId);
+      }
       library.putCloud(cloud);
     }
   } catch {
     // Offline: the next upload sorts itself out as any other.
   }
   if (doc === session.doc) documentEdited(); // saves the copy, and so uploads it
+}
+
+/** The same for someone else's document, which has no copy here: its next save says which version it goes on from, or it would go over the owner's unseen. */
+async function resumeShared(doc: OpenDocument, left: number | undefined): Promise<void> {
+  const { id } = doc.shared!;
+  const alone = () => doc.room?.mode !== 'shared';
+  if (left === undefined) {
+    doc.resuming = listedNow(doc, id).then(
+      (cloud) => void (alone() && (doc.holds ??= cloud?.updatedAt)),
+      () => undefined, // offline: the save after it fails too
+    );
+    await doc.resuming;
+  }
+  const s = sessionShowing(doc);
+  if (s && alone()) documentEdited(s);
+  await holdLeft(doc, id);
+}
+
+/** Alone again, what the document goes on from is fetched, to tell what is changed here from what is changed there. */
+async function holdLeft(doc: OpenDocument, cloudId: string): Promise<void> {
+  const at = doc.holds;
+  if (at === undefined) return;
+  const bytes = await downloadDocument(cloudId).then((file) => new Uint8Array(file), () => null);
+  const cloud = bytes && (await listedNow(doc, cloudId).catch(() => undefined));
+  if (!bytes || cloud?.updatedAt !== at || doc.holds !== at || doc.room?.mode === 'shared') return;
+  doc.held = { at, bytes };
+  if (doc.shared) doc.openedFrom ??= bytes;
+  // The copy here goes on from it too: with a save made elsewhere before its next one goes, the two are merged from this.
+  else if (doc.localId) await keepSyncedBase(doc.localId, cloudId, at, bytes).catch(() => {});
 }
 
 /** What the status line says about the room. */
@@ -2548,6 +2632,97 @@ async function uploadShared(s: DocumentSession = session): Promise<void> {
   return sendShared(doc, shared, asked);
 }
 
+/** Saves a shared document in its owner's account, as `bytes`; over a version that isn't on screen here only with that put in, or kept (`overtake`). */
+async function sendOver(doc: OpenDocument, shared: SharedState, bytes: Uint8Array): Promise<{ bytes: Uint8Array; saved: CloudDocument }> {
+  await doc.resuming;
+  for (let tries = 0; ; tries++) {
+    const on = doc.holds;
+    try {
+      noteSent(doc, bytes);
+      doc.sending = { at: 0, bytes };
+      let saved: CloudDocument;
+      if (bytes.length >= CHUNK_MIN_FILE) {
+        // A big document goes as chunks, and after the first save of this session only those that changed.
+        const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
+        const byHash = new Map(fresh.map((c) => [c.hash, c.bytes]));
+        saved = await noteTaken(shared.id, saveChunked(shared.id, manifest, async (hashes) => hashes.map((hash) => ({ hash, bytes: byHash.get(hash)! })), shared.known ?? new Set(), undefined, on));
+        shared.known = new Set(manifest.chunks.map((c) => c.h));
+      } else {
+        saved = await noteTaken(shared.id, saveDocument(shared.id, bytes, undefined, on));
+        shared.known = undefined;
+      }
+      doc.sending = undefined;
+      return { bytes, saved };
+    } catch (e) {
+      if (!(e instanceof CloudError) || tries >= 30) throw e;
+      if (e.status === 423 && e.code === 'handoff') await new Promise((resolve) => setTimeout(resolve, 2000));
+      else if (e.status === 423 && !sessionShowing(doc) && doc.changed && !doc.handedOn && (!doc.room || doc.room.mode === 'solo')) {
+        // Left before its room was heard from, or while it was being given to it: the account takes it no more, and unless the others have it, nothing has.
+        if (!(await inAccountAlready(doc, shared.id, bytes))) await keepAsCopy(doc, bytes);
+        throw e;
+      } else if (e.status === 409 && (await overtake(doc, shared.id, on))) {
+        const s = sessionShowing(doc);
+        if (s) {
+          await putOvertakenIn(s);
+          if (sessionShowing(doc) === s) bytes = await (editorBytes('stored', s) ?? s.channel.save());
+        } else {
+          const { mergeStored } = await import('./formats/merge.ts');
+          for (const one of doc.overtaken?.splice(0) ?? []) {
+            const theirs = await contentsOf(one);
+            const merged = theirs && one.base && (await mergeStored(...(await hiddenAlike(doc, doc.name, [await asDocument(doc.name, one.base), bytes, await asDocument(doc.name, theirs)]))));
+            if (merged) bytes = merged;
+            else await keepApart(doc, one);
+          }
+        }
+      } else throw e;
+    }
+  }
+}
+
+/** Whether the account's version of an open document has all that was changed in `bytes`, as far as can be told. */
+async function inAccountAlready(doc: OpenDocument, cloudId: string, bytes: Uint8Array): Promise<boolean> {
+  try {
+    const bases = [doc.held?.bytes ?? doc.openedFrom, doc.gave?.bytes].filter((base) => !!base);
+    if (!bases.length) return false;
+    const now = new Uint8Array(await downloadDocument(cloudId));
+    if (doc.kind === 'txt' || doc.kind === 'largetext') return changesKeptSince(bases.map(linesOf), linesOf(bytes), linesOf(now));
+    if (UNMERGED_KINDS.has(doc.kind)) return sameBytes(now, bytes);
+    const { mergeSince } = await import('./formats/merge.ts');
+    const [theirs, own, ...from] = await Promise.all([now, bytes, ...bases].map((file) => asDocument(doc.name, file)));
+    return (await mergeSince(from, own!, theirs!)) === 'there';
+  } catch {
+    return false;
+  }
+}
+
+/** How long until someone else's document that couldn't be sent is tried again (longer each time), ms. */
+const SHARED_RETRY_MS = 5000;
+const SHARED_RETRY_MAX_MS = 60_000;
+
+/** An upload that failed for now: the account couldn't be reached, or wouldn't take it yet. */
+const failedForNow = (e: unknown): boolean => e instanceof TypeError || (e instanceof CloudError && (e.status === 423 || e.status >= 500));
+
+/** Someone else's document wasn't sent, and nothing else has what was typed in it: tried again by itself, as it is then, or, left meanwhile, as it was (`bytes`). */
+function sendSharedAgain(doc: OpenDocument, shared: SharedState, bytes: Uint8Array | null): void {
+  clearTimeout(shared.again);
+  shared.tries = (shared.tries ?? 0) + 1;
+  shared.retry = () => {
+    clearTimeout(shared.again);
+    shared.retry = undefined;
+    const s = sessionShowing(doc);
+    if (s) return void (shared.dirty && doc.room?.mode !== 'shared' && uploadShared(s));
+    if (bytes && !shared.waiting && !shared.uploading) void sendShared(doc, shared, Promise.resolve(bytes));
+  };
+  shared.again = window.setTimeout(shared.retry, Math.min(SHARED_RETRY_MS * 2 ** (shared.tries - 1), SHARED_RETRY_MAX_MS));
+  sharedAgain.add(shared);
+}
+
+/** Those waiting to be tried again: at once when the browser is back online. */
+const sharedAgain = new Set<SharedState>();
+window.addEventListener('online', () => {
+  for (const shared of [...sharedAgain]) shared.retry?.();
+});
+
 /**
  * Sends contents of a shared document (`asked`) to its owner's account. One upload runs at a time and at most one waits: newer contents
  * asked for meanwhile go in the place of the waiting one's.
@@ -2565,30 +2740,34 @@ function sendShared(doc: OpenDocument, shared: SharedState, asked: Promise<Uint8
   // In turn: a changed drawing or picture is opened again as it goes, and the save of the one before must not land after its own.
   upload.sent = inTurn([`shared:${shared.id}`], async () => {
     shared.waiting = undefined;
+    let taken: Uint8Array | null = null;
     try {
       // No name: only the owner renames it (`fileName()` would also be the next document's, if one is
       // being opened). The whole document goes, so what it is edited as (Markdown...) is kept.
-      const bytes = await upload.bytes;
-      noteSent(doc, bytes);
-      if (bytes.length >= CHUNK_MIN_FILE) {
-        // A big document goes as chunks, and after the first save of this session only those that changed.
-        const { manifest, fresh } = await traced('chunkBytes', () => chunkBytes(bytes));
-        const byHash = new Map(fresh.map((c) => [c.hash, c.bytes]));
-        putDocInCatalogue(await saveChunked(shared.id, manifest, async (hashes) => hashes.map((hash) => ({ hash, bytes: byHash.get(hash)! })), shared.known ?? new Set()));
-        shared.known = new Set(manifest.chunks.map((c) => c.h));
-      } else {
-        putDocInCatalogue(await saveDocument(shared.id, bytes));
-        shared.known = undefined;
+      taken = await upload.bytes;
+      const { bytes, saved } = await sendOver(doc, shared, taken);
+      shared.tries = 0;
+      sharedAgain.delete(shared);
+      putDocInCatalogue(saved);
+      if (doc.room?.mode !== 'shared') {
+        doc.holds = saved.updatedAt;
+        doc.held = { at: saved.updatedAt, bytes };
       }
       if (doc.room?.mode === 'solo') doc.openedFrom = bytes;
       library.refreshSoon();
       // Without a room (it could not be reached when the document opened): try it again now the account answers.
       joinRoomOf(doc, shared.id);
     } catch (e) {
-      // Refused because the room started saving: the edits are in the room's hands now. One that waits has them too.
-      if (!(e instanceof CloudError && e.status === 423) && !shared.waiting) {
+      // Refused because the room started saving: the edits are in the room's hands, if it is this document's. One that waits has them too.
+      const refused = e instanceof CloudError && e.status === 423;
+      const here = !!sessionShowing(doc);
+      const inRoom = doc.room?.mode === 'shared' || doc.handedOn || (refused && (!here || doc.handing !== undefined));
+      if (!inRoom && !shared.waiting) {
         shared.dirty = true;
         shared.error = (e as Error).message;
+        // (Others share it by now: it goes into that.)
+        if (refused && e.code !== 'handoff') comeIn(doc);
+        if (failedForNow(e)) sendSharedAgain(doc, shared, here ? null : taken);
       }
     } finally {
       shared.uploading--;
@@ -3367,11 +3546,35 @@ function rejoinRoom(doc: OpenDocument): void {
   joinRoomOf(doc, cloudId);
 }
 
+/** When this tab last sent each document (by its id in the account) and it was taken: null while a save is on its way. */
+const sentAt = new Map<string, number | null>();
+/** Keeps `sentAt` around a save, which it returns. */
+async function noteTaken<T>(cloudId: string | undefined, save: Promise<T>): Promise<T> {
+  if (!cloudId) return save;
+  const before = sentAt.get(cloudId);
+  sentAt.set(cloudId, null);
+  try {
+    const saved = await save;
+    sentAt.set(cloudId, performance.now());
+    return saved;
+  } catch (e) {
+    // (Refused, as the room is being given what the one before it left, say.)
+    if (typeof before === 'number') sentAt.set(cloudId, before);
+    else sentAt.delete(cloudId);
+    throw e;
+  }
+}
+
+/** Copies whose upload was refused because the room is the one saving them. */
+const refusedByRoom = new Set<string>();
+
 /** One upload: the queue says when (and handles what failing means); here is what it changes on screen. */
 async function upload(id: string): Promise<void> {
   // Only its name is new: that goes alone, whoever else has the document open.
   const kept = await getSavedInfo(id);
   if (kept?.cloudId && kept.nameUnsent && !hasUnsentEdits(kept)) return sendName(id, kept.cloudId);
+  // Refused by its room before, which has turned out to have it.
+  if (refusedByRoom.delete(id) && kept?.cloudId && !hasUnsentEdits(kept)) return;
   // Someone else holds the open document: this copy is never sent over theirs (what it had is kept as a copy instead).
   if (id === session.doc.localId && (session.doc.room?.watching || session.doc.room?.catchingUp)) return keepWatchedEdits(session.doc);
   // Edited together in its room (edits made offline, say, queued again once back): the room has them and the server saves it,
@@ -3383,7 +3586,19 @@ async function upload(id: string): Promise<void> {
   const before = library.local.find((d) => d.id === id)?.name;
   // A rename from a list still on its way goes first, or it could reach the account after this one's name and undo it.
   if (kept?.cloudId) await inNameTurn(kept.cloudId, async () => {});
-  const { doc, conflictCopy, merged } = await uploadToCloud(id, true, mergeHost);
+  const { doc, conflictCopy, merged } = await noteTaken(kept?.cloudId, uploadToCloud(id, true, mergeHost)).catch((e: unknown) => {
+    if (e instanceof CloudError && e.status === 423) {
+      refusedByRoom.add(id);
+      // Others share it, and this one isn't in its room (it was lost, say): it goes into that. (Not open, it is sent once they are done: see the queue.)
+      if (e.code !== 'handoff') for (const open of withId(id)) comeIn(open);
+    }
+    throw e;
+  });
+  for (const open of withId(id)) {
+    // (What another tab saved in the copy isn't on screen here.)
+    if (open.sending && open.on?.at !== NOT_ON_SCREEN && (open.stored?.updatedAt ?? open.sending.at) >= open.sending.at && open.room?.mode !== 'shared') open.holds = doc.updatedAt;
+    open.sending = undefined;
+  }
   // A document made in this session gets its room once it is in the account (and one without a room, as it could not be reached, tries again).
   if (id === session.doc.localId && !conflictCopy) joinRoomOf(session.doc, doc.id);
   library.putCloud(doc);
@@ -3394,18 +3609,49 @@ async function upload(id: string): Promise<void> {
     if (here !== null && here !== there) void sendName(id, doc.id).catch(() => undefined);
   }
   if (conflictCopy) {
+    for (const open of withId(id)) changeRoom(open, doc);
     // The account answers with an encrypted document's name sealed. The open document takes it opened, or the next save would seal the
     // sealed name again, as if that were what it is called. Null once locked, when the document has been closed.
     const name = await openSealedName(doc.name).catch(() => null);
-    const shown = sessions().find((s) => s.doc.localId === id);
-    if (name !== null && shown) {
-      shown.doc.name = name;
-      editorsOf(shown).text.rename(name); // a text file is saved under the text editor's name, as in renameDocument
-      if (shown === session) chrome.update({ documentName: name });
+    if (name !== null) {
+      for (const shown of sessions().filter((s) => s.doc.localId === id)) {
+        shown.doc.name = name;
+        // A text file is saved under the text editor's name, as in renameDocument. (Another pane's own: without one, it isn't in a text editor.)
+        (shown === session ? textView : shown.editors.text)?.rename(name);
+        if (shown === session) chrome.update({ documentName: name });
+      }
       paneSystem?.refresh();
     }
     notify(t('app.conflictNotice', { before: before ? await shownName(before, undefined) : t('app.thisDocument'), name: name ?? t('encryption.lockedDocument') }));
   } else if (merged) notify(t('app.mergedNotice', { name: doc.name }));
+}
+
+/**
+ * The copy an open document is of has become another document in the account (`cloud`), its "(conflicted copy)": out of the room of the one it
+ * was, which would be given this one's text and change with it from then on, and into its own.
+ */
+function changeRoom(doc: OpenDocument, cloud: CloudDocument): void {
+  const s = sessionShowing(doc);
+  if (!s) return;
+  if (doc.roomRequested) {
+    s.channel.leaveRoom();
+    leaveTextRoom(s);
+    if (s.sheetRoomDoc === doc) leaveSheetRoom(s);
+    // (What that document was given from here, or is without, doesn't go into this one.)
+    void keepOvertaken(doc);
+    doc.gave = undefined;
+    roomGone(doc);
+  }
+  if (doc.on?.at !== NOT_ON_SCREEN) doc.holds = cloud.updatedAt;
+  doc.held = doc.sentEarly = doc.openedFrom = undefined;
+  doc.agreed = agreedVersion(doc.localId!);
+  if (s === session) return joinRoomOf(doc, cloud.id);
+  // In its pane once that has the keyboard, as any, with what was typed in another pane meanwhile.
+  whenActive(s, 'joinRoomOf', async () => {
+    const at = (await getSavedInfo(doc.localId!).catch(() => undefined))?.cloudUpdatedAt;
+    if (at !== undefined) await accountSaved(doc, at);
+    if (sessionShowing(doc) === s) joinRoomOf(doc, cloud.id);
+  });
 }
 
 /** How many versions sent before a document's room answered are kept to compare with (`OpenDocument.sentEarly`), and how much of them. */
@@ -3476,8 +3722,11 @@ const MERGE_WAIT_MS = 5_000;
 
 const withId = (localId: string): OpenDocument[] => openDocuments().filter((doc) => doc.localId === localId);
 
+/** A room that is handed a document is shared by then, or won't be. */
+const HANDING_MS = 15_000;
+
 /** Whether the document is open in a room with others in it, or about to be (`openFromRoom`): it has the newest there is, and nothing of the account's or the copy's goes into it. */
-const withOthers = (localId: string): boolean => withId(localId).some((doc) => doc.roomHas || (doc.room && doc.room.mode !== 'solo'));
+const withOthers = (localId: string): boolean => withId(localId).some((doc) => doc.roomHas || performance.now() - (doc.handing ?? -Infinity) < HANDING_MS || (doc.room && doc.room.mode !== 'solo'));
 
 function beginMerge(localId: string): Merge {
   let resolve!: () => void;
@@ -3509,6 +3758,9 @@ function beginMerge(localId: string): Merge {
   return merge;
 }
 
+/** How long an upload that conflicts waits to hear whether others are in the document, ms. */
+const SHARED_WAIT_MS = 5000;
+
 /**
  * Before a copy is read to be opened: a merge of it is in, or given up, and its last save written, also the one of a document left while
  * the merge was on its way. Given up, the copy is as it was with that save, and the upload keeps the two apart (a conflicted copy).
@@ -3524,11 +3776,19 @@ async function copySettled(localId: string | undefined): Promise<void> {
 
 const mergeHost: MergeHost = {
   async sending(info, bytes) {
+    for (const doc of withId(info.id)) doc.sending = { at: info.updatedAt, bytes };
     const open = withId(info.id).filter((doc) => !doc.room);
     // One kept here as chunks is read whole, if it is still what is sent.
     const saved = !bytes && open.some(isCompared) && info.size <= MAX_SENT_EARLY_BYTES ? await getSaved(info.id).catch(() => null) : null;
     if (saved?.info.updatedAt === info.updatedAt) bytes = new Uint8Array(saved.bytes);
     for (const doc of open) noteSent(doc, bytes);
+  },
+  async sharedNow(localId) {
+    // Just clicked, it isn't known yet to be this one; open, its room is heard from first.
+    const until = performance.now() + SHARED_WAIT_MS;
+    while ((onTheWay.size || withId(localId).some((d) => d.roomRequested && !d.room)) && !withOthers(localId) && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+    // (What someone else holds, watched here, takes no changes: they are kept from here.)
+    return withOthers(localId) && !withId(localId).some((d) => d.room?.watching || d.room?.catchingUp);
   },
   async replace({ localId, mine, merged, write }) {
     const open = session.doc.localId === localId ? session : sessions().find((s) => s.doc.localId === localId);
@@ -3538,6 +3798,7 @@ const mergeHost: MergeHost = {
     if (putIn && (doc!.unsavedSince !== 0 || doc!.merging || doc!.shared)) return false;
     // In a pane without the keyboard it can't be opened again now: merged only in place, or that pane's next edit would go over the merge.
     if (putIn && open !== session && !takesStored(open!)) return false;
+    if (putIn) await holdBase(doc!);
     const merge = beginMerge(localId);
     /** Shown in other panes too: opened again there. */
     let others: OpenDocument[] = [];
@@ -3649,6 +3910,7 @@ function becomeCopy(s: DocumentSession, leftAs?: string): string {
   const { doc } = s;
   const copy = doc.behind?.copy;
   doc.behind = undefined;
+  doc.on = undefined; // another copy
   const before = leftAs ?? doc.name;
   doc.newFolder = library.local.find((d) => d.id === doc.localId)?.folderId ?? null;
   doc.localId = copy?.id ?? null;
@@ -4238,6 +4500,8 @@ function backfillThumbnail(id: string): void {
     // The thumbnail is drawn from what is on screen: still this document?
     if (session.doc !== doc) return;
     await makeThumbnail(info);
+    // The account's was blanked when something it showed was encrypted: it has this one, which is without that, rather than with the next save.
+    if (anyEncrypted() && !takeOut.busy && session.doc === doc) await sendThumbnail(doc);
   }, 1500);
 }
 
@@ -4259,7 +4523,7 @@ function takeSave(s: DocumentSession, listing: boolean) {
   bytes.catch(() => {}); // handled in `saveInBrowser`, once earlier saves are written
   // The name its copy had, to tell whether it is given another by the time this is written.
   const storedAs = library.local.find((d) => d.id === doc.localId)?.name;
-  return { name: fileName(s), storedAs, blank, editor, marked, bytes };
+  return { name: fileName(s), storedAs, blank, editor, marked, bytes, on: doc.on };
 }
 
 /** Saves the open document in this browser. Returns its id, or null if that failed. */
@@ -4292,13 +4556,15 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
   // Not over a merge that it doesn't have.
   const copyName = doc.behind ? becomeCopy(s, taken?.name) : null;
   doc.unsavedSince = 0;
-  const { blank, editor, marked, bytes, name: takenName } = taken ?? takeSave(s, listing);
+  const { blank, editor, marked, bytes, name: takenName, on = { at: undefined, bases: [] } } = taken ?? takeSave(s, listing);
   let name = taken && copyName ? copyName : takenName;
   // The session its pane shows by the time the save is written (each open in a pane makes it a new one): whether the document is
   // still there to show what saving did.
   const shown = paneOf(s);
+  let merged = false;
   const done = saving.then(async () => {
     const created = !doc.localId;
+    let linksAfter: ((made?: boolean) => void) | null = null;
     try {
       // Renamed since it was left: it keeps that name.
       const now = taken && !copyName && doc.localId ? await getSavedName(doc.localId) : null;
@@ -4307,7 +4573,7 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
       const folderId = created ? (doc.newFolder ?? undefined) : undefined;
       // A renamed document breaks the links to it, unless they are written again once it is saved.
       const was = created ? undefined : library.entries.find((e) => e.local?.id === doc.localId);
-      const linksAfter = was && !was.locked && !was.unsure && was.name !== name ? keepLinks({ kind: 'rename', key: was.key, name }) : null;
+      linksAfter = was && !was.locked && !was.unsure && was.name !== name ? keepLinks({ kind: 'rename', key: was.key, name }) : null;
       const seq = marked ? (await marked).seq : 0;
       const absorbed = doc.absorbing;
       const journal = doc.journal && marked ? { session: doc.journal.session, seq, ...(absorbed && { absorbed }) } : undefined;
@@ -4319,9 +4585,12 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
       if (newer && ((await getSavedInfo(doc.localId!))?.cloudUpdatedAt ?? 0) > (doc.from ?? newer.from)) {
         if (sessionShowing(doc)) doc.unsavedSince ||= performance.now();
         else if (!(await addVersion(doc.localId!, await bytes, t('app.versionReplaced')))) throw new Error('no version could be kept');
+        linksAfter?.(false);
         return doc.localId;
       }
-      const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: await bytes, owner, folderId, ...(created && doc.newKey && { wrappedKey: doc.newKey }), journal, undo, blank: doc.sharedOnce ? undefined : blank });
+      const mine = await bytes;
+      const both = copyName || !doc.localId ? null : await withSavedElsewhere(doc, on, mine);
+      const info = await saveSaved({ id: doc.localId ?? undefined, name, bytes: both ?? mine, owner, folderId, ...(created && doc.newKey && { wrappedKey: doc.newKey }), journal, undo: both ? undefined : undo, blank: doc.sharedOnce ? undefined : blank });
       if (journal) doc.journal?.saved(info.id, info.updatedAt, seq);
       // (Whether or not this one keeps a journal, which an encrypted document doesn't: they would be put in again.)
       if (absorbed && marked) {
@@ -4340,6 +4609,13 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
           .catch(() => undefined);
       doc.localId = info.id;
       doc.stored = info;
+      const base = mine.byteLength < CHUNK_MIN_FILE ? [mine] : [];
+      merged = !!both;
+      // What the other tab saved isn't on screen yet: until it is, the next save is merged with it too.
+      if (both) [on.at, on.bases] = [NOT_ON_SCREEN, [...on.bases, ...base]];
+      // (In a room shared with others every tab of it saves the same document.)
+      else [on.at, on.bases] = doc.room?.mode === 'shared' ? [undefined, []] : [info.updatedAt, base];
+      doc.on ??= on;
       noteSavedLater(doc, info.id);
       // A page opened from the computer and kept here: what is known of it (it came from outside) goes with its new key.
       const page = editorsOf(shown()).page;
@@ -4383,6 +4659,7 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
       showSync();
       return info.id;
     } catch (e) {
+      linksAfter?.(false);
       if (!doc.unsavedSince) doc.unsavedSince = performance.now(); // still unsaved: the next edit tries again
       // Tried again and again until it is saved (`endJournal`): said once.
       const ending = endingJournal.get(doc);
@@ -4396,7 +4673,44 @@ function writeSave(s: DocumentSession, taken: ReturnType<typeof takeSave> | null
   saving = done;
   savesInFlight++;
   void done.finally(() => savesInFlight--);
+  void done.then(async () => {
+    // Typed in meanwhile: the save after this one sees to it.
+    if (merged && sessionShowing(doc) && doc.unsavedSince === 0 && !(await refreshFromStore(doc))) await openStored(doc);
+  });
   return done;
+}
+
+/** `OpenDocument.on` while the copy has what another tab saved, and the screen hasn't: no copy was saved then. */
+const NOT_ON_SCREEN = -1;
+
+/**
+ * What another tab saved in the copy of an open document since what is about to be saved over it (`mine`) went on from it (`on`): the two
+ * merged, or null when there is nothing of it to keep. One that can't be merged is kept in the document's history, and said.
+ */
+async function withSavedElsewhere(doc: OpenDocument, on: NonNullable<OpenDocument['on']>, mine: Uint8Array): Promise<Uint8Array | null> {
+  const id = doc.localId!;
+  if (on.at === undefined || doc.room?.mode === 'shared' || (await getSavedInfo(id))?.updatedAt === on.at) return null;
+  const there = await getSaved(id);
+  if (!there) return null;
+  const theirs = new Uint8Array(there.bytes);
+  if ([mine, ...on.bases].some((bytes) => sameBytes(bytes, theirs))) return null;
+  try {
+    if (doc.kind === 'txt' || doc.kind === 'largetext') {
+      if (on.bases.length && changesKeptSince(on.bases.map(linesOf), linesOf(theirs), linesOf(mine))) return null;
+    } else if (on.bases.length && !UNMERGED_KINDS.has(doc.kind)) {
+      const { mergeSince } = await import('./formats/merge.ts');
+      const [own, others, ...from] = await hiddenAlike(doc, doc.name, await Promise.all([mine, theirs, ...on.bases].map((file) => asDocument(doc.name, file))));
+      if ((await mergeSince(from, others!, own!)) === 'there') return null;
+      const merged = await mergeSince(from, own!, others!);
+      if (merged) return merged === 'there' ? theirs : merged;
+    }
+  } catch (e) {
+    console.error(e);
+  }
+  // (An encrypted document's history takes none from here.)
+  if (await addVersion(id, theirs, t('app.versionReplaced'))) say(t('app.olderInHistory', { name: doc.name }));
+  else await keepAsCopy(doc, theirs, there.info.folderId);
+  return null;
 }
 
 /** Gives the account's document the name its copy here has (names.ts), apart from `saving`, which must never wait for the account. */
@@ -4429,7 +4743,10 @@ function saveNameOnly(s: DocumentSession, name: string): void {
     const extension = splitExtension(entry.name)[1];
     const kept = doc.kind === 'txt' || doc.kind === 'page' || !extension ? name : splitExtension(name)[0] + extension;
     const linksAfter = keepLinks({ kind: 'rename', key: entry.key, name: kept });
-    await setSavedName(id, kept, { unsent: true });
+    await setSavedName(id, kept, { unsent: true }).catch((e: unknown) => {
+      linksAfter(false);
+      throw e;
+    });
     await library.reloadLocal();
     linksAfter();
     showSync();
@@ -4584,6 +4901,7 @@ async function leaveAccount(user: User): Promise<boolean> {
   await deleteOwnedBy(user.id).catch(() => {});
   await drafts?.removeDraftsOf(user.id).catch(() => {});
   forgetCatalogue();
+  takeOut.end();
   try {
     localStorage.setItem(SIGNED_OUT_KEY, String(Date.now())); // tells this page's other tabs
   } catch {}
@@ -4598,6 +4916,7 @@ window.addEventListener('storage', (event) => {
   // Signed out in another tab, which removed the account's copies here: a save or upload from this
   // one would bring them back (and send them with whoever signs in next), so it starts again signed out.
   cleared = true;
+  takeOut.end();
   clearTimeout(session.autosaveTimer);
   uploads.clear();
   location.replace(location.pathname);
@@ -4803,7 +5122,7 @@ async function openLocal(id: string, ask: OpenAsk = { key: `local:${id}` }): Pro
 
 /** What an open remembers of the copy it read (`OpenAsk.read`, `older` and `unsent`). */
 const readAs = (info: SavedInfo, bytes: ArrayBuffer, kept: RecoveryPlan | null | undefined, base: Uint8Array | null): Pick<OpenAsk, 'read' | 'older' | 'unsent'> => ({
-  read: { updatedAt: info.updatedAt, cloudUpdatedAt: info.cloudUpdatedAt, ...(info.cloudId && bytes.byteLength < CHUNK_MIN_FILE && { bytes: new Uint8Array(bytes.slice(0)) }) },
+  read: { updatedAt: info.updatedAt, cloudUpdatedAt: info.cloudUpdatedAt, ...(bytes.byteLength < CHUNK_MIN_FILE && { bytes: new Uint8Array(bytes.slice(0)) }) },
   older: hasUnsentEdits(info) || !!kept?.replay.length,
   // (The document takes the bytes it is opened with.)
   unsent: info.cloudId && hasUnsentEdits(info) ? { mine: new Uint8Array(bytes.slice(0)), base } : undefined,
@@ -4837,6 +5156,7 @@ function openCopy(saved: { info: SavedInfo; bytes: ArrayBuffer }, kept: Recovery
   if (session.doc.localId === id && !session.doc.room) session.doc.openedFrom = whole;
   bringBackEdits(saved.info, source, kept, undo);
   const doc = session.doc;
+  if (cloudId) void accountKnown.then(() => account && fetchMerge());
   if (cloudId && !doc.roomRequested) {
     void accountKnown.then(() => {
       if (!account) doc.openedFrom = undefined; // there will be no room
@@ -4859,37 +5179,45 @@ function linkPlaces(): LinkPlaces<LibraryEntry> {
 // --- Keeping links working -------------------------------------------------------------------
 // Renaming or moving a document or folder can leave the links to it (`[[Plan]]`, `[[Notes/Plan]]`, a live block's source,
 // a built-in block's folder) naming nothing. So the documents that link to a moved one are found from their search indexes
-// (which list their links) and the links are written again (see linkRename.ts, formats/docLinks.ts). Done after the change, in the background, one change at a time.
+// (which list their links) and the links are written again (see linkRename.ts, formats/docLinks.ts). Done after the change, in the background, one change at a time, in the order they were asked for (linkUpdates.ts).
 
 function librarySnapshot(): LibrarySnapshot {
-  return { docs: library.entries.map((e) => ({ key: e.key, name: e.name, folderId: folderOf(e, library.folders) })), folders: library.folders };
+  return { docs: library.entries.map((e) => ({ key: e.key, name: e.name, folderId: folderOf(e, library.folders), ...((e.locked || isHidden(e)) && { encrypted: true }) })), folders: library.folders };
 }
 
-let linkUpdates: Promise<void> = Promise.resolve();
+const linkUpdates = new LinkUpdates((e) => reportError(t('app.linksUpdateFailed', { message: e.message })));
+/** How long what is to be taken out of documents waits for the links in them to be written. */
+const LINKS_WAIT_MS = 20_000;
 
-/** Call before `change` is made; call what it returns once it is, to update the links it broke. */
-function keepLinks(change: LibraryChange): () => void {
-  const before = librarySnapshot();
+/** Call before `change` is made (or shown: else with the library as it was `before` that); call what it returns once it is, to update the links it broke, or with false when it wasn't made. */
+function keepLinks(change: LibraryChange, before = librarySnapshot()): (made?: boolean) => void {
   const after = afterChange(before, change);
   if (!anyMoved(placedDocs(before), placedDocs(after)) && !anyFolderMoved(before, after)) return () => {};
-  return () => {
-    linkUpdates = linkUpdates
-      .then(() => updateLinks(before, after))
-      .catch((e: Error) => reportError(t('app.linksUpdateFailed', { message: e.message })));
-  };
+  return linkUpdates.ask(() => updateLinks(before, after));
 }
 
 async function updateLinks(before: LibrarySnapshot, after: LibrarySnapshot): Promise<void> {
   await saving; // the open document's links are in its saved copy
   const own = searchableDocuments(library.entries, [], searchSources);
   await searchLibrary.sync(own);
-  const links = await searchLibrary.links(own);
+  // By the key each document had in the snapshots: one only in the account is listed under another once it is kept here too (as an update just before this one leaves it).
+  const listed = new Map(library.entries.map((e) => [e.key, e]));
+  const had = new Set(before.docs.map((d) => d.key));
+  const entries = new Map<string, LibraryEntry>();
+  const links = new Map<string, string[]>();
+  for (const [key, titles] of await searchLibrary.links(own)) {
+    const entry = listed.get(key);
+    if (!entry) continue;
+    const was = [key, entry.cloud?.id, entry.local?.id].find((k) => k !== undefined && had.has(k)) ?? key;
+    entries.set(was, entry);
+    links.set(was, titles);
+  }
   // Links to documents, and built-in live blocks' folders (`@list:Characters`).
   const plan = mergeRetargets(retargets(placedDocs(before), placedDocs(after), links), folderRetargets(before, after, links));
   let updated = 0;
   let skipped = 0;
   for (const [key, renames] of plan) {
-    const entry = library.entries.find((e) => e.key === key);
+    const entry = library.entries.find((e) => e.key === entries.get(key)?.key);
     const result = entry && entry.state !== 'conflict' ? await updateLinksIn(entry, renames).catch(() => 'skipped' as const) : 'skipped'; // one that can't be read leaves the others to do
     if (result === 'updated') updated++;
     else if (result === 'skipped') skipped++;
@@ -4899,23 +5227,28 @@ async function updateLinks(before: LibrarySnapshot, after: LibrarySnapshot): Pro
 }
 
 /** Writes `renames` into one stored document; whether it was changed, left as it was, or could not be changed now. */
-async function updateLinksIn(entry: LibraryEntry, renames: ReadonlyMap<string, string>): Promise<'updated' | 'unchanged' | 'skipped'> {
-  const isOpen = entry.local !== null && entry.local.id === session.doc.localId;
-  if (isOpen) {
-    await saveNow();
+async function updateLinksIn(entry: LibraryEntry, renames: ReadonlyMap<string, string>, tries = 3): Promise<'updated' | 'unchanged' | 'skipped'> {
+  // The pane it is open in, if any: looked for again after each wait, as another document may have been opened there, or this one.
+  const showing = (id = entry.local?.id) => (id ? sessions().find((s) => s.doc.localId === id) : undefined);
+  const open = showing();
+  if (open) {
+    await saveNow(open);
     // Others are editing it: the server keeps its copy.
-    if (session.doc.room && session.doc.room.mode !== 'solo') return 'skipped';
+    if (open.doc.room && open.doc.room.mode !== 'solo') return 'skipped';
   }
   const found = entry.cloud && opensFromCloud(entry) ? await openFromCloud(entry.cloud, account?.id) : await getSaved(entry.local!.id);
   if (!found) return 'skipped';
   const { bytes } = await rewriteDocumentLinks(found.bytes, renames);
   if (!bytes) return 'unchanged';
   // Edited while this was being worked out: the next save would put the old links back.
-  if (isOpen && session.doc.unsavedSince > 0) return 'skipped';
+  if (showing(found.info.id)?.doc.unsavedSince) return 'skipped';
+  // Saved meanwhile (what it showed of a document just encrypted taken out, say): never written over.
+  if ((await getSaved(found.info.id).catch(() => null))?.info.updatedAt !== found.info.updatedAt) return tries > 1 ? updateLinksIn(entry, renames, tries - 1) : 'skipped';
   const info = await saveSaved({ id: found.info.id, name: found.info.name, bytes, owner: account?.id });
   library.putLocal(info);
   if (account) scheduleUpload(info.id);
-  if (isOpen) openSource(`local:${info.id}`, 'replace');
+  const shown = showing(info.id);
+  if (shown && !opensNext(shown)) openSource(`local:${info.id}`, 'replace', { pane: shown.id });
   return 'updated';
 }
 
@@ -5375,6 +5708,8 @@ function loadLiveOwner(): void {
 /** The `updatedAt` of the copy each live update read, by document key (-1 for none). */
 const liveReadFrom = new Map<string, number>();
 
+/** Whether the account refused a document updated in the background: what it lists may have changed since. */
+let writeRefused = false;
 const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
   entries: liveDocuments,
   owner: async () => {
@@ -5392,7 +5727,13 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     if (!entry || entry.local?.encrypted || entry.cloud?.encrypted) return [];
     return searchLibrary.liveLinksOf(searchableEntry(entry, searchSources));
   },
-  find: (title, from) => findByTitle(title, library.entries, linkPlacesFrom(from)),
+  find(title, from) {
+    const found = findByTitle(title, library.entries, linkPlacesFrom(from));
+    if (isHidden(from)) return found;
+    const places = linkPlacesFrom(from).from;
+    if (found && isHidden(found)) takeOut.heard(title, found, places);
+    return found ?? takeOut.named(title, places);
+  },
   folder(path, from) {
     const id = resolveFolder(library.folders, path, linkPlacesFrom(from).from ?? []);
     if (id === undefined) return null;
@@ -5404,6 +5745,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
   // The open document while it is edited together: as it is in the room now, not as last saved, with how many changes it had
   // had then (an update made from it goes in only if nothing changed since).
   async read(entry) {
+    if (entry.locked) return null;
     const open = openDocOf(entry);
     if (open?.room?.mode !== 'shared') {
       // Which save of this device's copy the update is made from: it is written only over that same save (see `write`).
@@ -5428,7 +5770,20 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
   },
   drawing: async (bytes) => (await import('./formats/vectorDoc.ts')).storedDrawing(bytes),
   updater: liveUpdater,
-  script: (_from, path) => scriptsApp.produce(path),
+  encrypted: (entry) => isHidden(entry),
+  hiddenTitles: () => takeOut.hiddenTitles(),
+  async unlisted() {
+    const unlisted = new Set((await searchLibrary.unlistedLive(searchableDocuments(library.entries, [], searchSources))).map((d) => d.key));
+    return liveDocuments().filter((e) => unlisted.has(e.key));
+  },
+  learned: (entry, titles) => searchLibrary.learnLive(searchableEntry(entry, searchSources), titles),
+  dropPictures(entry) {
+    const open = openDocOf(entry);
+    if (open) thumbnailOwed.add(open);
+    return clearThumbnails({ localId: entry.local?.id ?? null, cloudId: entry.cloud?.id ?? null });
+  },
+  cleaned: (entry, bytes) => readableCopies.toSend({ id: entry.local?.id, cloudId: entry.cloud?.id, name: entry.name }, async () => bytes, false),
+  script: (_from, path, ordinary) => scriptsApp.produce(path, ordinary),
   button: (path) => scriptsApp.button(path),
   scriptReads: (path) => scriptsApp.reads(path),
   // A live export's document, laid out and written as Download writes its PDF (the open document is left alone).
@@ -5464,6 +5819,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
         library.putCloud(await saveDocument(entry.cloud.id, readable, undefined, entry.cloud.updatedAt));
         return true;
       } catch {
+        writeRefused = true;
         return false;
       }
     }
@@ -5474,6 +5830,7 @@ const liveKeeper: LiveKeeper<LibraryEntry> = new LiveKeeper<LibraryEntry>({
     const readFrom = liveReadFrom.get(entry.key);
     liveReadFrom.delete(entry.key);
     if (readFrom === undefined || (await getSaved(entry.local.id).catch(() => null))?.info.updatedAt !== readFrom) return false;
+    if (cleared || !library.entries.some((e) => e.local?.id === entry.local!.id)) return false; // (signed out, or another account's, meanwhile)
     const info = await saveSaved({ id: entry.local.id, name: entry.name, bytes, owner: account?.id });
     library.putLocal(info);
     if (account) scheduleUpload(info.id);
@@ -5709,6 +6066,18 @@ function checkLive(localId: string, opened = true): void {
   });
 }
 
+let mergeFetched = false;
+/**
+ * Has the merge (`formats/merge.ts`, 9 kB) here before the connection can be lost, once a document of the account is open. First asked for
+ * without one, it would fail, and Chromium gives a page that same failure ever after: what was typed offline would be a "(conflicted copy)".
+ */
+function fetchMerge(): void {
+  if (mergeFetched) return;
+  mergeFetched = true;
+  if (!navigator.onLine) return window.addEventListener('online', () => void import('./formats/merge.ts').catch(() => {}), { once: true });
+  whenIdle(() => void import('./formats/merge.ts').catch(() => {}));
+}
+
 /** Runs `task` once the page has nothing else to do (or after a second at most). */
 function whenIdle(task: () => void): void {
   // Safari before 18 has no requestIdleCallback.
@@ -5751,6 +6120,20 @@ async function storeVaultDocument(path: string, bytes: Uint8Array, key: string |
   return info.id;
 }
 
+/** An ordinary document's bytes, without what they still hold of encrypted ones. Null when that can't be told: it keeps no other from being read. */
+async function readOrdinary(key: string): Promise<Uint8Array | null> {
+  const entry = library.entries.find((e) => e.key === key);
+  const stored = entry ? await storedBytes(entry) : null;
+  if (!entry || !stored) return null;
+  const bytes = new Uint8Array(stored);
+  try {
+    return (await readableCopies.toSend({ id: entry.local?.id, cloudId: entry.cloud?.id, name: entry.name }, async () => bytes, false)) ?? bytes;
+  } catch (e) {
+    console.warn('could not tell what a document holds of encrypted ones', e);
+    return null;
+  }
+}
+
 const scriptsApp: ScriptsApp = new ScriptsApp({
   documents: () => library.entries.filter((e) => e.local).map((e) => ({ key: e.key, path: vaultPath(e) })),
   async read(key) {
@@ -5758,7 +6141,9 @@ const scriptsApp: ScriptsApp = new ScriptsApp({
     const bytes = entry ? await storedBytes(entry) : null;
     return bytes ? new Uint8Array(bytes) : null;
   },
-  produce: (address) => liveKeeper.produce(`/${address.replace(/^\/+/, '')}`),
+  encrypted: (key) => library.entries.some((e) => e.key === key && isHidden(e)),
+  readOrdinary,
+  produce: (address, ordinary) => liveKeeper.produce(`/${address.replace(/^\/+/, '')}`, undefined, ordinary),
   saveOpen: async () => void (await saveNow()),
   // A script's writing is not the person's: it shows as unread (docs/unread.md).
   store: async (path, bytes, key) => {
@@ -5841,19 +6226,22 @@ type EmbedAsker = OpenDocument | { notOpen: LibraryEntry | undefined };
 const embedHost: EmbedHost<LibraryEntry, EmbedAsker> = {
   find(title, asker, within) {
     const at = 'notOpen' in asker ? asker.notOpen : entryOfDoc(asker);
-    const sharedAs = 'notOpen' in asker ? undefined : asker.shared?.id;
-    const others = library.entries.filter((e) => e !== at && !(sharedAs && e.cloud?.id === sharedAs));
+    const others = library.entries.filter((e) => e !== at);
     const places = (from: LibraryEntry | undefined) => (from ? linkPlacesFrom(from) : { ...linkPlaces(), from: [] });
     const inner = within === undefined ? undefined : findByTitle(within, others, places(at));
     return findByTitle(title, others, places(inner ?? at));
   },
   ids: (e) => [e.local?.id, e.cloud?.id ?? e.local?.cloudId].filter((id) => id != null),
   entries: () => library.entries,
-  encrypted: (e) => keptEncrypted(e) || isEncryptedEntry(e),
+  encrypted: (e) => isHidden(e),
+  known: (title, asker) => {
+    const entry = 'notOpen' in asker ? asker.notOpen : entryOfDoc(asker);
+    return takeOut.named(title, entry ? linkPlacesFrom(entry).from : []);
+  },
   askerEncrypted(asker) {
     if ('notOpen' in asker) return false;
     const entry = entryOfDoc(asker);
-    return !asker.shared && (!!asker.encrypted || (!!entry && (keptEncrypted(entry) || isEncryptedEntry(entry))));
+    return !asker.shared && (!!asker.encrypted || (!!entry && isHidden(entry)));
   },
   askerShared: (asker) => !('notOpen' in asker) && !!asker.shared,
   namesHidden: () => library.entries.some((e) => e.locked),
@@ -5861,8 +6249,32 @@ const embedHost: EmbedHost<LibraryEntry, EmbedAsker> = {
 const embedAccess = new EmbedAccess(embedHost);
 /** What was encrypted, and under which names, when the open notes were last looked at for embeds of it. */
 let embedsGuarded = '';
+/** Takes what live blocks and pages show of a document out of ordinary ones, once it is encrypted, here or on another device. */
+const takeOut = new TakeOut<LibraryEntry>(
+  {
+    // (Not one merely shown as locked while the account can't be reached: encryption/present.ts.)
+    encrypted: (e) => (!!e.encrypted && !e.locked) || !!(e.local?.encrypted || e.local?.encryptedThere || e.cloud?.encrypted) || isEncryptedFolder(e.folderId),
+    id: (e) => e.cloud?.id ?? e.local?.cloudId ?? e.local?.id ?? e.key,
+    path: vaultPath,
+    owner: () => accountForFiles()?.id ?? '',
+    blocks: async (keys, still) => {
+      // (Someone else was saving it: tried again from what the account has now.)
+      if (writeRefused) await library.refresh().catch(() => undefined);
+      writeRefused = false;
+      await linkUpdates.settled(LINKS_WAIT_MS); // (links to a document moved just before it was encrypted)
+      const { leads, ...outcome } = await liveKeeper.hide(keys, still);
+      return { ...outcome, leads: leads.map(vaultPath) };
+    },
+    pages: (paths, keys, still) => clearPageResults(paths, keys, still),
+  },
+  localStorage,
+);
 library.subscribe(() => {
-  const hidden = library.entries.filter((e) => e.locked || keptEncrypted(e) || isEncryptedEntry(e));
+  // (Not while the library still lists what the account before had: `connect` starts it again.)
+  const ours = !cleared && (!accountResolved || drawnFor === null || drawnFor === (account?.id ?? null));
+  if (ours) takeOut.listed(library.entries);
+  const hidden = library.entries.filter((e) => e.locked || isHidden(e));
+  if (ours && account && hidden.length) void liveKeeper.savedByOthers(library.entries.filter((e) => e.cloud?.byOther)).catch((e: unknown) => console.warn('could not look at what others saved', e));
   const now = hidden.map((e) => `${e.key} ${e.cloud?.id ?? ''} ${e.locked ? 'locked' : e.name}`).sort().join('\n');
   if (now === embedsGuarded) return;
   embedsGuarded = now;
@@ -5871,16 +6283,17 @@ library.subscribe(() => {
 /** Documents whose embeds were hidden: the account gets their new thumbnail at once, rather than with the next save. */
 const thumbnailOwed = new WeakSet<OpenDocument>();
 /** Their old thumbnails going: a new one is sent after that. */
-const thumbnailCleared = new WeakMap<OpenDocument, Promise<void>>();
-async function clearThumbnails(doc: OpenDocument): Promise<void> {
+const thumbnailCleared = new WeakMap<OpenDocument, Promise<unknown>>();
+async function clearThumbnails({ localId, cloudId }: { localId: string | null; cloudId: string | null }): Promise<boolean> {
   try {
-    if (doc.localId) await dropThumbnail(doc.localId, Date.now());
-    const { cloudId } = documentIds(doc);
-    if (!account || !cloudId || library.entries.find((e) => e.cloud?.id === cloudId)?.cloud?.thumbAt == null) return;
+    if (localId) await dropThumbnail(localId, Date.now());
+    if (!account || !cloudId || library.entries.find((e) => e.cloud?.id === cloudId)?.cloud?.thumbAt == null) return true;
     await blankThumbnail(cloudId);
     library.refreshSoon();
+    return true;
   } catch (e) {
     console.warn('could not clear a thumbnail', e); // offline: the next is sent once drawn
+    return false;
   }
 }
 /**
@@ -5892,7 +6305,7 @@ function embedsHidden(s: DocumentSession, stored: boolean): void {
   if (doc.shared) return;
   thumbnailOwed.add(doc);
   // The pictures of it there are go first, here and in the account: it may be left, or fail to draw, before there is a new one.
-  thumbnailCleared.set(doc, clearThumbnails(doc));
+  thumbnailCleared.set(doc, clearThumbnails(documentIds(doc)));
   if (stored) return documentEdited(s);
   // Once it is drawn as it is now.
   s.thumbnailQuiet.touch();
@@ -5910,7 +6323,8 @@ readableCopies.clean = async (key, name, bytes) => {
   const source = storedSource(name, bytes.slice().buffer);
   const copy = source.kind === 'wdoc' ? await inGoodTime(worker.withheldCopy(source, key), name, bytes.byteLength) : null;
   if (copy === 'damaged') throw new DamagedFile();
-  return copy ?? bytes;
+  const entry = library.entries.find((e) => e.key === key) ?? notListed({ name });
+  return (await inGoodTime(liveKeeper.withoutEncrypted(entry, copy ?? bytes), name, bytes.byteLength)) ?? copy ?? bytes;
 };
 /** Who asks about the embeds of a file being cleaned, by the name the worker asks with; `stale`: once the account has been listed lately. */
 const cleaning = new Map<string, { asker: EmbedAsker; listed?: Promise<void>; stale: boolean }>();
@@ -5944,13 +6358,31 @@ async function cleanedOf(asker: EmbedAsker, name: string, bytes: Uint8Array, { s
   }
 }
 
-const anyEncrypted = (): boolean => library.entries.some((e) => e.locked || keptEncrypted(e) || isEncryptedEntry(e));
-const askerOf = (note: NoteOf): EmbedAsker => ({ notOpen: library.entries.find((e) => (note.id !== undefined && e.local?.id === note.id) || (note.cloudId !== undefined && e.cloud?.id === note.cloudId)) });
+const anyEncrypted = (): boolean => library.entries.some((e) => e.locked || isHidden(e));
+/** A stand-in for a document that is in no list yet (a file the vault is sending), so that what it shows is found from where it will be. */
+const notListed = (note: NoteOf): LibraryEntry => ({ key: '\u0000new', name: note.name, size: 0, updatedAt: 0, local: null, cloud: null, state: 'local-only', folderId: note.folderId ?? null, vault: { path: '' } });
+const askerOf = (note: NoteOf): { notOpen: LibraryEntry } => ({ notOpen: library.entries.find((e) => (note.id !== undefined && e.local?.id === note.id) || (note.cloudId !== undefined && e.cloud?.id === note.cloudId)) ?? notListed(note) });
+
+/** Whether a file has live blocks, or may: read from the file itself once anything is encrypted, and until then only from its index. */
+async function mayShowLive(entry: LibraryEntry, file: Uint8Array): Promise<boolean> {
+  if (anyEncrypted()) return (await liveKeeper.titlesIn(entry.name, file)).length > 0;
+  if (!entry.local && !entry.cloud) return false;
+  return (await liveKeeper.mayHaveLive(entry.key)) || (await searchLibrary.unlistedLive([searchableEntry(entry, searchSources)])).length > 0;
+}
 
 readableCopies.toSend = async (note, bytes, stale) => {
   if (!anyEncrypted() && !(stale && account)) return null;
   const file = await bytes();
-  return isSealed(file) ? null : cleanedToSend(() => cleanedOf(askerOf(note), note.name, file, { stale }), anyEncrypted, listedLately);
+  if (isSealed(file)) return null;
+  const asker = askerOf(note);
+  const clean = async (): Promise<Uint8Array | null> => {
+    const copy = await cleanedOf(asker, note.name, file, { stale });
+    // (Its live blocks too, whatever kind of document it is: docs/live-blocks.md §6.)
+    const entry = asker.notOpen;
+    const blocks = blocksCleaned({ mayShow: async () => stale && (await mayShowLive(entry, copy ?? file)), listed: listedLately, clean: () => liveKeeper.withoutEncrypted(entry, copy ?? file) });
+    return (await inGoodTime(blocks, note.name, file.byteLength, () => uploads.stepAside(entry.local?.id))) ?? copy;
+  };
+  return cleanedToSend(clean, anyEncrypted, listedLately);
 };
 
 /** Files of one note as they can be compared: what is hidden in one is in all of them (`collapseAlike`). As they are while nothing is encrypted, or when one can't be read. */
@@ -5974,8 +6406,7 @@ worker.embeds = async (title, channel, { for: what, within, from }) => {
   const asker = asks?.asker ?? (entry ? { notOpen: entry } : sessions().find((s) => s.channel === channel)?.doc);
   // (Closed meanwhile, or deleted.)
   if (!asker) return what === 'check' ? 'withheld' : null;
-  // (A live block takes what its source has, encrypted or not: docs/live-blocks.md.)
-  const found = what === 'live' ? embedHost.find(title, asker) : embedAccess.ask(title, asker, within);
+  const found = embedAccess.ask(title, asker, within, what === 'live');
   if (!found || found === 'withheld') return found ?? null;
   if (what === 'check') return null;
   try {
@@ -5988,7 +6419,13 @@ worker.embeds = async (title, channel, { for: what, within, from }) => {
       bytes = soon ?? (found.local ? await here() : null) ?? (await coming);
     }
     // (Encrypted while it was fetched.)
-    if (what !== 'live' && !embedAccess.allowed(library.entries.find((e) => e.key === found.key) ?? found, asker)) return 'withheld';
+    if (!embedAccess.allowed(library.entries.find((e) => e.key === found.key) ?? found, asker)) return 'withheld';
+    // (One it may show may itself still hold what it showed of one it may not.)
+    if (bytes && !isHidden(found) && !embedHost.askerEncrypted(asker)) {
+      const file = new Uint8Array(bytes);
+      const clean = await (what === 'live' ? readableCopies.toSend({ id: found.local?.id, cloudId: found.cloud?.id, name: found.name }, async () => file, false) : liveKeeper.withoutEncrypted(found, file));
+      if (clean) return { name: found.name, bytes: clean.slice().buffer };
+    }
     return bytes ? { name: found.name, bytes: bytes.slice(0) } : null;
   } catch {
     return null;
@@ -6029,6 +6466,7 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
     ask.clock?.mark('download');
     if (ask.clock) ask.clock.from = 'account';
     openSharedBytes(doc, bytes, ask);
+    fetchMerge();
   } catch (e) {
     if (latest()) {
       uncover(pane);
@@ -6043,6 +6481,8 @@ async function openShared(id: string, ask: OpenAsk = { key: `shared:${id}` }): P
 function openSharedBytes(cloud: CloudDocument, bytes: ArrayBuffer, ask: OpenAsk): void {
   intoPane(ask);
   const openedFrom = new Uint8Array(bytes.slice(0));
+  // Its saves say which version they go on from. (With what was typed into it, it goes into its room, which saves it.)
+  if (!ask.typed) ask.holds = { at: cloud.updatedAt, bytes: openedFrom };
   // What was typed into it goes into its room from here on (`ask.typed`), not over the document in the account.
   const was = session.doc.shared;
   if (ask.typed && was?.id === cloud.id) {
@@ -6050,7 +6490,9 @@ function openSharedBytes(cloud: CloudDocument, bytes: ArrayBuffer, ask: OpenAsk)
     was.dirty = false;
   }
   open(storedSource(cloud.name, bytes), { shared: cloud, ask });
-  if (session.doc.shared?.id === cloud.id && !session.doc.room && !ask.typed) session.doc.openedFrom = openedFrom;
+  if (session.doc.shared?.id === cloud.id && !session.doc.room && !ask.typed) {
+    session.doc.openedFrom = openedFrom;
+  }
 }
 
 /** A document in a folder shared with this user (docs/folder-sharing.md), found by looking in each: a page reloaded at `shared:<id>`. */
@@ -6270,6 +6712,7 @@ async function openCloud(id: string, ask: OpenAsk = { key: `cloud:${id}` }): Pro
       if (session.doc.localId === info.id && !session.doc.room) session.doc.openedFrom = whole;
       bringBackEdits(info, source, kept, undo);
     }
+    fetchMerge();
     rememberInUrl(`local:${info.id}`);
     // Only the lists need the new browser copy, so they catch up after the document is on screen.
     window.setTimeout(() => void library.recent(1000).then(showSync), 1000);
@@ -6601,6 +7044,7 @@ async function openFromRoom(s: DocumentSession): Promise<void> {
       if (doc.changed) {
         const from = await startedFrom(doc, doc.openedFrom ?? null, null);
         ask.typed = { mine: now, bases: known(from), unsure: from.includes(null), version: null, older: false };
+        doc.handedOn = true;
       }
       const cloud = sharedDocs.get(doc.shared.id);
       if (!cloud) return void openShared(doc.shared.id, ask);
@@ -6633,8 +7077,12 @@ async function openFromRoom(s: DocumentSession): Promise<void> {
 /** The versions to merge from; none if what it was opened from isn't known, as what was changed here couldn't be told. */
 const known = (bases: readonly (Uint8Array | null)[]): Uint8Array[] => (bases[0] ? bases.filter((base) => base !== null) : []);
 
-/** Puts what was typed before the room of the document in session `s` was heard from into the room's copy, now open: the others see it as any edit. */
-async function putTypedIn(s: DocumentSession, { mine, bases, unsure, version, older }: TypedEarly): Promise<void> {
+/**
+ * Puts what was changed in `mine` since any of `bases` into the document in session `s`, on top of what it has by now: the others in its
+ * room see it as any edit. 'conflict': they changed the same place; 'unsure': it couldn't be tried, or the document was left. While
+ * `coming` says so it is only looked for: someone else is putting it in.
+ */
+async function mergeInto(s: DocumentSession, mine: Uint8Array, bases: readonly Uint8Array[], coming?: () => boolean): Promise<'in' | 'conflict' | 'unsure'> {
   const doc = s.doc;
   // Looked at before anything is asked of the pane: it answers with the next document's contents once another is open there.
   const here = () => sessionShowing(doc) === s;
@@ -6650,24 +7098,45 @@ async function putTypedIn(s: DocumentSession, { mine, bases, unsure, version, ol
       if (!here()) break;
       const [theirs, own, ...since] = await hiddenAlike(doc, doc.name, [await asDocument(doc.name, now.bytes), typed, ...from]);
       const merged = await mergeSince(since, own!, theirs!);
-      if (merged === 'there') {
-        doc.early = undefined;
-        if (doc.localId && here()) documentEdited(s); // its copy here is the room's from now on
-        return;
+      if (merged === 'there') return 'in';
+      if (coming?.()) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        attempt--;
+        continue;
       }
       conflict = !merged;
       if (!merged || !here()) break;
       const put = await refreshWith(storedSource(doc.name, merged.slice().buffer), now.changes, true, s);
-      if (put === true) {
-        doc.early = undefined;
-        // The room's own copy is saved by the server; this browser's follows.
-        if (here()) documentEdited(s);
-        return;
-      }
+      if (put === true) return 'in';
       if (put === false) break;
     }
   } catch (e) {
     console.error(e);
+  }
+  return conflict ? 'conflict' : 'unsure';
+}
+
+/** How long the one who gave the room its document is left to put in what the account had from here, and how recently that must have been sent. */
+const GIVER_PUTS_MS = 8_000;
+const JUST_SENT_MS = 30_000;
+/** Puts what was typed before the room of the document in session `s` was heard from into the room's copy, now open. */
+async function putTypedIn(s: DocumentSession, { mine, bases, unsure, version, older }: TypedEarly): Promise<void> {
+  const doc = s.doc;
+  const here = () => sessionShowing(doc) === s;
+  // The account had taken it, and the room's document is without it: whoever gave the room that document found it there, and is putting
+  // it in (`putOvertakenIn`). Both at the same moment, it would be there twice. (Not for ever: a page of 0.71.2 doesn't, or they are gone.)
+  const cloudId = doc.shared?.id ?? library.local.find((d) => d.id === doc.localId)?.cloudId;
+  const until = performance.now() + GIVER_PUTS_MS;
+  const coming = () => {
+    const at = cloudId ? sentAt.get(cloudId) : undefined;
+    return at !== undefined && performance.now() < until && (at === null || until - at < GIVER_PUTS_MS + JUST_SENT_MS);
+  };
+  const put = await mergeInto(s, mine, bases, coming);
+  if (put === 'in') {
+    doc.early = undefined;
+    // The room's own copy is saved by the server; this browser's follows.
+    if (here()) documentEdited(s);
+    return;
   }
   // Left meanwhile: someone else's was kept as it was left (`keepEarly`).
   if (!here() && !doc.localId) return;
@@ -6678,7 +7147,7 @@ async function putTypedIn(s: DocumentSession, { mine, bases, unsure, version, ol
     if (info && hasUnsentEdits(info)) return;
   }
   try {
-    await keepReplaced(doc, mine, version, older, unsure || !conflict);
+    await keepReplaced(doc, mine, version, older, unsure || put === 'unsure');
   } catch (e) {
     return reportError(t('app.saveFailed', { message: (e as Error).message })); // (the storage is full, say)
   }
@@ -6694,7 +7163,8 @@ async function putTypedIn(s: DocumentSession, { mine, bases, unsure, version, ol
  */
 async function keepReplaced(doc: OpenDocument, mine: Uint8Array, version: number | null, older: boolean, unsure: boolean): Promise<void> {
   const id = doc.localId;
-  if (!id) return unsure ? keepAsCopy(doc, mine) : say(t('app.newerWonShared', { name: doc.name }));
+  if (!id && !unsure) return say(t('app.newerWonShared', { name: doc.name }));
+  if (!id) return void (await keepAsCopy(doc, mine));
   if (!older) {
     version ??= (await addVersion(id, mine).catch(() => null))?.version ?? null;
     if (version !== null) {
@@ -6706,12 +7176,166 @@ async function keepReplaced(doc: OpenDocument, mine: Uint8Array, version: number
 }
 
 /** Keeps `bytes` as a "(conflicted copy)" of the document `doc`, and says so. */
-async function keepAsCopy(doc: OpenDocument, bytes: Uint8Array, folderId?: string | null): Promise<void> {
+async function keepAsCopy(doc: OpenDocument, bytes: Uint8Array, folderId?: string | null): Promise<string> {
   const { name } = doc;
   const copy = await saveSaved({ name: conflictCopyName(name), bytes: await withoutWithheld({ id: doc.localId ?? undefined, name }, bytes), owner: account?.id, folderId: folderId ?? undefined });
   library.putLocal(copy);
   if (account) uploads.schedule(copy.id);
-  notify(t('app.conflictNotice', { before: name, name: copy.name }));
+  const said = t('app.conflictNotice', { before: name, name: copy.name });
+  notify(said);
+  return said;
+}
+
+/** Before the copy here takes a newer version than the one on screen: what is on screen goes on from that one until the newer is put in. */
+async function holdBase(doc: OpenDocument): Promise<void> {
+  const base = doc.localId ? await getSyncedBase(doc.localId).catch(() => null) : null;
+  if (base && base.cloudUpdatedAt === doc.holds) doc.held = { at: base.cloudUpdatedAt!, bytes: new Uint8Array(base.bytes) };
+}
+
+/** The bytes of the account's version `at`, which what is on screen goes on from, if they are known here. */
+async function baseOf(doc: OpenDocument, at: number | undefined): Promise<Uint8Array | null> {
+  if (at === undefined) return null;
+  if (doc.held?.at === at) return doc.held.bytes;
+  if (!doc.localId) return doc.openedFrom ?? null;
+  const base = await getSyncedBase(doc.localId).catch(() => null);
+  return base && base.cloudUpdatedAt === at ? new Uint8Array(base.bytes) : (doc.openedFrom ?? null);
+}
+
+/** An open document as the account lists it now. */
+async function listedNow(doc: OpenDocument, cloudId: string): Promise<CloudDocument | undefined> {
+  return (await (doc.shared ? listShared() : listDocuments())).find((d) => d.id === cloudId) ?? (doc.shared ? findInSharedFolders(cloudId) : undefined);
+}
+
+/**
+ * The account has another version of an open document than the one it goes on from (`on`): what is on screen takes its place there, so
+ * it is kept in the account's history first, and is to be put into the document (`putOvertakenIn`). False: it hasn't after all.
+ */
+async function overtake(doc: OpenDocument, cloudId: string, on: number | undefined): Promise<boolean> {
+  // Its version first, then its bytes: a save in between gives newer bytes, which the next save is refused over again.
+  const cloud = await listedNow(doc, cloudId);
+  if (!cloud || cloud.updatedAt === on) return false;
+  const bytes = new Uint8Array(await downloadDocument(cloudId));
+  const base = await baseOf(doc, on);
+  // (This page's own save, which hasn't been answered yet, is no one else's.)
+  if (!(doc.sending?.bytes && sameBytes(bytes, doc.sending.bytes)) && !(base && sameBytes(bytes, base))) {
+    // (One the person has named is kept as it is.)
+    const already = (await listCloudVersions(cloudId).catch(() => [])).find((v) => v.version === cloud.updatedAt && v.name !== null);
+    const kept = already ?? (await saveCloudVersion(cloudId, t('app.versionReplaced')).catch(() => saveCloudVersion(cloudId).catch(() => null)));
+    (doc.overtaken ??= []).push({ cloudId, bytes, base, version: kept?.version ?? null, named: !already });
+  }
+  doc.holds = cloud.updatedAt;
+  doc.held = { at: cloud.updatedAt, bytes };
+  return true;
+}
+
+/**
+ * Someone else comes into the room of a document that was open here alone: the room starts from it as it is here (`bytes`), saved in the
+ * account. Never over a version that isn't on screen here without that being put in: it may be what the one coming typed offline, sent
+ * a moment ago (docs/architecture/collaboration.md, "Giving the room the document").
+ */
+async function giveToRoom(doc: OpenDocument, bytes: Uint8Array): Promise<void> {
+  // (However long it takes: the room says when it gives up on it.)
+  doc.handing = Infinity;
+  const gave: NonNullable<OpenDocument['gave']> = (doc.gave = { bytes, in: false });
+  /** The room has gone on without it (`roomGone`), or the document was opened again. */
+  const over = () => doc.gave !== gave;
+  try {
+    const info = doc.localId ? await getSavedInfo(doc.localId) : null;
+    const cloudId = doc.shared?.id ?? info?.cloudId;
+    if (!cloudId) throw new Error('the document is not in the account');
+    await doc.resuming;
+    for (let tries = 0; ; tries++) {
+      const on = doc.holds ?? info?.cloudUpdatedAt;
+      const base = await baseOf(doc, on);
+      const own = doc.sending?.bytes;
+      try {
+        // Everyone waits for this: what it goes over is fetched, and put in, after.
+        const { updatedAt, replaced } = await giveDocument(cloudId, bytes, on, t('app.versionReplaced'));
+        gave.in = true;
+        if (replaced) (doc.overtaken ??= []).push({ cloudId, bytes: null, base, version: replaced.version, named: replaced.named, own });
+        if (doc.room?.mode !== 'shared') {
+          doc.holds = updatedAt;
+          doc.held = { at: updatedAt, bytes };
+        }
+        if (!over()) doc.handing = performance.now();
+        else if (replaced) settleOvertaken(doc);
+        return;
+      } catch (e) {
+        if (!(e instanceof CloudError && e.status === 409) || tries >= 4 || over() || !(await overtake(doc, cloudId, on))) throw e;
+      }
+    }
+  } catch (e) {
+    if (!over()) {
+      doc.handing = undefined;
+      // Refused, it is not in the account: the others can't have begun as that.
+      if (e instanceof CloudError && e.status < 500) doc.gave = undefined;
+    }
+    throw e;
+  }
+}
+
+/** What an open document went over in the account is put into it, wherever it is by now, or kept apart if it isn't open any more. */
+function settleOvertaken(doc: OpenDocument): void {
+  const s = sessionShowing(doc);
+  if (s) void putOvertakenIn(s);
+  else void keepOvertaken(doc);
+}
+
+/** What a version the account kept says; null when it can't be had. */
+async function contentsOf(one: Overtaken): Promise<Uint8Array | null> {
+  for (let tries = 0; !one.bytes && one.version !== null && tries < 4; tries++) {
+    if (tries) await new Promise((resolve) => setTimeout(resolve, 2000 * tries));
+    one.bytes = await downloadCloudVersion(one.cloudId, one.version).then((file) => new Uint8Array(file), () => null);
+  }
+  return one.bytes;
+}
+
+/** Puts the versions that what is on screen in session `s` went over in the account (`overtaken`) into it; what can't be is kept apart, and said. */
+async function putOvertakenIn(s: DocumentSession): Promise<void> {
+  const doc = s.doc;
+  if (doc.puttingIn) return;
+  doc.puttingIn = true;
+  try {
+    for (let one = doc.overtaken?.[0]; one && sessionShowing(doc) === s; one = doc.overtaken?.[0]) {
+      const theirs = await contentsOf(one);
+      if (doc.overtaken?.[0] !== one || sessionShowing(doc) !== s) return; // left meanwhile, or opened again
+      const text = editorsOf(s).text;
+      // This page's own save, which no answer had come for, is no one else's; nor is one that changed nothing.
+      const own = !!theirs && [one.own, one.base].some((bytes) => bytes && sameBytes(bytes, theirs));
+      // (A text file is never merged: only looked at whether it has it all.)
+      const put = own || !theirs ? own : !text.active && UNMERGED_KINDS.has(doc.kind) ? false : text.active ? !!one.base && changesKept(linesOf(one.base), linesOf(theirs), linesOf(text.snapshot() ?? new Uint8Array())) : !!one.base && (await mergeInto(s, theirs, [one.base])) === 'in';
+      if (doc.overtaken?.[0] !== one) return; // left meanwhile, and kept apart (`keepOvertaken`)
+      doc.overtaken.shift();
+      if (put) {
+        if (sessionShowing(doc) === s && !own) documentEdited(s);
+        if (one.version !== null && one.named) void nameCloudVersion(one.cloudId, one.version, null).catch(() => {});
+      } else await keepApart(doc, one);
+    }
+  } finally {
+    doc.puttingIn = false;
+    if (doc.overtaken && !doc.overtaken.length) doc.overtaken = undefined;
+  }
+}
+
+/** A version of the account's that couldn't be put into the document that went over it: a copy beside one's own; someone else's has it in its history. */
+async function keepApart(doc: OpenDocument, one: Overtaken): Promise<void> {
+  const { cloudId, version, named } = one;
+  const bytes = await contentsOf(one);
+  if ((doc.shared && version !== null) || !bytes) return say(t('app.olderInHistory', { name: doc.name }));
+  try {
+    const said = await keepAsCopy(doc, bytes, doc.localId ? (await getSavedInfo(doc.localId).catch(() => null))?.folderId : undefined);
+    showToast(said, 'info'); // (nothing was done here that would make them look at the status bar)
+    if (version !== null && named) void nameCloudVersion(cloudId, version, null).catch(() => {});
+  } catch (e) {
+    reportError(t('app.saveFailed', { message: (e as Error).message }));
+  }
+}
+
+/** The document is left before those versions were put into it. */
+async function keepOvertaken(doc: OpenDocument): Promise<void> {
+  const { overtaken } = doc;
+  doc.overtaken = undefined;
+  for (const one of overtaken ?? []) await keepApart(doc, one);
 }
 
 /** Someone else's document is left while what was typed into it early was still on its way into its room: nothing else has it, so it is a copy of the person's own. */
@@ -10356,6 +10980,8 @@ async function besideOpen(doc: OpenDocument): Promise<{ wrappedKey?: string; fol
 }
 
 /** Whether an entry is encrypted, or will be with its folder. */
+/** Whether an ordinary document may show nothing of this one. */
+const isHidden = (entry: LibraryEntry): boolean => keptEncrypted(entry) || isEncryptedEntry(entry);
 const keptEncrypted = (entry: LibraryEntry): boolean => !!(entry.encrypted || entry.local?.encrypted || entry.cloud?.encrypted) || isEncryptedFolder(folderOf(entry, library.folders));
 
 /** Where what is made from the saved document `from` goes, and its key (see `besideEncrypted`). */
@@ -10592,6 +11218,7 @@ async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boole
   if (!saved || sessionShowing(doc) !== s || saved.info.name !== doc.name) return false;
   const source = storedSource(saved.info.name, saved.bytes);
   if (usesTextEngine(source.kind, saved.bytes.byteLength)) return false;
+  const said = saved.bytes.byteLength < CHUNK_MIN_FILE ? [new Uint8Array(saved.bytes.slice(0))] : [];
   const put = await refreshWith(source, undefined, quiet, s);
   // In, and the document is the saved copy now: its journal follows that copy, and holds nothing (the outside change put in included).
   // Done before anything else can run, so an edit made just after is kept on top of it (docs/edit-journal.md).
@@ -10599,6 +11226,9 @@ async function refreshFromStore(doc: OpenDocument, quiet = false): Promise<boole
     doc.journal?.replaced(saved.info.updatedAt);
     doc.blank = !!saved.info.blank;
     doc.stored = saved.info;
+    doc.on = { at: saved.info.updatedAt, bases: said };
+    if (doc.room?.mode !== 'shared') doc.holds = saved.info.cloudUpdatedAt;
+    doc.held = undefined;
     doc.behind = undefined;
     doc.reopen = false;
     if (doc.agreed) doc.agreed = agreedVersion(doc.localId); // it has that version now
@@ -11068,6 +11698,8 @@ const chatPlaces = {
 
 /** Renames a listed document to `name` (a whole file name): an open one, in any pane, through its editor, so it is saved under it; any other as it is kept. */
 async function renameListed(entry: LibraryEntry, name: string): Promise<void> {
+  // The list shows the new name as soon as this has been called, before the change is made.
+  const before = librarySnapshot();
   const keys = openedAs(entry);
   const shows = (s: DocumentSession) => {
     const ids = documentIds(s.doc);
@@ -11080,10 +11712,13 @@ async function renameListed(entry: LibraryEntry, name: string): Promise<void> {
     if (!kept) return;
     name = kept;
   }
+  const linksAfter = keepLinks({ kind: 'rename', key: entry.key, name }, before);
   const open = shown();
   if (open) {
-    if (!renameDocument(name, open)) throw new Error(t('app.renameRefused'));
-    await saveNow(open);
+    const kept = renameDocument(name, open) !== null;
+    if (kept) await saveNow(open);
+    linksAfter(kept);
+    if (!kept) throw new Error(t('app.renameRefused'));
     return;
   }
   // It may be on its way to a pane, already read under its old name: `beginOpen` gives it this one.
@@ -11093,6 +11728,7 @@ async function renameListed(entry: LibraryEntry, name: string): Promise<void> {
     await saving; // the last save of it, just after leaving it, still has the old name
     await renameEntry(entry, name);
     renamed.saved = true;
+    linksAfter();
     if (entry.cloud) {
       // Opened from now on, it is under the new name, though the account hasn't been listed again.
       const listed = library.cloud.find((d) => d.id === entry.cloud!.id);
@@ -11105,6 +11741,7 @@ async function renameListed(entry: LibraryEntry, name: string): Promise<void> {
       }
     }
   } catch (e) {
+    linksAfter(false); // (nothing, once they were written)
     for (const key of keys) if (renamedUnopened.get(key) === renamed) renamedUnopened.delete(key);
     throw e;
   }
@@ -12218,8 +12855,89 @@ function pageKeyOf(options: OpenOptions): string | null {
   return options.cloudId ?? options.shared?.id ?? null;
 }
 
+/** Whether a document, by its key in the library, is encrypted (one not kept anywhere isn't). */
+const isHiddenKey = (key: string | null): boolean => key !== null && library.entries.some((e) => e.key === key && isHidden(e));
+
 /** The page results last sent to the account, by document, so an unchanged page isn't sent again. */
 const keptPageResults = new Map<string, string>();
+/** What is on its way of each page's results: one after another, so that what is taken out isn't put back by what was sent before. */
+const pageWrites = new Map<string, Promise<unknown>>();
+function inPageOrder<T>(cloudId: string, work: () => Promise<T>): Promise<T> {
+  const run = (pageWrites.get(cloudId) ?? Promise.resolve()).then(work, work);
+  pageWrites.set(cloudId, run);
+  void run.catch(() => undefined).then(() => pageWrites.get(cloudId) === run && pageWrites.delete(cloudId));
+  return run;
+}
+
+/** Takes the results kept for a page's readers out of the account: it read what is encrypted. Whether they are gone. */
+function dropPageResults(cloudId: string): Promise<boolean> {
+  return inPageOrder(cloudId, async () => {
+    if (keptPageResults.get(cloudId) === '') return true;
+    const response = await fetch(`/api/documents/${encodeURIComponent(cloudId)}/page`, { method: 'DELETE' }).catch(() => null);
+    if (response?.ok) keptPageResults.set(cloudId, '');
+    return !!response?.ok;
+  });
+}
+
+/** What pages are looked at for: whether an address, or one of the documents it means, is what is asked about. */
+type PageWanted = (entry: LibraryEntry | null, title: string) => boolean;
+
+/**
+ * Whether a page shows what is wanted, by its embeds' `addresses` and, for one with scripts, the paths it `read` (their text holds what blocks
+ * show, never what embeds do). Null when it can't be told now.
+ */
+async function pageShows(page: LibraryEntry, { addresses, read = [] }: { addresses: readonly string[]; read?: readonly string[] }, wanted: PageWanted, sources?: Parameters<typeof liveKeeper.embedsLeadTo>[3]): Promise<boolean | null> {
+  if (read.length) {
+    const paths = library.entries.filter((e) => wanted(e, '')).map(vaultPath);
+    if (readsAny(read, paths) || read.some((path) => !path.endsWith('/') && wanted(null, path))) return true;
+  }
+  return liveKeeper.embedsLeadTo(addresses, page, wanted, sources);
+}
+
+/**
+ * The results of the person's pages that show any of these go, by path or key: documents encrypted now, and those that showed them. Whether
+ * that is done. The account is asked only about a page whose source, as the search index has it, doesn't tell what it reads (one with scripts).
+ * One of them that is open is shown again, so its readers have it without that.
+ */
+async function clearPageResults(paths: readonly string[], keys: readonly string[], still: () => boolean): Promise<boolean> {
+  // (Not known to be signed in yet, or signed out: its pages can't be asked about now.)
+  if (!account) return !library.entries.some((e) => e.cloud || e.local?.cloudId);
+  const pages = library.entries.filter((e) => e.cloud && (e.cloud.role ?? 'owner') === 'owner' && !e.locked && !isHidden(e) && /\.(html?|xhtml)$/i.test(e.name));
+  if (!pages.length) return true;
+  const lines = await searchLibrary.linesOf(pages.map((e) => searchableEntry(e, searchSources)));
+  const gone = new Set(paths.map((p) => p.toLowerCase()));
+  const { salt, hashes } = takeOut.hiddenTitles();
+  // (By its name too: it may have been moved, or be known by nothing else while it is locked.)
+  const wanted: PageWanted = (entry, title) => (entry ? keys.includes(entry.key) || gone.has(vaultPath(entry).toLowerCase()) : hashes.includes(titleHash(title, salt)));
+  const sources: NonNullable<Parameters<typeof pageShows>[3]> = new Map();
+  let done = true;
+  for (const page of pages) {
+    if (!still()) return false;
+    const { id } = page.cloud!;
+    let addresses = addressesIn(lines.get(page.key));
+    let read: readonly string[] = [];
+    if (!addresses || addresses.some((address) => address.startsWith('@') || /\.ts\b/i.test(address))) {
+      const results = await keptResultsOf(id);
+      if (results === undefined) done = false;
+      if (!results) continue;
+      addresses = addressesOf(results);
+      read = results.read ?? [];
+    }
+    const shows = await pageShows(page, { addresses, read }, wanted, sources);
+    if (shows === null) done = false;
+    if (!shows) continue;
+    if (!still() || !(await dropPageResults(id))) done = false;
+    else for (const s of sessions()) void s.editors.page?.again(page.key);
+  }
+  return done;
+}
+
+/** What is kept in the account of what a page showed: null for nothing, undefined when that can't be told now. */
+async function keptResultsOf(cloudId: string): Promise<Partial<PageResults> | null | undefined> {
+  const response = await fetch(`/api/documents/${encodeURIComponent(cloudId)}/page`).catch(() => null);
+  if (response?.ok) return (await response.json().catch(() => undefined)) as Partial<PageResults> | undefined;
+  return response?.status === 404 ? null : undefined;
+}
 
 /** What this device remembers about pages: always here, since it decides how an HTML file opens. */
 const pageMemory = new PageMemory(localStorage);
@@ -12275,6 +12993,12 @@ function pageHost(dialogs: PageDialogs): PageHost {
       const bytes = entry ? await storedBytes(entry) : null;
       return bytes ? new Uint8Array(bytes) : null;
     },
+    async readFor(key, fromKey) {
+      if (!isHiddenKey(fromKey) && !isHiddenKey(key)) return readOrdinary(key);
+      const entry = library.entries.find((e) => e.key === key);
+      const bytes = entry ? await storedBytes(entry) : null;
+      return bytes ? new Uint8Array(bytes) : null;
+    },
     async file(path) {
       const wanted = path.toLowerCase();
       const entry = library.entries.find((e) => (e.local || e.cloud) && vaultPath(e).toLowerCase() === wanted);
@@ -12296,10 +13020,11 @@ function pageHost(dialogs: PageDialogs): PageHost {
     html: (stored, name) => pageHtmlOf(stored, name),
     async embed(address, fromKey) {
       const from = fromKey ? liveDocuments().find((e) => e.key === fromKey) : undefined;
-      const result = await liveKeeper.produce(address, from);
+      // (An ordinary page's results are kept readable in the account, and its files are ordinary ones: it is given what an ordinary note is.)
+      const result = await liveKeeper.produce(address, from, !isHiddenKey(fromKey));
       return { result, paths: liveKeeper.sourcesFor(address, from).map(vaultPath) };
     },
-    produce: (address) => liveKeeper.produce(`/${address.replace(/^\/+/, '')}`),
+    produce: (address, fromKey) => liveKeeper.produce(`/${address.replace(/^\/+/, '')}`, undefined, !isHiddenKey(fromKey)),
     async store(file) {
       const wanted = file.path.toLowerCase();
       const entry = library.entries.find((e) => (e.local || e.cloud) && vaultPath(e).toLowerCase() === wanted);
@@ -12319,18 +13044,29 @@ function pageHost(dialogs: PageDialogs): PageHost {
     askReads: (name, folders) => dialogs.askReads(name, folders),
     confirmMine: (name, asks) => dialogs.confirmMine(name, asks),
     setView: (view) => void setHtmlView(view),
-    async keepResults(key, results: PageResults) {
+    turn: () => takeOut.turn,
+    async keepResults(key, results: PageResults, turn) {
       const entry = library.entries.find((e) => e.key === key);
       const cloudId = entry?.cloud?.id ?? entry?.local?.cloudId;
       // Only the owner's results go to the page's viewers, and never what it read of an encrypted document: kept here, it would be
       // plain text on the server, for anyone the page is shared with (docs/html-pages.md §5).
-      if (!account || !cloudId || (entry?.cloud?.role && entry.cloud.role !== 'owner') || entry?.encrypted) return;
-      const encryptedPaths = library.entries.filter((e) => e.encrypted && (e.local || e.cloud)).map((e) => vaultPath(e));
-      if (readsAny(results.read, encryptedPaths)) return;
+      if (!account || !entry || !cloudId || (entry.cloud?.role && entry.cloud.role !== 'owner') || entry.encrypted) return true;
+      const encryptedPaths = library.entries.filter((e) => isHidden(e) && (e.local || e.cloud)).map((e) => vaultPath(e));
+      if (readsAny(results.read, encryptedPaths)) {
+        await dropPageResults(cloudId);
+        return true;
+      }
+      // Made before a document was encrypted, it may hold that one's text: made again, unless it shows none of what is encrypted.
+      if (turn !== takeOut.turn && (await pageShows(entry, { addresses: addressesOf(results), read: results.read }, (e) => !!e && isHidden(e))) !== false) return false;
       const body = JSON.stringify(results);
-      if (keptPageResults.get(cloudId) === body) return;
-      const response = await fetch(`/api/documents/${encodeURIComponent(cloudId)}/page`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
-      if (response.ok) keptPageResults.set(cloudId, body);
+      const now = takeOut.turn;
+      return inPageOrder(cloudId, async () => {
+        if (takeOut.turn !== now) return false;
+        if (keptPageResults.get(cloudId) === body) return true;
+        const response = await fetch(`/api/documents/${encodeURIComponent(cloudId)}/page`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
+        if (response.ok) keptPageResults.set(cloudId, body);
+        return true;
+      });
     },
     async setOutside(key, outside) {
       const entry = library.entries.find((e) => e.key === key);
@@ -12456,9 +13192,7 @@ async function setHtmlView(view: 'page' | 'document' | 'source'): Promise<void> 
 async function pageReadsOf(entry: LibraryEntry): Promise<string[]> {
   const cloudId = entry.cloud?.id ?? entry.local?.cloudId;
   if (!cloudId || !/\.(html?|xhtml)$/i.test(entry.name)) return [];
-  const response = await fetch(`/api/documents/${encodeURIComponent(cloudId)}/page`).catch(() => null);
-  if (!response?.ok) return [];
-  const results = (await response.json().catch(() => null)) as Partial<PageResults> | null;
+  const results = await keptResultsOf(cloudId);
   return [...new Set((results?.read ?? []).filter((p) => typeof p === 'string').map((p) => p.replace(/\/$/, '').split('/').pop() || p))];
 }
 
@@ -12884,7 +13618,9 @@ async function editEmbeddedDrawing(pageId: number, svg: string, embed?: string):
 
 /** Puts a new version of the stored drawing an embed (`![[body]]`) names in its document, in the library. Whether it did. */
 async function saveEmbeddedDrawing(body: string, svg: string, { doc }: DocumentSession): Promise<boolean> {
-  const entry = findByTitle(embedTitle(body), library.entries.filter((e) => e.key !== doc.localId && !(doc.shared && e.cloud?.id === doc.shared.id)), linkPlaces());
+  // (One in someone else's note is theirs, whatever this person has under its name.)
+  if (doc.shared) return false;
+  const entry = findByTitle(embedTitle(body), library.entries.filter((e) => e.key !== doc.localId), linkPlaces());
   if (!entry || entry.state === 'conflict') return false;
   try {
     const found = entry.cloud && opensFromCloud(entry) ? await openFromCloud(entry.cloud, account?.id) : entry.local ? await getSaved(entry.local.id) : null;
@@ -14168,6 +14904,7 @@ registerDocumentPane({
     rememberView(s);
     const saved = saveIfEdited(s);
     keepEarly(s.doc);
+    void keepOvertaken(s.doc);
     // Its workbook's or text file's room is left, as when another document opens in it: otherwise the room still counts it, and
     // the next pane to open the file watches this one, gone, as if it were another device.
     leaveTextRoom(s);

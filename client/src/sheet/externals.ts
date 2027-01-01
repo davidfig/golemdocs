@@ -271,3 +271,19 @@ export function refreshExternal(ext: ExternalBook, read: Set<number> | Map<strin
   if (changed) ext.changed = true;
   return changed;
 }
+
+/** Has the values an external book keeps of a workbook encrypted since be `#REF!`: formulas that read them say so, rather than count nothing. Whether any changed. */
+export function withholdExternal(ext: ExternalBook, read: Map<string, Set<number>> | undefined): boolean {
+  const gone = FormulaError.of('#REF!');
+  let changed = false;
+  ext.sheets.forEach((name, index) => {
+    const cells = ext.cells[index]!;
+    for (const key of new Set([...cells.keys(), ...(read?.get(name.toLowerCase()) ?? [])])) {
+      if (same(cells.get(key), gone)) continue;
+      cells.set(key, gone);
+      changed = true;
+    }
+  });
+  if (changed) ext.changed = true;
+  return changed;
+}

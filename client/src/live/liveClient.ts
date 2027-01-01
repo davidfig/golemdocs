@@ -68,7 +68,7 @@ export class LiveWorker {
       const timer = setTimeout(() => this.stop(new Error(`updating the live blocks of ${name} did not finish in ${Math.round(this.options.jobMs / 1000)} seconds`)), this.options.jobMs);
       this.jobs.set(job, { lookup, handed: buffer.byteLength, resolve, reject, timer });
       try {
-        worker.postMessage({ type: 'update', job, bytes: buffer, name, force: options.force === true, ...(options.owner && { owner: options.owner }), ...(options.adopt && { adopt: options.adopt }), has: ['file', ...has] }, [buffer]);
+        worker.postMessage({ type: 'update', job, bytes: buffer, name, force: options.force === true, ...(options.owner && { owner: options.owner }), ...(options.adopt && { adopt: options.adopt }), ...(options.sending && { sending: options.sending }), ...(options.list && { list: true }), has: ['file', ...has] }, [buffer]);
       } catch (e) {
         clearTimeout(timer);
         this.jobs.delete(job);
@@ -150,7 +150,7 @@ export class LiveWorker {
       // What is handed over is counted, so a large update ends the worker after it.
       const sources = op === 'file' ? [value as StoredSource | null] : op === 'folder' ? ((value as StoredSource[] | null) ?? []) : [];
       for (const source of sources) {
-        if (!source || source.cycle) continue;
+        if (!source || source.cycle || source.encrypted) continue;
         job.handed += source.stored.byteLength;
         transfer.push(source.stored.buffer);
       }

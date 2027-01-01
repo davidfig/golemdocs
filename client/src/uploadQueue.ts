@@ -31,6 +31,12 @@ export interface UploadTiming {
   offlineRetryMs: number;
 }
 
+/** How long until an upload refused because the room is being handed the document is tried again (longer each time). */
+const HANDOFF_RETRY_MS = 3000;
+/** The same while it is shared: steadily at first, as the room winds down half a minute after the last of them has left, then as when offline. */
+const SHARED_RETRY_MS = 15_000;
+const SHARED_RETRIES = 8;
+
 export class UploadQueue {
   /** Browser copies with changes the account doesn't have, to upload. */
   private readonly dirty = new Set<string>();
@@ -116,11 +122,11 @@ export class UploadQueue {
     await Promise.all([...ids].map((id) => this.aside.get(id)));
   }
 
-  /** Tries a copy again after a while, longer each time. */
-  private later(id: string): void {
+  /** Tries a copy again after a while, longer each time, once it was tried `steady` times. */
+  private later(id: string, ms = this.timing.offlineRetryMs, steady = 0): void {
     const tries = (this.again.get(id)?.tries ?? 0) + 1;
     clearTimeout(this.again.get(id)?.timer);
-    this.again.set(id, { tries, timer: setTimeout(() => this.schedule(id, 0), this.timing.offlineRetryMs * 2 ** Math.min(tries - 1, 5)) });
+    this.again.set(id, { tries, timer: setTimeout(() => this.schedule(id, 0), ms * 2 ** Math.min(Math.max(tries - 1 - steady, 0), steady ? 6 : 5)) });
   }
 
   private forgetRetry(id: string): void {
@@ -146,7 +152,10 @@ export class UploadQueue {
       } else if (e instanceof CloudError && e.status === 402) {
         this.host.noSync();
       } else if (e instanceof CloudError && e.status === 423) {
-        // Several people are editing it and the server is saving it: nothing to send from here.
+        // Several people are editing it and the server is saving it (or is about to: that may come to nothing). What is in this copy may
+        // not be in their document, so it is sent once they are done.
+        if (e.code === 'handoff') this.later(id, HANDOFF_RETRY_MS);
+        else this.later(id, SHARED_RETRY_MS, SHARED_RETRIES - 1);
       } else if (e instanceof CloudError) {
         this.failures.set(id, e.message);
       } else if (e instanceof Unsendable) {

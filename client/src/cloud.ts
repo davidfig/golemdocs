@@ -282,7 +282,8 @@ export async function saveChunked(id: string, manifest: Manifest, source: ChunkS
   if (base !== undefined) params.set('base', String(base));
   if (mine) params.set('mine', '1');
   if (overBlank) params.set('blank', '1');
-  return sendChunked('PUT', `/api/documents/${id}${params.size ? `?${params}` : ''}`, manifest, source, known);
+  params.set('waits', '1');
+  return sendChunked('PUT', `/api/documents/${id}?${params}`, manifest, source, known);
 }
 
 /** A document to upload in a batch: where it goes, and what happened to it. */
@@ -330,13 +331,24 @@ export async function saveDocument(id: string, bytes: Uint8Array, name?: string,
   if (mine) params.set('mine', '1');
   // The version it is based on is a new document's blank, which the account keeps no version of.
   if (overBlank) params.set('blank', '1');
-  const query = params.size ? `?${params}` : '';
-  const response = await send(`/api/documents/${id}${query}`, {
+  // Refused as its room is being handed the document (423, code `handoff`), it is sent again: the account need not keep it for us.
+  params.set('waits', '1');
+  const response = await send(`/api/documents/${id}?${params}`, {
     method: 'PUT',
     headers: { 'content-type': DOCX },
     body: bytes as Uint8Array<ArrayBuffer>,
   });
   return (await check(response)).json();
+}
+
+/**
+ * Saves the document as its room is to start from, as someone else comes into it (docs/architecture/collaboration.md): the one save the
+ * account takes meanwhile. With `base`, a version saved elsewhere since is kept in its history as `keep`, and gone over (`replaced`:
+ * which, and whether it has that name now): the others wait for this. Where that can't be done, it fails with status 409.
+ */
+export async function giveDocument(id: string, bytes: Uint8Array, base: number | undefined, keep: string): Promise<CloudDocument & { replaced?: { version: number; named: boolean } }> {
+  const params = new URLSearchParams({ handoff: '1', mine: '1', waits: '1', ...(base !== undefined && { base: String(base), keep }) });
+  return (await check(await send(`/api/documents/${id}?${params}`, { method: 'PUT', headers: { 'content-type': DOCX }, body: bytes as Uint8Array<ArrayBuffer> }))).json();
 }
 
 /**

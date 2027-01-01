@@ -858,18 +858,20 @@ test('left after giving way to what the others typed, a document makes no copy l
 test('another document opened while what was typed early is being put in keeps its own text, and so does the first', async ({ browser }) => {
   const { page, app } = me;
   const id = await openedBefore('Target.docx', await makeDocx(browser, ['First line.', 'Last line.']));
-  await page.reload(); // what merges isn't loaded yet
+  const merging = await heldModule(page, /\/src\/formats\/merge\.ts/);
+  await page.reload(); // what merges isn't loaded yet, and is asked for as the page is idle
   await app.ready();
   await openTimed(page, 'Elsewhere.md', 15_000);
   const other = await onAnotherDevice(browser, id);
-  const merging = await heldModule(page, /\/src\/formats\/merge\.ts/);
   slow.ws = 'stall';
   await openTimed(page, 'Target.docx', 4000);
   await app.press('ControlOrMeta+End');
   await app.type(' Typed early.');
   await expect.poll(() => app.text()).toContain('Typed early.');
   slow.fast();
-  await expect.poll(merging.asked, { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => ((await roomOf(page)) as { mode?: string } | null)?.mode, { timeout: 20_000 }).toBe('shared');
+  await page.waitForTimeout(500);
+  expect(merging.asked()).toBe(true);
   await openTimed(page, 'Elsewhere.md', 15_000);
   merging.go();
   await page.waitForTimeout(6000); // a save, and its upload

@@ -20,7 +20,7 @@ export const diary: Partial<Messages> = {
   'diary.failed': 'Der heutige Tagebucheintrag konnte nicht geöffnet werden: {message}',
   'diary.problem.repeated': '„{part}“ kann hier nicht verwendet werden. Verwenden Sie YYYY für das Jahr, MM für den Monat und DD für den Tag, jeweils einmal pro Name.',
   'diary.several': 'Für heute gibt es {count} Einträge. Dies ist der zuerst angelegte; die anderen liegen im selben Ordner.',
-  'diary.unfiled': 'Der Ordner {folder} konnte noch nicht angelegt werden, deshalb liegt der heutige Eintrag im nächstgelegenen. Er wird dorthin verschoben, sobald Sie wieder online sind.',
+  'diary.unfiled': 'Der Ordner {folder} konnte in Ihrem Konto noch nicht angelegt werden, deshalb liegt der heutige Eintrag im nächstgelegenen. Er wird dorthin verschoben, sobald der Ordner angelegt werden kann.',
   'diary.held.title': 'Ihr eingegebener Text',
   'diary.held.intro': 'Das konnte dem heutigen Eintrag nicht hinzugefügt werden. Kopieren Sie es, um es an der gewünschten Stelle einzufügen.',
   'diary.held.copy': 'Kopieren',

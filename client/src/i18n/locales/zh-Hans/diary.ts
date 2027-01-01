@@ -20,7 +20,7 @@ export const diary: Partial<Messages> = {
   'diary.failed': '无法打开今天的日记：{message}',
   'diary.problem.repeated': '此处不能使用“{part}”。请用 YYYY 表示年、MM 表示月、DD 表示日，每个名称中各用一次。',
   'diary.several': '今天有 {count} 篇日记。这是最先创建的一篇，其他的在同一文件夹中。',
-  'diary.unfiled': '暂时无法创建文件夹 {folder}，因此今天的日记放在最近的文件夹中。恢复联网后会移到该文件夹。',
+  'diary.unfiled': '暂时无法在你的账户中创建文件夹 {folder}，因此今天的日记放在最近的文件夹中。文件夹可以创建后会移到该处。',
   'diary.held.title': '您输入的内容',
   'diary.held.intro': '无法将其添加到今天的日记。请复制后放到您想要的位置。',
   'diary.held.copy': '复制',

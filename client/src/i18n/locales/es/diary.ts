@@ -20,7 +20,7 @@ export const diary: Partial<Messages> = {
   'diary.failed': 'No se ha podido abrir la entrada del diario de hoy: {message}',
   'diary.problem.repeated': '«{part}» no se puede usar aquí. Usa YYYY para el año, MM para el mes y DD para el día, cada uno una vez por nombre.',
   'diary.several': 'Hay {count} entradas para hoy. Esta es la primera que se creó; las demás están en la misma carpeta.',
-  'diary.unfiled': 'La carpeta {folder} aún no se pudo crear, así que la entrada de hoy está en la más cercana. Se moverá allí cuando vuelvas a tener conexión.',
+  'diary.unfiled': 'La carpeta {folder} aún no se pudo crear en tu cuenta, así que la entrada de hoy está en la más cercana. Se moverá allí en cuanto se pueda crear la carpeta.',
   'diary.held.title': 'Lo que has escrito',
   'diary.held.intro': 'No se pudo añadir a la entrada de hoy. Cópialo para ponerlo donde quieras.',
   'diary.held.copy': 'Copiar',

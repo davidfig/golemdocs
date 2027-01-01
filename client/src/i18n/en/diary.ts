@@ -19,7 +19,7 @@ export const diary = {
   'diary.failed': 'Today’s diary entry couldn’t be opened: {message}',
   'diary.problem.repeated': '“{part}” can’t be used here. Use YYYY for the year, MM for the month and DD for the day, each once in a name.',
   'diary.several': 'There are {count} entries for today. This is the one made first; the others are in the same folder.',
-  'diary.unfiled': 'The folder {folder} couldn’t be made yet, so today’s entry is in the nearest one. It will be moved there once you are back online.',
+  'diary.unfiled': 'The folder {folder} couldn’t be made in your account yet, so today’s entry is in the nearest one. It will be moved there as soon as the folder can be made.',
   'diary.held.title': 'What You Typed',
   'diary.held.intro': 'This couldn’t be added to today’s entry. Copy it to put it where you want it.',
   'diary.held.copy': 'Copy',

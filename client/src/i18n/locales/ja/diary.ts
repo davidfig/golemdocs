@@ -20,7 +20,7 @@ export const diary: Partial<Messages> = {
   'diary.failed': '今日の日記を開けませんでした: {message}',
   'diary.problem.repeated': '「{part}」はここでは使えません。年は YYYY、月は MM、日は DD を、1 つの名前につき 1 回ずつ使ってください。',
   'diary.several': '今日の日記が {count} 件あります。これは最初に作成されたもので、ほかは同じフォルダにあります。',
-  'diary.unfiled': 'フォルダ {folder} をまだ作成できないため、今日の日記はいちばん近いフォルダにあります。オンラインに戻ると移動されます。',
+  'diary.unfiled': 'フォルダ {folder} をまだアカウントに作成できないため、今日の日記はいちばん近いフォルダにあります。フォルダを作成できるようになると移動されます。',
   'diary.held.title': '入力した内容',
   'diary.held.intro': '今日の日記に追加できませんでした。コピーして好きな場所に貼り付けてください。',
   'diary.held.copy': 'コピー',

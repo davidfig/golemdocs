@@ -20,7 +20,7 @@ export const diary: Partial<Messages> = {
   'diary.failed': '오늘의 일기를 열 수 없습니다: {message}',
   'diary.problem.repeated': '여기에는 “{part}”을(를) 사용할 수 없습니다. 연도는 YYYY, 월은 MM, 일은 DD를 이름마다 한 번씩만 사용하세요.',
   'diary.several': '오늘 일기가 {count}개 있습니다. 이것은 가장 먼저 만든 것이고, 나머지는 같은 폴더에 있습니다.',
-  'diary.unfiled': '{folder} 폴더를 아직 만들 수 없어 오늘 일기를 가장 가까운 폴더에 두었습니다. 다시 온라인이 되면 그 폴더로 옮겨집니다.',
+  'diary.unfiled': '계정에 {folder} 폴더를 아직 만들 수 없어 오늘 일기를 가장 가까운 폴더에 두었습니다. 폴더를 만들 수 있게 되면 그 폴더로 옮겨집니다.',
   'diary.held.title': '입력한 내용',
   'diary.held.intro': '오늘 일기에 추가하지 못했습니다. 복사해서 원하는 곳에 넣으세요.',
   'diary.held.copy': '복사',

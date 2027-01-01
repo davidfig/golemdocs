@@ -20,7 +20,7 @@ export const diary: Partial<Messages> = {
   'diary.failed': '無法開啟今天的日記：{message}',
   'diary.problem.repeated': '此處不能使用「{part}」。請用 YYYY 表示年、MM 表示月、DD 表示日，每個名稱中各用一次。',
   'diary.several': '今天有 {count} 篇日記。這是最先建立的一篇，其他的在同一資料夾中。',
-  'diary.unfiled': '暫時無法建立資料夾 {folder}，因此今天的日記放在最近的資料夾中。恢復連線後會移到該資料夾。',
+  'diary.unfiled': '暫時無法在你的帳戶中建立資料夾 {folder}，因此今天的日記放在最近的資料夾中。資料夾可以建立後會移到該處。',
   'diary.held.title': '您輸入的內容',
   'diary.held.intro': '無法將其加入今天的日記。請複製後放到您想要的位置。',
   'diary.held.copy': '複製',

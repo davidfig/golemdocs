@@ -1,6 +1,6 @@
 // Today's diary entry with an account: one entry a day whichever device asks, and none beside a locked one.
 
-import type { Browser, BrowserContext, Page } from '@playwright/test';
+import type { Browser, BrowserContext, Page, Route } from '@playwright/test';
 import { App, expect, test } from '../fixtures';
 import { CLIENT_ORIGIN } from '../ports.ts';
 import { cloudDocs, newPerson, saveNewKey, signInAs, signOutContext, uniqueEmail } from './helpers';
@@ -293,13 +293,32 @@ test('opened with an account that never answers, a second press finds the entry 
   await page.keyboard.type('Once');
   await expect(page).toHaveTitle(new RegExp(name), { timeout: 15_000 });
   await expect.poll(() => app.text()).toBe('Once');
-  await expect(page.locator('.wm-toast', { hasText: 'couldn’t be made yet' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.wm-toast', { hasText: 'couldn’t be made in your account yet' })).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(3000); // kept here
   await app.goto('?doc=welcome');
   await app.focus();
   await page.keyboard.press(SHORTCUT);
   await expect(page).toHaveTitle(new RegExp(name), { timeout: 15_000 });
   await expect.poll(() => app.text()).toBe('Once');
+  await context.close();
+});
+
+test('a folder the account refuses while online isn’t put down to being offline, and the entry goes in it once it can', async ({ browser }) => {
+  const { page, app, context } = await newPerson(browser, 'diary-refused');
+  await app.goto('?doc=welcome');
+  await page.evaluate(() => localStorage.setItem('golem.diary', JSON.stringify({ folder: 'Diary/YYYY', file: 'YYYY-MM-DD.md' })));
+  const refuse = (route: Route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 403, json: { error: 'bad origin' } }) : route.fallback());
+  await page.route('**/api/folders', refuse);
+  await app.goto('?doc=welcome');
+  await app.focus();
+  await page.keyboard.press(SHORTCUT);
+  const notice = page.locator('.wm-toast', { hasText: 'couldn’t be made in your account yet' });
+  await expect(notice).toBeVisible({ timeout: 15_000 });
+  await expect(notice).not.toContainText('online');
+  await page.unroute('**/api/folders', refuse);
+  await expect.poll(async () => ((await (await page.request.get('/api/documents')).json()) as unknown[]).length, { timeout: 15_000 }).toBe(1);
+  await app.goto('?doc=welcome');
+  await expect.poll(async () => ((await (await page.request.get('/api/documents')).json()) as { folderId: string | null }[])[0]!.folderId, { timeout: 15_000 }).not.toBeNull();
   await context.close();
 });
 

@@ -48,7 +48,7 @@ pnpm install
 pnpm dev
 ```
 
-Open <http://localhost:5173>. `pnpm dev` is the one command for local testing. It creates `server/.dev.vars` on first run, applies the database migrations, then starts the client (Vite, port 5173) and the server (`wrangler dev`, port 3001) with prefixed output. Ctrl-C stops both, and if either one crashes the other is stopped too.
+Open <http://localhost:5173>. `pnpm dev` is the one command for local testing. It creates `server/.dev.vars` on first run, applies the database migrations, then starts the client (Vite, port 5173) and the server (`wrangler dev`, port 3001) with prefixed output. Ctrl-C stops both, and if either one crashes the other is stopped too. If port 5173 is already in use it says so and starts nothing: on another port the page would open, but the server would refuse its saves.
 
 The editor on its own needs nothing else (`pnpm dev:client` runs just that): documents save themselves in this browser as you edit (IndexedDB, see File ▸ Open Recent). The font atlases are committed, so there is nothing to generate.
 

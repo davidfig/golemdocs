@@ -48,7 +48,7 @@ Rules (AGENTS.md "Bundle size and lazy loading"): split into its own chunk only 
 
 | Path | Role |
 | --- | --- |
-| `scripts/dev.ts` (`pnpm dev`) | Creates `server/.dev.vars` from the example, applies D1 migrations, runs Vite (:5173) and `wrangler dev` (:3001) with prefixed output; uses real `dev` Cloudflare resources if configured, else fully simulated (`--local` forces it) |
+| `scripts/dev.ts` (`pnpm dev`) | Creates `server/.dev.vars` from the example, applies D1 migrations, runs Vite (:5173) and `wrangler dev` (:3001) with prefixed output; starts nothing when :5173 is taken; uses real `dev` Cloudflare resources if configured, else fully simulated (`--local` forces it) |
 | `scripts/wrangler-config.ts` | Merges `server/wrangler.local.json` into the committed `wrangler.jsonc` to make git-ignored `wrangler.generated.jsonc` (account ids stay out of git) |
 | `scripts/kill.ts` (`pnpm kill`) | Stops leftover dev servers from this checkout (macOS/Linux) |
 | `scripts/e2e.ts` (`pnpm e2e`) | Runs Playwright in two passes (below) |

@@ -3211,6 +3211,32 @@ class OpenDocument {
     return new Promise((resolve) => this.later(() => this.setUp.then(resolve)));
   }
 
+  /**
+   * Puts text at the end of the document, on a line of its own, and the caret after it; '' only moves the caret. What is typed next comes
+   * after it. False when the document can't be changed (now), its end is a live block, or its turn comes after `until`: whoever asked is told
+   * so, and never that text was refused which goes in later.
+   */
+  appendText(text: string, until: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.later(async () => {
+        await this.setUp;
+        const { editor } = this;
+        const editable = editor && !this.closed && !this.annotator && !this.readOnly && FORMATS[this.format as DocumentKind]?.editable;
+        if (!editable || Date.now() > until) return resolve(false);
+        await this.runCommand({ kind: 'move', to: 'documentEnd' });
+        const last = editor.paragraphs().at(-1);
+        const before = this.typedAt;
+        if (text) {
+          if (last && paragraphText(last).trim()) await this.runCommand({ kind: 'insertParagraph' });
+          await this.runCommand({ kind: 'insertText', text });
+        }
+        resolve(!text || this.typedAt !== before);
+      });
+      // (One that failed is reported by `later`.)
+      this.later(() => resolve(false));
+    });
+  }
+
   private later(task: () => void | Promise<void>): void {
     const next = (this.waiting ?? Promise.resolve()).then(task).catch((e: unknown) => console.error(e));
     this.waiting = next;
@@ -4502,6 +4528,12 @@ function handle(message: Exclude<ToWorker, { type: 'open' }>): void {
     case 'goTo':
       if (target) target.goTo(message.place);
       break;
+    case 'appendText': {
+      const { request, text } = message;
+      if (!target) post({ type: 'appendText', request, done: false });
+      else void target.appendText(text, message.until).then((done) => post({ type: 'appendText', request, done }));
+      break;
+    }
     case 'livePart':
       post({ type: 'livePart', request: message.request, part: target ? target.partAtCaret() : null });
       break;

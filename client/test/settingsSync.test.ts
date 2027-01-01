@@ -173,3 +173,15 @@ test('an open page takes a setting another device changed, and still sends its o
     g.document = before.document;
   }
 });
+
+test('where the diary is, is one setting for a phone and a computer', async () => {
+  const api = fakeAccount({ desktop: { 'golem.diary': 'computer’s', 'word.viewMode': 'print' } });
+  const options = { api, profile: 'mobile' as const, watchChanges: false, applied: () => {} };
+  await syncSettings('u1', options);
+  assert.equal(store.get('golem.diary'), 'computer’s');
+  assert.equal(store.has('word.viewMode'), false);
+  store.set('golem.diary', 'phone’s');
+  store.set('word.viewMode', 'flow');
+  await syncSettings('u1', options);
+  assert.deepEqual(api.data, { desktop: { 'golem.diary': 'phone’s', 'word.viewMode': 'print' }, mobile: { 'word.viewMode': 'flow' } });
+});

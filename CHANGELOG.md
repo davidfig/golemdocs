@@ -2,6 +2,10 @@
 
 ## 0.71.3 - Unreleased
 
+### Added
+
+- File › Today’s Diary Entry (⌃⌘J on a Mac, Alt+Shift+J elsewhere) opens today’s entry in your diary, and starts a blank one if there is none yet. The first time, it asks for the folder and file name, with parts for the year, month and day, such as `Diary/YYYY` and `YYYY-MM-DD.md`. Change them in Tools › Options, on the Editing tab. You can start typing right after the shortcut: what you type goes at the end of the entry.
+
 ### Changed
 
 - An encrypted note, picture or drawing embedded in a note that isn’t encrypted (`![[Note]]`) now shows as a link, even while it’s unlocked. Its contents used to show there, and stayed on screen and in that note’s copy in your account after you locked. The link asks for your key when you follow it. What you wrote in the note doesn’t change, and encrypted notes still show what they embed. A note saved before this keeps the contents in its stored copy until you next open it, and in its earlier versions. A new document made from one, such as a “(conflicted copy)” or an earlier version you open, has the link.
@@ -18,6 +22,7 @@
 - When two people, or two of your devices, change the same line of a document at the same moment, the rest of the line no longer disappears. If you pressed Enter and deleted something just as someone else changed the same words, the text after it could be deleted for everyone, or what you typed could end up on another line. This happened most on a slow connection. In rare cases, the two could go on showing different text.
 - Undo no longer takes out the wrong letters when a document you typed in was then changed by another app (or its live content was updated) while someone else was editing it too.
 - Text typed in a workbook that had no text yet (a blank one, or one with only numbers) no longer disappears when you open the workbook again, or turns into text typed elsewhere.
+- A new Excel, PowerPoint, OpenDocument or PDF file made in a folder is now kept in that folder. It used to go to the top level.
 - A document you have opened before shows within about half a second on a slow connection. It used to wait up to 3 seconds to hear whether someone else had it open, and for as long as it took when a newer version was on its way. The newer version now goes in when it arrives. PDFs, pictures, workbooks and text files can’t be changed until then.
 - In a workbook, a format put on a whole column, row or sheet (currency, bold, a fill, borders, alignment…) now applies to cells you fill in later, however you fill them. Where a formatted row and column cross, the one you formatted last wins, and it’s all kept when you save and open the workbook again. Clear Formatting on a whole column or row clears it there too, and an outside border goes round the column or row instead of round every cell.
 - What you type, delete or move just after opening a document that someone else is editing is no longer lost when the connection is slow. If you both changed the same place, or it’s a text file, their version stays in the document and yours is in File › Version History. In someone else’s document, only their version is kept and you’re told, but your version of a text file becomes a “(conflicted copy)” of your own.

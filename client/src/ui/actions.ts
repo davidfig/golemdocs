@@ -7,6 +7,7 @@
 
 import { DEFAULT_DRAW_STYLE } from '../formats/imageDraw.ts';
 import type { DrawStyle, DrawTool } from '../formats/imageDraw.ts';
+import type { Making } from '../session/documentSession.ts';
 import type { ShapeId } from '../vector/shapes.ts';
 import type { ToastKind } from './toast.ts';
 
@@ -290,8 +291,10 @@ export type DialogName =
 export type Action =
   // File
   /** The screen of thumbnails of every document. */
-  /** A blank document. `folderId` is where it is filed (null: the top level); left out, the folder of the open document. `docKind` is its type; left out, the one used last. */
-  | { kind: 'new'; folderId?: string | null; docKind?: DocumentKind }
+  /** A blank document. `folderId` is where it is filed (null: the top level); left out, the folder of the open document. `docKind` is its type; left out, the one used last. `name` (with its extension) is what it is called; left out, the next Document number. */
+  | { kind: 'new'; folderId?: string | null; docKind?: DocumentKind; name?: string; /** The New it is, when begun already (today's diary entry). */ making?: Making }
+  /** File › Today's Diary Entry: opened, or made if it isn't there (diary.ts). */
+  | { kind: 'openToday' }
   | { kind: 'newChat' }
   | { kind: 'toggleChat' }
   | { kind: 'toggleChats' }

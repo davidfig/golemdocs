@@ -53,6 +53,13 @@ test('a scan that says iCloud is still downloading leaves the service waiting, a
   assert.equal(b.reads, 0);
 });
 
+test('a file put in the folder is there before a sync has taken it in', async () => {
+  const service = new VaultService(bridge(async () => [{ path: 'Diary/2026/2026-12-29.md', size: 1, mtimeMs: 1 }]), () => null, undefined, codec);
+  (service as unknown as { status: { root: string } }).status.root = '/vault';
+  assert.equal(await service.has((path) => path.endsWith('2026-12-29.md')), true);
+  assert.equal(await service.has((path) => path.endsWith('2026-12-30.md')), false);
+});
+
 test('a sync that stays on one step for ten minutes is stuck', () => {
   assert.equal(syncStuck(0, STUCK_MS - 1), false);
   assert.equal(syncStuck(0, STUCK_MS), true);

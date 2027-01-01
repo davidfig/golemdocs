@@ -477,6 +477,11 @@ export class VaultService {
     return left.folders.length > 0 && left.folders.every((folder) => this.told.has(folder));
   }
 
+  /** Whether a file of the vault folder is one looked for, synced yet or not. */
+  async has(wanted: (path: string) => boolean): Promise<boolean> {
+    return !!this.status.root && (await this.bridge.scan()).some((file) => wanted(file.path));
+  }
+
   /** The vault folder's path, or null while there is none (or the folder is fixed, as a phone's iCloud Drive one is). */
   get desktopRoot(): string | null {
     return this.bridge.fixed ? null : this.status.root;

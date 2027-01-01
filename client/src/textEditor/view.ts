@@ -820,6 +820,15 @@ export class TextEditorView {
     this.edit(planInsert(this.index, this.sel, text, text.length <= 2 && !/[\r\n]/.test(text) ? 'type' : null));
   }
 
+  /** Puts text at the end, on a line of its own, and the caret after it; '' only moves the caret. False if the text can't be changed (now). */
+  append(text: string): boolean {
+    const { index } = this;
+    if (!index?.done) return false;
+    const end = docEnd(index);
+    this.setSelection({ anchor: end, focus: end });
+    return !text || this.edit(planInsert(index, this.sel, (end.col ? '\n' : '') + text));
+  }
+
   /** Why an edit cannot be made now (the file is still being indexed, or while showing only matching lines it would add, join or remove lines), or null. */
   private refusal(plan: Plan): string | null {
     const doc = this.doc;

@@ -18,6 +18,9 @@ export function pathKey(path: string): string;
 export function safeName(name: string): string;
 export function sourceFromFile(name: string, bytes: ArrayBuffer): { kind: string } | null;
 
+export function isConversation(markdown: string): boolean;
+export function isConversationFile(name: string, bytes: Uint8Array): boolean;
+
 export function splitFrontMatter(source: string): { frontMatter: string | null; body: string };
 export function documentToMarkdown(doc: WordDocument): string;
 export function markdownHeadings(source: string): Promise<{ level: number; text: string; line: number; next: number }[]>;
@@ -51,6 +54,12 @@ export type LibraryChange =
   | { kind: 'folders'; changes: { id: string; name?: string; parentId?: string | null }[] }
   | { kind: 'move'; keys: string[]; to: string | null }
   | { kind: 'rename'; key: string; name: string };
+export interface TitleLookup<T> {
+  byTitle: Map<string, T[]>;
+  byName: Map<string, T[]>;
+}
+export function titleLookup<T extends { name: string }>(documents: readonly T[]): TitleLookup<T>;
+export function findByTitle<T extends { name: string }>(title: string, documents: readonly T[] | TitleLookup<T>, places?: { folderNames: (d: T) => readonly string[]; from?: readonly string[] }): T | undefined;
 type Renames = Map<string, Map<string, string>>;
 export function afterChange(before: LibrarySnapshot, change: LibraryChange): LibrarySnapshot;
 export function placedDocs(snapshot: LibrarySnapshot): PlacedDoc[];

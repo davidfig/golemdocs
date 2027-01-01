@@ -16,7 +16,7 @@ import { mappedName } from '../../client/src/desktop/vaultMapped.ts';
 import { cloudPaths } from '../../client/src/desktop/vaultPlan.ts';
 import { smallText } from '../src/http.ts';
 import { inVault, links, vaultFiles } from '../src/mcp/links.ts';
-import { newNote, openNote } from '../src/mcp/note.ts';
+import { appNote, openNote } from '../src/mcp/note.ts';
 import { WDOC_VERSION, writeWdoc } from '../src/mcp/appFormats.js';
 import { pace } from '../src/mcp/search.ts';
 import { brokenLinks } from '../src/mcp/find.ts';
@@ -26,6 +26,8 @@ import { documentText } from '../src/mcp/text.ts';
 import { appended, BEFORE, givesInstructions, restKept, tableCells, tooMuch } from '../src/mcp/write.ts';
 import { DOCX, ORIGIN, world, type World } from './harness.ts';
 
+/** Measuring coverage makes code that loops a lot several times slower, and more so on GitHub's computers: the limits on time are for the code as it runs. */
+const SLOWER = process.env.NODE_V8_COVERAGE ? 6 : 1;
 const OWNER = 'owner@example.com';
 const ALICE = 'alice@example.com';
 const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
@@ -610,7 +612,7 @@ test('small files that inflate to a great deal are refused, cheaply', async () =
   const started = performance.now();
   const memory = process.memoryUsage().arrayBuffers;
   assert.ok((await tool(t, 'search_documents', { query: 'apricot' })).text.includes('Plan.md'));
-  assert.ok(performance.now() - started < 10_000);
+  assert.ok(performance.now() - started < 10_000 * SLOWER);
   assert.ok(process.memoryUsage().arrayBuffers - memory < 120e6);
   assert.ok((await tool(t, 'read_document', { id: pdf.id })).text.includes('too much on it'), 'a part is not passed off as the whole');
   for (const { id } of [csv, docx]) assert.ok((await tool(t, 'read_document', { id })).text.includes('too large'));
@@ -781,7 +783,7 @@ const fileOf = async (id: string, version?: number) => new Uint8Array(await (awa
 const textOf = async (id: string, name: string, version?: number) => (await openNote(await fileOf(id, version), name))!.text;
 const idIn = (text: string) => /id: (\S+)/.exec(text)![1]!;
 
-test('a note is made as the app makes one, changed, added to, and every version before is there', async () => {
+test('a note is made, changed, added to, and every version before is there', async () => {
   await folder('Recipes');
   const { access_token: t } = await connect();
   const made = await tool(t, 'create_document', { path: 'recipes/Soup', content: '---\ntags: food\n---\n\n# Soup\n\n- lentils\n- cumin' });
@@ -925,7 +927,7 @@ test('a change made elsewhere at the same moment is kept too', async () => {
 });
 
 test('a note keeps what Markdown can’t say, and what the edit didn’t touch', async () => {
-  const stored = await newNote('x.md', 'plain red words\n\nsecond paragraph\n\n## Title\n\nlast');
+  const stored = await appNote('x.md', 'plain red words\n\nsecond paragraph\n\n## Title\n\nlast');
   const { readWdoc, writeWdoc } = await import('../src/mcp/appFormats.js');
   const wdoc = await readWdoc(stored);
   const model = await WordDocument.read(wdoc.document!);
@@ -1082,16 +1084,16 @@ test('text that would build something enormous is refused before it is built', a
   // As the reader ends lines, and what it takes for blank.
   const wide = `${'|a'.repeat(300)}|\n${'|-'.repeat(300)}|\n`;
   for (const rows of ['|\r', '\u00a0\n', '\f\n', '\u2003\n']) assert.ok((await tool(t, 'create_document', { path: 'T.md', content: wide + rows.repeat(1000) })).text.includes('too long'), JSON.stringify(rows));
-  assert.ok(performance.now() - started < 1000);
+  assert.ok(performance.now() - started < 1000 * SLOWER);
   // One that could be made and never opened here again.
   const many = 'a\n\n'.repeat(19_900);
-  assert.equal(await openNote(await newNote('P.md', many), 'P.md'), null);
+  assert.equal(await openNote(await appNote('P.md', many), 'P.md'), null);
   assert.ok((await tool(t, 'create_document', { path: 'P.md', content: many })).text.includes('too long'));
   // Nor is it built from the text before an edit that takes the table apart.
   const { id } = await add('Old.md', `start\n${wide}${'|\n'.repeat(1000)}`);
   const again = performance.now();
   await tool(t, 'edit_document', { id, edits: [{ find: `start\n${wide}`, replace: 'start\n\n' }] });
-  assert.ok(performance.now() - again < 1000);
+  assert.ok(performance.now() - again < 1000 * SLOWER);
   assert.ok(tooMuch('- a\n\nb\n\n'.repeat(501)) && !tooMuch('- a\n- b\n\n  c\n\n'.repeat(600)) && !tooMuch('- a\n\nb\n\n'.repeat(400)));
   assert.ok(tooMuch(`[a]: b "${'x'.repeat(20_000)}"\n\n${'[a] '.repeat(9000)}`) && !tooMuch(`${'[a]: https://example.com/a "A title"\n'.repeat(100)}\n${'[a] '.repeat(500)}`));
   assert.equal(tableCells('| a | b |\n|---|---|\n| 1 | 2 |\n\ntext\n'), 12);
@@ -1137,7 +1139,7 @@ test('a save that fails half way is finished, not made twice', async () => {
 
 test('two edits can’t turn what is between them into code', async () => {
   const text = 'top\n\n**bold** middle\n\n## Heading\n\n- item\n\nend here\n';
-  const { id } = await add('F.md', await newNote('F.md', text));
+  const { id } = await add('F.md', await appNote('F.md', text));
   const { access_token: t } = await connect();
   assert.ok((await tool(t, 'edit_document', { id, edits: [{ find: 'top', replace: '```\ntop' }, { find: 'end here', replace: 'end there' }] })).text.includes('other parts'));
   assert.equal(await textOf(id, 'F.md'), text);
@@ -1401,7 +1403,7 @@ test('the files the links name are where the vault puts them, and thousands of o
   const same = Array.from({ length: 5000 }, (_, i) => ({ id: `${i}`, name: 'Untitled.md', folderId: null, createdAt: i }));
   const start = performance.now();
   assert.equal(vaultFiles(same, []).size, 0);
-  assert.ok(performance.now() - start < 500);
+  assert.ok(performance.now() - start < 500 * SLOWER);
 });
 
 test('the names taken for files of the vault are those the vault keeps', () => {
@@ -1413,7 +1415,7 @@ test('the names taken for files of the vault are those the vault keeps', () => {
 
 test('every line is found and counted, exactly as the note is read', async () => {
   const work = await folder('Work');
-  const plan = await add('Plan.md', await newNote('Plan.md', '---\ntags: x\n---\n\n# Plan\n\nSee [[Budget|the budget]] and **very** important things.\n\n- one ferry\n- two Ferries\n'), work);
+  const plan = await add('Plan.md', await appNote('Plan.md', '---\ntags: x\n---\n\n# Plan\n\nSee [[Budget|the budget]] and **very** important things.\n\n- one ferry\n- two Ferries\n'), work);
   await add('Trip.txt', 'The ferry leaves\r\nat 9:05\r\nno boat', undefined);
   await add('Report.docx', await word([null, 'A ferry in Word']));
   await add('Blob.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
@@ -1494,7 +1496,7 @@ test('several documents are read at once, within a limit that is said', async ()
   await encrypt(secret.id);
   const { access_token: t } = await connect();
   const both = (await tool(t, 'read_documents', { ids: [three.id, one.id, secret.id] })).text;
-  assert.ok(both.startsWith('2 of 2 documents read.') && both.indexOf('third text') < both.indexOf('first text') && both.includes('No document that can be read here has this id') && !both.includes('hidden'), both);
+  assert.ok(both.startsWith('2 of 3 documents read.') && both.indexOf('third text') < both.indexOf('first text') && both.includes('No document that can be read here has this id') && !both.includes('hidden'), both);
   const inWork = (await tool(t, 'read_documents', { folder: 'work', max_chars: 1000 })).text;
   // By path: One, Three, Two.
   assert.ok(inWork.includes('first text') && inWork.includes('third text') && /Characters 0 to \d+ of 3000/.test(inWork), inWork);
@@ -1507,7 +1509,7 @@ test('several documents are read at once, within a limit that is said', async ()
 });
 
 test('a document is compared with an earlier version, and encrypted ones stay out', async () => {
-  const { id, updatedAt } = await add('Note.md', await newNote('Note.md', 'one\n\ntwo\n\nthree\n'));
+  const { id, updatedAt } = await add('Note.md', await appNote('Note.md', 'one\n\ntwo\n\nthree\n'));
   const { access_token: t } = await connect();
   ahead = 60_000;
   assert.ok(!(await tool(t, 'edit_document', { id, edits: [{ find: 'two', replace: 'second' }] })).isError);
@@ -1614,7 +1616,7 @@ const GOALS = '# Plan\n\nIntro.\n\n## Goals\n\nOld goals.\n\n- one\n\n### Later\
 const versionOf = async (t: string, id: string) => Number(/version: (\d+)/.exec((await tool(t, 'read_document', { id })).text)![1]);
 
 test('a section, or the whole note, is replaced by the version that was read', async () => {
-  const { id } = await add('Plan.md', await newNote('Plan.md', GOALS));
+  const { id } = await add('Plan.md', await appNote('Plan.md', GOALS));
   const { access_token: t } = await connect();
   const version = await versionOf(t, id);
   const done = await tool(t, 'edit_document', { id, version, replace_section: { heading: 'goals', content: '## Goals\n\nNew goals.\n' } });
@@ -1632,7 +1634,7 @@ test('a section, or the whole note, is replaced by the version that was read', a
 });
 
 test('text is added under a heading, before the next one, and a list goes on', async () => {
-  const { id } = await add('Plan.md', await newNote('Plan.md', GOALS));
+  const { id } = await add('Plan.md', await appNote('Plan.md', GOALS));
   const { access_token: t } = await connect();
   assert.ok(!(await tool(t, 'edit_document', { id, add_under: { heading: '## Goals', text: '- two' } })).isError);
   assert.ok(!(await tool(t, 'edit_document', { id, add_under: { heading: 'Notes', text: 'More.' } })).isError);
@@ -1701,12 +1703,12 @@ test('the rest of a note stays when a section is replaced, however it is written
   const started = performance.now();
   assert.equal(typeof (await sectionOf(`# a\n\n#${' '.repeat(50_000)}\u2028x`, `#${' '.repeat(900)}\u2028x`)), 'object');
   await sections('# a\n'.repeat(50_000));
-  assert.ok(performance.now() - started < 3_000, `${performance.now() - started}`);
+  assert.ok(performance.now() - started < 3_000 * SLOWER, `${performance.now() - started}`);
 });
 
 test('several notes are written together, or none', async () => {
-  const a = await add('A.md', await newNote('A.md', 'alpha\n'));
-  const b = await add('B.md', await newNote('B.md', 'beta\n'));
+  const a = await add('A.md', await appNote('A.md', 'alpha\n'));
+  const b = await add('B.md', await appNote('B.md', 'beta\n'));
   const { access_token: t } = await connect();
   const change = { edits: [{ find: 'alpha', replace: 'ALPHA' }] };
   const all = await tool(t, 'write_documents', { changes: [{ id: a.id, ...change }, { id: b.id, append: 'more' }, { path: 'C.md', content: 'see [[A]]' }] });
@@ -1736,8 +1738,8 @@ test('several notes are written together, or none', async () => {
 });
 
 test('when one fails while they are being saved, those before it are put back', async () => {
-  const a = await add('A.md', await newNote('A.md', 'alpha\n'));
-  const b = await add('B.md', await newNote('B.md', 'beta\n'));
+  const a = await add('A.md', await appNote('A.md', 'alpha\n'));
+  const b = await add('B.md', await appNote('B.md', 'beta\n'));
   const { access_token: t } = await connect();
   const put = w.env.FILES.put;
   const fail = async (also: () => Promise<unknown> = async () => {}) => {
@@ -1763,7 +1765,7 @@ test('when one fails while they are being saved, those before it are put back', 
   const mixed = await fail(async () => {
     if (once) return;
     once = true;
-    assert.ok((await w.call(OWNER, 'PUT', `/api/documents/${a.id}`, { body: (await newNote('A.md', 'mine\n')) as BodyInit, type: DOCX })).ok);
+    assert.ok((await w.call(OWNER, 'PUT', `/api/documents/${a.id}`, { body: (await appNote('A.md', 'mine\n')) as BodyInit, type: DOCX })).ok);
   });
   assert.ok(mixed.isError && mixed.text.includes('Changed by someone else since, so left alone, and your change may still be in it: “A.md”'), mixed.text);
   assert.equal(await textOf(a.id, 'A.md'), 'mine\n');
@@ -1792,11 +1794,11 @@ test('a pattern is stopped by the work it does, in the middle of a document too'
   const { access_token: t } = await connect();
   const started = performance.now();
   const answer = await tool(t, 'find_text', { text: `[^${set}]{200}☃`, regex: true });
-  assert.ok(performance.now() - started < 8_000, `${performance.now() - started}`);
+  assert.ok(performance.now() - started < 8_000 * SLOWER, `${performance.now() - started}`);
   assert.ok(answer.text.includes('takes too much work'), answer.text);
   const long = await tool(t, 'find_text', { text: '.{200}.{200}.*☃', regex: true });
   assert.ok(long.text.includes('takes too much work') && /in [0-2] documents? looked in/.test(long.text), long.text);
-  assert.ok(performance.now() - started < 12_000, `${performance.now() - started}`);
+  assert.ok(performance.now() - started < 12_000 * SLOWER, `${performance.now() - started}`);
   assert.ok((await tool(t, 'find_text', { text: '[[:alpha:]]', regex: true })).isError);
 });
 
@@ -1839,18 +1841,18 @@ test('read_documents doesn’t fetch pictures', async () => {
 test('the links a move breaks are the ones the app would write anew, and what wasn’t looked at is said', async () => {
   const a = await folder('A');
   const b = await folder('Characters');
-  const { id } = await add('Plan.md', await newNote('Plan.md', 'see [[./Other]]'), a);
-  await add('Other.md', await newNote('Other.md', 'x'), a);
-  await add('Near.md', await newNote('Near.md', 'see [[./Plan]]'), a);
-  await add('Far.md', await newNote('Far.md', 'see [[Plan]]'));
+  const { id } = await add('Plan.md', await appNote('Plan.md', 'see [[./Other]]'), a);
+  await add('Other.md', await appNote('Other.md', 'x'), a);
+  await add('Near.md', await appNote('Near.md', 'see [[./Plan]]'), a);
+  await add('Far.md', await appNote('Far.md', 'see [[Plan]]'));
   await add('Long.txt', `${'x'.repeat(200_001)} [[A/Plan]]`);
   await add('List.txt', '<!-- golem:live @list:Characters?columns=role stamp=1 -->\n<!-- /golem:live -->');
   const { access_token: t } = await connect();
   const done = await tool(t, 'move_document', { id, to_folder: 'Characters' });
-  assert.ok(done.text.includes('“./Other” is now “../A/Other”') && done.text.includes('“./Plan” is now “../Characters/Plan”') && !done.text.includes('Far.md'), done.text);
+  assert.ok(done.text.includes('“[[./Other]]” is now “[[../A/Other]]”') && done.text.includes('“[[./Plan]]” is now “[[../Characters/Plan]]”') && !done.text.includes('Far.md'), done.text);
   assert.ok(done.text.includes('1 document has not been looked at for links, or not whole'), done.text);
   const renamed = await tool(t, 'move_folder', { folder: 'Characters', new_name: 'People' });
-  assert.ok(renamed.text.includes('List.txt') && renamed.text.includes('“Characters” is now “People”'), renamed.text);
+  assert.ok(renamed.text.includes('List.txt') && renamed.text.includes('“@list:Characters?columns=role” is now “@list:People?columns=role”'), renamed.text);
   assert.equal((await folders()).find((f) => f.id === b)!.name, 'People');
 });
 
@@ -1887,7 +1889,7 @@ test('a note kept in pieces is put back whole', async () => {
   const response = await w.call(OWNER, 'POST', '/api/documents?name=A.txt', { body, type: DELTA });
   assert.equal(response.status, 201, await response.clone().text());
   const a = (await response.json()) as { id: string };
-  const b = await add('B.md', await newNote('B.md', 'beta\n'));
+  const b = await add('B.md', await appNote('B.md', 'beta\n'));
   const { access_token: t } = await connect();
   const put = w.env.FILES.put;
   w.env.FILES.put = (async (at: string, ...more: any[]) => {
@@ -1910,7 +1912,7 @@ test('what is too large is refused before any of it is built, by heading too', a
     const answer = await tool(t, 'edit_document', args);
     assert.ok(answer.isError && /too long|too large/.test(answer.text), answer.text);
   }
-  assert.ok(performance.now() - started < 1_000, `${performance.now() - started}`);
+  assert.ok(performance.now() - started < 1_000 * SLOWER, `${performance.now() - started}`);
   const long = await Promise.all(['L1.txt', 'L2.txt'].map((name) => add(name, 'words '.repeat(25_000))));
   assert.ok((await tool(t, 'write_documents', { changes: long.map((d) => ({ id: d.id, append: 'x' })) })).text.includes('too long to change together'));
 });
@@ -1926,14 +1928,14 @@ test('looking for the links a move breaks is quick in a library of any shape', a
   const timed = (before: any, after: any, text: any) => {
     const started = performance.now();
     const found = brokenLinks(before, after, text);
-    assert.ok(performance.now() - started < 6_000, `${performance.now() - started}`);
+    assert.ok(performance.now() - started < 6_000 * SLOWER, `${performance.now() - started}`);
     return found;
   };
   // Links to nothing, a folder renamed.
   const dangling = (name: string) => make(many(5_000, (i) => [`N${i}.md`, `f${i % 300}`, i ? many(20, (j) => `[[no ${i}-${j}]]`).join('\n') : '[[Old/N300]] [[N300]]']), many(300, (i) => [`f${i}`, i ? `F${i}` : name]));
   const a = dangling('Old');
   const found = timed(a.library, dangling('New').library, a.text);
-  assert.deepEqual([found.notes.map((n) => n.links), found.unsure], [[[['Old/N300', 'New/N300']]], 0]);
+  assert.deepEqual([found.notes.map((n) => n.links), found.unsure], [[[['[[Old/N300]]', '[[New/N300]]']]], 0]);
   // One name for all.
   const readme = (name: string) => make(many(5_000, (i) => [i ? 'README.md' : name, `f${i}`, '[[README]] [[F1/README]]']), many(5_000, (i) => [`f${i}`, `F${i}`]));
   const b = readme('README.md');
@@ -1955,7 +1957,140 @@ test('patterns of many dots or word edges stay small and quick', () => {
   for (const source of [`${'.'.repeat(498)}☃`, '\\B{200}\\B{200}\\B{200}\\B{190}☃', `${'\\w'.repeat(240)}☃`]) {
     const pattern = new Pattern(source, false, 100_000_000);
     const started = performance.now();
-    while (!pattern.spent && performance.now() - started < 8_000) assert.equal(pattern.find(line), -1);
-    assert.ok(pattern.spent && performance.now() - started < 8_000, `${source.slice(0, 20)}: ${performance.now() - started}`);
+    while (!pattern.spent && performance.now() - started < 8_000 * SLOWER) assert.equal(pattern.find(line), -1);
+    assert.ok(pattern.spent && performance.now() - started < 8_000 * SLOWER, `${source.slice(0, 20)}: ${performance.now() - started}`);
   }
+});
+
+// --- what the trial from Claude found (2027-01-01)
+
+const AS_GIVEN = '# Code\n\n```js\na()\n```\n\n```python\nb()\n```\n\nLine one\nLine two\n\n<!-- hidden remark -->\n\n```mermaid\ngraph TD\n```\n\n> [!note] Callout\n> its body\n\n* star\n\n## End\n';
+
+test('a new Markdown note is kept exactly as it was given, and so is what is added to it', async () => {
+  await folder('Test');
+  const { access_token: t } = await connect();
+  const one = idIn((await tool(t, 'create_document', { path: 'Test/Code.md', content: AS_GIVEN })).text);
+  assert.equal(await textOf(one, 'Code.md'), AS_GIVEN);
+  const more = '```ts\nc()\n```\n\nthree\nfour';
+  const added = await tool(t, 'edit_document', { id: one, add_under: { heading: 'End', text: more } });
+  assert.ok(!added.isError && !added.text.includes('Not kept quite'), added.text);
+  assert.equal(await textOf(one, 'Code.md'), `${AS_GIVEN}\n${more}\n`);
+  const front = '---\ntags: [x]\n---\n\nbody\nmore';
+  const several = await tool(t, 'write_documents', { changes: [{ path: 'Test/Two.md', content: front }, { path: 'PK.md', content: 'PK is a kind of start\n' }] });
+  const [two, pk] = [...several.text.matchAll(/id: (\S+)/g)].map((m) => m[1]!);
+  assert.equal(await textOf(two!, 'Two.md'), front);
+  assert.equal(await textOf(pk!, 'PK.md'), 'PK is a kind of start\n', 'text that starts as a zip does is still a note');
+  const said = (await tool(t, 'create_document', { path: 'PK 2.md', content: 'PK\n\n```js\na()\n```\n' })).text;
+  assert.ok(said.includes('starts like another kind of file') && said.includes('> ```js') && !said.includes('by now'), said);
+});
+
+test('what the app’s own document can’t hold is said when it is added to one', async () => {
+  const { id, updatedAt } = await add('Saved.md', await appNote('Saved.md', '# Saved\n\nplain words\n'));
+  const { access_token: t } = await connect();
+  const done = await tool(t, 'edit_document', { id, append: '```js\na()\n```\n\none\ntwo' });
+  assert.ok(!done.isError && done.text.includes('Not kept quite as sent') && done.text.includes('> ```js') && done.text.includes('> one'), done.text);
+  const plain = await tool(t, 'edit_document', { id, append: 'an ordinary paragraph' });
+  assert.ok(!plain.isError && !plain.text.includes('Not kept'), plain.text);
+  assert.ok(updatedAt);
+});
+
+test('a note can’t be made into a conversation with an AI model', async () => {
+  const { id, updatedAt } = await add('Note.md', 'words\n');
+  const { access_token: t } = await connect();
+  const chat = '---\nkind: conversation\nuser: Sam\n---\n\n## Sam\n\nhello\n';
+  // The app looks at the first 8 kB of a file, and a later line would say otherwise.
+  const start = '---\nkind: conversation\nx: ';
+  const late = `${start}${'y'.repeat(8192 - start.length - 4)}\n---b: 1\nkind: note\n---\n\nhello\n`;
+  for (const content of [chat, `\ufeff${chat}`, late]) assert.ok((await tool(t, 'create_document', { path: 'Chat.md', content })).text.includes('conversation'));
+  assert.ok((await tool(t, 'edit_document', { id, content: chat, version: updatedAt })).isError);
+  assert.equal(await textOf(id, 'Note.md'), 'words\n');
+});
+
+test('a folder and a document never get the same name in the same place', async () => {
+  const garden = await folder('Garden');
+  await add('Lentil soup.md', 'x');
+  const inTest = await folder('Test');
+  await folder('Clash.md', inTest);
+  const { access_token: t } = await connect();
+  const refusals: [string, object][] = [
+    ['create_folder', { path: 'lentil Soup.md' }],
+    ['create_folder', { path: 'Lentil soup.md/Inside' }],
+    ['move_folder', { folder: 'Garden', new_name: 'LENTIL soup.md' }],
+    ['create_document', { path: 'Test/clash.md', content: 'x' }],
+    ['write_documents', { changes: [{ path: 'Fine.md', content: 'x' }, { path: 'Test/Clash.md', content: 'x' }] }],
+  ];
+  for (const [name, args] of refusals) {
+    const said = await tool(t, name, args);
+    assert.ok(said.isError && /already/.test(said.text), `${name} ${JSON.stringify(args)}: ${said.text}`);
+  }
+  const clash = await add('Clash.md', 'x');
+  assert.ok((await tool(t, 'move_document', { id: clash.id, to_folder: 'Test' })).isError);
+  // One that isn't shown here has the name: not told.
+  const sealed = await add('Hidden.md', 'x', garden);
+  await w.call(OWNER, 'PATCH', `/api/documents/${sealed.id}`, { body: JSON.stringify({ name: 'Other.md' }) });
+  assert.ok(!(await tool(t, 'create_folder', { path: 'Garden/Hidden.md' })).isError, 'the old name is free');
+  assert.ok(!(await tool(t, 'find_documents', {})).text.includes('Fine.md'), 'all or none');
+});
+
+test('a link a move breaks is given as it stands in the note, and as it can be written there', async () => {
+  const odd = await folder('Café ☕ & "odd" #1');
+  await add('Two goals.md', 'x');
+  const { id: note } = await add('Links.md', 'a [md](Two%20goals.md) b [part](./Two%20goals.md#Some%20part) c [[./Two goals|the goals]] d ![[./Two goals]]\n');
+  const { access_token: t } = await connect();
+  const { id } = JSON.parse(await (await w.call(OWNER, 'GET', '/api/documents')).text()).find((d: { name: string }) => d.name === 'Two goals.md');
+  const said = (await tool(t, 'move_document', { id, to_folder: 'Café ☕ & "odd" #1' })).text;
+  const path = 'Café%20☕%20%26%20%22odd%22%20%231/Two%20goals.md';
+  assert.ok(said.includes(`“Two%20goals.md” is now “${path}”`), said);
+  assert.ok(said.includes(`“./Two%20goals.md#Some%20part” is now “./${path}#Some%20part”`), said);
+  assert.ok(said.includes(`“[[./Two goals|the goals]]” is now “[the goals](./${path})”`), said);
+  assert.ok(said.includes('“![[./Two goals]]” can’t be written for the new place'), said);
+  assert.ok(odd && note);
+  // Written as it says, every one of them finds the document again: moving the note then breaks them, which it couldn't if they found nothing.
+  const fixed = await tool(t, 'edit_document', { id: note, edits: [{ find: '(Two%20goals.md)', replace: `(${path})` }, { find: '[[./Two goals|the goals]] d ![[./Two goals]]', replace: `[the goals](./${path})` }] });
+  assert.ok(!fixed.isError, fixed.text);
+  await folder('Elsewhere');
+  const again = (await tool(t, 'move_document', { id: note, to_folder: 'Elsewhere' })).text;
+  assert.ok(again.includes(`“${path}” is now “../${path}”`) && again.includes(`“./${path}” is now “../${path}”`), again);
+});
+
+test('every way a note names what moved is given, and a note of nothing but links is quick', async () => {
+  const a = await folder('A');
+  await folder('B #1');
+  await folder('C');
+  const { id } = await add('Plan.md', 'x', a);
+  const sheet = await add('Budget.xlsx', new Uint8Array([0x50, 0x4b, 3, 4]), a);
+  await add('N.md', '[[A/Plan]] [p](doc:A/Plan#Part) [q](A/Plan.md "its title") [[A/Budget.xlsx]] ![[@count:A/Plan?of=words]]\n\n<!-- golem:live A/Budget.xlsx#Expenses stamp=1 -->\n<!-- /golem:live -->\n\n[s](A/Budget.xlsx)\n\n<!-- golem:live A/Budget.xlsx stamp=1 -->\n<!-- /golem:live -->\n');
+  const { access_token: t } = await connect();
+  const moved = (await tool(t, 'move_document', { id: sheet.id, to_folder: 'C' })).text;
+  assert.ok(moved.includes('“[[A/Budget.xlsx]]” is now “[[C/Budget.xlsx]]”') && moved.includes('“A/Budget.xlsx#Expenses” is now “C/Budget.xlsx#Expenses”'), moved);
+  assert.equal(moved.split('\n  “A/Budget.xlsx” is now “C/Budget.xlsx”').length, 3, `the link and the block\n${moved}`);
+  const odd = (await tool(t, 'move_document', { id, to_folder: 'B #1' })).text;
+  for (const line of ['“[[A/Plan]]” is now “[Plan](./B%20%231/Plan.md)”', '“doc:A/Plan#Part” is now “./B%20%231/Plan.md#Part”', '“A/Plan.md” is now “B%20%231/Plan.md”', '“![[@count:A/Plan?of=words]]” is now “![[@count:B %231/Plan?of=words]]”']) assert.ok(odd.includes(line), `${line}\n${odd}`);
+
+  const library = (name: string) => ({ places: [{ id: 'f', path: name, name, parentId: null }], documents: [...Array.from({ length: 5_000 }, (_, i) => ({ id: `r${i}`, name: 'README.md', folder: i ? '' : name, folderId: i ? null : 'f', key: '', updatedAt: 1, size: 1 })), { id: 'n', name: 'N.md', folder: '', folderId: null, key: '', updatedAt: 1, size: 1 }] }) as any;
+  for (const words of ['[[Old/README]] '.repeat(13_000), `[[Old/README]] ${'['.repeat(190_000)}`, '[[a '.repeat(49_000)]) {
+    const docs = new Map<string, any>(library('Old').documents.map((d: { id: string }) => [d.id, { at: 1, text: d.id === 'n' ? words : 'x', exact: 1 }]));
+    const started = performance.now();
+    brokenLinks(library('Old'), library('N#w'), { docs, missing: 0, failed: 0, broken: new Set() } as any);
+    assert.ok(performance.now() - started < 1_500 * SLOWER, `${words.slice(0, 20)} ${performance.now() - started}`);
+  }
+});
+
+test('a note’s size is that of its text, whichever way it is stored', async () => {
+  await add('Saved.md', await appNote('Saved.md', 'twelve chars'));
+  await add('Long.txt', 'x'.repeat(2000));
+  const { access_token: t } = await connect();
+  await tool(t, 'create_document', { path: 'Made.md', content: 'twelve chars' });
+  const small = (await tool(t, 'find_documents', { max_size: 1000 })).text;
+  assert.ok(small.startsWith('2 documents of 3') && !small.includes('kB') && small.includes('12 bytes') && !small.includes('stored file'), small);
+  assert.ok((await tool(t, 'find_documents', { min_size: 1000 })).text.startsWith('1 document of 3'));
+});
+
+test('what was asked for and not given is said', async () => {
+  await add('A.md', 'needle');
+  const { access_token: t } = await connect();
+  const said = (await tool(t, 'find_text', { text: 'needle', context: 50, limit: 5000 })).text;
+  assert.ok(said.includes('at most 5 lines around each, and 200 at once'), said);
+  assert.ok(!(await tool(t, 'find_text', { text: 'needle', context: 5, limit: 200 })).text.includes('at most'));
+  for (const [path, why] of [['.x.md', 'dot'], ['a\u202eb.md', 'seen']]) assert.ok((await tool(t, 'create_document', { path, content: 'x' })).text.includes(why!), path);
 });

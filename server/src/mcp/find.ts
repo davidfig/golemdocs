@@ -2,8 +2,8 @@
 // (find_documents). search_documents (search.ts) ranks loose matches and shows the best, so it can't tell that something isn't there; these
 // count everything, and say what they could not look at.
 
-import { textLinkTitles } from '@golemdocs/docx';
-import { folderRetargets, mergeRetargets, retargets, type LibrarySnapshot, type PlacedDoc } from './appFormats.js';
+import { decodeMarkerSource, embedTitle, linkTitle, parseDocAddress, renamedSource, textLinks, textLinkTitles } from '@golemdocs/docx';
+import { findByTitle, folderRetargets, mergeRetargets, retargets, titleLookup, type LibrarySnapshot, type PlacedDoc } from './appFormats.js';
 import { Pattern, PatternError, nameFits } from './pattern.ts';
 import { pathOf, type Library, type LibraryDocument } from './library.ts';
 import type { SearchText } from './search.ts';
@@ -217,8 +217,19 @@ export interface DocumentFilter {
 const PAGE = 200;
 const sizeOf = (bytes: number): string => (bytes < 1000 ? `${bytes} bytes` : bytes < 1_000_000 ? `${(bytes / 1000).toFixed(1)} kB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
 
-/** The answer to find_documents. */
-export function findDocuments(documents: readonly LibraryDocument[], filter: DocumentFilter): string {
+/** How long the notes are, as read: one saved in the app is stored in a file some thousands of bytes larger than its text. Those not read yet are left out. */
+export function noteSizes(documents: readonly LibraryDocument[], text: SearchText): Map<string, number> {
+  const sizes = new Map<string, number>();
+  for (const doc of documents) {
+    const entry = text.docs.get(doc.id);
+    if (entry?.exact && !entry.cut && entry.at === doc.updatedAt && isMarkdown(doc.name)) sizes.set(doc.id, new TextEncoder().encode(entry.text).length);
+  }
+  return sizes;
+}
+
+/** The answer to find_documents. `sizes` is of `noteSizes`; the rest have their file's. */
+export function findDocuments(all: readonly LibraryDocument[], filter: DocumentFilter, sizes: ReadonlyMap<string, number>): string {
+  const documents = all.map((d) => ({ ...d, size: sizes.get(d.id) ?? d.size }));
   // A pattern with a / in it is of the whole path.
   const fits = (d: LibraryDocument) => !filter.name || nameFits(filter.name.includes('/') ? pathOf(d) : d.name, filter.name);
   const found = documents.filter((d) => fits(d) && d.updatedAt >= (filter.since ?? -Infinity) && d.updatedAt < (filter.before ?? Infinity) && d.size >= filter.least && d.size <= filter.most);
@@ -226,17 +237,24 @@ export function findDocuments(documents: readonly LibraryDocument[], filter: Doc
   found.sort(filter.sort === 'recent' ? (a, b) => b.updatedAt - a.updatedAt || byPath(a, b) : filter.sort === 'size' ? (a, b) => b.size - a.size || byPath(a, b) : byPath);
   const page = found.slice(filter.offset, filter.offset + PAGE);
   const end = filter.offset + page.length;
+  // Where the size decides what is listed, those not listed count too.
+  const bySize = filter.sort === 'size' || filter.least > 0 || filter.most < Number.MAX_SAFE_INTEGER;
+  const unmeasured = (bySize ? documents.filter(fits) : page).filter((d) => isMarkdown(d.name) && !sizes.has(d.id)).length;
   return [
     `${found.length} ${found.length === 1 ? 'document' : 'documents'} of ${documents.length}, as of ${stamp(Date.now())}.`,
     ...(page.length ? [page.map((d) => `- ${pathOf(d)}\n  id: ${d.id} · changed ${stamp(d.updatedAt)} · ${sizeOf(d.size)}`).join('\n')] : []),
     ...(end < found.length ? [`[${filter.offset + 1} to ${end} of ${found.length}. For more, use offset ${end}.]`] : []),
+    ...(unmeasured ? [`The size given for ${unmeasured} ${unmeasured === 1 ? 'note is' : 'notes are'} that of the stored file, which can be larger than the text: ${unmeasured === 1 ? 'it hasn’t' : 'they haven’t'} been read yet, or ${unmeasured === 1 ? 'is' : 'are'} very large.`] : []),
     ...(filter.since !== null || filter.before !== null ? ['Only a change to the contents counts as one: what was only renamed or moved isn’t here for that, and neither is what was deleted.'] : []),
   ].join('\n\n');
 }
 
+/** A link as it stands in a note, and as it would be written now; null when that kind of link can't name the new place. */
+export type Rewritten = [string, string | null];
+
 export interface BrokenLinks {
-  /** The notes with links that no longer find what they did, and how each would be written now. */
-  notes: { doc: LibraryDocument; links: [string, string][] }[];
+  /** The notes with links that no longer find what they did: each as it stands in the note, and as it would be written now. */
+  notes: { doc: LibraryDocument; links: Rewritten[] }[];
   /** How many could not be looked at, or not whole. */
   unsure: number;
   /** Word documents: the text kept of them doesn't have their links. */
@@ -244,16 +262,82 @@ export interface BrokenLinks {
 }
 
 /** The files a line's ordinary links name (`[plan](Work/Plan.md)`), from the note's own folder. */
-function fileLinks(line: string): string[] {
-  return [...line.matchAll(/\]\(<?([^()<>\n]{1,400})>?\)/g)].flatMap(([, address]) => {
-    if (/^(?:[a-z][a-z0-9+.-]*:|#)/i.test(address!)) return [];
-    try {
-      const path = decodeURIComponent(address!.replace(/[#?].*$/, ''));
-      return [/^(?:\/|\.\.?\/)/.test(path) ? path : `./${path}`];
-    } catch {
-      return [];
+const fileLinks = (line: string): string[] => [...line.matchAll(FILE_LINK)].flatMap(([, inside]) => fileTitle(withoutTitle(inside!)) ?? []);
+/** What is between such a link's parentheses, less the words shown when it is pointed at: `Plan.md "The plan"`. */
+const withoutTitle = (inside: string): string => inside.replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '');
+
+const FILE_LINK = /\]\(<?([^()<>\n]{1,400})>?\)/g;
+/** The title such a link's address names, or null when it is no file's. */
+function fileTitle(address: string): string | null {
+  if (/^(?:[a-z][a-z0-9+.-]*:|#)/i.test(address)) return null;
+  try {
+    const path = decodeURIComponent(address.replace(/[#?].*$/, ''));
+    return /^(?:\/|\.\.?\/)/.test(path) ? path : `./${path}`;
+  } catch {
+    return null;
+  }
+}
+
+/** A path as a Markdown link's address: what would end it, or mean something else in it, escaped. Letters of any language are left to be read. */
+const address = (path: string): string => path.replace(/[\s%#?&<>()[\]\\"`|]/g, (c) => (c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c)));
+
+/** What ends a wiki link's title, or starts a heading in it. */
+const NOT_IN_WIKI = /[#|[\]^]/;
+
+/**
+ * The links of a note that `renames` changes, each way of writing one once: as it stands there, and as it would be written now. `place` finds
+ * the file a title names from there. A note may be one long line of them, so each is worked out once.
+ */
+function rewritten(text: string, renames: ReadonlyMap<string, string>, place: (title: string) => string | undefined): Rewritten[] {
+  const out = new Map<string, string | null>();
+  const places = new Map<string, string | undefined>();
+  const placeOf = (title: string) => (places.has(title) ? places.get(title) : (places.set(title, place(title)), places.get(title)));
+  const ordinary = (title: string, section: string) => {
+    const file = placeOf(title);
+    return file === undefined ? null : `${address(file)}${section ? `#${address(section)}` : ''}`;
+  };
+  for (const line of lines(text)) {
+    for (const [, inside] of line.matchAll(FILE_LINK)) {
+      const old = withoutTitle(inside!);
+      // (A live block can have the same words as an ordinary link, and is written another way.)
+      const key = `\0${old}`;
+      if (out.has(key)) continue;
+      const title = fileTitle(old);
+      const next = title === null ? undefined : renames.get(title);
+      if (next === undefined) continue;
+      // As it was: without a ./ when it had none, unless the path would then read as a scheme (`a: b.md`).
+      const path = !/^\.\.?\/|^\//.test(old) && !/^[^/]*:/.test(next.slice(2)) ? next.replace(/^\.\//, '') : next;
+      out.set(key, `${address(path)}${/[#?].*$/.exec(old)?.[0] ?? ''}`);
     }
-  });
+    for (const { kind, body } of textLinks(line)) {
+      if (kind === 'doc') {
+        const named = out.has(body) ? null : parseDocAddress(body);
+        const next = named && renames.get(named.title);
+        if (!named || !next) continue;
+        out.set(body, next.includes('#') ? ordinary(next, named.section) : `${body.slice(0, 'doc:'.length)}${address(next)}${named.section ? `#${address(named.section)}` : ''}`);
+        continue;
+      }
+      const wiki = kind === 'link' || kind === 'embed';
+      const whole = wiki ? `${kind === 'embed' ? '!' : ''}[[${body}]]` : (kind === 'marker' ? decodeMarkerSource(body) : body.replace(/&amp;/g, '&').replace(/&quot;/g, '"')).replace(/\s+stamp=.*$/, '');
+      if (out.has(whole)) continue;
+      const bar = wiki ? body.indexOf('|') : -1;
+      const source = !wiki ? whole : bar < 0 ? body : body.slice(0, bar);
+      const words = bar < 0 ? '' : body.slice(bar);
+      const next = renamedSource(source, renames);
+      if (next === null) continue;
+      const title = linkTitle(embedTitle(source));
+      const to = renames.get(title);
+      // (A built-in block's address has what would end it escaped by renamedSource.)
+      if (to === undefined || /^\s*@/.test(source) || !NOT_IN_WIKI.test(to)) {
+        out.set(whole, wiki ? `${kind === 'embed' ? '!' : ''}[[${next}${words}]]` : next);
+        continue;
+      }
+      // No wiki link can have such a name in it, but an ordinary one can.
+      const file = kind === 'link' ? ordinary(to, /#(.+)/.exec(source)?.[1] ?? '') : null;
+      out.set(whole, file === null ? null : `[${words.slice(1) || title.split('/').pop()!}](${file})`);
+    }
+  }
+  return [...out].map(([old, now]) => [old.replace(/^\0/, ''), now]);
 }
 
 /** What comparing links with what they may name may come to, in names compared: a second or two, and a few more where folders are deep. */
@@ -271,6 +355,13 @@ const decoded = (text: string): string => {
     return text;
   }
 };
+
+/** The path to a file from a folder. */
+function relative(from: readonly string[], to: readonly string[]): string {
+  let common = 0;
+  while (common < from.length && common < to.length - 1 && from[common] === to[common]) common++;
+  return [...(from.length > common ? Array<string>(from.length - common).fill('..') : ['.']), ...to.slice(common)].join('/');
+}
 
 /** The documents, the last changed first, with the folders each is in. */
 const placed = (library: Library): PlacedDoc[] => [...library.documents].sort((a, b) => b.updatedAt - a.updatedAt).map((d) => ({ key: d.id, name: d.name, folders: d.folder ? d.folder.split('/') : [] }));
@@ -342,5 +433,17 @@ export function brokenLinks(before: Library, after: Library, text: SearchText): 
   if (ask && tooMany) for (const id of links.keys()) unsure.add(id);
   // (Only when one did: finding that out takes the app's rules the square of the folders.)
   const plan = mergeRetargets(retargets(placedBefore, placedAfter, links), ask && !tooMany ? folderRetargets(was, is, links) : new Map());
-  return { notes: after.documents.flatMap((doc) => (plan.has(doc.id) ? [{ doc, links: [...plan.get(doc.id)!].map(([from, to]): [string, string] => [from.replace(/^@folder:/, ''), to]) }] : [])), unsure: unsure.size, word };
+  const byId = new Map(placedAfter.map((d) => [d.key, d]));
+  const titles = titleLookup(placedAfter);
+  const notes = after.documents.flatMap((doc) => {
+    const renames = plan.get(doc.id);
+    if (!renames) return [];
+    const from = byId.get(doc.id)!.folders;
+    const place = (title: string) => {
+      const to = findByTitle(title, titles, { folderNames: (d) => d.folders, from });
+      return to && relative(from, [...to.folders, to.name]);
+    };
+    return [{ doc, links: rewritten(text.docs.get(doc.id)?.text ?? '', renames, place) }];
+  });
+  return { notes, unsure: unsure.size, word };
 }

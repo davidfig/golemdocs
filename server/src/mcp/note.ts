@@ -9,6 +9,8 @@ import { MAX_MODEL_BYTES, MAX_PART_BYTES, xmlSize } from './text.ts';
 
 export interface Note {
   text: string;
+  /** It is the app's own document, which can't say all that Markdown can: a code block's language, a line break alone, a comment in the text. */
+  app?: true;
   /** The file with `text` in place of the note's own. */
   with(text: string): Promise<Uint8Array>;
 }
@@ -80,6 +82,7 @@ async function markdownNote(bytes: Uint8Array): Promise<Note | null> {
   const body = documentToMarkdown(document);
   const front = wdoc.extensions.md?.frontMatter;
   return {
+    app: true,
     text: front === undefined ? body : `---\n${front}\n---\n\n${body}`,
     async with(text) {
       const merged = await mergeMarkdownWdoc(bytes, text);
@@ -89,8 +92,18 @@ async function markdownNote(bytes: Uint8Array): Promise<Note | null> {
   };
 }
 
-/** The file for a new note, as the app would make it from a file of this name. */
+/**
+ * The file for a new note: its text as it was given, as the account keeps a Markdown file someone uploads. The app makes its own document
+ * of it when the person changes it there; made here, that would lose what such a document can't say (`Note.app`).
+ */
 export async function newNote(name: string, text: string): Promise<Uint8Array> {
+  const plain = new TextEncoder().encode(text);
+  // Text that starts as another kind of file does ("PK", "%PDF") would be taken for one.
+  return isPlainText(plain) ? plain : appNote(name, text);
+}
+
+/** The file the app itself saves for a note with this text. */
+export async function appNote(name: string, text: string): Promise<Uint8Array> {
   if (!isMarkdownName(name)) return new TextEncoder().encode(text);
   const { frontMatter, body } = splitFrontMatter(text);
   const document = await (await markdownToDocument(body)).write();

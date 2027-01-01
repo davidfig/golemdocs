@@ -13,10 +13,10 @@ import { historyKey } from '../keys.ts';
 import { hasSync } from '../subscriptions.ts';
 import { existingUserDb, type UserDb } from '../userDb.ts';
 import { checkpoint, removeVersions, type Live, type VersionRow } from '../versions.ts';
-import { editText, isLiveSourceName, type PassageEdit } from './appFormats.js';
-import { browserLink } from './links.ts';
+import { editText, isConversation, isConversationFile, isLiveSourceName, type PassageEdit } from './appFormats.js';
+import { browserLink, samePath } from './links.ts';
 import { pathOf, type Library, type LibraryDocument } from './library.ts';
-import { isMarkdownName, isNoteName, newNote, openNote } from './note.ts';
+import { isMarkdownName, isNoteName, appNote, newNote, openNote } from './note.ts';
 import { put, restStays, sectionOf, withSection } from './sections.ts';
 
 export const MAX_EDITS = 20;
@@ -105,7 +105,7 @@ function addsActive(text: string, before: string): boolean {
 /** Why the text can't be a note's as the app would read it (one too large to open here again, or with a live part that was escaped), or null. */
 async function unfitRead(name: string, text: string, before: string): Promise<string | null> {
   if (!isMarkdownName(name)) return null;
-  const read = async (t: string) => (await openNote(await newNote(name, t), name))?.text;
+  const read = async (t: string) => (await openNote(await appNote(name, t), name))?.text;
   const now = await read(text);
   if (now === undefined) return TOO_LONG;
   if (!actives(now).length) return null;
@@ -153,6 +153,11 @@ const NO_ACTIVES = 'Live blocks and script buttons can’t be added or changed h
 /** Why this text can't be a note's, or null. `before` is what is there now. */
 function unfit(text: string, before: string, markdown: boolean): string | null {
   if (text.length > (markdown ? MAX_NOTE.markdown : MAX_NOTE.text) || (markdown && tooMuch(text))) return TOO_LONG;
+  // Kept as text, one would open as a chat, with turns nobody had.
+  if (text.includes('\0')) return 'The text has a character in it that a note can’t hold (a zero).';
+  // (The app tells one by the start of its file, and reads all of it when it is opened.)
+  const chat = (t: string) => isConversation(t.replace(/^\ufeff/, '')) || isConversationFile('x.md', new TextEncoder().encode(t));
+  if (markdown && chat(text) && !chat(before)) return 'A conversation with an AI model can only be made in the app.';
   return addsActive(text, before) ? NO_ACTIVES : null;
 }
 
@@ -275,6 +280,15 @@ export function restKept(before: string, wanted: string, after: string): boolean
   return after.startsWith(from < 0 ? '' : before.slice(0, from)) && after.trimEnd().endsWith(to < 0 ? '' : before.slice(to).trimEnd());
 }
 
+/** What the app's own document could not keep as it was sent, for the model to know and tell: the lines of it that aren't there. */
+export function keptOtherwise(wanted: string, after: string, made = false): string {
+  const there = new Set(after.split('\n').map((line) => line.trim()));
+  const lost = wanted.split('\n').filter((line) => line.trim() && !there.has(line.trim()));
+  if (!lost.length) return '';
+  const shown = lost.slice(0, 5).map((line) => `\n  > ${line.trim().slice(0, 120)}`).join('');
+  return `\n  Not kept quite as sent: ${made ? 'text that starts like another kind of file is kept as a document of the app’s own' : 'this note is a document of the app’s own by now (saved in it, or made here before 2027)'}, which can’t hold everything Markdown can (a code block’s language, a line break alone, a comment). Read it again to see how it is now. ${lost.length === 1 ? 'This line is' : 'These lines are'} different:${shown}${lost.length > 5 ? `\n  and ${lost.length - 5} more` : ''}`;
+}
+
 const PROBLEMS = {
   notFound: 'is not in the document as quoted. Read the document again and quote it exactly, with its Markdown.',
   many: 'is in the document more than once. Quote more of what is around it.',
@@ -388,15 +402,19 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, c
     if (!there || !same(new Uint8Array(await new Response(there.body).arrayBuffer()), bytes)) return unsure(new Error('written over'), 'Read the document again');
     const { updatedAt } = (await saved.json()) as { updatedAt: number };
     await wrote(env, userId, doc.id, startedAt, updatedAt);
-    return { done: `Changed “${pathOf(doc)}”. How it was before is in its Version History.\n  version: ${updatedAt}`, version: updatedAt, etag: there.etag, from: live.updated_at, startedAt };
+    return { done: `Changed “${pathOf(doc)}”. How it was before is in its Version History.\n  version: ${updatedAt}${note.app ? keptOtherwise(wanted, after) : ''}`, version: updatedAt, etag: there.etag, from: live.updated_at, startedAt };
   }
 }
 
+/** One that isn't shown here has the name: not said. */
+export const TAKEN = 'That name can’t be used there. Pick another one.';
+
 /** Why a document or a folder can't have this name, or null. */
 export function unfitName(name: string): string | null {
-  if (name.startsWith('.') || /[\\/\u0000-\u001f\u007f]/.test(name)) return 'That name can’t be used.';
+  if (name.startsWith('.')) return 'A name can’t start with a dot here.';
+  if (/[\\/\u0000-\u001f\u007f]/.test(name)) return 'A name can’t have a slash, a backslash or a control character in it.';
   // Characters that hide or turn others round; the joiners in emoji and in Persian and Indic words are ordinary.
-  if (/[\u2028\u2029]|\p{Cf}/u.test(name.replace(/[\u200c\u200d]/g, ''))) return 'That name can’t be used.';
+  if (/[\u2028\u2029]|\p{Cf}/u.test(name.replace(/[\u200c\u200d]/g, ''))) return 'The name has a character that can’t be seen, or that turns the text around it.';
   // The vault cuts long names short, which could leave another extension at the end.
   if (name.length > MAX_NAME || new TextEncoder().encode(name).length > MAX_NAME_BYTES) return 'That name is too long.';
   return null;
@@ -409,7 +427,7 @@ export async function createNote(env: Env, userId: string, origin: string, libra
   const given = cleanName(parts.pop() ?? null);
   if (!given) return refused('Give the note’s path, such as "Recipes/Lentil soup.md".');
   const name = isNoteName(given) ? given : `${given}.md`;
-  if (/[\\\u0000-\u001f\u007f]/.test(path)) return refused('That name can’t be used.');
+  if (/[\\\u0000-\u001f\u007f]/.test(path)) return refused('A path can’t have a backslash or a control character in it.');
   const unusable = unfitName(name);
   if (unusable) return refused(unusable);
   if (givesInstructions(name)) return refused(`A document called “${name}” would tell AI agents what to do, so only the person can make one.`);
@@ -420,18 +438,21 @@ export async function createNote(env: Env, userId: string, origin: string, libra
   if (!place) return refused(`There is no folder “${folder}” that can be used here. Pick one from list_documents, make it with create_folder if the person wants it, or leave the folder out.`);
   const at = place.path ? `${place.path}/${name}` : name;
   if (library.documents.some((d) => pathOf(d).toLowerCase() === at.toLowerCase())) return refused(`“${at}” is already there. Change it with edit_document, or use another name.`);
+  const taken = (await listFolders<FolderLink & { name: string }>(db)).find((f) => f.parent_id === place.id && samePath(f.name, name));
+  if (taken) return refused(library.places.some((p) => p.id === taken.id) ? `There is a folder “${at}” already, and a note can’t have the same name beside it. Use another one.` : TAKEN);
   if (await othersSee(env, userId, db, null, place.id)) return refused(`Other people can see what is in “${place.path}” (it, or a folder around it, is shared or public), so nothing can be added there.`);
   const wrong = unfit(content, '', isMarkdownName(name));
   if (wrong) return refused(wrong);
   const misread = await unfitRead(name, content, '');
   if (misread) return refused(misread);
   const bytes = await newNote(name, content);
+  const kept = await openNote(bytes, name);
   if (dry) return { done: at, id: '' };
   try {
     const url = new URL(`https://golemdocs.internal/api/documents?${new URLSearchParams({ name, ...(place.id ? { folder: place.id } : {}) })}`);
     const made = (await (await handleDocuments(new Request(url, { method: 'POST', body: bytes }), env, userId, url, { collection: 'documents' }, later)).json()) as { id: string; updatedAt: number };
     await wrote(env, userId, made.id, 0, made.updatedAt);
-    return { done: `Made “${at}”.\n  id: ${made.id}\n  ${browserLink(origin, made.id)}\n  version: ${made.updatedAt}`, id: made.id };
+    return { done: `Made “${at}”.\n  id: ${made.id}\n  ${browserLink(origin, made.id)}\n  version: ${made.updatedAt}${kept?.app ? keptOtherwise(content, kept.text, true) : ''}`, id: made.id };
   } catch (error) {
     if (!(error instanceof HttpError)) return unsure(error, 'Look for it with list_documents');
     return refused(why(error));

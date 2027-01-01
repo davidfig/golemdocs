@@ -205,12 +205,17 @@ test('the notice of what is left comes before the question, never with it, and t
 
   // Not answered at all: asked at the next start, where it waits while the Vault Folder dialog is open, whose button asks at once.
   await aFewLooks(page); // (that the notice was read is remembered)
+  // Someone typing from the moment the page is there holds it back until the dialog is open, however long that takes.
+  await page.addInitScript(() => {
+    (window as unknown as { typing: number }).typing = window.setInterval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' })), 50);
+  });
   await quit(page, {});
-  // Someone typing holds it back until the dialog is open, however long that takes.
-  const typing = await page.evaluate(() => setInterval(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' })), 200) as unknown as number);
-  await app.menu('File', 'Vault Folder…');
-  await expect(vaultFolder(page)).toBeVisible();
-  await page.evaluate((id) => clearInterval(id), typing);
+  // (Chosen before the vault has started, just after the page has loaded, it does nothing.)
+  await expect(async () => {
+    await app.menu('File', 'Vault Folder…');
+    await expect(vaultFolder(page)).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 30_000 });
+  await page.evaluate(() => clearInterval((window as unknown as { typing: number }).typing));
   const choose = vaultFolder(page).getByRole('button', { name: 'Choose What to Do…' });
   await expect(choose).toBeVisible({ timeout: 60_000 });
   await aFewLooks(page);

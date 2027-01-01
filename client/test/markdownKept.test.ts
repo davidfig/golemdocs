@@ -210,6 +210,14 @@ test('many changed parts are still saved fast', async () => {
   console.log(`# ${Math.round(took)} ms`);
 });
 
+test('one block of a great many lines is saved, and a document whose text can’t be kept is saved without it', async () => {
+  const doc = await open(`# T\n\n\`\`\`js\n${'x\n'.repeat(200_000)}\`\`\`\n`);
+  type(doc.document, 'T', 'Z');
+  assert.ok((await storedExtensions(doc.document, doc.extensions)).mdSource!.text.startsWith('# Z\n\n```js\nx\n'));
+  const broken = { mdSource: { text: null as never }, md: { frontMatter: 'a: 1' } };
+  assert.deepEqual(await storedExtensions(doc.document, broken), { md: { frontMatter: 'a: 1' } });
+});
+
 test('merge3 puts one side’s changes into the other’s, which stands where they meet', () => {
   const merge = (a: string, b: string, c: string, apart?: boolean) => merge3([...a], [...b], [...c], apart).join('');
   assert.equal(merge('abcdef', 'aBcdef', 'abcdEf'), 'aBcdEf');

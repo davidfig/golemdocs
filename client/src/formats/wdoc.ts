@@ -203,12 +203,18 @@ export function isWdoc(input: Uint8Array | ArrayBuffer): boolean {
 
 /**
  * A document's extensions as they are to be stored with it. A Markdown file's own text is brought up to what the document says now, so that
- * nothing taken out of the document stays behind in it.
+ * nothing taken out of the document stays behind in it. When it can't be, it goes: how a file was spelled must never keep it from being saved.
  */
 export async function storedExtensions(document: WordDocument | null, extensions: Extensions): Promise<Extensions> {
   if (!document || !extensions.mdSource) return extensions;
-  const { markdownFile } = await import('./markdown.ts');
-  return { ...extensions, mdSource: { text: await markdownFile(document, extensions) } };
+  try {
+    const { markdownFile } = await import('./markdown.ts');
+    return { ...extensions, mdSource: { text: await markdownFile(document, extensions) } };
+  } catch (error) {
+    console.error('a Markdown file’s own text could not be kept:', error);
+    const { mdSource: _source, ...rest } = extensions;
+    return rest;
+  }
 }
 
 /** Whether a document has something beside it that Word can't hold (a Markdown file's own text is only how it was spelled). */

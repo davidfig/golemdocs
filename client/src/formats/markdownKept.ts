@@ -89,7 +89,8 @@ function piecesOf(was: MarkdownRead, now: string, lines: readonly string[]): Pie
   const starts = was.parts.map(({ plain }, i) => {
     if (i) base.push('');
     const start = base.length;
-    base.push(...plain.split('\n'));
+    // (One by one: a long block has more lines than one call takes.)
+    for (const line of plain.split('\n')) base.push(line);
     return start;
   });
   const there = now.replace(/\n$/, '').split('\n');

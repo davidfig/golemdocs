@@ -1,5 +1,6 @@
 // Client for the server's document API (server/src/worker.ts): a user's .docx files, kept in
 // Cloudflare R2 with their catalogue in the user's own D1 database.
+import { noteOwn } from './pages/ownBytes.ts';
 import { decodeIndex, type DocIndex } from '@golemdocs/docx';
 import { ACCOUNT_STORAGE_GB } from '@golemdocs/ops';
 import type { Folder } from './folders.ts';
@@ -23,6 +24,8 @@ export interface CloudDocument {
   viewToken?: string;
   /** For the owner: another account made it or saved it last, so an HTML page in it is from elsewhere (docs/html-pages.md §1). */
   byOther?: boolean;
+  /** For the owner: they marked it as theirs after something from outside was put in it. */
+  mine?: boolean;
   /** Who shared it (documents shared with this user). */
   owner?: { name: string | null; email: string | null };
   /** Encrypted (docs/encrypted-folders.md): its file and name are sealed, with the item key `wrappedKey` (the owner's only). */
@@ -142,15 +145,20 @@ export function documentUrl(id: string): string {
 /** `heard`: called whenever something of it comes, also when its length isn't known (no share can be said then). `waiting`: as `send`'s. */
 export async function downloadDocument(id: string, onProgress?: (share: number) => void, heard?: () => void, waiting?: (ms: number) => void): Promise<ArrayBuffer> {
   const response = await check(await send(documentUrl(id), undefined, waiting));
+  const own = response.headers.get('x-document-origin') === 'own';
+  const done = (bytes: ArrayBuffer): ArrayBuffer => {
+    if (own) noteOwn(bytes);
+    return bytes;
+  };
   const total = response.headers.has('content-encoding') ? 0 : Number(response.headers.get('content-length'));
   heard?.();
-  if (!response.body || !(heard || (onProgress && total > 0))) return response.arrayBuffer();
+  if (!response.body || !(heard || (onProgress && total > 0))) return done(await response.arrayBuffer());
   const parts: Uint8Array[] = [];
   let received = 0;
   const reader = response.body.getReader();
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done: over, value } = await reader.read();
+    if (over) break;
     parts.push(value);
     received += value.length;
     heard?.();
@@ -162,7 +170,7 @@ export async function downloadDocument(id: string, onProgress?: (share: number) 
     bytes.set(part, at);
     at += part.length;
   }
-  return bytes.buffer;
+  return done(bytes.buffer);
 }
 
 /**
@@ -224,16 +232,25 @@ export async function wrappedKeysInAccount(): Promise<string[]> {
   return lists.flat().flatMap((item) => item.wrappedKey ?? []);
 }
 
+/** What a new document is a copy of, by its id in the account, told to the account: a page from elsewhere stays one in a copy of it (docs/html-pages.md §1). */
+const copyParam = (of?: string): string => (of ? `&of=${encodeURIComponent(of)}` : '');
+
+/** The account's answer to a save says whether the bytes sent are only the person's own, as they may be kept here as the account's (by the vault's sync). */
+function noted(saved: CloudDocument, bytes: Uint8Array): CloudDocument {
+  if (saved.role === 'owner' && !saved.byOther) noteOwn(bytes);
+  return saved;
+}
+
 /** A new document; an encrypted one (`key`, its wrapped item key) comes sealed, file and name. */
-export async function createDocument(given: string, bytes: Uint8Array, folderId?: string, key?: string): Promise<CloudDocument> {
+export async function createDocument(given: string, bytes: Uint8Array, folderId?: string, key?: string, of?: string, outside = false): Promise<CloudDocument> {
   const folder = folderId ? `&folder=${encodeURIComponent(folderId)}` : '';
   const name = await nameToSend(given, { key });
-  const response = await send(`/api/documents?name=${encodeURIComponent(name)}${folder}${key ? `&key=${key}` : ''}`, {
+  const response = await send(`/api/documents?name=${encodeURIComponent(name)}${folder}${key ? `&key=${key}` : ''}${copyParam(of)}${outside ? '&outside=1' : ''}`, {
     method: 'POST',
     headers: { 'content-type': DOCX },
     body: bytes as Uint8Array<ArrayBuffer>,
   });
-  return (await check(response)).json();
+  return noted(await (await check(response)).json(), bytes);
 }
 
 /** The content type of a save that sends only the chunks the server lacks (see server/src/fileStore.ts). */
@@ -269,10 +286,10 @@ async function sendChunked(method: 'POST' | 'PUT', url: string, manifest: Manife
 }
 
 /** A new document from its chunks (all of them are sent). */
-export async function createChunked(given: string, manifest: Manifest, source: ChunkSource, folderId?: string, key?: string): Promise<CloudDocument> {
+export async function createChunked(given: string, manifest: Manifest, source: ChunkSource, folderId?: string, key?: string, of?: string): Promise<CloudDocument> {
   const folder = folderId ? `&folder=${encodeURIComponent(folderId)}` : '';
   const name = await nameToSend(given, { key });
-  return sendChunked('POST', `/api/documents?name=${encodeURIComponent(name)}${folder}${key ? `&key=${key}` : ''}`, manifest, source, new Set());
+  return sendChunked('POST', `/api/documents?name=${encodeURIComponent(name)}${folder}${key ? `&key=${key}` : ''}${copyParam(of)}`, manifest, source, new Set());
 }
 
 /** Replaces a document's bytes with its chunks, sending those not in `known` (see `saveDocument` for `base`). */
@@ -291,6 +308,8 @@ export interface NewDocument {
   name: string;
   bytes: Uint8Array;
   folderId?: string | null;
+  /** The document it is a copy of (see `createDocument`). */
+  of?: string;
 }
 
 /** Most documents, and most bytes, in one batch (the server takes up to 500 documents and 51 MB; see server/src/worker.ts). A larger document goes in a batch of its own. */
@@ -305,7 +324,7 @@ export const MAX_DOCUMENT_BYTES = 50 * 1024 * 1024;
  * fails throws, and none of it can be counted on.
  */
 export async function createDocuments(documents: readonly NewDocument[]): Promise<(CloudDocument | { error: string })[]> {
-  const header = new TextEncoder().encode(JSON.stringify({ documents: documents.map((d) => ({ name: d.name, size: d.bytes.byteLength, folderId: d.folderId ?? null })) }));
+  const header = new TextEncoder().encode(JSON.stringify({ documents: documents.map((d) => ({ name: d.name, size: d.bytes.byteLength, folderId: d.folderId ?? null, ...(d.of && { of: d.of }) })) }));
   const body = new Uint8Array(4 + header.byteLength + documents.reduce((sum, d) => sum + d.bytes.byteLength, 0));
   new DataView(body.buffer).setUint32(0, header.byteLength);
   body.set(header, 4);
@@ -323,10 +342,12 @@ export async function createDocuments(documents: readonly NewDocument[]): Promis
  * Replaces a document's bytes. With `base` (the `updatedAt` this copy started from), fails with
  * status 409 if it was changed elsewhere since, instead of overwriting that.
  */
-export async function saveDocument(id: string, bytes: Uint8Array, name?: string, base?: number, mine = false, overBlank = false): Promise<CloudDocument> {
+export async function saveDocument(id: string, bytes: Uint8Array, name?: string, base?: number, mine = false, overBlank = false, outside = false): Promise<CloudDocument> {
   const params = new URLSearchParams();
   if (name) params.set('name', await nameToSend(name, { id }));
   if (base !== undefined) params.set('base', String(base));
+  // The bytes came from outside the app (a downloaded file in the vault): a page in them isn't the person's own until they say so.
+  if (outside) params.set('outside', '1');
   // The person's own change, sent from the app: the account keeps no copy of what it replaces as the version they last saw (docs/unread.md).
   if (mine) params.set('mine', '1');
   // The version it is based on is a new document's blank, which the account keeps no version of.
@@ -338,7 +359,7 @@ export async function saveDocument(id: string, bytes: Uint8Array, name?: string,
     headers: { 'content-type': DOCX },
     body: bytes as Uint8Array<ArrayBuffer>,
   });
-  return (await check(response)).json();
+  return noted(await (await check(response)).json(), bytes);
 }
 
 /**
@@ -660,9 +681,9 @@ export async function deleteCloudVersion(id: string, version: number): Promise<v
 }
 
 /** Makes a new document (the caller's own) from a version, leaving the document as it is. */
-export async function restoreCloudVersion(id: string, version: number, given?: string): Promise<CloudDocument> {
+export async function restoreCloudVersion(id: string, version: number, given?: string, outside = false): Promise<CloudDocument> {
   const name = given ? await nameToSend(given, { id }) : given;
-  const query = name ? `?${new URLSearchParams({ name })}` : '';
+  const query = name || outside ? `?${new URLSearchParams({ ...(name && { name }), ...(outside && { outside: '1' }) })}` : '';
   return (await check(await send(`/api/documents/${id}/versions/${version}/restore${query}`, { method: 'POST' }))).json();
 }
 

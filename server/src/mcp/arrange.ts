@@ -22,9 +22,9 @@ const MAX_NEW = 8;
 
 const split = (path: string): string[] => path.split('/').map((p) => p.trim()).filter(Boolean);
 /** The vault's scripts are the files in its top folder `Scripts` (client/src/live/scriptAddress.ts): being there is what makes a file run. */
-const inScripts = (path: string): boolean => /^scripts(?:\/|$)/i.test(path.trim());
+export const inScripts = (path: string): boolean => /^scripts(?:\/|$)/i.test(path.trim());
 /** Agents take settings and orders from folders such as `.claude`. */
-const inHidden = (path: string): boolean => split(path).some((part) => part.startsWith('.'));
+export const inHidden = (path: string): boolean => split(path).some((part) => part.startsWith('.'));
 const SEEN = 'can be seen by other people (it, something in it, or a folder around it is shared or public)';
 
 interface Place {
@@ -109,10 +109,10 @@ const ENDS = 'A name can’t end in a dot or a space.';
 const unfitFolder = (name: string): string | null => (name.startsWith('~') ? 'A folder’s name can’t start with ~ here.' : /[. ]$/.test(name) ? ENDS : unfitName(name));
 
 /** The last of a name, from its dot, in small letters: what kind of file it is. */
-const extensionOf = (name: string): string => /\.[a-z0-9]{1,10}$/i.exec(name)?.[0].toLowerCase() ?? '';
+export const extensionOf = (name: string): string => /\.[a-z0-9]{1,10}$/i.exec(name)?.[0].toLowerCase() ?? '';
 
 /** Files that programs and AI agents take their settings or commands from, by name. */
-const configures = (name: string): boolean => /^(?:package|opencode|mcp|settings|settings\.local|tsconfig|deno|biome)\.jsonc?$/i.test(name.trim());
+export const configures = (name: string): boolean => /^(?:(?:package|composer|opencode|mcp|settings|settings\.local|tsconfig|jsconfig|deno|biome|tasks|launch|extensions|nx|turbo|vercel|firebase|angular)\.jsonc?|(?:pom|build|web|app|nuget)\.(?:xml|config))$/i.test(name.trim());
 
 /** Moves a document to another folder, renames it, or both. `to` and `name` are left out to keep what it has. */
 export async function moveDocument(env: Env, userId: string, library: Library, doc: LibraryDocument, to: string | undefined, name: string | undefined, later: Defer): Promise<Outcome> {

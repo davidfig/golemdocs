@@ -62,7 +62,7 @@ export function asOnDisk(cloud: VaultCloud, spelling: () => Promise<FolderSpelli
   return {
     ...cloud,
     list: async () => respell(await cloud.list()),
-    create: (directory, name, bytes) => cloud.create(toAccount(directory), name, bytes),
+    create: (directory, name, bytes, of, outside) => cloud.create(toAccount(directory), name, bytes, of, outside),
     place: (id, directory, name) => cloud.place(id, toAccount(directory), name),
     makeFolder: (directory) => cloud.makeFolder(toAccount(directory)),
     ...(cloud.moveFolder && {

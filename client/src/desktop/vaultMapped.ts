@@ -9,7 +9,7 @@
 //   is written over), and its file vanishing never deletes it;
 // - either way it stays out of the folder until it changes, or is renamed or moved, in the account (`away`).
 
-import type { VaultCodec, VaultHost } from './vaultSync.ts';
+import { fromOutside, type VaultCodec, type VaultHost } from './vaultSync.ts';
 import { KEEP_VERSION, pathKey, safeName, unchanged, type CloudFile, type LocalFile, type ManifestEntry } from './vaultPlan.ts';
 
 /** What this computer remembers about mapped documents between syncs (kept in the vault's state; an older page leaves it alone). */
@@ -368,17 +368,17 @@ export async function placeMapped(input: MappedInput): Promise<MappedResult> {
         // Nothing changed here is sent: the file is put back as the account has it, as any other.
       } else if (there) {
         const name = freeName(entry.path);
-        await cloud.create(entry.path.split('/').slice(0, -1), name, await codec.fromFile(bytes, name));
+        await cloud.create(entry.path.split('/').slice(0, -1), name, await codec.fromFile(bytes, name), doc.id, await fromOutside(host, entry.path, doc.id));
         out.created++;
       } else if (!cloud.viewOnly && doc.updatedAt !== entry.cloudUpdatedAt && !(await isFile(doc.id, entry.hash))) {
         // Changed in the account too, which keeps its text: the file's is a conflicted copy (as in `syncVault`).
         const name = names.get(doc.id)!;
-        const copy = await cloud.createCopy(doc.id, await codec.fromFile(bytes, name));
+        const copy = await cloud.createCopy(doc.id, await codec.fromFile(bytes, name), await fromOutside(host, entry.path, doc.id));
         out.conflicts.push({ name, copy: copy.name });
         out.created++;
       } else {
         await cloud.keepVersion(doc.id);
-        left.cloudUpdatedAt = (await cloud.replace(doc.id, await codec.fromFile(bytes, names.get(doc.id)!), doc.updatedAt)).updatedAt;
+        left.cloudUpdatedAt = (await cloud.replace(doc.id, await codec.fromFile(bytes, names.get(doc.id)!), doc.updatedAt, await fromOutside(host, entry.path, doc.id))).updatedAt;
         kinds[doc.id] = { at: left.cloudUpdatedAt, text: true };
         out.uploaded.push(doc.id);
         files.delete(doc.id);

@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { accountCloud, type KeepCopy } from '../src/desktop/vaultHost.ts';
+import { notedOwn } from '../src/pages/ownBytes.ts';
 
 let folderList: { id: string; name: string; parentId: string | null; createdAt: number; updatedAt: number }[] = [];
 const sent: string[] = [];
@@ -20,16 +21,17 @@ globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
     sentFolders.push(...folders);
     return json({ ok: folders, failed: [] });
   }
-  if (method === 'GET' && url === '/api/documents/d1') return new Response(new Uint8Array([1, 2]));
+  if (method === 'GET' && url === '/api/documents/d1') return new Response(new Uint8Array([1, 2]), { headers: { 'x-document-origin': 'own' } });
   if (method !== 'GET') sent.push(`${method} ${decodeURIComponent(url)}`);
-  if (method === 'PUT' && url.startsWith('/api/documents/d1')) return json({ id: 'd1', name: 'Notes.md', size: 1, createdAt: 1, updatedAt: 11 });
-  if (method === 'POST' && url.startsWith('/api/documents')) return json({ id: 'd2', name: 'New.md', size: 1, createdAt: 1, updatedAt: 20 }, 201);
+  if (method === 'PUT' && url.startsWith('/api/documents/d1')) return json({ role: 'owner', id: 'd1', name: 'Notes.md', size: 1, createdAt: 1, updatedAt: 11 });
+  if (method === 'POST' && url.startsWith('/api/documents')) return json({ role: 'owner', id: 'd2', name: 'New.md', size: 1, createdAt: 1, updatedAt: 20 }, 201);
   return json({ error: 'not found' }, 404);
 }) as typeof fetch;
 
 test('downloads, saves and new documents are handed on with their name and the account’s time for them', async () => {
   const kept: { id: string; name: string; updatedAt: number; bytes: number[] }[] = [];
-  const keep: KeepCopy = async (cloud, bytes) => void kept.push({ ...cloud, bytes: [...bytes] });
+  const own: boolean[] = [];
+  const keep: KeepCopy = async (cloud, bytes) => void (own.push(notedOwn(bytes)), kept.push({ ...cloud, bytes: [...bytes] }));
   const cloud = accountCloud(keep);
   await cloud.list();
   const downloaded = await cloud.download('d1');
@@ -40,6 +42,7 @@ test('downloads, saves and new documents are handed on with their name and the a
     { id: 'd1', name: 'Notes.md', updatedAt: 11, bytes: [3] },
     { id: 'd2', name: 'New.md', updatedAt: 20, bytes: [4] },
   ]);
+  assert.deepEqual(own, [true, true, true], 'the account said each is only the person’s own');
   // What is kept is a copy: the converter may take the downloaded bytes to its own thread.
   assert.deepEqual([...downloaded], [1, 2]);
 });
@@ -78,8 +81,11 @@ test('a save says which version it was made from, and a conflicted copy goes bes
   sent.length = 0;
   await cloud.replace('d1', new Uint8Array([3]), 10);
   assert.deepEqual(await cloud.createCopy('d1', new Uint8Array([4])), { id: 'd2', name: 'Notes (conflicted copy).md', updatedAt: 20 });
-  assert.deepEqual(sent, ['PUT /api/documents/d1?base=10&waits=1', 'POST /api/documents?name=Notes (conflicted copy).md']);
+  assert.deepEqual(sent, ['PUT /api/documents/d1?base=10&waits=1', 'POST /api/documents?name=Notes (conflicted copy).md&of=d1']);
   assert.equal(cloud.sealed!('d1'), false);
+  sent.length = 0;
+  await cloud.create([], 'Board.html', new Uint8Array([4]), 'gone');
+  assert.deepEqual(sent, ['POST /api/documents?name=Board.html&of=gone'], 'so does one made again from the file of a deleted document');
 });
 
 test('a new file from the vault is looked at itself before it is sent, from where it will be', async () => {

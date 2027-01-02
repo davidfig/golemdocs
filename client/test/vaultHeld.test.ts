@@ -24,10 +24,11 @@ const read = (b: Uint8Array) => new TextDecoder().decode(b);
 interface Doc { id: string; name: string; size: number; createdAt: number; updatedAt: number; thumbAt: null; folderId: string | null; encrypted?: boolean; wrappedKey?: string }
 interface Fold { id: string; name: string; parentId: string | null; createdAt: number; updatedAt: number; encrypted?: boolean; wrappedKey?: string }
 
-const account = { docs: [] as Doc[], files: new Map<string, Uint8Array>(), folders: [] as Fold[], down: false, trashed: [] as string[] };
+const account = { docs: [] as Doc[], files: new Map<string, Uint8Array>(), folders: [] as Fold[], down: false, trashed: [] as string[], requests: [] as string[] };
 let clock = 1000;
 globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
   if (account.down) throw new TypeError('fetch failed');
+  account.requests.push(String(input));
   const url = new URL(String(input), 'http://x');
   const method = init?.method ?? 'GET';
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -134,8 +135,8 @@ async function vault({ caseless = false, name = 'Taxes', ordinary = false } = {}
   let report!: SyncReport;
   /** The app has ended: nothing more is written, and the memory stays as it was. */
   let stopped = false;
-  const sync = async (options: Options = {}) => {
-    report = await syncVault({ disk, codec, cloud: accountCloud(undefined, owner), memory: { load: async () => memory, save: async (t) => { if (stopped) throw ended(); memory = t; } }, hash: async (b) => `h:${read(b)}`, account: owner }, { run: `r${run}`, ...options } as Options);
+  const sync = async (options: Options = {}, outside?: VaultHost['outside']) => {
+    report = await syncVault({ disk, outside, codec, cloud: accountCloud(undefined, owner), memory: { load: async () => memory, save: async (t) => { if (stopped) throw ended(); memory = t; } }, hash: async (b) => `h:${read(b)}`, account: owner }, { run: `r${run}`, ...options } as Options);
     return report;
   };
   session.knowFolders(account.folders);
@@ -366,6 +367,19 @@ test('a held file said to be an ordinary one is made a document, and one said to
   await v.sync();
   assert.deepEqual([v.report().held, await v.sealed(), v.readable()], [undefined, ['Taxes/One.md: one'], ['Two.md']]);
   assert.deepEqual([v.paths(), v.folders()], [['Plan.md', 'Taxes (encrypted).md', 'Two.md'], []], 'the renamed folder, empty now, is gone too');
+});
+
+test('a held page from a downloaded file is said to be from outside as it is encrypted into the folder', async () => {
+  const v = await vault();
+  v.quit();
+  v.put('Taxes/Got.html', '<p>got</p>');
+  v.move('Taxes', 'Taxes old');
+  await v.sync();
+  await session.unlock(personalKey);
+  const asked: string[] = [];
+  await v.sync({ answers: new Map([['Taxes old/Got.html', { folder: v.folder.id }]]) }, async (path) => (asked.push(path), true));
+  assert.deepEqual(asked, ['Taxes old/Got.html']);
+  assert.ok(account.requests.some((r) => r.includes('/api/documents?') && r.includes('outside=1')));
 });
 
 test('a held file that changes while it is encrypted is not removed', async () => {

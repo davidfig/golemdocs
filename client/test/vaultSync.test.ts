@@ -14,6 +14,8 @@ const text = (s: string) => new TextEncoder().encode(s);
 const read = (b: Uint8Array) => new TextDecoder().decode(b);
 
 interface Doc {
+  /** Said to have come from outside. */
+  outside?: boolean;
   id: string;
   name: string;
   dir: string[];
@@ -50,25 +52,26 @@ function fakeCloud() {
       calls.push(`download ${id}`);
       return docs.get(id)!.bytes;
     },
-    async replace(id, bytes, expected) {
+    async replace(id, bytes, expected, outside) {
       const d = docs.get(id)!;
       if (expected !== undefined && expected !== d.updatedAt) throw Object.assign(new Error('changed elsewhere'), { status: 409 });
       calls.push(`replace ${id}`);
       d.bytes = bytes;
+      if (outside) d.outside = true;
       d.updatedAt = ++clock;
       return { updatedAt: d.updatedAt };
     },
-    async create(dir, name, bytes) {
-      calls.push(`create ${[...dir, name].join('/')}`);
-      const d: Doc = { id: `c${++ids}`, name, dir, bytes, updatedAt: ++clock, createdAt: clock };
+    async create(dir, name, bytes, of, outside) {
+      calls.push(`create ${[...dir, name].join('/')}${of ? ` of ${of}` : ''}`);
+      const d: Doc = { id: `c${++ids}`, name, dir, bytes, updatedAt: ++clock, createdAt: clock, ...(outside && { outside }) };
       docs.set(d.id, d);
       return { id: d.id, updatedAt: d.updatedAt };
     },
     copyName: (name) => name.replace(/(\.[^.]*)?$/, (ext) => ` (conflicted copy)${ext}`),
-    async createCopy(id, bytes) {
+    async createCopy(id, bytes, outside) {
       const { name, dir } = docs.get(id)!;
       const copy = cloud.copyName(name);
-      return { name: copy, ...(await cloud.create(dir, copy, bytes)) };
+      return { name: copy, ...(await cloud.create(dir, copy, bytes, undefined, outside)) };
     },
     async place(id, dir, name) {
       calls.push(`place ${id} ${[...dir, name].join('/')}`);
@@ -345,6 +348,21 @@ test('a file edited in the vault replaces the document, and settles', async () =
   assert.equal(read(s.docs.get(id)!.bytes), 'wdoc:new words');
   assert.equal(s.calls.includes(`keep ${id}`), false, 'the account had not changed, so there is nothing to keep');
   assert.equal(counts(await s.sync()), quiet);
+});
+
+test('the account is told with the save which pages came from downloaded files: a new one, one put over another, and a conflicted copy', async () => {
+  const s = setup();
+  const marked = new Set(['new.html', 'over.html', 'both.html', 'taken.html']);
+  const over = s.add('over.html', 'old');
+  const both = s.add('both.html', 'old');
+  const taken = s.add('taken.html', 'old');
+  s.host.outside = async (path, id) => marked.has(path) && id !== taken; // (its mark was accepted)
+  await s.sync();
+  for (const name of ['new.html', 'own.html', 'taken.html', 'over.html', 'both.html']) s.folder.put(name, `got ${name}`);
+  s.edit(both, 'changed there');
+  await s.sync();
+  assert.deepEqual([...s.docs.values()].filter((d) => d.outside).map((d) => d.name).sort(), ['both (conflicted copy).html', 'new.html', 'over.html']);
+  assert.equal(s.docs.get(over)!.outside, true);
 });
 
 test('a file touched without changing it is not uploaded', async () => {

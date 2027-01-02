@@ -46,6 +46,9 @@ export const STATE_PATH = '.golemdocs/state.json';
 /** The `account` of a vault kept while nobody is signed in (its documents are the ones saved in this browser). */
 export const GUEST_ACCOUNT = '@guest';
 
+/** Whether the file at `path` came from outside (`VaultHost.outside`): asked before it is sent, as the account is told with the save itself. */
+export const fromOutside = async (host: VaultHost, path: string, id?: string): Promise<boolean> => (await host.outside?.(path, id).catch(() => false)) ?? false;
+
 export interface VaultDisk {
   scan(): Promise<LocalFile[]>;
   read(path: string): Promise<Uint8Array>;
@@ -76,13 +79,13 @@ export interface VaultCloud {
    */
   list(): Promise<{ docs: CloudDoc[]; folders: CloudFolder[]; encrypted?: string[]; notes?: { path: string; text: string }[]; encryptedPaths?: string[]; decryptedPaths?: string[]; tops?: { id: string; path: string }[] }>;
   download(id: string): Promise<Uint8Array>;
-  /** Replaces a document's bytes. With `expected`, the version these were made from, it fails if the account has another by now. */
-  replace(id: string, bytes: Uint8Array, expected?: number): Promise<{ updatedAt: number }>;
+  /** Replaces a document's bytes (`outside`, here and below: they came from outside, `VaultHost.outside`). With `expected`, the version these were made from, it fails if the account has another by now. */
+  replace(id: string, bytes: Uint8Array, expected?: number, outside?: boolean): Promise<{ updatedAt: number }>;
   /**
    * Makes a "(conflicted copy)" of a document with these bytes, in the same folder, encrypted if the document is: for a file that changed
    * while its document did, when the two can't be merged.
    */
-  createCopy(id: string, bytes: Uint8Array): Promise<{ id: string; name: string; updatedAt: number }>;
+  createCopy(id: string, bytes: Uint8Array, outside?: boolean): Promise<{ id: string; name: string; updatedAt: number }>;
   /** What `createCopy` calls the copy of a document with this name. */
   copyName(name: string): string;
   /** The version a document had when the account was last listed, for one that isn't in the listing (an encrypted one). */
@@ -90,9 +93,9 @@ export interface VaultCloud {
   /** Whether a document is encrypted in the account: then no readable text of it is kept in the vault's memory. */
   sealed?(id: string): boolean;
   /** Makes an encrypted document in the encrypted folder with this id, listed or not. Fails while it is locked. */
-  createIn?(folderId: string, name: string, bytes: Uint8Array): Promise<{ id: string; updatedAt: number }>;
-  /** Makes a document in the folder named by `directory` (made if missing). */
-  create(directory: string[], name: string, bytes: Uint8Array): Promise<{ id: string; updatedAt: number }>;
+  createIn?(folderId: string, name: string, bytes: Uint8Array, outside?: boolean): Promise<{ id: string; updatedAt: number }>;
+  /** Makes a document in the folder named by `directory` (made if missing); `of`: from the file of this one, which was deleted there. */
+  create(directory: string[], name: string, bytes: Uint8Array, of?: string, outside?: boolean): Promise<{ id: string; updatedAt: number }>;
   /**
    * Renames and/or moves a document. Where that is a save, giving it a new time: that time, or null when the document may have had more than
    * was listed. Nothing where its time stays as it was.
@@ -157,6 +160,11 @@ export interface VaultHost {
   hash(bytes: Uint8Array): Promise<string>;
   /** The time now, as files are dated (`Date.now`, if missing). */
   now?(): number;
+  /**
+   * Whether the file at `path` is an HTML page that was downloaded (the system's mark), which isn't the person's own until they say so
+   * (docs/html-pages.md §1); not if they accepted that mark for document `id`.
+   */
+  outside?(path: string, id?: string): Promise<boolean>;
   /** The signed-in account, or `GUEST_ACCOUNT`. A vault belongs to one account; another's files are never mixed in. */
   account: string;
 }
@@ -568,7 +576,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
     let encrypted = false;
     try {
       const bytes = await disk.read(path);
-      const made = await createIn(answer.folder, baseName(path), await codec.fromFile(bytes, baseName(path)));
+      const made = await createIn(answer.folder, baseName(path), await codec.fromFile(bytes, baseName(path)), await fromOutside(host, path));
       encrypted = true;
       report.created++;
       const entry: ManifestEntry = { id: made.id, path, hash: await host.hash(bytes), size: bytes.byteLength, mtimeMs: scanned.find((f) => f.path === path)?.mtimeMs ?? 0, cloudUpdatedAt: made.updatedAt };
@@ -647,13 +655,13 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
             continue;
           }
           if (both?.apart) {
-            const copy = await cloud.createCopy(entry.id, await codec.fromFile(bytes, name));
+            const copy = await cloud.createCopy(entry.id, await codec.fromFile(bytes, name), await fromOutside(host, entry.path, entry.id));
             report.conflicts.push({ name, copy: copy.name });
             report.created++;
           } else if (!both || both.merged) {
             // (Always: were the app to end once the old file is gone, but before that is remembered, a new one at its place would be taken for it.)
             await cloud.keepVersion(entry.id);
-            await cloud.replace(entry.id, other ? bytes : (both?.merged ?? (await codec.fromFile(bytes, name))), version);
+            await cloud.replace(entry.id, other ? bytes : (both?.merged ?? (await codec.fromFile(bytes, name))), version, await fromOutside(host, entry.path, entry.id));
             report.uploaded++;
           }
           // Remembered at once: were the file not to go now, or the app to end first, it is not sent, or copied, again.
@@ -1134,7 +1142,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
         const stored = await codec.fromFile(file, name, previous);
         if (action.keepCloudVersion || (await mayBeAnothers(action.id, action.path, await host.hash(file)))) await cloud.keepVersion(action.id);
         // Changed there since the account was listed, it is refused, and the next sync has both.
-        const { updatedAt } = await cloud.replace(action.id, stored, version);
+        const { updatedAt } = await cloud.replace(action.id, stored, version, await fromOutside(host, action.path, action.id));
         await record(action.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, updatedAt, await host.hash(file));
         report.uploaded++;
         report.touched.push(action.id);
@@ -1144,7 +1152,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
         const file = await disk.read(action.path);
         // The file of a mapped document deleted in the account, but changed here, is made again under that document's own name.
         const name = state.entries.find((e) => e.path === action.path)?.name ?? baseName(action.path);
-        const made = await cloud.create(directoryOf(action.path), name, await codec.fromFile(file, name));
+        const made = await cloud.create(directoryOf(action.path), name, await codec.fromFile(file, name), action.of, await fromOutside(host, action.path, action.of));
         const hash = await host.hash(file);
         await record(made.id, action.path, file, localByPath.get(action.path)?.mtimeMs ?? 0, made.updatedAt, hash);
         madeThere.push({ id: made.id, hash, version: made.updatedAt });
@@ -1302,7 +1310,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
     else if (both.apart) {
       const previous = codec.keepsLayout?.(name) ? await cloud.download(id) : undefined;
       const stored = await codec.fromFile(file, name, previous);
-      const copy = await cloud.createCopy(id, stored);
+      const copy = await cloud.createCopy(id, stored, await fromOutside(host, path, id));
       report.created++;
       report.conflicts.push({ name, copy: copy.name });
       // Its file too, at once: the text is not to be gone from the folder until the next sync.
@@ -1315,7 +1323,7 @@ export async function syncVault(host: VaultHost, options: SyncOptions = {}): Pro
       }
     } else if (both.merged) {
       await cloud.keepVersion(id); // (so the merge can be undone)
-      ({ updatedAt } = await cloud.replace(id, both.merged, version));
+      ({ updatedAt } = await cloud.replace(id, both.merged, version, await fromOutside(host, path, id)));
       report.uploaded++;
       report.touched.push(id);
     }

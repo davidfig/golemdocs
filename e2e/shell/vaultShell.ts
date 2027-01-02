@@ -67,6 +67,9 @@ export async function vaultShell(page: Page, files: Record<string, string>, opti
           case 'clipboard_write_text':
             window.__copied.push(args.text as string);
             return null;
+          // Whether a file has the system's download mark: those a test lists.
+          case 'vault_downloaded':
+            return ((window as unknown as { __downloaded?: string[] }).__downloaded ?? []).includes(path);
           case 'incoming_pending':
             return [];
           default:

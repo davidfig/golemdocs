@@ -9,7 +9,7 @@
 // the document and fetch it, so they follow the edits. A listener is never a member: RoomCore does not know about it, so it changes
 // nothing about the room (alone in a room stays alone), and all it is ever sent is `saved`.
 
-import { deleteChunks, isChunked, readDocument } from './fileStore.ts';
+import { deleteChunks, isChunked, notOnlyTheirs, originOf, readDocument } from './fileStore.ts';
 import { DOCX, docxKey } from './keys.ts';
 import { ROOM_CLOSE, type MultiplayerClientMessage, type MultiplayerServerMessage, type Transaction } from '@golemdocs/ops';
 import type { DurableObjectState, Env, SqlStorage, WebSocketHandle } from './cf.ts';
@@ -140,19 +140,20 @@ export class CloudFiles implements RoomFiles {
 
   async write(bytes: Uint8Array): Promise<boolean> {
     const db = await userDb(this.env, this.owner());
-    const row = await db.first<{ id: string; size: number; updated_at: number }>('SELECT id, size, updated_at FROM documents WHERE id = ?', [this.doc()]);
+    const row = await db.first<{ id: string; size: number; updated_at: number; outside: number | null; created_by: string | null; saved_by: string | null }>('SELECT id, size, updated_at, outside, created_by, saved_by FROM documents WHERE id = ?', [this.doc()]);
     if (!row) return false;
     // A room saves the file whole, and chunks it was kept as before are of no use any more (those a checkpoint names stay).
     const before = await this.env.FILES.head(this.key());
     // What this save replaces, if the rules say a checkpoint is due (versions.ts).
     await checkpoint(this.env, this.owner(), db, { ...row, r2_key: this.key() }, { nextSize: bytes.byteLength });
+    // Changes from someone other than the owner go into these bytes: the owner's app no longer treats a page in it as only theirs (said before they are there).
+    const outside = this.outside?.pending() ?? false;
+    if (outside) await db.run('UPDATE documents SET outside = 1 WHERE id = ?', [this.doc()]);
     // Bytes first: a failure leaves an old file with a row that is merely out of date.
-    await this.env.FILES.put(this.key(), bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { httpMetadata: { contentType: DOCX } });
+    await this.env.FILES.put(this.key(), bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { httpMetadata: { contentType: DOCX }, customMetadata: originOf(outside || notOnlyTheirs(row)) });
     if (isChunked(before)) await deleteChunks(this.env, this.owner(), this.doc(), await retainedChunks(this.env, this.owner(), db, this.doc())).catch((error) => console.error('removing chunks failed', error));
     // Strictly increasing, like an upload's: clients tell versions apart by it.
     const updatedAt = Math.max(Date.now(), row.updated_at + 1);
-    // Changes from someone other than the owner went into these bytes: the owner's app no longer treats a page in it as only theirs.
-    const outside = this.outside?.pending() ?? false;
     await db.run(`UPDATE documents SET size = ?, updated_at = ?${outside ? ', outside = 1' : ''} WHERE id = ?`, [bytes.byteLength, updatedAt, this.doc()]);
     if (outside) this.outside?.written();
     await prune(this.env, this.owner(), db, this.doc(), bytes.byteLength);

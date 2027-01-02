@@ -27,7 +27,7 @@ test('Markdown takes comments, which it keeps as CriticMarkup', () => {
 });
 
 test('every kind of file has Version History, Trash and Options, whatever its editor (QA 6.04)', () => {
-  for (const kind of ['docx', 'md', 'txt', 'largetext', 'xlsx', 'csv', 'pptx', 'png', 'svg', 'pdf'] as const) {
+  for (const kind of Object.keys(FORMATS) as (keyof typeof FORMATS)[]) {
     for (const name of ['versionHistory', 'trash', 'options', 'searchAll'] as const) {
       assert.ok(formatAllows(FORMATS[kind], { kind: 'dialog', name }), `${kind} lacks ${name}`);
     }

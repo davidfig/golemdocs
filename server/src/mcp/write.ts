@@ -82,10 +82,26 @@ const INSTRUCTIONS = /^(?:agents?(?:\.(?:override|local))?|claude(?:\.local)?|co
 /** Whether an agent would obey what is in a file of this name. The vault writes notes to disk, where one with a shell may be working. */
 export const givesInstructions = (name: string): boolean => INSTRUCTIONS.test(name.normalize('NFKC').toLowerCase().replace(/\p{Default_Ignorable_Code_Point}/gu, '').trim().replace(/\.[a-z]+$/, '').trim());
 
+/** What each `![[…]]` in a text names. By hand: a pattern for it takes time that grows with the square of a text of nothing but `![[`. */
+function embeds(text: string): string[] {
+  const found: string[] = [];
+  for (let at = 0, start = 0; at < text.length; at++) {
+    const char = text[at];
+    if (char !== ']' && char !== '\n') continue;
+    if (char === ']' && text[at + 1] === ']') {
+      const part = text.slice(start, at);
+      const open = part.indexOf('![[');
+      if (open >= 0 && open + 3 < part.length) found.push(part.slice(open + 3));
+    }
+    start = at + 1;
+  }
+  return found;
+}
+
 /** The parts of a text that make the app do something: a live block, which copies from other documents, an embed that becomes one, and a script's button. */
-const actives = (text: string): string[] => [
+export const actives = (text: string): string[] => [
   ...(text.match(/golem:live[^>]*|@run:[^\]\n]*/gi) ?? []),
-  ...[...text.matchAll(/!\[\[([^\]\n]+)\]\]/g)].map((m) => m[1]!).filter((source) => isLiveSourceName(source.split('|')[0]!)),
+  ...embeds(text).filter((source) => isLiveSourceName(source.split('|')[0]!)),
 ];
 
 /** Whether `text` has a live part that `before` doesn't. */
@@ -110,7 +126,7 @@ async function unfitRead(name: string, text: string, before: string): Promise<st
 }
 
 const TOO_LONG = 'The document, or a table in it, would be too long.';
-const NO_ACTIVES = 'Live blocks and script buttons can’t be added or changed here.';
+export const NO_ACTIVES = 'Live blocks and script buttons can’t be added or changed here.';
 
 /** Why this text can't be a note's, or null. `before` is what is there now. */
 function unfit(text: string, before: string, markdown: boolean): string | null {
@@ -147,7 +163,7 @@ export function why(error: unknown): string {
   return 'Golem Docs did not accept the change.';
 }
 
-const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, i) => byte === b[i]);
+export const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 /** Whether the version kept under the live file's number is what the live file holds. A save elsewhere writes the file, then the number. */
 async function isKept(env: Env, userId: string, live: Live): Promise<boolean> {
@@ -162,7 +178,7 @@ async function isKept(env: Env, userId: string, live: Live): Promise<boolean> {
  * Keeps the document as it is now; null when it couldn't be kept, and 'half-saved' when the file isn't the one its row is of. Otherwise the version this run of Claude's changes started from: every
  * later one is Claude's own text.
  */
-async function keepBefore(env: Env, userId: string, db: UserDb, live: Live, etag: string): Promise<number | 'half-saved' | null> {
+export async function keepBefore(env: Env, userId: string, db: UserDb, live: Live, etag: string): Promise<number | 'half-saved' | null> {
   const last = await env.DIRECTORY.prepare('SELECT started_at, updated_at FROM mcp_written WHERE user_id = ? AND document_id = ?').bind(userId, live.id).first<{ started_at: number; updated_at: number }>();
   const kept = await db.first<VersionRow>('SELECT * FROM versions WHERE doc_id = ? AND version = ?', [live.id, live.updated_at]);
   if (kept && !(await isKept(env, userId, live))) return 'half-saved';
@@ -185,7 +201,7 @@ async function keepBefore(env: Env, userId: string, db: UserDb, live: Live, etag
 }
 
 /** Notes that this version of the document is Claude's (see `keepBefore`). The change is saved by now: failing here only means the next one is taken to start a new run. */
-async function wrote(env: Env, userId: string, id: string, startedAt: number, updatedAt: number): Promise<void> {
+export async function wrote(env: Env, userId: string, id: string, startedAt: number, updatedAt: number): Promise<void> {
   try {
     await env.DIRECTORY.prepare('INSERT INTO mcp_written (user_id, document_id, started_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, document_id) DO UPDATE SET started_at = excluded.started_at, updated_at = excluded.updated_at')
       .bind(userId, id, startedAt, updatedAt)
@@ -317,7 +333,7 @@ export async function editNote(env: Env, userId: string, doc: LibraryDocument, c
 
     const url = new URL(`https://golemdocs.internal/api/documents/${doc.id}?base=${live.updated_at}`);
     // Only over the file it was made from: anything else there is a save from elsewhere, whose row may not have changed yet.
-    const save = (body: Uint8Array, madeFrom: string) => handleDocuments(new Request(url, { method: 'PUT', body }), env, userId, url, { collection: 'documents', id: doc.id, madeFrom }, later);
+    const save = (body: Uint8Array, madeFrom: string) => handleDocuments(new Request(url, { method: 'PUT', body }), env, userId, url, { collection: 'documents', id: doc.id, madeFrom, outside: true }, later);
 
     const startedAt = await keepBefore(env, userId, db, live, etag);
     if (startedAt === 'half-saved' && (tries < TRIES || !finished)) {
@@ -372,27 +388,34 @@ export function unfitName(name: string): string | null {
   return null;
 }
 
-export async function createNote(env: Env, userId: string, origin: string, library: Library, path: string, content: string, later: Defer, dry = false): Promise<{ done: string; id: string } | { refused: string }> {
-  const db = await existingUserDb(env, userId);
-  if (!db) return refused('This account has no documents yet.');
-  const parts = path.split('/').map((p) => p.trim()).filter(Boolean);
-  const given = cleanName(parts.pop() ?? null);
-  if (!given) return refused('Give the note’s path, such as "Recipes/Lentil soup.md".');
-  const name = isNoteName(given) ? given : `${given}.md`;
+/** Where a new document goes: the folder its path names, which is there, with nothing of its name in it, and which nobody else can see. */
+export async function placeFor(env: Env, userId: string, db: UserDb, library: Library, path: string, name: string, what: 'note' | 'file'): Promise<{ id: string | null; at: string } | { refused: string }> {
   if (/[\\\u0000-\u001f\u007f]/.test(path)) return refused('A path can’t have a backslash or a control character in it.');
   const unusable = unfitName(name);
   if (unusable) return refused(unusable);
-  if (givesInstructions(name)) return refused(`A document called “${name}” would tell AI agents what to do, so only the person can make one.`);
-  // "Page.html" would become "Page.html.md": more likely a kind of file that can't be made here.
-  if (!isNoteName(given) && /\.[a-z][a-z0-9]{1,4}$/i.test(given)) return refused('Only Markdown (.md) and text (.txt) notes can be made here.');
-  const folder = parts.join('/');
+  const folder = path.split('/').map((p) => p.trim()).filter(Boolean).slice(0, -1).join('/');
   const place = folder ? library.places.find((f) => f.path.toLowerCase() === folder.toLowerCase()) : { id: null, path: '' };
   if (!place) return refused(`There is no folder “${folder}” that can be used here. Pick one from list_documents, make it with create_folder if the person wants it, or leave the folder out.`);
   const at = place.path ? `${place.path}/${name}` : name;
-  if (library.documents.some((d) => pathOf(d).toLowerCase() === at.toLowerCase())) return refused(`“${at}” is already there. Change it with edit_document, or use another name.`);
+  if (library.documents.some((d) => pathOf(d).toLowerCase() === at.toLowerCase())) return refused(`“${at}” is already there. ${what === 'note' ? 'Change it with edit_document' : 'Replace it by its id'}, or use another name.`);
   const taken = (await listFolders<FolderLink & { name: string }>(db)).find((f) => f.parent_id === place.id && samePath(f.name, name));
-  if (taken) return refused(library.places.some((p) => p.id === taken.id) ? `There is a folder “${at}” already, and a note can’t have the same name beside it. Use another one.` : TAKEN);
+  if (taken) return refused(library.places.some((p) => p.id === taken.id) ? `There is a folder “${at}” already, and a ${what} can’t have the same name beside it. Use another one.` : TAKEN);
   if (await othersSee(env, userId, db, null, place.id)) return refused(`Other people can see what is in “${place.path}” (it, or a folder around it, is shared or public), so nothing can be added there.`);
+  return { id: place.id, at };
+}
+
+export async function createNote(env: Env, userId: string, origin: string, library: Library, path: string, content: string, later: Defer, dry = false): Promise<{ done: string; id: string } | { refused: string }> {
+  const db = await existingUserDb(env, userId);
+  if (!db) return refused('This account has no documents yet.');
+  const given = cleanName(path.split('/').map((p) => p.trim()).filter(Boolean).pop() ?? null);
+  if (!given) return refused('Give the note’s path, such as "Recipes/Lentil soup.md".');
+  const name = isNoteName(given) ? given : `${given}.md`;
+  if (givesInstructions(name)) return refused(`A document called “${name}” would tell AI agents what to do, so only the person can make one.`);
+  // "Page.html" would become "Page.html.md": more likely a kind of file that can't be made here.
+  if (!isNoteName(given) && /\.[a-z][a-z0-9]{1,4}$/i.test(given)) return refused('Only Markdown (.md) and text (.txt) notes can be made here. Other files are saved with save_file.');
+  const place = await placeFor(env, userId, db, library, path, name, 'note');
+  if ('refused' in place) return place;
+  const { at } = place;
   const wrong = unfit(content, '', isMarkdownName(name));
   if (wrong) return refused(wrong);
   const misread = await unfitRead(name, content, '');
@@ -401,7 +424,7 @@ export async function createNote(env: Env, userId: string, origin: string, libra
   if (dry) return { done: at, id: '' };
   try {
     const url = new URL(`https://golemdocs.internal/api/documents?${new URLSearchParams({ name, ...(place.id ? { folder: place.id } : {}) })}`);
-    const made = (await (await handleDocuments(new Request(url, { method: 'POST', body: bytes }), env, userId, url, { collection: 'documents' }, later)).json()) as { id: string; updatedAt: number };
+    const made = (await (await handleDocuments(new Request(url, { method: 'POST', body: bytes }), env, userId, url, { collection: 'documents', outside: true }, later)).json()) as { id: string; updatedAt: number };
     await wrote(env, userId, made.id, 0, made.updatedAt);
     return { done: `Made “${at}”.\n  id: ${made.id}\n  ${browserLink(origin, made.id)}\n  version: ${made.updatedAt}`, id: made.id };
   } catch (error) {

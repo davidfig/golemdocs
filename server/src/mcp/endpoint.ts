@@ -8,8 +8,8 @@ import { resourceMetadataUrl, SCOPE } from './oauth.ts';
 import { callTool, INSTRUCTIONS, TOOLS, warm } from './tools.ts';
 
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26'];
-/** Room for the text of a note (`MAX_SENT`), escaped. */
-const MAX_BODY_BYTES = 512 * 1024;
+/** Room for a file of the most it may be (`MAX_FILE`) in base64 or as text, and for the text of a note (`MAX_SENT`), escaped (`"` and a line's end are two characters each). */
+const MAX_BODY_BYTES = 1024 * 1024;
 
 interface Rpc {
   jsonrpc?: unknown;

@@ -4,7 +4,7 @@
 // who else may open it is kept in the directory (see sharing.ts).
 
 import { documentIndex } from './docIndex.ts';
-import { DELTA, applyDelta, deleteChunkList, deleteChunks, deltaSize, documentResponse, isChunked, previousManifest, readDocument } from './fileStore.ts';
+import { DELTA, applyDelta, notOnlyTheirs, originOf, deleteChunkList, deleteChunks, deltaSize, documentResponse, isChunked, previousManifest, readDocument } from './fileStore.ts';
 import { isSealed, isSealedName } from '@golemdocs/ops';
 import { DOCX, docxKey, historyKey, indexKey, mcpSearchKey, pageKey, thumbKey } from './keys.ts';
 import type { Env } from './cf.ts';
@@ -66,7 +66,7 @@ export function describe(row: DocumentRow, role: Role = 'owner') {
     // For the owner: another account made it or saved it last, so an HTML page in it is not only theirs (docs/html-pages.md §1).
     // For the owner: something from outside put bytes in since they last said it was theirs, so an HTML page in it is not only theirs;
     // or they said it was (docs/html-pages.md §1). Older rows without `outside` fall back to who made or saved it.
-    ...(role === 'owner' && (row.outside === 1 || (row.outside == null && (row.created_by || row.saved_by))) ? { byOther: true } : {}),
+    ...(role === 'owner' && notOnlyTheirs(row) ? { byOther: true } : {}),
     ...(role === 'owner' && row.outside === 0 ? { mine: true } : {}),
     ...(row.encrypted ? { encrypted: true, ...(role === 'owner' && row.wrapped_key ? { wrappedKey: row.wrapped_key } : {}) } : {}),
   };
@@ -151,8 +151,8 @@ const ROOM_ANSWER_MS = 250;
  * has 128 MB of memory and the whole body is held at once (a single large document must still fit).
  */
 const MAX_BATCH_BYTES = MAX_BYTES + 1024 * 1024;
-/** D1 allows 100 bound values in a statement (developers.cloudflare.com/d1/platform/limits): a row of documents has 7, so 14 rows fit. */
-const ROWS_PER_INSERT = 14;
+/** D1 allows 100 bound values in a statement (developers.cloudflare.com/d1/platform/limits): a row of documents has 8, so 12 rows fit. */
+const ROWS_PER_INSERT = 12;
 
 type Uploaded = { document: ReturnType<typeof describe> } | { error: string };
 
@@ -177,9 +177,9 @@ async function uploadBatch(env: Env, userId: string, db: UserDb, body: ArrayBuff
   const list = header.documents;
   if (!Array.isArray(list) || list.length === 0 || list.length > MAX_BATCH) throw new HttpError(400, `expected at most ${MAX_BATCH} documents`);
   let offset = 4 + headerLength;
-  const items = list.map((raw: { name?: unknown; size?: unknown; folderId?: unknown }) => {
+  const items = list.map((raw: { name?: unknown; size?: unknown; folderId?: unknown; of?: unknown }) => {
     if (typeof raw?.size !== 'number' || !Number.isInteger(raw.size) || raw.size < 0 || (raw.folderId != null && typeof raw.folderId !== 'string')) throw bad();
-    const item = { name: cleanName(typeof raw.name === 'string' ? raw.name : null) ?? 'Untitled.docx', folderId: (raw.folderId as string | null | undefined) ?? null, start: offset, size: raw.size };
+    const item = { name: cleanName(typeof raw.name === 'string' ? raw.name : null) ?? 'Untitled.docx', folderId: (raw.folderId as string | null | undefined) ?? null, start: offset, size: raw.size, of: typeof raw.of === 'string' ? raw.of : null };
     offset += raw.size;
     return item;
   });
@@ -196,8 +196,12 @@ async function uploadBatch(env: Env, userId: string, db: UserDb, body: ArrayBuff
   // The whole batch fits in the account, or none of it goes in.
   await requireRoom(env, userId, db, items.reduce((sum, item) => sum + (item.size > MAX_BYTES ? 0 : item.size), 0));
 
+  // (Few are copies.)
+  const outside = new Set<string>();
+  for (const of of new Set(items.flatMap((i) => (i.of === null ? [] : [i.of])))) if (await copyFromOutside(db, of)) outside.add(of);
+
   const results: Uploaded[] = [];
-  const saved: { id: string; name: string; size: number; folderId: string | null; index: number }[] = [];
+  const saved: { id: string; name: string; size: number; folderId: string | null; index: number; outside: number | null }[] = [];
   const now = Date.now();
   await Promise.all(
     items.map(async (item, index) => {
@@ -206,8 +210,8 @@ async function uploadBatch(env: Env, userId: string, db: UserDb, body: ArrayBuff
       const id = crypto.randomUUID();
       try {
         // Bytes first: a failure leaves an unreferenced object, never a row pointing at nothing.
-        await env.FILES.put(docxKey(userId, id), new Uint8Array(body, item.start, item.size), { httpMetadata: { contentType: DOCX } });
-        saved.push({ id, name: item.name, size: item.size, folderId: item.folderId, index });
+        await env.FILES.put(docxKey(userId, id), new Uint8Array(body, item.start, item.size), { httpMetadata: { contentType: DOCX }, customMetadata: originOf(item.of !== null && outside.has(item.of)) });
+        saved.push({ id, name: item.name, size: item.size, folderId: item.folderId, index, outside: item.of !== null && outside.has(item.of) ? 1 : null });
       } catch (error) {
         console.error(error);
         results[index] = { error: 'internal error' };
@@ -219,15 +223,26 @@ async function uploadBatch(env: Env, userId: string, db: UserDb, body: ArrayBuff
   for (let i = 0; i < saved.length; i += ROWS_PER_INSERT) {
     const rows = saved.slice(i, i + ROWS_PER_INSERT);
     statements.push({
-      sql: `INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, folder_id) VALUES ${rows.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
-      params: rows.flatMap((r) => [r.id, r.name, r.size, docxKey(userId, r.id), now, now, r.folderId]),
+      sql: `INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, folder_id, outside) VALUES ${rows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+      params: rows.flatMap((r) => [r.id, r.name, r.size, docxKey(userId, r.id), now, now, r.folderId, r.outside]),
     });
   }
   // If this fails part way the objects stay unreferenced and the caller sees a failed request.
   await db.runAll(statements);
   await registerOwners(env, saved.map((r) => r.id), userId);
-  for (const r of saved) results[r.index] = { document: describe({ id: r.id, name: r.name, size: r.size, created_at: now, updated_at: now, thumb_at: null, folder_id: r.folderId } as DocumentRow) };
+  for (const r of saved) results[r.index] = { document: describe({ id: r.id, name: r.name, size: r.size, created_at: now, updated_at: now, thumb_at: null, folder_id: r.folderId, outside: r.outside } as DocumentRow) };
   return results;
+}
+
+/**
+ * Whether a copy of document `of` (an id the app names) counts as from outside: unless the account has it, here or in the trash, and nothing
+ * from outside was ever put in it. Like a restored version, a copy may be of bytes from before the person said it was theirs.
+ */
+async function copyFromOutside(db: UserDb, of: string): Promise<boolean> {
+  const row = await db.first<Pick<DocumentRow, 'outside' | 'created_by' | 'saved_by'>>('SELECT outside, created_by, saved_by FROM documents WHERE id = ?', [of]);
+  if (row) return row.outside != null || !!row.created_by || !!row.saved_by;
+  const trashed = await db.first<{ outside: number | null }>('SELECT outside FROM trash WHERE id = ?', [of]);
+  return !trashed || trashed.outside != null;
 }
 
 const readDocx = (request: Request) => readBody(request, MAX_BYTES, 'document', true);
@@ -262,6 +277,12 @@ export async function resolveAccess(env: Env, userId: string, docId: string, kno
   return { role: 'owner', ownerId: userId };
 }
 
+/** As the app's `fingerprint` of a page (client/src/pages/trust.ts). */
+async function sha256(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>));
+  return `sha256:${Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
 /** A request under /api/documents or /api/shared, as the router split its path. */
 export interface DocumentRoute {
   collection: 'documents' | 'shared' | 'trash';
@@ -277,6 +298,8 @@ export interface DocumentRoute {
   action?: 'restore' | 'file' | 'words';
   /** Set only by the server's own callers (mcp/write.ts), with a base: the etag of the file the save was made from. Any other file there is a change elsewhere. */
   madeFrom?: string;
+  /** Set by the server's own callers (mcp/files.ts); the app says it with `?outside=1`: the bytes came from outside the app, so a page in them isn't the person's own until they say so (docs/html-pages.md §1). */
+  outside?: boolean;
 }
 
 /** The user's own storage: whether they sync, and their database if they have one (or get one now). */
@@ -492,7 +515,7 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     return json({ results: await uploadBatch(env, userId, ownDb, await readBody(request, MAX_BATCH_BYTES, 'upload')) }, 201);
   }
 
-  // POST /api/documents?name=…: a new document from the request body (.docx bytes).
+  // POST /api/documents?name=…: a new document from the request body (.docx bytes). `of`: the document it is a copy of (`copyFromOutside`).
   // With `owner` (someone else's id) the document goes in a folder of theirs shared with this user as an editor (docs/folder-sharing.md):
   // it is the owner's, in the owner's storage, recorded as added by this user. That needs the owner's sync, not this user's.
   if (!id && request.method === 'POST') {
@@ -520,15 +543,18 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     await requireRoom(env, owner, db, delta ? deltaSize(bytes, MAX_DELTA_BYTES) : bytes.byteLength, { own: owner === userId });
     const now = Date.now();
     const createdBy = owner === userId ? null : userId;
+    const of = url.searchParams.get('of');
+    const outside = route.outside || url.searchParams.get('outside') === '1' || (of !== null && !createdBy && (await copyFromOutside(db, of)));
+    const fromOutside = outside || !!createdBy;
     // Bytes first: a failure leaves an unreferenced object, never a row pointing at nothing.
     let size = bytes.byteLength;
-    if (delta) size = (await applyDelta(env, owner, docId, docxKey(owner, docId), bytes, null, { maxBytes: MAX_BYTES, ...(encrypted ? { sealedWith: key } : {}) })).manifest.size;
-    else await env.FILES.put(docxKey(owner, docId), bytes, { httpMetadata: { contentType: DOCX } });
+    if (delta) size = (await applyDelta(env, owner, docId, docxKey(owner, docId), bytes, null, { maxBytes: MAX_BYTES, customMetadata: originOf(fromOutside), ...(encrypted ? { sealedWith: key } : {}) })).manifest.size;
+    else await env.FILES.put(docxKey(owner, docId), bytes, { httpMetadata: { contentType: DOCX }, customMetadata: originOf(fromOutside) });
     if (createdBy) await db.run('INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, folder_id, created_by, outside) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)', [docId, name, size, docxKey(owner, docId), now, now, folderId, createdBy]);
-    else await db.run('INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, folder_id, encrypted, wrapped_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [docId, name, size, docxKey(owner, docId), now, now, folderId, encrypted ? 1 : 0, key]);
+    else await db.run('INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, folder_id, encrypted, wrapped_key, outside) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [docId, name, size, docxKey(owner, docId), now, now, folderId, encrypted ? 1 : 0, key, outside ? 1 : null]);
     await registerOwner(env, docId, owner);
     if (createdBy) return json({ role: 'editor', id: docId, name, size, createdAt: now, updatedAt: now, thumbAt: null, folderId, createdByYou: true }, 201);
-    return json({ role: 'owner', id: docId, name, size, createdAt: now, updatedAt: now, thumbAt: null, folderId, ...(key ? { encrypted: true, wrappedKey: key } : {}) }, 201);
+    return json({ role: 'owner', id: docId, name, size, createdAt: now, updatedAt: now, thumbAt: null, folderId, ...(outside ? { byOther: true } : {}), ...(key ? { encrypted: true, wrappedKey: key } : {}) }, 201);
   }
 
   // DELETE /api/documents { ids?, folders? } and PATCH /api/documents { ids, folderId }: the same
@@ -808,8 +834,12 @@ export async function handleDocuments(request: Request, env: Env, userId: string
       const name = encrypted ? (url.searchParams.has('name') ? sealedName(url.searchParams.get('name')) : row.name) : (cleanName(url.searchParams.get('name')) ?? row.name);
       const folderId = encrypted ? row.folder_id : null;
       const now = Date.now();
-      await env.FILES.put(docxKey(userId, docId), bytes, { httpMetadata: { contentType: DOCX } });
-      await ownDb.run('INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, folder_id, encrypted, wrapped_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [docId, name, bytes.byteLength, docxKey(userId, docId), now, now, folderId, encrypted ? 1 : 0, encrypted ? row.wrapped_key : null]);
+      // Who saved a version isn't kept, so one of a document that ever had bytes from outside may be those: a page in it isn't the person's own
+      // until they say so, whatever they said of a later version (docs/html-pages.md §1). `outside=1`: the app knows they may be, and the account
+      // may not have been told.
+      const outside = ownerId !== userId || url.searchParams.get('outside') === '1' || row.outside != null || row.created_by || row.saved_by ? 1 : null;
+      await env.FILES.put(docxKey(userId, docId), bytes, { httpMetadata: { contentType: DOCX }, customMetadata: originOf(!!outside) });
+      await ownDb.run('INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, folder_id, encrypted, wrapped_key, outside) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [docId, name, bytes.byteLength, docxKey(userId, docId), now, now, folderId, encrypted ? 1 : 0, encrypted ? row.wrapped_key : null, outside]);
       await registerOwner(env, docId, userId);
       return json({ role: 'owner', id: docId, name, size: bytes.byteLength, createdAt: now, updatedAt: now, thumbAt: null, folderId, ...(encrypted ? { encrypted: true, wrappedKey: row.wrapped_key } : {}) }, 201);
     }
@@ -848,14 +878,22 @@ export async function handleDocuments(request: Request, env: Env, userId: string
   }
 
   // PUT /api/documents/:id/outside {outside}: the owner's word on whether an HTML page in it is theirs (docs/html-pages.md §1). `true`:
-  // their app saw it come from outside (a download, an import); `false`: Mark as Mine. Only the owner may say so.
+  // their app saw it come from outside (a download, an import); `false`: Mark as Mine, with the `hash` of the bytes they were shown
+  // (`fingerprint`, client/src/pages/trust.ts): any others there came since, and they never saw them. Only the owner may say so.
   if (sub === 'outside') {
     if (request.method !== 'PUT') throw new HttpError(405, 'method not allowed');
     if (role !== 'owner') throw new HttpError(403, 'only the owner can mark a document as theirs');
-    const body = (await request.json().catch(() => null)) as { outside?: unknown } | null;
+    const body = (await request.json().catch(() => null)) as { outside?: unknown; hash?: unknown } | null;
     if (typeof body?.outside !== 'boolean') throw new HttpError(400, 'outside must be true or false');
     const outside = body.outside ? 1 : 0;
-    await db.run('UPDATE documents SET outside = ? WHERE id = ?', [outside, id]);
+    if (outside) await db.run('UPDATE documents SET outside = 1 WHERE id = ?', [id]);
+    else {
+      const bytes = await readDocument(env, row.r2_key, ownerId, id, MAX_BYTES);
+      if (!(bytes instanceof Uint8Array) || body.hash !== (await sha256(bytes))) throw new HttpError(409, 'changed elsewhere');
+      // (A save under way marks it again as its row is written, whichever comes first.)
+      const marked = await db.run('UPDATE documents SET outside = 0 WHERE id = ? AND updated_at = ? RETURNING id', [id, row.updated_at]);
+      if (!marked.length) throw new HttpError(409, 'changed elsewhere');
+    }
     return json(describe({ ...row, outside }, role));
   }
 
@@ -1006,8 +1044,12 @@ export async function handleDocuments(request: Request, env: Env, userId: string
       if (!(await checkpoint(env, ownerId, db, row, { nextSize, force: true, ...(named ? {} : { name: keep! }), ...(current ? { etag: current.etag } : {}) }))) throw new HttpError(409, 'changed elsewhere');
       replaced = { version: row.updated_at, named: !named };
     } else if (!converting && !overBlank) await checkpoint(env, ownerId, db, row, { nextSize, ...(current ? { etag: current.etag } : {}), ...(pin ? { pin: true } : {}), ...(allowed === 'handed' || givenByOlder || (base === null && (row.saved_by ?? ownerId) !== userId) ? { force: true } : {}) });
+    // The file goes in before its row says anything new, so a page is marked first: it is never there as the owner's own. The mark stays if the
+    // file is refused after all: what else was saved at that moment can't be told.
+    const outside = userId !== ownerId || !!route.outside || url.searchParams.get('outside') === '1';
+    if (outside) await db.run('UPDATE documents SET outside = 1 WHERE id = ?', [id]);
     if (delta) {
-      const saved = await applyDelta(env, ownerId, id, row.r2_key, body, await previousManifest(env, row.r2_key), { maxBytes: MAX_BYTES, ...(encrypted ? { sealedWith: key } : {}), ...(current ? { etagMatches: current.etag } : {}) });
+      const saved = await applyDelta(env, ownerId, id, row.r2_key, body, await previousManifest(env, row.r2_key), { maxBytes: MAX_BYTES, customMetadata: originOf(outside || notOnlyTheirs(row)), ...(encrypted ? { sealedWith: key } : {}), ...(current ? { etagMatches: current.etag } : {}) });
       ({ added, dropped } = saved);
       size = saved.manifest.size;
       if (current && saved.written === null) {
@@ -1015,15 +1057,15 @@ export async function handleDocuments(request: Request, env: Env, userId: string
         throw new HttpError(409, 'changed elsewhere');
       }
     } else {
-      const written = await env.FILES.put(row.r2_key, body, { httpMetadata: { contentType: DOCX }, ...(current ? { onlyIf: { etagMatches: current.etag } } : {}) });
+      const written = await env.FILES.put(row.r2_key, body, { httpMetadata: { contentType: DOCX }, customMetadata: originOf(outside || notOnlyTheirs(row)), ...(current ? { onlyIf: { etagMatches: current.etag } } : {}) });
       if (current && written === null) throw new HttpError(409, 'changed elsewhere');
     }
     // Strictly increasing, so two saves in the same millisecond still tell versions apart. With a
     // base it also has to be the version the save started from; and the row may be gone (deleted
     // meanwhile), which RETURNING tells apart from success.
-    const updated = await db.run<{ updated_at: number }>(
-      `UPDATE documents SET name = ?, size = ?, encrypted = ?, wrapped_key = ?, saved_by = ?, outside = CASE WHEN ? THEN 1 ELSE outside END, thumb_at = ${encrypting !== null ? 'NULL' : 'thumb_at'}, updated_at = MAX(?, updated_at + 1) WHERE id = ?${base !== null ? ' AND updated_at = ?' : ''} RETURNING updated_at`,
-      [name, size, encrypted ? 1 : 0, key, userId === ownerId ? null : userId, userId === ownerId ? 0 : 1, Date.now(), id, ...(base !== null ? [row.updated_at] : [])],
+    const updated = await db.run<{ updated_at: number; outside: number | null }>(
+      `UPDATE documents SET name = ?, size = ?, encrypted = ?, wrapped_key = ?, saved_by = ?, outside = CASE WHEN ? THEN 1 ELSE outside END, thumb_at = ${encrypting !== null ? 'NULL' : 'thumb_at'}, updated_at = MAX(?, updated_at + 1) WHERE id = ?${base !== null ? ' AND updated_at = ?' : ''} RETURNING updated_at, outside`,
+      [name, size, encrypted ? 1 : 0, key, userId === ownerId ? null : userId, outside ? 1 : 0, Date.now(), id, ...(base !== null ? [row.updated_at] : [])],
     );
     if (!updated[0]) {
       if (base !== null && (await db.first('SELECT 1 FROM documents WHERE id = ?', [id]))) {
@@ -1058,7 +1100,7 @@ export async function handleDocuments(request: Request, env: Env, userId: string
     await roomSaved(env, id, updated[0].updated_at).catch((error) => console.error('telling the room failed', error));
     if (defer) defer(cleanup);
     else await cleanup;
-    return json({ ...describe({ ...row, name, size, encrypted: encrypted ? 1 : 0, wrapped_key: key, ...(encrypting !== null ? { thumb_at: null } : {}), updated_at: updated[0].updated_at }, role), ...(replaced && { replaced }) });
+    return json({ ...describe({ ...row, name, size, encrypted: encrypted ? 1 : 0, wrapped_key: key, ...(encrypting !== null ? { thumb_at: null } : {}), updated_at: updated[0].updated_at, outside: updated[0].outside }, role), ...(replaced && { replaced }) });
   }
 
   // PATCH /api/documents/:id { folderId?, name? }: moves it to a folder (null: the top level),

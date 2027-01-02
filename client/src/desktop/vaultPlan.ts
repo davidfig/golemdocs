@@ -82,7 +82,8 @@ export type VaultAction =
    */
   | { kind: 'upload'; id: string; path: string; keepCloudVersion: boolean; unlinked?: boolean }
   /** A file with no cloud document: make one. */
-  | { kind: 'create'; path: string }
+  /** `of`: the document it was, deleted in the account: a page from elsewhere is one in the new one too (docs/html-pages.md §1). */
+  | { kind: 'create'; path: string; of?: string }
   /** The file was moved or renamed in the vault: do the same to the cloud document. */
   | { kind: 'renameCloud'; id: string; from: string; to: string }
   /** The document was moved or renamed in the account and the file was not changed: follow it. */
@@ -261,7 +262,7 @@ export function planVault(input: PlanInput): VaultPlan {
           if (remote.path !== entry.path) actions.push({ kind: 'moveLocal', id: entry.id, from: entry.path, to: remote.path });
         } else {
           // Deleted in the account but edited here: the edit is kept, as a new document.
-          actions.push({ kind: 'create', path: entry.path }, { kind: 'forget', id: entry.id });
+          actions.push({ kind: 'create', path: entry.path, of: entry.id }, { kind: 'forget', id: entry.id });
         }
       } else if (!remote) {
         deletes.push({ kind: 'deleteLocal', id: entry.id, path: entry.path });
@@ -286,7 +287,7 @@ export function planVault(input: PlanInput): VaultPlan {
         actions.push({ kind: 'renameCloud', id: entry.id, from: entry.path, to: moved });
         if (changedToo.has(entry.id)) actions.push({ kind: 'upload', id: entry.id, path: moved, keepCloudVersion: true });
       }
-      else actions.push({ kind: 'create', path: moved }, { kind: 'forget', id: entry.id });
+      else actions.push({ kind: 'create', path: moved, of: entry.id }, { kind: 'forget', id: entry.id });
     } else if (remote && (remote.path !== entry.path || (cloudChanged && entry.name === undefined))) {
       // Renamed, moved or changed in the account since: another computer that shares the folder may have moved the file, and moved it again,
       // and a document is not deleted with text in it that was never here. So it is written at its place.

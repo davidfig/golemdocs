@@ -16,7 +16,8 @@ import { conflictCopyName } from '../library.ts';
 /** As the account answers a save made from a version it no longer has (409). */
 const changedElsewhere = () => Object.assign(new Error('changed elsewhere'), { status: 409 });
 
-export function guestCloud(): VaultCloud {
+/** `cameIn` hears of a document made or changed from a file that came from outside: there is no account to tell. */
+export function guestCloud(cameIn?: (localId: string) => void): VaultCloud {
   let folders: Folder[] = [];
   /** The encrypted documents, from the last listing and since. */
   const sealed = new Set<string>();
@@ -89,29 +90,34 @@ export function guestCloud(): VaultCloud {
       return { docs, folders, encrypted: shown.encrypted, notes: shown.notes, encryptedPaths: shown.encryptedPaths, decryptedPaths: shown.decryptedPaths, tops: shown.tops };
     },
     download: async (id) => new Uint8Array((await stored(id)).bytes),
-    async replace(id, bytes, expected) {
+    async replace(id, bytes, expected, outside) {
       const info = await getSavedInfo(id);
       if (!info) throw new Error('that document is no longer in this browser');
       const over = { updatedAt: expected ?? info.updatedAt, name: info.name };
       const saved = await saveSavedOver({ id, name: (await openInfo(info)).name, bytes }, over);
       if (!saved) throw changedElsewhere();
+      if (outside) cameIn?.(id);
       return { updatedAt: saved.updatedAt };
     },
-    async create(directory, name, bytes) {
+    async create(directory, name, bytes, of, outside) {
       const folderId = await folderFor(directory);
-      const info = await saveSaved({ name, bytes, ...(folderId !== null && { folderId }) });
+      const was = of && (await getSavedInfo(of));
+      const info = await saveSaved({ name, bytes, ...(folderId !== null && { folderId }), ...(of && { copyOf: (was && (was.cloudId ?? was.copyOf)) || of }) });
+      if (outside) cameIn?.(info.id);
       return { id: info.id, updatedAt: info.updatedAt };
     },
-    async createIn(folderId, name, bytes) {
+    async createIn(folderId, name, bytes, outside) {
       const info = await saveSaved({ name, bytes, folderId, wrappedKey: await newKey() });
       sealed.add(info.id);
+      if (outside) cameIn?.(info.id);
       return { id: info.id, updatedAt: info.updatedAt };
     },
-    async createCopy(id, bytes) {
+    async createCopy(id, bytes, outside) {
       const { info: of } = await stored(id);
       const name = conflictCopyName(of.name);
-      const info = await saveSaved({ name, bytes, ...(of.folderId != null && { folderId: of.folderId }), ...(of.encrypted && { wrappedKey: await newKey() }) });
+      const info = await saveSaved({ name, bytes, ...(of.folderId != null && { folderId: of.folderId }), ...((of.cloudId ?? of.copyOf) && { copyOf: of.cloudId ?? of.copyOf }), ...(of.encrypted && { wrappedKey: await newKey() }) });
       if (of.encrypted) sealed.add(info.id);
+      if (outside) cameIn?.(info.id);
       return { id: info.id, name, updatedAt: info.updatedAt };
     },
     copyName: conflictCopyName,

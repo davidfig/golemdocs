@@ -10,6 +10,8 @@ export interface PageOrigin {
   role?: 'owner' | 'editor' | 'viewer';
   /** Another account made it, or saved it last (a shared folder's editor). */
   byOther?: boolean;
+  /** The account says the person marked it as theirs since, on this device or another: it isn't told otherwise of the same page. */
+  mine?: boolean;
   /** It came in on this device from outside the vault (File › Open, a drop, an upload, an attachment). */
   imported?: boolean;
   /**
@@ -27,6 +29,25 @@ export interface PageOrigin {
 
 /** Whether the file has (or may have) the system's download mark that the person has not accepted. */
 const downloadedNow = (origin: Pick<PageOrigin, 'downloaded' | 'acceptedDownload'>): boolean => origin.downloaded !== false && origin.downloaded !== undefined && !origin.acceptedDownload;
+
+/** What the account says of a page's document (its list): another put something in it since its owner last said it was theirs (`mine`: they have said so). */
+export interface ListedPage {
+  role?: 'owner' | 'editor' | 'viewer';
+  updatedAt: number;
+  byOther?: boolean;
+  mine?: boolean;
+}
+
+/**
+ * Whose a page is, by the account's list: `now`, just asked for, else what was `heard` before, which only holds for the version it is of
+ * (`version`, of the bytes shown) or when nothing from elsewhere had been put in it by a later one. Not knowing, it isn't the person's own.
+ * `copy`: the bytes are a copy made of it, maybe from before its owner said it was theirs.
+ */
+export function listedOrigin(now: ListedPage | undefined, heard: readonly (ListedPage | null | undefined)[], version: number | undefined, copy = false): { role: 'owner' | 'editor' | 'viewer'; byOther: boolean; mine: boolean } {
+  const clean = (d: ListedPage) => !d.byOther && !d.mine;
+  const known = now ?? heard.find((d) => d && version !== undefined && (d.updatedAt === version || (d.updatedAt > version && clean(d))));
+  return { role: known?.role ?? 'owner', byOther: !known || !!known.byOther || (copy && !clean(known)), mine: !copy && !!known?.mine };
+}
 
 /** Own unless something says it came from elsewhere; a mark makes it own again until its bytes change. */
 export function trustOf(origin: PageOrigin): PageTrust {
@@ -75,20 +96,21 @@ export class SessionGrants {
 /**
  * Whether this device should tell the account that an owner's page came from outside (`PUT /api/documents/:id/outside`, true): it came
  * in here from outside, or its file has the system's download mark (known, not merely untold by an old shell), the account doesn't
- * already say so, the person hasn't accepted it, and these bytes weren't reported before.
+ * already say so (nor that the person marked it as theirs on another
+ * device, unless other bytes came in here: that mark is the document's, not these bytes'), the person hasn't accepted it, and these bytes weren't reported before.
  */
 export function shouldReportOutside(origin: Omit<PageOrigin, 'markedHash'>, reported: string | null): boolean {
   if (origin.role !== undefined && origin.role !== 'owner') return false;
-  if (origin.byOther || origin.acceptedDownload || reported === origin.hash) return false;
+  if (origin.byOther || (origin.mine && !origin.imported) || origin.acceptedDownload || reported === origin.hash) return false;
   return !!origin.imported || origin.downloaded === true;
 }
 
-/** The records kept, at most `max`: the oldest go first, but never one that says a page came from outside or had its download accepted. */
-export function trimRecords<R extends { imported?: boolean; acceptedDownload?: boolean }>(entries: [string, R][], max: number): [string, R][] {
+/** The records kept, at most `max`: the oldest go first, but never one that says a page came from outside, was downloaded, or was marked as theirs. */
+export function trimRecords<R extends { imported?: boolean; downloaded?: boolean; acceptedDownload?: boolean; mine?: string }>(entries: [string, R][], max: number): [string, R][] {
   let extra = entries.length - max;
   if (extra <= 0) return entries;
   return entries.filter(([, r]) => {
-    if (extra > 0 && !r.imported && !r.acceptedDownload) {
+    if (extra > 0 && !r.imported && !r.downloaded && !r.acceptedDownload && r.mine === undefined) {
       extra--;
       return false;
     }
@@ -144,6 +166,8 @@ const MAX_PAGES = 500;
 interface PageRecord {
   /** Came in from outside on this device. */
   imported?: boolean;
+  /** Shown while its file had (or may have had) the system's download mark. */
+  downloaded?: boolean;
   /** Marked as the person's own while its file had the system's download mark, which then no longer makes it foreign. */
   acceptedDownload?: boolean;
   /** The bytes this device last told the account came from outside (`PUT …/outside`), so it is said once for them. */
@@ -201,6 +225,20 @@ export class PageMemory {
 
   imported(key: string): boolean {
     return this.record(key).imported === true;
+  }
+
+  /**
+   * Whether a copy made here of this page came from outside too. Of an `older` version, whatever the person said of the page since: a mark is
+   * for the bytes they saw, and those may be others.
+   */
+  copyOutside(key: string, older: boolean): boolean {
+    const { imported, downloaded, acceptedDownload, mine } = this.record(key);
+    return !!imported || (!!downloaded && (older || !acceptedDownload)) || (older && (!!acceptedDownload || mine !== undefined));
+  }
+
+  /** Its file has (or may have) the system's download mark, which a copy of it won't. */
+  setDownloaded(key: string): void {
+    if (!this.record(key).downloaded) this.update(key, (r) => ({ ...r, downloaded: true }));
   }
 
   /** It came in from outside: foreign until marked. */

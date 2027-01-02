@@ -106,6 +106,6 @@ export async function deleteEntry(target: HistoryTarget, entry: HistoryEntry): P
 export const deviceVersionBytes = getVersion;
 
 /** The account makes the new document itself, from the version, without it being downloaded and uploaded again. */
-export function restoreFromAccount(target: HistoryTarget, entry: HistoryEntry, name: string): Promise<CloudDocument> {
-  return restoreCloudVersion(target.cloudId!, entry.version, name);
+export function restoreFromAccount(target: HistoryTarget, entry: HistoryEntry, name: string, outside: boolean): Promise<CloudDocument> {
+  return restoreCloudVersion(target.cloudId!, entry.version, name, outside);
 }

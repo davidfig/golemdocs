@@ -197,6 +197,8 @@ export interface OpenDocument {
   room: RoomState | null;
   /** A multiplayer room has been asked for (at open, or once the document was first uploaded). */
   roomRequested: boolean;
+  /** It never has a room, though one counts as asked for (a web page, a film): nothing waits to hear from it. */
+  roomless?: boolean;
   /** What the person chose to ignore in it (Ignore All, Ignore Rule): kept with it, see `ignoredKeys`. */
   ignored: Ignored;
   /**

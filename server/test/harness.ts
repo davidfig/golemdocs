@@ -10,10 +10,16 @@ export const ORIGIN = 'https://app.example.com';
 export const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const realFetch = globalThis.fetch;
 
+/** D1 takes at most 100 bound values in a statement, which SQLite here would not mind. */
+function bound(params: any[]): any[] {
+  if (params.length > 100) throw new Error('too many SQL variables');
+  return params;
+}
+
 function fakeDirectory(): { db: DatabaseSync; binding: any } {
   const db = new DatabaseSync(':memory:');
   for (const file of ['0001_users.sql', '0002_auth.sql', '0003_sharing.sql', '0004_feedback.sql', '0005_feedback_resolved.sql', '0006_subscriptions.sql', '0007_assistant_usage.sql', '0008_picture.sql', '0009_catalogue_cache.sql', '0010_doc_index.sql', '0011_owners_backfilled.sql', '0012_catalogue_version.sql', '0013_assistant_reserved_at.sql', '0014_share_view_token.sql', '0015_public_links.sql', '0016_live_checks.sql', '0017_folder_shares.sql', '0018_mcp.sql']) db.exec(readFileSync(new URL(`../migrations/directory/${file}`, import.meta.url), 'utf8'));
-  const statement = (sql: string, params: unknown[]): any => ({
+  const statement = (sql: string, given: unknown[], params = bound(given)): any => ({
     bind: (...values: unknown[]) => statement(sql, values),
     first: async () => (db.prepare(sql).get(...(params as any[])) as any) ?? null,
     run: async () => {
@@ -138,7 +144,7 @@ export function world(options: { local?: boolean; singleDatabase?: boolean; back
       if (body.batch) {
         db.exec('BEGIN');
         try {
-          const results = body.batch.map((q: { sql: string; params: unknown[] }) => ({ results: db.prepare(q.sql).all(...q.params) }));
+          const results = body.batch.map((q: { sql: string; params: unknown[] }) => ({ results: db.prepare(q.sql).all(...bound(q.params)) }));
           db.exec('COMMIT');
           return ok(results);
         } catch (error) {
@@ -146,7 +152,7 @@ export function world(options: { local?: boolean; singleDatabase?: boolean; back
           throw error;
         }
       }
-      return ok([{ results: db.prepare(body.sql).all(...body.params) }]);
+      return ok([{ results: db.prepare(body.sql).all(...bound(body.params)) }]);
     }
     throw new Error(`unexpected request to ${url}`);
   }) as typeof fetch;

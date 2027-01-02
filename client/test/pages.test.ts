@@ -215,6 +215,8 @@ test('a page from outside is told to the account once for its bytes, and only fo
   assert.equal(shouldReportOutside({ hash, role: 'owner', downloaded: true, byOther: true }, null), false, 'the account already says so');
   assert.equal(shouldReportOutside({ hash, role: 'editor', imported: true }, null), false, 'only the owner may say');
   assert.equal(shouldReportOutside({ hash, role: 'owner', downloaded: false }, null), false);
+  assert.equal(shouldReportOutside({ hash, role: 'owner', downloaded: true, mine: true }, null), false, 'marked as theirs on another device');
+  assert.equal(shouldReportOutside({ hash, role: 'owner', imported: true, mine: true }, 'sha256:old'), true, 'others came in here since: the mark was for what was there before');
 });
 
 test('trimming what this device remembers never drops a page that came from outside or had its download accepted', () => {
@@ -235,6 +237,19 @@ test('trimming what this device remembers never drops a page that came from outs
   for (let i = 0; i < 520; i++) memory.setView(`p${i}`, 'page');
   assert.equal(memory.imported('evil'), true);
   assert.equal(memory.view('p0'), null, 'the oldest plain record went');
+});
+
+test('a page that once came from outside is remembered as such after Mark as Mine, for its older versions', () => {
+  const store = new Map<string, string>();
+  const memory = new PageMemory({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v) });
+  assert.equal(memory.copyOutside('own', true), false);
+  memory.setImported('page');
+  assert.equal(memory.copyOutside('page', true), true);
+  memory.markOwn('page', 'h1', false);
+  assert.equal(memory.imported('page'), false);
+  assert.equal(memory.copyOutside('page', true), true);
+  for (let i = 0; i < 520; i++) memory.setView(`p${i}`, 'page');
+  assert.equal(memory.copyOutside('page', true), true, 'kept past the limit');
 });
 
 test("what a page read of an encrypted document is never kept for its viewers", () => {

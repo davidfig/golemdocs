@@ -1,10 +1,21 @@
 # What’s New in Golem Docs
 
-## 0.71.4 - Unreleased
+## 0.72.0 - Unreleased
+
+### Added
+
+- Claude can save files of other kinds in your documents, not only notes: Word, Excel, PowerPoint and PDF files, pictures, CSV files, web pages and more, up to 384 KB each. It can also replace one, and the version before is kept in File › Version History. A web page it saves can’t read your documents until you choose Mark as Mine or allow it.
 
 ### Changed
 
 - Find works in a PDF someone shared with you by link, and ⌘P or Ctrl P prints the shared document instead of the web page around it.
+
+### Fixed
+
+- A web page (HTML) that someone else changed stays marked as not yours after you restore it from the trash, bring back an older version of it, or get a “(conflicted copy)” of it. It used to count as your own, so it could read your documents.
+- File › Version History is there for web pages (HTML) shown as pages, and for sound and video. It was missing from the menu. An older version of a page that came from elsewhere can’t read your documents until you choose Mark as Mine.
+- A web page that was replaced since you last opened it, or while it’s open, shows as it is now within a moment. The old one could stay for about 20 seconds, or until you opened the page again.
+- If someone else replaces a web page while you have it open, the new page no longer keeps the access yours had. Mark as Mine now counts only for the page you were looking at, not for one that replaced it since.
 
 ## 0.71.3 - 2027-01-01
 

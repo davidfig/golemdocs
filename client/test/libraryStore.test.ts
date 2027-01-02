@@ -184,3 +184,34 @@ test('a recent listing does for whoever needs one: the one under way, or one ask
   assert.equal(listings, 3);
   assert.deepEqual(library.cloud.map((d) => d.id), ['c3']);
 });
+
+test('a copy from the account says when its bytes aren’t known to be the person’s own, through edits, until the list has said', async () => {
+  const { copyBytes, noteOwn } = await import('../src/pages/ownBytes.ts');
+  const from = { name: 'page.html', owner: 'u1', cloudId: 'unsure1' };
+  const first = await local.saveFromCloud({ ...from, bytes: new ArrayBuffer(1), cloudUpdatedAt: 1 });
+  assert.equal(first.unsure, true);
+  const edited = await local.saveSaved({ id: first.id, name: 'page.html', bytes: new ArrayBuffer(2) });
+  assert.equal(edited.unsure, true);
+  // Said of a version that isn't here any more: it counts for nothing.
+  await local.setSavedUnsure({ ...first, cloudUpdatedAt: 0 }, false);
+  assert.equal((await local.getSavedInfo(first.id))?.unsure, true);
+  await local.setSavedUnsure(first, false);
+  assert.equal((await local.getSavedInfo(first.id))?.unsure, undefined);
+  await local.saveFromCloud({ ...from, id: first.id, bytes: new ArrayBuffer(3), cloudUpdatedAt: 2 });
+  assert.equal((await local.getSavedInfo(first.id))?.unsure, true);
+  const own = new ArrayBuffer(4);
+  noteOwn(own);
+  await local.saveFromCloud({ ...from, id: first.id, bytes: copyBytes(own), cloudUpdatedAt: 3 });
+  assert.equal((await local.getSavedInfo(first.id))?.unsure, undefined, 'the account said these are');
+});
+
+test('a save the account took as only the person’s own settles whose the copy is, unless another version came meanwhile', async () => {
+  const copy = await local.saveFromCloud({ name: 'page.html', owner: 'u1', cloudId: 'unsure2', bytes: new ArrayBuffer(1), cloudUpdatedAt: 1 });
+  const unsure = async () => (await local.getSavedInfo(copy.id))?.unsure;
+  await local.markSynced(copy.id, { cloudId: 'unsure2', syncedAt: copy.updatedAt, cloudUpdatedAt: 1 });
+  assert.equal(await unsure(), true, 'the account didn’t say so');
+  await local.markSynced(copy.id, { cloudId: 'unsure2', syncedAt: copy.updatedAt, cloudUpdatedAt: 1, own: { from: 0 } });
+  assert.equal(await unsure(), true, 'said of another version');
+  await local.markSynced(copy.id, { cloudId: 'unsure2', syncedAt: copy.updatedAt, cloudUpdatedAt: 2, own: { from: 1 } });
+  assert.equal(await unsure(), undefined);
+});

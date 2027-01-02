@@ -69,9 +69,12 @@ export interface PageHost {
   /**
    * Tells the account whether a page the person owns came from outside (true: this device saw it imported or downloaded) or is
    * theirs (false: Mark as Mine), so their other devices treat it the same. Resolves true once the account has it; false when the
-   * page isn't the account's (or isn't theirs), or it couldn't be told.
+   * page isn't the account's (or isn't theirs), it couldn't be told, or (marking it theirs) the account has other bytes than these
+   * (`hash`, their fingerprint) by now.
    */
-  setOutside(key: string, outside: boolean): Promise<boolean>;
+  setOutside(key: string, outside: boolean, hash: string): Promise<boolean>;
+  /** What the account says now of where a page's bytes came from, asked after they were read: whoever changed them may not be who it was before. Null for a page it doesn't have. `downloaded`: of its file in the vault now. */
+  origin(key: string, stored: Uint8Array): Promise<Pick<PageOrigin, 'role' | 'byOther' | 'mine' | 'downloaded'> | null>;
   /** Goes up each time a document is newly encrypted. */
   turn(): number;
   /**
@@ -119,9 +122,16 @@ export class PageController {
   /** Allowed for this session only (by key or name, for the bytes it was allowed for): folders a foreign page may read, and pages marked as own. */
   private readonly once = new SessionGrants();
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private reopenTimer: ReturnType<typeof setTimeout> | null = null;
   private keepTimer: ReturnType<typeof setTimeout> | null = null;
   /** Bumped by every show, so a slow one that finishes after another started is dropped. */
   private ticket = 0;
+  /** A page marked as the person's own that the account couldn't be told of yet (its copy not there, say): told once it is. */
+  private unsaid: { key: string; hash: string } | null = null;
+  /** What the page's copy here holds by now, newer than what is shown: what a save keeps until it is shown. */
+  private coming: Uint8Array | null = null;
+  /** Where a page came from, as told late (`settle`). */
+  private told: { key: string; hash: string; origin: Pick<PageOrigin, 'role' | 'byOther' | 'mine'> } | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -144,7 +154,7 @@ export class PageController {
 
   /** The stored bytes of the page shown (what a save keeps: page view never changes them). */
   get stored(): Uint8Array | null {
-    return this.shown?.stored ?? null;
+    return this.shown ? (this.coming ?? this.shown.stored) : null;
   }
 
   /** What the automation API reports. */
@@ -162,6 +172,10 @@ export class PageController {
     const id = spec.key ?? spec.name;
     const onceMarked = this.once.marked(id);
     const marked = onceMarked === hash ? onceMarked : spec.key ? this.memory.marked(spec.key) : null;
+    // (Told while this was on its way.)
+    const told = this.told?.key === spec.key && this.told?.hash === hash ? this.told.origin : null;
+    this.told = null;
+    if (told) spec = { ...spec, origin: { ...spec.origin, ...told } };
     const origin = { ...spec.origin, acceptedDownload: spec.key ? this.memory.acceptedDownload(spec.key) : false };
     const trust = trustOf({ ...origin, hash, markedHash: marked });
     const asks = pageAsks(html);
@@ -187,11 +201,13 @@ export class PageController {
       },
       { path: spec.path, name: spec.name, trust },
     );
+    if (this.shown?.key !== spec.key) this.coming = null;
     this.shown = { ...spec, hash, html, trust, asks, reads, scripts: policy.scripts, requests, embeds, read, answers: new Map(), turn };
     const filled = fillEmbeds(inlined.html, embeds);
     const csp = pageCsp(policy);
     const scroll = keepScroll ? Math.round(this.view.scrollY) : 0;
     const compose = (token: string): string => composePage(filled, csp, policy.scripts ? { path: spec.path, trust, scroll, token } : null);
+    if (spec.key && isDownloaded(origin)) this.memory.setDownloaded(spec.key);
     if (spec.key) this.reportOutside(spec.key, { ...origin, hash });
     this.view.show({ name: spec.name, compose, trust, scripts: policy.scripts, forms: policy.forms, asks: asks.reads, allowed: trust === 'foreign' && reads !== null }, keepScroll);
     this.scheduleKeep();
@@ -200,10 +216,18 @@ export class PageController {
   close(): void {
     this.ticket++;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    if (this.reopenTimer) clearTimeout(this.reopenTimer);
     if (this.keepTimer) clearTimeout(this.keepTimer);
-    this.refreshTimer = this.keepTimer = null;
-    this.shown = null;
+    this.refreshTimer = this.reopenTimer = this.keepTimer = null;
+    this.shown = this.coming = null;
     this.view.close();
+  }
+
+  /** The copy here of the page shown has these bytes now: shown in a moment, and kept by a save meanwhile (a rename). */
+  replaced(key: string, stored: Uint8Array): void {
+    if (this.shown?.key !== key) return;
+    this.coming = stored;
+    this.saved(key);
   }
 
   /** A document was saved here or synced: the page shows it again if it is the page, or refreshes what it shows of it. */
@@ -211,8 +235,8 @@ export class PageController {
     const s = this.shown;
     if (!s) return;
     if (key === s.key) {
-      if (this.refreshTimer) clearTimeout(this.refreshTimer);
-      this.refreshTimer = setTimeout(() => void this.reopen(), 300);
+      if (this.reopenTimer) clearTimeout(this.reopenTimer);
+      this.reopenTimer = setTimeout(() => void this.reopen().catch((e: unknown) => console.error(e)), 300);
       return;
     }
     const path = this.host.documents().find((d) => d.key === key)?.path;
@@ -227,9 +251,13 @@ export class PageController {
     if (!s || s.key === key) return;
     if (s.key) this.memory.moved(s.key, key);
     else if (s.origin.imported) this.memory.setImported(key);
-    if (this.once.marked(s.name) === s.hash) this.memory.markOwn(key, s.hash, isDownloaded(s.origin));
+    if (this.once.marked(s.name) === s.hash) {
+      this.memory.markOwn(key, s.hash, isDownloaded(s.origin));
+      s.origin = { ...s.origin, imported: false };
+    }
     const reads = this.once.reads(s.name, s.hash);
     if (reads) this.once.allowReads(key, s.hash, reads);
+    if (isDownloaded(s.origin)) this.memory.setDownloaded(key);
     s.key = key;
   }
 
@@ -237,7 +265,7 @@ export class PageController {
   private reportOutside(key: string, origin: Omit<PageOrigin, 'markedHash'>): void {
     if (!shouldReportOutside(origin, this.memory.reported(key))) return;
     void this.host
-      .setOutside(key, true)
+      .setOutside(key, true, origin.hash)
       .then((sent) => {
         if (sent) this.memory.setReported(key, origin.hash);
       })
@@ -320,13 +348,47 @@ export class PageController {
     });
   }
 
+  /** Where the page came from was told after it was shown, or is being shown (`hash`, its bytes): it is shown again if that changes whose it is. */
+  settle(key: string, hash: string, origin: Pick<PageOrigin, 'role' | 'byOther' | 'mine'>): void {
+    this.told = { key, hash, origin };
+    const s = this.shown;
+    if (s?.key !== key || s.hash !== hash) return;
+    const trust = trustOf({ ...s.origin, ...origin, acceptedDownload: this.memory.acceptedDownload(key), hash, markedHash: this.memory.marked(key) });
+    if (trust === s.trust) s.origin = { ...s.origin, ...origin };
+    else void this.open({ key, name: s.name, path: s.path, stored: s.stored, origin: { ...s.origin, ...origin } }, true);
+  }
+
   private async reopen(): Promise<void> {
     const s = this.shown;
     if (!s?.key) return;
-    const stored = await this.host.read(s.key);
+    const key = s.key;
+    const stored = this.coming ?? (await this.host.read(key));
+    if (!stored) return;
+    if (await this.reopenAs(s, key, stored)) {
+      if (this.coming === stored) this.coming = null;
+      if (!this.coming) return;
+    }
+    // Shown again, or given another version, meanwhile: what the page has by now is looked at anew.
+    if (this.shown?.key === key) this.saved(key);
+  }
+
+  /** Shows `stored` in place of `s`; false when something else took its place first. */
+  private async reopenAs(s: Shown, key: string, stored: Uint8Array): Promise<boolean> {
+    const hash = await fingerprint(stored);
+    if (this.shown !== s) return false;
     // The same bytes (its own save, or the account's copy of it): nothing to show again, and its scripts keep their state.
-    if (!stored || this.shown !== s || (await fingerprint(stored)) === s.hash || this.shown !== s) return;
-    await this.open({ key: s.key, name: s.name, path: s.path, stored, origin: s.origin }, true);
+    // (One opened from the computer, or marked, may be in the account only now.)
+    if (hash === s.hash) {
+      if (this.unsaid?.key === key && this.unsaid.hash === s.hash) this.sayMine();
+      else this.reportOutside(key, { ...s.origin, acceptedDownload: this.memory.acceptedDownload(key), hash: s.hash });
+      return true;
+    }
+    // (One shared with the person never is their own.)
+    const shared = s.origin.role !== undefined && s.origin.role !== 'owner';
+    const origin = shared ? s.origin : { ...s.origin, ...(await this.host.origin(key, stored)) };
+    if (this.shown !== s) return false;
+    await this.open({ key, name: s.name, path: s.path, stored, origin }, true);
+    return this.shown?.stored === stored;
   }
 
   /** What it shows may hold a document encrypted since: it is shown again, from the start, and kept as it is then for the people it is shared with. */
@@ -384,12 +446,26 @@ export class PageController {
     const s = this.shown;
     if (!s || s.trust === 'own') return;
     if (!(await this.host.confirmMine(s.name, s.asks))) return;
+    // Another version came while they were asked: that one is on screen, and they haven't said it is theirs.
+    if (this.shown?.key !== s.key || this.shown.hash !== s.hash) return;
     if (s.key) {
       // Theirs on this device (for these bytes, and its file's download mark accepted), and in the account, for their others.
       this.memory.markOwn(s.key, s.hash, isDownloaded(s.origin));
-      void this.host.setOutside(s.key, false).catch(() => false);
+      this.unsaid = { key: s.key, hash: s.hash };
+      this.sayMine();
     } else this.once.markMine(s.name, s.hash);
     await this.open({ key: s.key, name: s.name, path: s.path, stored: s.stored, origin: s.key ? { ...s.origin, imported: false } : s.origin }, true);
+  }
+
+  private sayMine(): void {
+    const mark = this.unsaid;
+    if (!mark) return;
+    void this.host
+      .setOutside(mark.key, false, mark.hash)
+      .then((told) => {
+        if (told && this.unsaid === mark) this.unsaid = null;
+      })
+      .catch(() => undefined);
   }
 
   private async allowReads(): Promise<void> {

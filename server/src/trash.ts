@@ -49,7 +49,7 @@ export const describeTrashed = (row: TrashRow) => ({
 
 /** Moves catalogue rows to the trash: the statements to run in the same transaction as their deletion. */
 export function trashStatements(ids: readonly string[], now: number): { sql: string; params: unknown[] }[] {
-  return perChunk(ids, (marks) => `INSERT OR REPLACE INTO trash (id, name, size, r2_key, created_at, updated_at, thumb_at, folder_id, deleted_at, encrypted, wrapped_key) SELECT id, name, size, r2_key, created_at, updated_at, thumb_at, folder_id, ?, encrypted, wrapped_key FROM documents WHERE id IN (${marks})`, [now]);
+  return perChunk(ids, (marks) => `INSERT OR REPLACE INTO trash (id, name, size, r2_key, created_at, updated_at, thumb_at, folder_id, deleted_at, encrypted, wrapped_key, outside) SELECT id, name, size, r2_key, created_at, updated_at, thumb_at, folder_id, ?, encrypted, wrapped_key, CASE WHEN outside IS NULL AND (created_by IS NOT NULL OR saved_by IS NOT NULL) THEN 1 ELSE outside END FROM documents WHERE id IN (${marks})`, [now]);
 }
 
 /**
@@ -59,7 +59,7 @@ export function trashStatements(ids: readonly string[], now: number): { sql: str
 export async function untrash(db: UserDb, id: string, folderId: string | null): Promise<boolean> {
   await db.runAll([
     {
-      sql: `INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, thumb_at, folder_id, encrypted, wrapped_key) SELECT id, name, size, r2_key, created_at, updated_at, thumb_at, ?, COALESCE(encrypted, 0), wrapped_key FROM trash WHERE id = ? AND deleted_at <> ${PURGING}`,
+      sql: `INSERT INTO documents (id, name, size, r2_key, created_at, updated_at, thumb_at, folder_id, encrypted, wrapped_key, outside) SELECT id, name, size, r2_key, created_at, updated_at, thumb_at, ?, COALESCE(encrypted, 0), wrapped_key, outside FROM trash WHERE id = ? AND deleted_at <> ${PURGING}`,
       params: [folderId, id],
     },
     { sql: `DELETE FROM trash WHERE id = ? AND deleted_at <> ${PURGING}`, params: [id] },

@@ -39,6 +39,10 @@ export interface VaultHooks {
   settled(): Promise<void>;
   /** A sync changed documents (in this browser or the account): the page's list of them is out of date, and so is an editor showing one of `touched` (their ids on that side). */
   changed(touched: string[]): void;
+  /** As `VaultHost.outside`. */
+  outside?(path: string, id?: string): Promise<boolean>;
+  /** Signed out, a document here was made or changed from a file that came from outside. */
+  cameIn?(localId: string): void;
   /** Documents a sync deleted and made again with the same bytes (`SyncReport.replaced`): the new one is as read as the old one was. */
   replaced?(pairs: NonNullable<SyncReport['replaced']>): void;
   /** Files that changed while their documents did, whose text is in a conflicted copy now (`SyncReport.conflicts`). */
@@ -526,7 +530,7 @@ export class VaultService {
       const account = this.account(); // signing out can happen while waiting
       const gone = () => !current();
       const seen = watched(this.bridge.fixed ? tellingPlaceholders(this.bridge) : this.bridge);
-      const real = realHost(root, seen.disk, this.codec, account, () => this.hooks.openLocalIds?.() ?? []);
+      const real = realHost(root, seen.disk, this.codec, account, () => this.hooks.openLocalIds?.() ?? [], this.hooks);
       // Copies of folders shared with this account are kept apart (vaultShared.ts): the vault's own sync never sees them.
       const memoryFor: MemoryFor = (name) => vaultMemory(`${root}\n${name}`);
       const copies = account ? await sharedRoot(memoryFor).catch(() => null) : null;
@@ -545,7 +549,7 @@ export class VaultService {
       let shared: SharedSyncReport | null = null;
       if (account && !report.wrongAccount && !report.blocked) {
         try {
-          shared = await syncShared({ disk: abandonable(seen.disk, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders, watch: { run: this.run, settle: options.settle, open: report.watch?.open, unclean: report.watch?.unclean, deleted: report.watch?.deleted, createIn: real.cloud.createIn, heldElsewhere: report.watch?.held, answers, putOff }, progress: (p) => current() && this.progress(p) });
+          shared = await syncShared({ disk: abandonable(seen.disk, gone), memory: memoryFor, api: sharedApi(), codec: this.codec, hash: host.hash, account, outside: real.outside, wanted: keepsCopy, excluded: excludedFolders, setExcluded: setExcludedFolders, watch: { run: this.run, settle: options.settle, open: report.watch?.open, unclean: report.watch?.unclean, deleted: report.watch?.deleted, createIn: real.cloud.createIn, heldElsewhere: report.watch?.held, answers, putOff }, progress: (p) => current() && this.progress(p) });
           for (const { label, report: copy } of shared.copies) {
             report.conflicts.push(...copy.conflicts);
             if (copy.held) {

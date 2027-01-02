@@ -83,6 +83,7 @@ So a page is either **own** or **foreign**, decided by where its bytes came from
     the owner's own saves leave it as it is. The owner's listing then says `byOther: true` (older rows, from before `outside`,
     fall back to `created_by` and `saved_by`), so an editor changing the person's page makes it foreign on every device until
     the person marks it own again;
+  - saved by the connector for AI apps, as a new page or over one that was there ([mcp-server.md](mcp-server.md#files-of-other-kinds));
   - opened or imported from outside the vault (File › Open, a drop, an upload, an email attachment);
   - written into the vault folder with the operating system's download mark (macOS's `com.apple.quarantine`, Windows'
     `Zone.Identifier`), which browsers and mail apps put on what they save. The desktop shell reads it
@@ -92,16 +93,43 @@ So a page is either **own** or **foreign**, decided by where its bytes came from
 What one device sees, the account learns: when the app finds that a page the person owns came from outside (imported on this
 device, or with the download mark; never for an old shell's "can't tell"), it says so once for those bytes,
 `PUT /api/documents/:id/outside {outside: true}` (owner only; `PageMemory` remembers which bytes it reported), so the page is
-foreign on the person's other devices too.
+foreign on the person's other devices too. Page view needn't have shown it: when the vault's sync sends
+a downloaded page, the save itself says so (`VaultHost.outside`, `?outside=1`), so no other device finds those bytes without it. (Not yet said for one
+put in the vault signed out: the account hears of it once this computer shows it after signing in.)
 
 **Mark as Mine** (in page view's bar) makes a foreign page own, after showing what it asks for. On this device it keeps the
 mark for these bytes (their SHA-256, `fingerprint` in `trust.ts`; a mark kept by an earlier app with another fingerprint no
 longer matches, so the page asks again), forgets that the page came from outside, and, if its file had the download mark,
 remembers that the person accepted it (`acceptedDownload`), so the mark on the file no longer counts once they edit the page.
-In the account it says `{outside: false}`, so their other devices treat it as theirs. A change by another account makes it
-foreign again. A page not yet kept (opened from the computer) is marked for this session only (`SessionGrants`), for its
+In the account it says `{outside: false, hash}`, with the fingerprint of the bytes the person was shown (of their sealed file,
+for an encrypted page: `tellOutside`), once the account has the page if it doesn't yet, so their other devices
+treat it as theirs; if the account has others by then (or an older app names none), it is refused (409) and only this device's
+mark holds. A change by another account makes it foreign again. What `outside` says goes along to the trash and back
+(`trash.outside`), and a version restored as a new document is foreign if the document ever had bytes from outside, whatever was
+said of it later, since who saved a version isn't kept. The account isn't always told (a page opened
+from the computer and not shown since, an encrypted one), so the app says what this device remembers of it (`PageMemory.copyOutside`, `?outside=1`
+on the restore), and a version kept in this browser follows the same rule, signed out too. When the page shown changes, where it came from is asked again
+(`PageHost.origin`, from the account), never carried over from the bytes before. A page has no room to hear of a save
+made elsewhere from: the account's list tells of it (`followPage` in `main.ts`), and the page is shown again if its bytes are others.
+
+**Not knowing is not own.** Opening a page asks the account's list again (`pageOriginOf` in `main.ts`) and waits at most 2.5 seconds;
+an answer that comes later is used too (`PageController.settle` shows the page again if it changes whose it is). Until then, what was
+last heard counts only if it is of the version shown (`listedOrigin`), and not for a copy whose bytes came without word that they are only
+the person's own (`SavedInfo.unsure`), as the list may be too old to know: that page is foreign. The word is `x-document-origin`, sent with
+a download (or the answer to a save) and kept with the very buffer (`pages/ownBytes.ts`), so the copy's record is written with it in one
+transaction. It stays through edits and restarts until the list, Mark as Mine or the
+account's answer to a save has said. Every write of a document's file in the account keeps it in the
+file's own metadata (`originOf`, `server/src/fileStore.ts`): a new one has to. Files from before that have none, so they wait for the list.
+
+**Copies** made in the app (a conflicted copy, an older version opened as a new document, a document sent again after it was
+deleted elsewhere) say what they are a copy of (`SavedInfo.copyOf`, `?of=` on the upload): the account marks one as from outside
+unless it has the original and nothing from outside was ever put in that (`copyFromOutside`). Code that makes a new document from
+another's bytes has to do the same. A save from outside is marked before its bytes go in, by the save itself (`documents.ts`, `room.ts`).
+The vault's sync does the same for a document it makes again from the file of one deleted in the account (`of`, `vaultPlan.ts`).
+
+A page not yet kept (opened from the computer) is marked for this session only (`SessionGrants`), for its
 bytes: another file of the same name is not trusted by it. "Allow Once" reads work the same way. This device never forgets a
-page that came from outside, or one whose download it accepted, when it trims what it remembers (`trimRecords`).
+page that came from outside, was downloaded or was marked as theirs, when it trims what it remembers (`trimRecords`).
 
 ### Reading plus a way out
 

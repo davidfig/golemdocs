@@ -28,6 +28,20 @@ test('a pattern gives the path of a day, by the device’s own date', () => {
   assert.equal(at('COMMUTE ADD', 'YYYY-MM-DD.md'), 'COMMUTE ADD/2026-12-29.md');
 });
 
+test('MMM is the month’s short English name, whatever the language, and counts as the month', () => {
+  assert.equal(at('Diary/YYYY/MMM', 'YYYY-MM-DD.md'), 'Diary/2026/Dec/2026-12-29.md');
+  assert.equal(at('Diary/YYYY/MM-MMM', 'YYYY-MM-DD.md', new Date(2027, 0, 1)), 'Diary/2027/01-Jan/2027-01-01.md');
+  assert.equal(at('Diary/YYYY/MMM', 'DD.md'), 'Diary/2026/Dec/29.md');
+  assert.equal(at('Diary', 'DD MMM YYYY.md'), 'Diary/29 Dec 2026.md');
+  assert.equal(at('Diary', 'YYYYMMMDD'), 'Diary/2026Dec29.md');
+  assert.equal(at('Diary', 'YYYY.DD.MMM'), 'Diary/2026.29.Dec.md', 'a part at the end is no extension');
+  assert.equal(at('Diary/YYYYMMM', 'DD'), 'Diary/2026Dec/29.md');
+  assert.equal(at('SUMMMER', 'YYYY-MM-DD.md'), 'SUMMMER/2026-12-29.md', 'inside a word it is none');
+  const months = Array.from({ length: 12 }, (_, month) => at('Diary', 'YYYY-MMM-DD.md', new Date(2026, month, 5)).slice(11, 14));
+  assert.deepEqual(months, ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']);
+  assert.equal(at('Diary', 'YYYY-MMM.md'), 'file: parts');
+});
+
 test('a pattern that could not give each day its own file is refused, and says why', () => {
   assert.equal(at('', 'YYYY-MM-DD.md'), 'folder: folderEmpty');
   assert.equal(at(' / ', 'YYYY-MM-DD.md'), 'folder: folderEmpty');
@@ -47,9 +61,12 @@ test('a pattern that could not give each day its own file is refused, and says w
 
 test('a part there twice, or one that isn’t a part, is refused by name', () => {
   const wrong = (folder: string, file: string) => diaryPath({ folder, file }, DAY);
-  assert.deepEqual(wrong('Diary', 'YYYY-MM-MMMM-DD.md'), { problem: 'repeated', field: 'file', text: 'MM' });
+  assert.deepEqual(wrong('Diary', 'YYYY-MM-MMMM-DD.md'), { problem: 'repeated', field: 'file', text: 'MMMM' });
+  assert.deepEqual(wrong('Diary', 'YYYYMMMMDD.md'), { problem: 'repeated', field: 'file', text: 'MMMM' });
+  assert.deepEqual(wrong('Diary', 'MMYYYYMMMMDD.md'), { problem: 'repeated', field: 'file', text: 'MMMM' });
+  assert.deepEqual(wrong('Diary/MMMMM', 'YYYY-MM-DD.md'), { problem: 'repeated', field: 'folder', text: 'MMMMM' });
   assert.deepEqual(wrong('Diary/YYYYYYYY', 'YYYY-MM-DD.md'), { problem: 'repeated', field: 'folder', text: 'YYYY' });
-  assert.deepEqual(wrong('Diary/YYYY MMM', 'YYYY-MM-DD.md'), { problem: 'repeated', field: 'folder', text: 'MMM' });
+  assert.deepEqual(wrong('Diary/MMM MMM', 'YYYY-MM-DD.md'), { problem: 'repeated', field: 'folder', text: 'MMM' });
   assert.deepEqual(wrong('Diary/YY', 'YYYY-MM-DD.md'), { problem: 'repeated', field: 'folder', text: 'YY' });
   // The same part in a folder and in the name is as intended.
   assert.equal(at('YYYY/YYYY-MM', 'YYYY-MM-DD.md'), '2026/2026-12/2026-12-29.md');

@@ -2,6 +2,10 @@
 
 ## 0.71.4 - Unreleased
 
+### Added
+
+- The diary’s folder and file name can have the month’s short name: MMM gives Jan, Feb and so on, in English on every device. Diary/YYYY/MMM puts each month’s entries in a folder of their own, and MM-MMM (01-Jan) keeps those folders in order. Change it in Tools › Options.
+
 ### Changed
 
 - Find works in a PDF someone shared with you by link, and ⌘P or Ctrl P prints the shared document instead of the web page around it.

@@ -139,7 +139,7 @@ async function encryptTheirs(cloudId: string, key: string, name: string): Promis
  * meanwhile, as it can be in another pane or tab: converting takes the account seconds, and what was typed since is only there.
  */
 const store = (input: Parameters<typeof saveSavedOver>[0], seen: SavedInfo, cloudId: string | undefined, cloudUpdatedAt: number | undefined): Promise<SavedInfo | null> =>
-  cloudId ? saveFromCloudOver({ ...input, cloudId, ...(cloudUpdatedAt !== undefined && { cloudUpdatedAt }) }, seen) : saveSavedOver(input, seen);
+  cloudId ? saveFromCloudOver({ ...input, unsure: !!seen.unsure, cloudId, ...(cloudUpdatedAt !== undefined && { cloudUpdatedAt }) }, seen) : saveSavedOver(input, seen);
 
 /** What was changed here while the account's document was converted is based on what was converted: it goes in over that, not beside it as a conflicted copy. */
 async function basedOnConverted(seen: SavedInfo, key: string | undefined, cloudId: string, cloudUpdatedAt: number | undefined): Promise<void> {

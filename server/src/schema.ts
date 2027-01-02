@@ -180,4 +180,6 @@ export const USER_MIGRATIONS: string[][] = [
        opened_at INTEGER NOT NULL
      )`,
   ],
+  // 19: what `outside` said of a document (14) when it went to the trash, so a page that isn't the person's own isn't after a restore either.
+  [`ALTER TABLE trash ADD COLUMN outside INTEGER`],
 ];

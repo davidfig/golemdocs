@@ -9,6 +9,7 @@ import { BATCH_MAX_BYTES, BATCH_MAX_DOCUMENTS, CloudError, MAX_DOCUMENT_BYTES, c
 import { CHUNK_ALGO } from './storage/chunker.ts';
 import type { Manifest } from './storage/chunker.ts';
 import { inTurn } from './moveTurns.ts';
+import { copyBytes } from './pages/ownBytes.ts';
 import { decryptSaved, deleteSearchIndexes, getSavedInfo, isTorn, listTrashedSaved, mayBeTorn, noteTrashed, convertLocalVersions, dropThumbnail, getChunks, getSaved, getSavedManifest, getSyncedBase, getThumbnail, keepVersion, listSaved, markSynced, noteEncrypted, openInfo, rebaseSaved, saveFromCloudIfNewer, saveFromCloudIfSent, saveFromCloudOver, saveSavedOver, sealedWhole, sealSaved, sealTorn, sealTrashed, setSavedFolder, type SavedInfo } from './storage/local.ts';
 import { isSealed, sealedKeyId, wrappedKeyId } from '@golemdocs/ops';
 import { ASIDE_MS, DamagedFile } from './encryption/cleaning.ts';
@@ -170,7 +171,9 @@ async function sendable(localId: string) {
   /** Something was taken out of what is sent: whatever else was made from the copy as it is (its thumbnail) may show it. */
   const cleaned = () => sent.bytes !== bytes;
   // An encrypted document goes with its key, sealed as it is kept here (docs/encrypted-folders.md).
-  const make = (name: string, folderId?: string) => (sent.manifest ? createChunked(name, sent.manifest, source, folderId, info.wrappedKey) : createDocument(name, sent.bytes!, folderId, info.wrappedKey));
+  // (A new one of a copy that has a document already is a conflicted copy of that, or that again after it was deleted.)
+  const of = info.cloudId ?? info.copyOf;
+  const make = (name: string, folderId?: string) => (sent.manifest ? createChunked(name, sent.manifest, source, folderId, info.wrappedKey, of) : createDocument(name, sent.bytes!, folderId, info.wrappedKey, of));
   // A new cloud document goes in the folder it is in here (or `folderId`, for a conflicted copy: see besideOriginal). If the account
   // doesn't have that folder (it was made while signed out and hasn't been sent yet), it goes at the top level instead.
   const create = async (name: string, folderId: string | null | undefined = info.folderId) => {
@@ -241,6 +244,8 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
   const overBlank = info.cloudBlank !== undefined && info.cloudBlank === info.cloudUpdatedAt;
   let doc: CloudDocument;
   let conflictCopy = false;
+  /** `doc` is the answer to a save of what is here, rather than from a list. */
+  let answered = true;
   /** Before a merge is kept, which leaves nothing to clean: the account's picture of the note goes, if it may show what is encrypted by now. */
   const unpictured = async (cloud: CloudDocument): Promise<void> => {
     await readable(true);
@@ -288,6 +293,7 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
       const cloud = (await listDocuments().catch(() => [])).find((d) => d.id === info.cloudId);
       if (cloud && (await sameAsCloud(info.cloudId, sent().bytes, sent().manifest, source))) {
         doc = cloud;
+        answered = false;
       } else if (cloud && cleaned() && (await sameAsCloud(info.cloudId, bytes, manifest, source))) {
         // It has this very copy, from before something in it was encrypted.
         doc = await saveDocument(info.cloudId, sent().bytes!, info.name, cloud.updatedAt, mine);
@@ -301,12 +307,14 @@ async function sendToCloud(localId: string, retry: boolean, host: MergeHost, mer
       throw error;
     }
   }
+  // The account took it as only the person's own: the copy here isn't in doubt any more (`SavedInfo.unsure`).
+  const own = answered && doc.role === 'owner' && !doc.byOther;
   if (cleaned()) {
     await dropThumbnail(localId, info.updatedAt);
     // (Failing, the copy isn't marked as sent: it is tried again.)
     if (doc.thumbAt != null) doc = (await blankThumbnail(doc.id)) ?? doc;
   }
-  await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, sentName: info.name, blank: !!info.blank, ...(manifest && { syncedHashes: sent().manifest?.chunks.map((c) => c.h) ?? [] }), ...(sent().bytes && { base: sent().bytes! }) });
+  await markSynced(localId, { cloudId: doc.id, syncedAt: info.updatedAt, cloudUpdatedAt: doc.updatedAt, name: conflictCopy ? doc.name : undefined, sentName: info.name, blank: !!info.blank, ...(own && { own: { from: info.cloudUpdatedAt } }), ...(manifest && { syncedHashes: sent().manifest?.chunks.map((c) => c.h) ?? [] }), ...(sent().bytes && { base: sent().bytes! }) });
   // Sent from this app: seen by the person, unless it was the AI's or a script's change, or what it was based on hadn't been seen (docs/unread.md).
   uploaded(doc, conflictCopy ? undefined : info.cloudUpdatedAt, mine);
   if (!conflictCopy) doc = await placedAsHere(localId, info.folderId, doc);
@@ -385,7 +393,7 @@ export async function uploadNewToCloud(localIds: readonly string[]): Promise<Map
     try {
       let results: Awaited<ReturnType<typeof createDocuments>>;
       try {
-        results = await createDocuments(sending.map(({ info, bytes }) => ({ name: info.name, bytes, folderId: info.folderId ?? null })));
+        results = await createDocuments(sending.map(({ info, bytes }) => ({ name: info.name, bytes, folderId: info.folderId ?? null, ...(info.copyOf && { of: info.copyOf }) })));
       } catch (error) {
         // Refused as a whole: these are left for the ordinary upload, which finds out why, and the
         // next batch is still sent. Unreachable, or signed out, nothing more would go either.
@@ -471,7 +479,7 @@ export function downloadOnce(cloud: { id: string; updatedAt?: number }, onProgre
   const have = comingNow(cloud);
   if (have) {
     if (onProgress) have.listeners.add(onProgress);
-    return have.bytes.then((bytes) => bytes.slice(0));
+    return have.bytes.then(copyBytes);
   }
   const listeners = new Set(onProgress ? [onProgress] : []);
   const heard = () => void (entry.heard = performance.now());
@@ -482,7 +490,7 @@ export function downloadOnce(cloud: { id: string; updatedAt?: number }, onProgre
     if (underWay.get(cloud.id) === entry) underWay.delete(cloud.id);
   };
   bytes.then(over, over);
-  return bytes.then((all) => all.slice(0));
+  return bytes.then(copyBytes);
 }
 
 /** The download of this version for an open: one under way (started ahead of it, say), one that has come already, or a new one. */
@@ -600,6 +608,11 @@ async function versionsStay(linked: SavedInfo | undefined): Promise<void> {
   if (now?.encrypted) await turnVersions(now.id, now.wrappedKey);
 }
 
+/** Downloads shown while their copy here is still being written (`early`), by document: until then the copy is of the version before. */
+const storing = new Map<string, Promise<SavedInfo>>();
+/** Once the copy here is of the version last opened; false if it could not be written. */
+export const copyStored = (cloudId: string): Promise<boolean> => storing.get(cloudId)?.then(() => true, () => false) ?? Promise.resolve(true);
+
 /** A document in the account, as `openFromCloud` takes it. */
 type CloudRef = { id: string; name: string; updatedAt?: number; wrappedKey?: string };
 
@@ -659,7 +672,7 @@ export async function openFromCloud(cloud: { id: string; name: string; updatedAt
     // (Of a copy that was encrypted, opened: see `turnedThere`.)
     const name = linked?.nameUnsent ? await openSealedName(linked.name).catch(() => cloudName) : cloudName;
     // The save gets its own bytes: opening hands the others to the worker, which empties them.
-    const stored = saveFromCloudIfNewer({ id, name: cloudName, bytes: bytes.slice(0), owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...turned }).then(async (saved) => {
+    const stored = saveFromCloudIfNewer({ id, name: cloudName, bytes: copyBytes(bytes), owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...turned }).then(async (saved) => {
       if (saved) {
         await versionsFollow(linked, saved);
         return saved;
@@ -674,12 +687,15 @@ export async function openFromCloud(cloud: { id: string; name: string; updatedAt
         const key = (over?.encrypted ? over : now?.encrypted ? now : undefined)?.wrappedKey;
         // What is only in that copy stays as a version: changes not sent, or another document. (Again if it is saved between the two.)
         if (over && (over.updatedAt > (over.cloudSyncedAt ?? 0) || over.cloudId !== cloud.id)) await keepVersion(id);
-        kept = await saveFromCloudOver({ id, name: cloudName, bytes: bytes.slice(0), owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...(key && { wrappedKey: key }) }, over);
+        kept = await saveFromCloudOver({ id, name: cloudName, bytes: copyBytes(bytes), owner, cloudId: cloud.id, cloudUpdatedAt: cloud.updatedAt, ...(key && { wrappedKey: key }) }, over);
       }
       await versionsStay(linked);
       return kept;
     });
     stored.catch(() => {});
+    storing.set(cloud.id, stored);
+    const over = () => void (storing.get(cloud.id) === stored && storing.delete(cloud.id));
+    stored.then(over, over);
     const updatedAt = Date.now();
     const info: SavedInfo = { id, name, size: bytes.byteLength, updatedAt, ...(owner !== undefined && { owner }), cloudId: cloud.id, cloudSyncedAt: updatedAt, ...(cloud.updatedAt !== undefined && { cloudUpdatedAt: cloud.updatedAt }) };
     return { info, bytes, usedBrowserCopy: false, stored };

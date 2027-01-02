@@ -311,6 +311,7 @@ test('a copy changed in the account since it was opened is saved as a conflicted
   assert.equal(calls[0]!.method, 'PUT', 'refused');
   assert.equal(calls.filter((c) => c.method === 'PUT' && c.url.startsWith('/api/documents/c1?')).length, 1, 'never sent over the account’s');
   assert.equal(calls.at(-1)!.method, 'POST', 'then saved alongside (these bytes can’t be merged)');
+  assert.equal(new URL(calls.at(-1)!.url, 'http://x').searchParams.get('of'), 'c1', 'and says what it is a copy of');
   assert.equal(copy.name, 'Doc (conflicted copy).docx');
   const info = (await local.getSaved(doc.id))!.info;
   assert.equal(info.cloudId, copy.id, 'this copy carries on as the conflicted one');
@@ -509,6 +510,28 @@ test('signed in without sync, the library is the browser\'s own documents plus w
   calls = [];
   assert.deepEqual((await loadLibrary(null, null)).shared, [], 'signed out sees nothing shared');
   assert.equal(calls.length, 0);
+});
+
+test('a copy made here says what it is a copy of when it is sent, alone or with others, and another account’s documents do too', async () => {
+  const one = await local.saveSaved({ name: 'Board (conflicted copy).html', bytes: bytes(1), copyOf: 'c9' });
+  await uploadToCloud(one.id);
+  assert.equal(new URL(calls.find((c) => c.method === 'POST')!.url, 'http://x').searchParams.get('of'), 'c9');
+  const plain = await local.saveSaved({ name: 'A.md', bytes: bytes(1) });
+  await uploadToCloud(plain.id);
+  assert.equal(new URL(calls.filter((c) => c.method === 'POST').at(-1)!.url, 'http://x').searchParams.has('of'), false);
+
+  const b = await local.saveFromCloud({ name: 'B.html', bytes: bytes(3), owner: 'first', cloudId: 'c7' });
+  await local.releaseToGuest('first', b.id);
+  await local.adoptGuestDocuments('second');
+  const sent: { of?: string }[] = [];
+  globalThis.fetch = (async (_input: unknown, init?: { body?: Uint8Array }) => {
+    const body = init!.body!;
+    const { documents } = JSON.parse(new TextDecoder().decode(body.slice(4, 4 + new DataView(body.buffer, body.byteOffset).getUint32(0))));
+    sent.push(...documents);
+    return new Response(JSON.stringify({ results: documents.map(() => ({ error: 'no' })) }), { status: 201 });
+  }) as typeof fetch;
+  await uploadNewToCloud([b.id]);
+  assert.deepEqual(sent.map((d) => d.of), ['c7']);
 });
 
 test('new documents are uploaded in one request, and one the server refused is left for the ordinary upload', async () => {

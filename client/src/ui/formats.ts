@@ -500,7 +500,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'toggleToolbars':
         return true;
       case 'dialog':
-        return action.name === 'properties' || APP_DIALOGS.has(action.name);
+        return action.name === 'properties' || action.name === 'versionHistory' || APP_DIALOGS.has(action.name);
     }
     return worksWithoutDocument(action);
   }
@@ -531,7 +531,7 @@ export function formatAllows(profile: FormatProfile, action: Action): boolean {
       case 'toggleToolbars':
         return true;
       case 'dialog':
-        return action.name === 'properties' || APP_DIALOGS.has(action.name);
+        return action.name === 'properties' || action.name === 'versionHistory' || APP_DIALOGS.has(action.name);
     }
     return worksWithoutDocument(action);
   }

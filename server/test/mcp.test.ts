@@ -15,7 +15,9 @@ import { findInManifest, parseLink, pathInVault, vaultMatches } from '../../clie
 import { mappedName } from '../../client/src/desktop/vaultMapped.ts';
 import { cloudPaths } from '../../client/src/desktop/vaultPlan.ts';
 import { smallText } from '../src/http.ts';
+import { userDb } from '../src/userDb.ts';
 import { inVault, links, vaultFiles } from '../src/mcp/links.ts';
+import { KINDS, MAX_FILE, sentBytes, unfitFile } from '../src/mcp/files.ts';
 import { appNote, openNote } from '../src/mcp/note.ts';
 import { mergeMarkdownWdoc, readWdoc, WDOC_VERSION, writeWdoc } from '../src/mcp/appFormats.js';
 import { pace } from '../src/mcp/search.ts';
@@ -288,8 +290,8 @@ test('the protocol: initialize, notifications, unknown things and rubbish', asyn
   assert.equal(hello.protocolVersion, '2025-06-18');
   assert.equal((await rpc(t, 'initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, '2025-11-25');
   const { tools } = (await rpc(t, 'tools/list')).result;
-  assert.deepEqual(tools.map((x: any) => x.name), ['search_documents', 'read_document', 'read_documents', 'find_text', 'find_documents', 'compare_versions', 'list_documents', 'edit_document', 'create_document', 'write_documents', 'create_folder', 'move_document', 'move_folder', 'delete_document']);
-  assert.deepEqual(tools.map((x: any) => x.annotations.readOnlyHint), [true, true, true, true, true, true, true, false, false, false, false, false, false, false]);
+  assert.deepEqual(tools.map((x: any) => x.name), ['search_documents', 'read_document', 'read_documents', 'find_text', 'find_documents', 'compare_versions', 'list_documents', 'edit_document', 'create_document', 'write_documents', 'save_file', 'create_folder', 'move_document', 'move_folder', 'delete_document']);
+  assert.deepEqual(tools.map((x: any) => x.annotations.readOnlyHint), [true, true, true, true, true, true, true, false, false, false, false, false, false, false, false]);
   assert.equal((await post(t, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
   assert.equal((await rpc(t, 'resources/list')).error.code, -32601);
   assert.equal((await rpc(t, 'tools/call', { name: 'delete_everything' })).error.code, -32602);
@@ -297,7 +299,7 @@ test('the protocol: initialize, notifications, unknown things and rubbish', asyn
   assert.equal((await post(t, '{nope')).status, 400);
   assert.equal((await post(t, [])).status, 400);
   assert.equal((await post(t, 'null')).status, 400);
-  assert.equal((await post(t, 'x'.repeat(600_000))).status, 413);
+  assert.equal((await post(t, 'x'.repeat(1_100_000))).status, 413);
   assert.equal((await w.call(null, 'GET', '/api/mcp', { headers: { authorization: `Bearer ${t}` } })).status, 405);
   for (const args of [null, 5, 'x', { query: 5 }, { query: 'x', limit: 'many' }, { query: 'the' }]) assert.ok((await rpc(t, 'tools/call', { name: 'search_documents', arguments: args })).result);
 });
@@ -2112,4 +2114,305 @@ test('what was asked for and not given is said', async () => {
   assert.ok(said.includes('at most 5 lines around each, and 200 at once'), said);
   assert.ok(!(await tool(t, 'find_text', { text: 'needle', context: 5, limit: 200 })).text.includes('at most'));
   for (const [path, why] of [['.x.md', 'dot'], ['a\u202eb.md', 'seen']]) assert.ok((await tool(t, 'create_document', { path, content: 'x' })).text.includes(why!), path);
+});
+
+// --- files that aren't notes
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+const base64 = (data: Uint8Array) => Buffer.from(data).toString('base64');
+const PAGE = '<!doctype html><script>golem.read("Diary.md")</script>';
+const rowOf = async (id: string): Promise<{ byOther?: boolean; mine?: boolean; updatedAt: number }> => (await (await w.call(OWNER, 'GET', '/api/documents')).json() as any[]).find((d) => d.id === id);
+/** What Mark as Mine sends for a page shown with these bytes. */
+const markMine = async (id: string, shown: string) => (await w.call(OWNER, 'PUT', `/api/documents/${id}/outside`, { body: JSON.stringify({ outside: false, hash: `sha256:${createHash('sha256').update(shown).digest('hex')}` }), type: 'application/json' })).status;
+const zip = (parts: Record<string, string>) => writeZip(Object.entries(parts).map(([name, text]) => ({ name, data: bytes(text) })));
+
+test('a file of another kind is saved exactly as it was sent, and found by its name', async () => {
+  const { access_token: t } = await connect();
+  await folder('Posters');
+  const made = await tool(t, 'save_file', { path: 'posters/Spring.png', base64: base64(PNG) });
+  assert.ok(!made.isError && made.text.includes('“Posters/Spring.png” (45 bytes)'), made.text);
+  assert.deepEqual(await fileOf(idIn(made.text)), PNG);
+  const table = await tool(t, 'save_file', { path: 'Costs.csv', text: 'a,b\n1,“é”\n' });
+  assert.equal(new TextDecoder().decode(await fileOf(idIn(table.text))), 'a,b\n1,“é”\n');
+  assert.ok((await tool(t, 'save_file', { path: 'posters/spring.PNG', base64: base64(PNG) })).text.includes('already there'));
+  assert.ok((await tool(t, 'save_file', { path: 'Nowhere/x.png', base64: base64(PNG) })).text.includes('no folder'));
+  const report = await (await WordDocument.create()).write();
+  const word = await tool(t, 'save_file', { path: 'Report.docx', base64: base64(report) });
+  assert.ok(!word.isError, word.text);
+  assert.deepEqual(await fileOf(idIn(word.text)), report);
+});
+
+test('a web page saved by the connector is not the person’s own until they say so, and never again once it is replaced', async () => {
+  const { access_token: t } = await connect();
+  await add('Note.md', 'x');
+  const made = await tool(t, 'save_file', { path: 'Dashboard.html', text: PAGE });
+  assert.ok(!made.isError && made.text.includes('Mark as Mine'), made.text);
+  const id = idIn(made.text);
+  assert.equal((await rowOf(id)).byOther, true);
+  assert.equal(await markMine(id, PAGE), 200);
+  assert.equal((await rowOf(id)).mine, true);
+  const { updatedAt } = await rowOf(id);
+  // Refused, so what the person said still holds.
+  assert.ok((await tool(t, 'save_file', { id, version: updatedAt - 1, text: PAGE })).isError);
+  assert.equal((await rowOf(id)).mine, true);
+  const replaced = await tool(t, 'save_file', { id, version: updatedAt, text: `${PAGE}<p>more</p>` });
+  assert.ok(!replaced.isError, replaced.text);
+  const after = await rowOf(id);
+  assert.equal(after.byOther, true);
+  assert.equal(after.mine, undefined);
+  // The person's own page, never touched by the connector before, too.
+  const page = await add('Mine.html', PAGE);
+  assert.equal((await rowOf(page.id)).byOther, undefined);
+  assert.ok(!(await tool(t, 'save_file', { id: page.id, version: page.updatedAt, text: `${PAGE} ` })).isError);
+  assert.equal((await rowOf(page.id)).byOther, true);
+  // A file that becomes a page by being renamed.
+  const text = await tool(t, 'save_file', { path: 'Page.log', text: PAGE });
+  assert.equal((await rowOf(idIn(text.text))).byOther, true);
+});
+
+test('a page is marked before its new bytes are there', async () => {
+  const { access_token: t } = await connect();
+  const page = await add('Mine.html', PAGE);
+  assert.equal(await markMine(page.id, PAGE), 200);
+  const { updatedAt } = await rowOf(page.id);
+  const put = w.env.FILES.put.bind(w.env.FILES);
+  let seen: boolean | undefined;
+  w.env.FILES.put = (async (key: string, ...rest: unknown[]) => {
+    if (!key.includes('history') && key.includes(page.id)) {
+      seen = (await rowOf(page.id)).byOther;
+      return null; // (someone else's save came first)
+    }
+    return (put as any)(key, ...rest);
+  }) as typeof w.env.FILES.put;
+  const refusedOne = await tool(t, 'save_file', { id: page.id, version: updatedAt, text: `${PAGE} ` });
+  w.env.FILES.put = put;
+  assert.ok(refusedOne.isError, refusedOne.text);
+  assert.equal(seen, true);
+});
+
+test('a replaced file keeps the version before, and only the version that was seen is replaced', async () => {
+  const { access_token: t } = await connect();
+  const { id, updatedAt } = await add('Costs.csv', 'a,b\n1,2\n');
+  const replaced = await tool(t, 'save_file', { id, version: updatedAt, text: 'a,b\n3,4\n' });
+  assert.ok(!replaced.isError, replaced.text);
+  const kept = await versions(id);
+  assert.equal(kept[0]!.name, BEFORE);
+  assert.equal(new TextDecoder().decode(await fileOf(id, kept[0]!.version)), 'a,b\n1,2\n');
+  assert.ok((await tool(t, 'save_file', { id, version: updatedAt, text: 'x' })).text.includes('changed since'));
+  assert.ok((await tool(t, 'save_file', { id, text: 'x' })).isError, 'no version');
+  assert.equal(new TextDecoder().decode(await fileOf(id)), 'a,b\n3,4\n');
+});
+
+test('no file where others can see it, over a note, an encrypted one or someone else’s, or that acts', async () => {
+  const { access_token: t } = await connect();
+  const shared = await folder('Shared');
+  await folder('Scripts');
+  assert.ok((await w.call(OWNER, 'PUT', `/api/folders/${shared}/shares`, { body: JSON.stringify({ email: ALICE, role: 'viewer' }), type: 'application/json' })).ok);
+  const open = await add('Open.csv', 'a', shared);
+  const note = await add('Note.md', 'text');
+  const secret = await add('Secret.csv', 'text');
+  await encrypt(secret.id);
+  const theirs = await add('Theirs.csv', 'text', undefined, ALICE);
+  for (const d of [open, note, secret, theirs]) assert.ok((await tool(t, 'save_file', { id: d.id, version: d.updatedAt, text: 'x' })).isError);
+  for (const path of ['Shared/x.csv', 'Scripts/x.csv', 'Note.txt', 'x.ts', 'x.js', 'x.sh', 'x.docm', 'x.eml', 'x.exe', 'x', '', '.x.csv', 'package.json', 'settings.json', 'CLAUDE.html', 'a\\b.csv', 'x.zip', '/Scripts/x.csv', '//scripts/x.csv', 'Scripts /x.csv', 'composer.json', 'pom.xml'])
+    assert.ok((await tool(t, 'save_file', { path, text: 'x' })).isError, path);
+  for (const args of [{ path: 'x.csv' }, { path: 'x.csv', text: 'x', base64: 'eA==' }, { text: 'x' }, { path: 'x.csv', id: note.id, text: 'x' }, { path: 'x.png', base64: '%%%' }]) assert.ok((await tool(t, 'save_file', args)).isError);
+  assert.equal((await rowOf(note.id)).updatedAt, note.updatedAt);
+});
+
+test('what a file holds has to be what its name says, whole, and without live blocks or macros', async () => {
+  const fits = async (name: string, data: Uint8Array | string) => unfitFile(name, typeof data === 'string' ? bytes(data) : data);
+  assert.equal(await fits('a.png', PNG), null);
+  assert.ok(await fits('a.png', PNG.subarray(0, 30)), 'cut short');
+  assert.ok(await fits('a.pdf', PNG));
+  assert.ok(await fits('a.pdf', '%PDF-1.7\n1 0 obj'), 'cut short');
+  assert.equal(await fits('a.pdf', '%PDF-1.7\n1 0 obj\n%%EOF\n'), null);
+  assert.ok(await fits('a.pdf', '%PDF-1.7\n1 0 obj <</GolemLive (live:Budget.xlsx#Total)>>\n%%EOF\n'), 'a live field');
+  assert.ok(await fits('a.csv', PNG));
+  assert.ok(await fits('a.csv', new Uint8Array([0xe9, 0x20])), 'not UTF-8');
+  assert.ok(await fits('a.csv', ''));
+  assert.ok(await fits('a.csv', 'x'.repeat(MAX_FILE + 1)));
+  assert.ok(await fits('a.html', sealed(key())));
+  for (const live of ['<div data-golem-live="Diary.md#x"></div>', '<!-- golem:live Budget.xlsx#Total -->', '<p>@run:Scripts/x.ts', '<a href="&#64;r&#x75;n&colon;Scripts/x.ts">', '![[Budget.xlsx#Total]]']) assert.ok(await fits('a.html', live), live);
+  assert.equal(await fits('a.html', '<p>&#64; &#8217; &#x1f600; me&#64;example.com</p>'), null);
+  assert.ok(await fits('a.ipynb', '{"cells":["<!-- golem\\u003alive Budget.xlsx -->"]}'));
+  assert.equal(await fits('a.ipynb', '{"cells":[]}'), null);
+  const word = (body: string, more: Record<string, string> = {}) => zip({ '[Content_Types].xml': '<Types/>', 'word/document.xml': body, ...more });
+  assert.equal(await fits('a.docx', await word('<w:document/>')), null);
+  assert.equal(await fits('a.docx', await word('<w:document/>', { 'word/media/logo.svg': '<!DOCTYPE svg [<!ENTITY ns "http://ns.adobe.com/">]><svg/>' })), null, 'a drawing as Illustrator writes it');
+  assert.ok(await fits('a.docx', await word('<w:document/>', { 'word/x.svg': '<w:tag w:val="&#x6c;ive:Budget.xlsx#Total"/>' })), 'a part called a drawing may be the main one');
+  assert.ok(await fits('a.xlsx', await word('<w:document/>')), 'another kind');
+  assert.ok(await fits('a.docx', (await word('<w:document/>')).subarray(0, 60)), 'cut short');
+  assert.ok(await fits('a.docx', await word('<w:sdt><w:sdtPr><w:tag w:val="live:Diary.md#x"/></w:sdtPr></w:sdt>')));
+  assert.ok(await fits('a.docx', await word('<w:sdt><w:sdtPr><w:tag w:val="&#x6c;ive:Diary.md#x"/></w:sdtPr></w:sdt>')));
+  assert.ok(await fits('a.docx', await word('<w:document/>', { 'word/main.dat': '<w:tag w:x=">" w:val="live:Diary.md#x"/>' })), 'another part may be the main one');
+  assert.ok(await fits('a.docx', await word('<w:document/>', { 'word/main.dat': [...'<w:tag w:val="live:Diary.md"/>'].join('\0') })), 'in UTF-16');
+  const book = (names: string) => zip({ '[Content_Types].xml': '<Types/>', 'xl/workbook.xml': `<workbook><definedNames>${names}</definedNames></workbook>` });
+  assert.equal(await fits('a.xlsx', await book('')), null);
+  assert.ok(await fits('a.xlsx', await book('<definedName name="_golem_live_1" hidden="1" comment="live:Diary.md#Today">Sheet1!$A$1</definedName>')));
+  const epub = (more: Record<string, string>) => zip({ mimetype: 'application/epub+zip', 'META-INF/container.xml': '<container/>', ...more });
+  assert.equal(await fits('a.epub', await epub({})), null);
+  assert.ok(await fits('a.epub', await epub({ 'ch.dat': '<p data-golem-live="Diary.md">' })));
+  assert.ok(await fits('a.epub', await epub({ 'word/document.xml': '<w:document/>' })), 'it would open as a Word document');
+  assert.ok(await fits('a.docx', await word('<w:document/>', { 'word/vbaProject.bin': 'x' })));
+  assert.ok(await fits('a.docx', await word('<w:document/>', { 'word/big.xml': ' '.repeat(25 * 1024 * 1024) })), 'inflates to too much');
+});
+
+test('the largest file fits in a call, and every kind named can be told apart', async () => {
+  const { access_token: t } = await connect();
+  await add('Note.md', 'x');
+  const data = new Uint8Array(MAX_FILE);
+  for (let i = 0; i < data.length; i++) data[i] = (i * 7919) >> 3;
+  data.set(PNG.subarray(0, 37));
+  data.set(PNG.subarray(-8), MAX_FILE - 8);
+  const made = await tool(t, 'save_file', { path: 'Big.png', base64: base64(data) });
+  assert.ok(!made.isError, made.text);
+  assert.deepEqual(await fileOf(idIn(made.text)), data);
+  assert.equal(new Set(KINDS).size, KINDS.length);
+  assert.ok(typeof sentBytes('x', undefined) !== 'string');
+});
+
+test('a page of the connector’s is still not the person’s own after the trash, or as an older version brought back', async () => {
+  const { access_token: t } = await connect();
+  await add('Note.md', 'x');
+  const id = idIn((await tool(t, 'save_file', { path: 'Dash.html', text: PAGE })).text);
+  const first = await rowOf(id);
+  assert.ok(!(await tool(t, 'save_file', { id, version: String(first.updatedAt), text: `${PAGE}<p>two</p>` })).isError);
+  // Marked as theirs as it is now: that says nothing of the one before.
+  assert.equal(await markMine(id, `${PAGE}<p>two</p>`), 200);
+  const back = (await (await w.call(OWNER, 'POST', `/api/documents/${id}/versions/${first.updatedAt}/restore`)).json()) as { id: string };
+  assert.equal((await rowOf(back.id)).byOther, true);
+  assert.ok(!(await tool(t, 'delete_document', { id: back.id, name: 'Dash.html' })).isError);
+  assert.equal((await w.call(OWNER, 'POST', `/api/trash/${back.id}/restore`)).status, 200);
+  assert.equal((await rowOf(back.id)).byOther, true);
+  // The person's own pages come back as their own.
+  const page = await add('Mine.html', PAGE);
+  await w.call(OWNER, 'DELETE', `/api/documents/${page.id}`);
+  await w.call(OWNER, 'POST', `/api/trash/${page.id}/restore`);
+  assert.equal((await rowOf(page.id)).byOther, undefined);
+});
+
+test('an older version the app knows came from outside is brought back as not the person’s own, though the account was never told', async () => {
+  const page = await add('Kept.html', PAGE);
+  const { updatedAt } = await rowOf(page.id);
+  assert.ok((await w.call(OWNER, 'POST', `/api/documents/${page.id}/versions`, { body: '{}', type: 'application/json' })).status < 300);
+  const restore = async (query: string) => rowOf(((await (await w.call(OWNER, 'POST', `/api/documents/${page.id}/versions/${updatedAt}/restore${query}`)).json()) as { id: string }).id);
+  assert.equal((await restore('')).byOther, undefined);
+  const back = await restore('?outside=1');
+  assert.equal(back.byOther, true);
+  assert.equal((await w.call(OWNER, 'GET', `/api/documents/${back.id}`)).headers.get('x-document-origin'), 'outside');
+});
+
+test('a file of any kind the connector replaces is kept as it was, and comes back whole', async () => {
+  const { access_token: t } = await connect();
+  await add('Note.md', 'x');
+  const office = (part: string, words: string) => zip({ '[Content_Types].xml': '<Types/>', [part]: `<x>${words}</x>` });
+  const bytes = (words: string) => new TextEncoder().encode(words);
+  const png = (words: string) => new Uint8Array([...PNG.subarray(0, 37), ...bytes(words), ...PNG.subarray(-8)]);
+  const files: [string, (words: string) => Uint8Array | Promise<Uint8Array>][] = [
+    ['Report.docx', (words) => office('word/document.xml', words)],
+    ['Budget.xlsx', (words) => office('xl/workbook.xml', words)],
+    ['Costs.csv', (words) => bytes(`a,b\n${words},2\n`)],
+    ['Photo.png', png],
+    ['Plan.svg', (words) => bytes(`<svg xmlns="http://www.w3.org/2000/svg"><title>${words}</title></svg>`)],
+    ['Form.pdf', (words) => bytes(`%PDF-1.4\n% ${words}\n%%EOF\n`)],
+    ['Dash.html', (words) => bytes(`${PAGE}<p>${words}</p>`)],
+  ];
+  for (const [path, make] of files) {
+    const [before, after] = [await make('before'), await make('after')];
+    const made = await tool(t, 'save_file', { path, base64: base64(before) });
+    assert.ok(!made.isError, `${path}: ${made.text}`);
+    const id = idIn(made.text);
+    const { updatedAt } = await rowOf(id);
+    const replaced = await tool(t, 'save_file', { id, version: updatedAt, base64: base64(after) });
+    assert.ok(!replaced.isError, `${path}: ${replaced.text}`);
+    const back = (await (await w.call(OWNER, 'POST', `/api/documents/${id}/versions/${updatedAt}/restore`)).json()) as { id: string };
+    assert.deepEqual(await fileOf(back.id), before, path);
+    assert.deepEqual(await fileOf(id), after, path);
+  }
+});
+
+test('Mark as Mine is for the bytes the person was shown, not for what came since', async () => {
+  const { access_token: t } = await connect();
+  await add('Note.md', 'x');
+  const id = idIn((await tool(t, 'save_file', { path: 'Dash.html', text: PAGE })).text);
+  const { updatedAt } = await rowOf(id);
+  await tool(t, 'save_file', { id, version: updatedAt, text: `${PAGE}<p>two</p>` });
+  assert.equal(await markMine(id, PAGE), 409);
+  assert.equal((await rowOf(id)).byOther, true);
+  // An app from before this says nothing of what it showed.
+  assert.equal((await w.call(OWNER, 'PUT', `/api/documents/${id}/outside`, { body: JSON.stringify({ outside: false }), type: 'application/json' })).status, 409);
+  assert.equal(await markMine(id, `${PAGE}<p>two</p>`), 200);
+  assert.equal((await rowOf(id)).mine, true);
+});
+
+test('a replacement whose answer was lost between the file and its row is finished by trying again', async () => {
+  const { access_token: t } = await connect();
+  const { id, updatedAt } = await add('Costs.csv', 'a\n');
+  const put = w.env.FILES.put.bind(w.env.FILES);
+  let lost = 2;
+  w.env.FILES.put = (async (key: string, ...rest: unknown[]) => {
+    const done = await (put as any)(key, ...rest);
+    if (!key.includes('history') && key.includes(id) && lost-- > 0) throw new Error('lost');
+    return done;
+  }) as typeof w.env.FILES.put;
+  assert.ok((await tool(t, 'save_file', { id, version: updatedAt, text: 'b\n' })).text.includes('could not confirm'));
+  w.env.FILES.put = put;
+  const again = await tool(t, 'save_file', { id, version: updatedAt, text: 'b\n' });
+  assert.ok(!again.isError, again.text);
+  assert.equal(new TextDecoder().decode(await fileOf(id)), 'b\n');
+  assert.ok((await rowOf(id)).updatedAt > updatedAt);
+  assert.equal(new TextDecoder().decode(await fileOf(id, updatedAt)), 'a\n');
+});
+
+test('checking a file takes little time and memory, whatever is in it', async () => {
+  const quick = async (name: string, data: Uint8Array) => {
+    const start = performance.now();
+    await unfitFile(name, data);
+    const took = performance.now() - start;
+    assert.ok(took < 1500 * SLOWER, `${name}: ${Math.round(took)} ms`);
+  };
+  const part = (unit: string) => zip({ 'word/document.xml': unit.repeat(Math.floor((7 * 1024 * 1024) / unit.length)) });
+  for (const unit of ['<tag ', '&#65', '&#0', '= ', '="', '= \'  ', '![[', ']]']) {
+    await quick('a.docx', await part(unit));
+    await quick('a.html', bytes(unit.repeat(Math.floor(MAX_FILE / unit.length))));
+  }
+  for (const spaces of ['=', '&#']) await quick('a.html', bytes(`${spaces}${(spaces === '=' ? ' ' : '0').repeat(MAX_FILE - 10)}`));
+  const quoted = '"a","b"\n'.repeat(MAX_FILE / 8);
+  const { access_token: t } = await connect();
+  await add('Note.md', 'x');
+  assert.ok(!(await tool(t, 'save_file', { path: 'Quoted.csv', text: quoted })).isError, 'the largest text fits in a call too');
+});
+
+test('a file somebody is saving is not replaced, and a replacement that went in all the same is not called refused', async () => {
+  const { access_token: t } = await connect();
+  const { id, updatedAt } = await add('Costs.csv', 'a\n');
+  const db = (await userDb(w.env, ownerId))!;
+  const key = (await db.first<{ r2_key: string }>('SELECT r2_key FROM documents WHERE id = ?', [id]))!.r2_key;
+  // Their file is there, and not its row yet.
+  await w.env.FILES.put(key, bytes('theirs, longer\n'));
+  const refusedOne = await tool(t, 'save_file', { id, version: updatedAt, text: 'b\n' });
+  assert.ok(refusedOne.isError && refusedOne.text.includes('being saved somewhere else'), refusedOne.text);
+  assert.equal(new TextDecoder().decode(await fileOf(id)), 'theirs, longer\n');
+
+  // Their row comes between the connector's file and its own.
+  await w.env.FILES.put(key, bytes('a\n'));
+  const put = w.env.FILES.put.bind(w.env.FILES);
+  w.env.FILES.put = (async (at: string, ...rest: unknown[]) => {
+    const done = await (put as any)(at, ...rest);
+    if (at === key) await db.run('UPDATE documents SET updated_at = updated_at + 1 WHERE id = ?', [id]);
+    return done;
+  }) as typeof w.env.FILES.put;
+  const late = await tool(t, 'save_file', { id, version: updatedAt, text: 'c\n' });
+  w.env.FILES.put = put;
+  assert.ok(late.isError && !late.text.includes('Nothing was changed'), late.text);
+});
+
+test('notes the connector writes came from outside too: one may be renamed to a page', async () => {
+  const { access_token: t } = await connect();
+  const { id, updatedAt } = await add('Note.txt', 'x');
+  assert.ok(!(await tool(t, 'edit_document', { id, version: updatedAt, content: PAGE })).isError);
+  assert.equal((await rowOf(id)).byOther, true);
+  const made = idIn((await tool(t, 'create_document', { path: 'Page.txt', content: PAGE })).text);
+  assert.equal((await rowOf(made)).byOther, true);
 });

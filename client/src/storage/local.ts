@@ -4,6 +4,7 @@
 import type { DocIndex } from '@golemdocs/docx';
 import { HISTORY_SNAPSHOT_MAX, isSealed, isSealedName, isSealedSize, LOCAL_LIMITS, SEALED_NAME_PREFIX, sealedKeyId, sealedNameKeyId, TRASH_MS, byteBudget, sameFolderName, shouldCheckpoint, versionsToDrop, wrappedKeyId, type VersionStamp } from '@golemdocs/ops';
 import type { Folder } from '../folders.ts';
+import { notedOwn } from '../pages/ownBytes.ts';
 import { t } from '../i18n/index.ts';
 import { traced } from '../quietRunner.ts';
 import { isEncryptedFolder, keyReplaced, knowKey, knowVersionKey, LockedError, markSealedCopy, newKey, opens, openSealedFile, openSealedName, sealFileWith, sealNameWith, wrappedFor } from '../encryption/session.ts';
@@ -23,6 +24,13 @@ export interface SavedInfo {
   cloudId?: string;
   /** How far through the edit journal of the session that saved it this copy reaches (see editJournal.ts). Only that session's saves have one. */
   journal?: JournalMarker;
+  /** The account's document this was made from, as a copy of its own (a conflicted copy, an older version): a page from elsewhere is one in it too (docs/html-pages.md §1). */
+  copyOf?: string;
+  /**
+   * It came from the account without word that a page in it is only the person's own, and the account's list hasn't said so since: what was
+   * heard of the document before may be of another version (docs/html-pages.md §1). Kept through edits made here.
+   */
+  unsure?: true;
   /** `updatedAt` as of the last time this copy and the cloud copy were identical. */
   cloudSyncedAt?: number;
   /** The cloud copy's `updatedAt` as of that sync (the server's clock), to tell whether it has changed since. */
@@ -278,6 +286,10 @@ interface WriteInput {
   owner?: string;
   /** The folder it goes in; kept from the saved copy when absent. */
   folderId?: string;
+  /** What it is a copy of (`SavedInfo.copyOf`); kept from the saved copy when absent. */
+  copyOf?: string;
+  /** A copy of bytes that aren't known to be the person's own (`SavedInfo.unsure`). From the account, the bytes themselves say (`notedOwn`) where this doesn't. */
+  unsure?: boolean;
   /** Written with the bytes, so a crash can't leave a copy that doesn't say which edits it holds. Absent, whatever was there goes: these bytes aren't that session's. */
   journal?: JournalMarker;
   /** The open document's undo and redo steps as these bytes stand (see "Undo history"). Absent, whatever was kept goes: they belong to other bytes. */
@@ -353,7 +365,8 @@ async function write(input: WriteInput, cloud?: { id: string; updatedAt?: number
 }
 
 /** `write`, except that with `onlyIfSent` it writes nothing (and is null) over a copy that has changes the cloud hasn't got, with `onlyOver` over one saved or renamed since, and with `notOlder` over a newer version. */
-async function writeUnlessUnsent(given: WriteInput, cloud?: { id: string; updatedAt?: number }): Promise<SavedInfo | null> {
+async function writeUnlessUnsent(asked: WriteInput, cloud?: { id: string; updatedAt?: number }): Promise<SavedInfo | null> {
+  const given = cloud ? { ...asked, unsure: asked.unsure ?? !notedOwn(asked.bytes) } : asked;
   const db = await openDb();
   const bytes = given.bytes instanceof Uint8Array ? given.bytes : new Uint8Array(given.bytes);
   const id = given.id ?? crypto.randomUUID();
@@ -510,11 +523,14 @@ async function commit(db: IDBDatabase, id: string, input: WriteInput, view: Uint
     id,
     ...(input.owner !== undefined && { owner: input.owner }),
     ...(input.folderId !== undefined && { folderId: input.folderId }),
+    ...(input.copyOf !== undefined && { copyOf: input.copyOf }),
+    ...(input.unsure && { unsure: true }),
     name: input.name,
     size: view.length,
     // Strictly increasing per document, so "saved after the last sync" is always decidable.
     updatedAt: input.sameSave && existing ? existing.updatedAt : Math.max(Date.now(), (existing?.updatedAt ?? 0) + 1),
   };
+  if (cloud && !input.unsure) delete info.unsure;
   // The account's version came readable: its document is an ordinary one again.
   if (cloud && !input.encrypted) delete info.encryptedThere;
   // A name given here that the account hasn't got stays, whatever name the account's version comes with. One given with a save is as new.
@@ -593,6 +609,19 @@ export function saveFromCloudIfSent(input: WriteInput & { cloudId: string; cloud
 /** `saveFromCloud` over the copy as it was `seen` (its `updatedAt`, and its name as stored; undefined for none): null, having written nothing, if it was saved or renamed since. */
 export function saveFromCloudOver(input: WriteInput & { cloudId: string; cloudUpdatedAt?: number }, seen: { updatedAt: number; name: string } | undefined): Promise<SavedInfo | null> {
   return writeUnlessUnsent({ ...input, onlyOver: seen ?? 'none' }, { id: input.cloudId, updatedAt: input.cloudUpdatedAt });
+}
+
+/** The account's list has said whether the copy, as it was `seen`, holds something that isn't the person's own (`SavedInfo.unsure`): not of one that came since. */
+export async function setSavedUnsure(seen: SavedInfo, unsure: boolean): Promise<void> {
+  if (!!seen.unsure === unsure) return;
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const info = (await done(tx.objectStore(META).get(seen.id))) as SavedInfo | undefined;
+  if (info && info.cloudId === seen.cloudId && info.cloudUpdatedAt === seen.cloudUpdatedAt && info.cloudSyncedAt === seen.cloudSyncedAt) {
+    const { unsure: _was, ...rest } = info;
+    tx.objectStore(META).put(unsure ? { ...rest, unsure: true } : rest);
+  }
+  await finished(tx);
 }
 
 /** `saveSaved` over the copy as it was `seen` (its `updatedAt`, and its name as stored): null, having written nothing, if it was saved or renamed since. */
@@ -674,7 +703,7 @@ export const noteEncrypted = async (info: SavedInfo, wrappedKey: string): Promis
  * what's in the cloud. Saves made while it was uploading stay out of sync. A `name` renames it; `blank`: what was sent is a new document's blank;
  * `sentName`: the name that went with it, as stored.
  */
-export async function markSynced(id: string, sync: { cloudId: string; syncedAt: number; cloudUpdatedAt?: number; name?: string; sentName?: string; syncedHashes?: readonly string[]; base?: Uint8Array; blank?: boolean }): Promise<void> {
+export async function markSynced(id: string, sync: { cloudId: string; syncedAt: number; cloudUpdatedAt?: number; name?: string; sentName?: string; syncedHashes?: readonly string[]; base?: Uint8Array; blank?: boolean; own?: { from: number | undefined } }): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([META, MANIFESTS, BASES], 'readwrite');
   const info = (await done(tx.objectStore(META).get(id))) as SavedInfo | undefined;
@@ -683,6 +712,8 @@ export async function markSynced(id: string, sync: { cloudId: string; syncedAt: 
     const manifest = sync.syncedHashes ? ((await done(tx.objectStore(MANIFESTS).get(id))) as StoredManifest | undefined) : undefined;
     if (manifest) tx.objectStore(MANIFESTS).put({ ...manifest, syncedHashes: [...sync.syncedHashes!] }, id);
     const { cloudBlank: _was, nameUnsent, ...rest } = info;
+    // (Unless another version came from the account meanwhile, which the answer isn't about.)
+    if (sync.own && sync.own.from === info.cloudUpdatedAt) delete rest.unsure;
     // Sealed while what was sent was on its way: nothing readable goes beside it, or on it.
     const name = info.encrypted && sync.name !== undefined && !isSealedName(sync.name) ? undefined : sync.name;
     const base = info.encrypted && sync.base && !isSealed(sync.base) ? null : (sync.base ?? null);
@@ -875,8 +906,9 @@ export async function adoptGuestDocuments(owner: string): Promise<string[]> {
     // A copy of another account's document is a new document for this one: linked to that one, it
     // would be taken for deleted (it isn't in this account's list) or saved over someone else's.
     if (releasedFrom !== undefined && releasedFrom !== owner) {
-      const { cloudId: _id, cloudSyncedAt: _synced, cloudUpdatedAt: _updated, nameUnsent: _name, folderId: _folder, ...own } = info;
-      store.put({ ...own, owner });
+      const { cloudId, cloudSyncedAt: _synced, cloudUpdatedAt: _updated, nameUnsent: _name, folderId: _folder, ...own } = info;
+      // (Nor does this account know whose a page in it is.)
+      store.put({ ...own, owner, ...(cloudId !== undefined && { copyOf: cloudId }) });
     } else store.put({ ...info, owner });
   }
   await finished(tx);
@@ -1581,7 +1613,7 @@ export async function rebaseSaved(id: string, change: { seenUpdatedAt: number; b
     return false;
   }
   const { blank: _was, ...rest } = info;
-  tx.objectStore(META).put({ ...rest, size: change.bytes.byteLength, updatedAt: Math.max(Date.now(), info.updatedAt + 1), cloudUpdatedAt: change.cloudUpdatedAt } satisfies SavedInfo);
+  tx.objectStore(META).put({ ...rest, size: change.bytes.byteLength, updatedAt: Math.max(Date.now(), info.updatedAt + 1), cloudUpdatedAt: change.cloudUpdatedAt, ...(!notedOwn(change.base) && { unsure: true }) } satisfies SavedInfo);
   tx.objectStore(BYTES).put(own(change.bytes), id);
   keepBase(tx, id, change.base, change.cloudUpdatedAt);
   await finished(tx);

@@ -31,6 +31,15 @@ export interface Manifest {
   chunks: { h: string; n: number }[];
 }
 
+/**
+ * Kept with a document's file: whether an HTML page in these very bytes is only its owner's (docs/html-pages.md §1), as `documents.outside` says
+ * when they are written. It can't be older or newer than the bytes, as a list can. Files from before this have none.
+ */
+export const originOf = (outside: boolean): Record<string, string> => ({ origin: outside ? 'outside' : 'own' });
+
+/** Whether something from outside was put in a document since its owner last said it was theirs. Rows from before `outside` go by who made or saved it. */
+export const notOnlyTheirs = (row: { outside?: number | null; created_by?: string | null; saved_by?: string | null }): boolean => row.outside === 1 || (row.outside == null && !!(row.created_by || row.saved_by));
+
 /** Whether an R2 object is a manifest of chunks (rather than a whole file). */
 export const isChunked = (object: { customMetadata?: Record<string, string> } | null | undefined): boolean => object?.customMetadata?.chunked === '1';
 
@@ -73,15 +82,15 @@ function chunkStream(env: Env, ownerId: string, docId: string, manifest: Manifes
 }
 
 /** A file's bytes as a stream, with its size and etag; null if there is no such file. Whole files stream as they are. */
-export async function openDocument(env: Env, key: string, ownerId: string, docId: string): Promise<{ size: number; etag: string; body: ReadableStream } | null> {
+export async function openDocument(env: Env, key: string, ownerId: string, docId: string): Promise<{ size: number; etag: string; origin?: string; body: ReadableStream } | null> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const object = await env.FILES.get(key);
     if (!object) return null;
-    if (!isChunked(object)) return { size: object.size, etag: object.httpEtag, body: object.body };
+    if (!isChunked(object)) return { size: object.size, etag: object.httpEtag, origin: object.customMetadata?.origin, body: object.body };
     const manifest = await manifestOf(object);
     const stream = chunkStream(env, ownerId, docId, manifest);
     // A save that has just replaced this version has removed its chunks: the manifest to read is the new one, so look again.
-    if (await stream.ready) return { size: manifest.size, etag: object.httpEtag, body: stream.body };
+    if (await stream.ready) return { size: manifest.size, etag: object.httpEtag, origin: object.customMetadata?.origin, body: stream.body };
     await stream.body.cancel().catch(() => {});
   }
   throw new HttpError(503, 'the document changed while it was being read; try again');
@@ -90,6 +99,7 @@ export async function openDocument(env: Env, key: string, ownerId: string, docId
 /**
  * The response for a GET of a document's file (null if there is none). With the request's `If-None-Match` (the etag of the copy the
  * client has), an unchanged file is answered 304 with no body: a view-only reader checks for a newer save this way (see viewer.md).
+ * `x-document-origin`: what its owner's page goes by when the list can't be had (`originOf`).
  */
 export async function documentResponse(env: Env, key: string, ownerId: string, docId: string, type: string, ifNoneMatch?: string | null): Promise<Response | null> {
   if (ifNoneMatch) {
@@ -100,7 +110,7 @@ export async function documentResponse(env: Env, key: string, ownerId: string, d
   }
   const file = await openDocument(env, key, ownerId, docId);
   if (!file) return null;
-  return new Response(file.body, { headers: { 'content-type': type, 'content-length': String(file.size), etag: file.etag, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff' } });
+  return new Response(file.body, { headers: { 'content-type': type, 'content-length': String(file.size), etag: file.etag, 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff', ...(file.origin && { 'x-document-origin': file.origin }) } });
 }
 
 /** A file's bytes whole: null if there is none, 'too-large' if it is more than `limit`. */
@@ -214,7 +224,7 @@ export async function applyDelta(
   body: ArrayBuffer,
   previous: Manifest | null,
   /** `sealedWith`: an encrypted document's wrapped key; its file must be sealed with it (sealed.ts). */
-  options: { maxBytes: number; etagMatches?: string; sealedWith?: string | null },
+  options: { maxBytes: number; etagMatches?: string; sealedWith?: string | null; customMetadata?: Record<string, string> },
 ): Promise<Delta> {
   const { manifest, supplied } = parse(body, options.maxBytes);
   const had = new Set(previous?.chunks.map((c) => c.h));
@@ -241,7 +251,7 @@ export async function applyDelta(
   }
   const written = await env.FILES.put(key, JSON.stringify(manifest), {
     httpMetadata: { contentType: 'application/json' },
-    customMetadata: { chunked: '1', size: String(manifest.size), algo: ALGO },
+    customMetadata: { ...options.customMetadata, chunked: '1', size: String(manifest.size), algo: ALGO },
     ...(options.etagMatches !== undefined ? { onlyIf: { etagMatches: options.etagMatches } } : {}),
   });
   const now = new Set(manifest.chunks.map((c) => c.h));

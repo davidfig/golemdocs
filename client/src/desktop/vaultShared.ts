@@ -245,6 +245,8 @@ export interface SharedOptions {
   codec: VaultCodec;
   hash(bytes: Uint8Array): Promise<string>;
   account: string;
+  /** As `VaultHost.outside`, with the path as it is in the vault. */
+  outside?: VaultHost['outside'];
   /** Whether this person wants a copy of this share in this vault ("Keep a copy in my vault"). */
   wanted(share: VaultShare): boolean;
   /** The folders of this share (ids) this person leaves out of the vault, or null before they (or the default) chose. */
@@ -376,7 +378,7 @@ export async function syncShared(options: SharedOptions): Promise<SharedSyncRepo
       for (let pass = 0; pass < 2; pass++) {
         const refused: Refusals = { count: 0 };
         strays.clear();
-        const host: VaultHost = { disk: scopedDisk(disk, prefix, keepFile, hidden), memory: copy, cloud: sharedCloud(api, share, tree, refused, noMemory && pass === 0, out.folders), codec: options.codec, hash: options.hash, account: options.account };
+        const host: VaultHost = { disk: scopedDisk(disk, prefix, keepFile, hidden), memory: copy, cloud: sharedCloud(api, share, tree, refused, noMemory && pass === 0, out.folders), codec: options.codec, hash: options.hash, account: options.account, ...(options.outside && { outside: (path, id) => options.outside!(`${prefix}/${path}`, id) }) };
         const { answers, putOff, ...watch } = options.watch ?? {};
         const here = (path: string) => (path.startsWith(under(prefix)) ? [path.slice(prefix.length + 1)] : []);
         const said = { answers: new Map([...(answers ?? [])].flatMap(([path, answer]) => here(path).map((p) => [p, answer] as const))), putOff: putOff?.flatMap(here) };

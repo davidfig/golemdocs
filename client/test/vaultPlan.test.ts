@@ -68,7 +68,9 @@ test('a file deleted here moves the document to the account trash', () => {
 test('a document deleted in the account removes the untouched file, but an edited one is kept as a new document', () => {
   assert.deepEqual(plan({ local: [file('a.md')], manifest: [entry('a')] }).actions, [{ kind: 'deleteLocal', id: 'a', path: 'a.md' }]);
   const edited = plan({ local: [file('a.md', { mtimeMs: 2000 })], manifest: [entry('a')], hashes: { 'a.md': 'new' } });
-  assert.deepEqual(edited.actions, [{ kind: 'create', path: 'a.md' }, { kind: 'forget', id: 'a' }]);
+  assert.deepEqual(edited.actions, [{ kind: 'create', path: 'a.md', of: 'a' }, { kind: 'forget', id: 'a' }]);
+  const moved = plan({ local: [file('b.md')], manifest: [entry('a')], hashes: { 'b.md': 'hash-a' } });
+  assert.deepEqual(moved.actions, [{ kind: 'create', path: 'b.md', of: 'a' }, { kind: 'forget', id: 'a' }]);
 });
 
 test('gone from both sides drops the link', () => {

@@ -1,6 +1,7 @@
 // The real `VaultHost`: the folder through the native bridge, the account through cloud.ts, the converter that
 // is handed in (convertClient.ts: another thread). Kept apart from vaultSync.ts so that file runs in tests with nothing but memory.
 
+import { copyBytes } from '../pages/ownBytes.ts';
 import { createDocument, createInSharedFolder, deleteDocuments, deleteSharedDocument, deleteSharedSubfolder, listDocuments, listFolders, listSharedFolders, moveDocuments, putFolders, putSharedSubfolder, removeFolders, renameCloudDocument, saveCloudVersion, saveDocument, setSharedFolderLabel, sharedFolderTree, throwIfFailed } from '../cloud.ts';
 import type { Folder } from '../folders.ts';
 import { conflictCopyName, downloadOnce, keepSyncedCopy, readableCopies } from '../library.ts';
@@ -42,7 +43,7 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
   /** Where the encrypted folders are that the last listing left out. */
   let hidden: string[] = [];
   // A copy of the bytes: the converter takes the ones it is given to its own thread.
-  const kept = (cloud: { id: string; name: string; updatedAt: number }, bytes: Uint8Array) => keep(cloud, bytes.slice()).catch(() => {});
+  const kept = (cloud: { id: string; name: string; updatedAt: number }, bytes: Uint8Array) => keep(cloud, copyBytes(bytes)).catch(() => {});
 
   async function folderFor(directory: string[]): Promise<string | undefined> {
     let parent: string | null = null;
@@ -83,16 +84,16 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
   }
 
   /** Makes a document: in an encrypted folder, or for a copy of an encrypted document, encrypted from the start, with its own key (the name is sealed by `createDocument`). */
-  async function make(folderId: string | undefined, name: string, bytes: Uint8Array, sealed: boolean): Promise<{ id: string; updatedAt: number }> {
+  async function make(folderId: string | undefined, name: string, bytes: Uint8Array, sealed: boolean, of?: string, outside = false): Promise<{ id: string; updatedAt: number }> {
     if (sealed) {
       const key = await newKey();
-      const doc = await createDocument(name, await sealFileWith(key, bytes), folderId, key);
+      const doc = await createDocument(name, await sealFileWith(key, bytes), folderId, key, of, outside);
       sealedKeys.set(doc.id, key);
       return { id: doc.id, updatedAt: doc.updatedAt };
     }
     // (Made of what the account had, it may hold what a note showed of a document encrypted since.)
     bytes = (await readableCopies.toSend({ name, folderId }, async () => bytes, true)) ?? bytes;
-    const doc = await createDocument(name, bytes, folderId);
+    const doc = await createDocument(name, bytes, folderId, undefined, of, outside);
     listed.set(doc.id, { name: doc.name, updatedAt: doc.updatedAt });
     await kept({ id: doc.id, name: doc.name, updatedAt: doc.updatedAt }, bytes);
     return { id: doc.id, updatedAt: doc.updatedAt };
@@ -129,11 +130,11 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       return bytes;
     },
     // `expected` is the version the bytes were made from: refused (409) if the account has moved on, so the next sync has both sides.
-    async replace(id, given, expected) {
+    async replace(id, given, expected, outside) {
       // An encrypted document's file goes sealed (the server refuses anything else); while it is locked, this fails and is tried later.
       const key = sealedKeys.get(id);
       const bytes = key ? await sealFileWith(key, given) : ((await readableCopies.toSend({ cloudId: id, name: listed.get(id)?.name ?? '' }, async () => given, true)) ?? given);
-      const { updatedAt } = await saveDocument(id, bytes, undefined, expected);
+      const { updatedAt } = await saveDocument(id, bytes, undefined, expected, false, false, outside);
       if (key) return { updatedAt };
       const name = listed.get(id)?.name;
       if (name !== undefined) {
@@ -142,15 +143,15 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
       }
       return { updatedAt };
     },
-    async create(directory, name, given) {
+    async create(directory, name, given, of, outside) {
       const folderId = await folderFor(directory);
-      return make(folderId, name, given, sealedFolders.has(folderId));
+      return make(folderId, name, given, sealedFolders.has(folderId), of, outside);
     },
-    createIn: (folderId, name, given) => make(folderId, name, given, true),
-    async createCopy(id, given) {
+    createIn: (folderId, name, given, outside) => make(folderId, name, given, true, undefined, outside),
+    async createCopy(id, given, outside) {
       const doc = accountDocs.get(id);
       const name = conflictCopyName(listed.get(id)?.name ?? (await openSealedName(doc?.name ?? '')));
-      const { id: made, updatedAt } = await make(doc?.folderId ?? undefined, name, given, sealedKeys.has(id));
+      const { id: made, updatedAt } = await make(doc?.folderId ?? undefined, name, given, sealedKeys.has(id), id, outside);
       return { id: made, name, updatedAt };
     },
     copyName: conflictCopyName,
@@ -204,11 +205,11 @@ export function accountCloud(keep: KeepCopy = async () => {}, owner = ''): Vault
  * sync sends or fetches is kept as this browser's copy too, except for the documents open in an editor (`open`, their ids in this
  * browser): the page puts the new content into that one itself, once the sync is done (see `VaultHooks.changed`).
  */
-export function realHost(root: string, disk: DesktopBridge, codec: VaultCodec, account: string | null, open: () => string[] = () => []): VaultHost {
+export function realHost(root: string, disk: DesktopBridge, codec: VaultCodec, account: string | null, open: () => string[] = () => [], origin: { outside?: VaultHost['outside']; cameIn?(localId: string): void } = {}): VaultHost {
   const keep: KeepCopy = async (cloud, bytes) => {
     if (account) await keepSyncedCopy(cloud, bytes, account, open());
   };
-  return { disk, memory: vaultMemory(root), cloud: account ? accountCloud(keep, account) : guestCloud(), codec, hash: sha256Hex, account: account ?? GUEST_ACCOUNT };
+  return { disk, memory: vaultMemory(root), cloud: account ? accountCloud(keep, account) : guestCloud(origin.cameIn), codec, hash: sha256Hex, account: account ?? GUEST_ACCOUNT, ...(origin.outside && { outside: origin.outside }) };
 }
 
 /** The folders shared with the signed-in account, for their copies in the vault (vaultShared.ts), through cloud.ts. */

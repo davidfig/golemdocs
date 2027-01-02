@@ -335,6 +335,9 @@ export async function presentEntries(local: SavedInfo[], cloud: CloudDocument[] 
   return (await presentSealed({ entries: mergeLibrary(local, cloud), local, cloud, folders }, list)).entries;
 }
 
+/** What the account last said of a document, for when it can't be asked. */
+export const lastHeard = (user: User | null, cloudId: string | undefined): CloudDocument | undefined => (cloudId ? readCatalogue(user)?.cloud.find((d) => d.id === cloudId) : undefined);
+
 /** What this browser has for `user` (null: signed out): instant, and all there is offline. */
 export async function loadLocalLibrary(user: User | null): Promise<{ entries: LibraryEntry[]; local: SavedInfo[]; cloud: CloudDocument[] | null; shared: CloudDocument[]; folders: Folder[] }> {
   const cached = readCatalogue(user);

@@ -43,7 +43,7 @@ test('the first time it asks where entries go, then makes today’s, ready to ty
   // A pattern that gives every day one file is refused, in words, and the dialog stays.
   await dialog.getByLabel('File name').fill('Diary.md');
   await page.keyboard.press('Enter');
-  await expect(dialog.getByRole('alert')).toContainText('Include the year (YYYY), month (MM) and day (DD)');
+  await expect(dialog.getByRole('alert')).toContainText('Include the year (YYYY), month (MM or MMM) and day (DD)');
   await expect(dialog.getByLabel('File name')).toBeFocused();
   await dialog.getByLabel('File name').fill('YYYY-MM-DD.md');
   await page.keyboard.press('Enter');
@@ -383,6 +383,24 @@ test('the setting is changed in Tools › Options', async ({ app, page }) => {
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(group).toContainText('Journal/YYYY-MM-DD.md');
   await expect(group.getByRole('button', { name: 'Change…' })).toBeFocused();
+});
+
+test('a folder for each month by its short name, in English in any language', async ({ app, page }) => {
+  const { year, name } = await start(app);
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(name.split('-')[1]) - 1]!;
+  await page.evaluate(() => localStorage.setItem('wm.locale', 'de'));
+  await app.goto('?doc=welcome');
+  await page.keyboard.press(SHORTCUT);
+  const dialog = page.getByRole('dialog', { name: 'Tagebuch' });
+  await expect(dialog).toContainText('MMM');
+  const folder = dialog.getByLabel('Ordner');
+  await expect(folder).toBeFocused();
+  await folder.fill('Diary/YYYY/MM-MMM');
+  await expect(dialog.getByRole('status')).toContainText(`Diary/${year}/${name.split('-')[1]}-${month}/${name}.md`);
+  await folder.fill('Diary/YYYY/MMM');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => entries(page)).toEqual([`Diary/${year}/${month}/${name}.md`]);
 });
 
 test.describe('on a phone', () => {

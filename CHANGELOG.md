@@ -5,6 +5,7 @@
 ### Added
 
 - Claude can save files of other kinds in your documents, not only notes: Word, Excel, PowerPoint and PDF files, pictures, CSV files, web pages and more, up to 384 KB each. It can also replace one, and the version before is kept in File › Version History. A web page it saves can’t read your documents until you choose Mark as Mine or allow it.
+- The diary’s folder and file name can have the month’s short name: MMM gives Jan, Feb and so on, in English on every device. Diary/YYYY/MMM puts each month’s entries in a folder of their own, and MM-MMM (01-Jan) keeps those folders in order. Change it in Tools › Options.
 
 ### Changed
 

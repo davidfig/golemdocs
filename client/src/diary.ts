@@ -1,5 +1,6 @@
 // File › Today's Diary Entry: opens the entry of the current day and makes it if it isn't there. Where entries go is a setting
-// that follows the account: a folder and a file name in which YYYY, MM and DD stand for the year, month and day.
+// that follows the account: a folder and a file name in which YYYY, MM and DD stand for the year, month and day,
+// and MMM for the month's short name.
 //
 // Everything here is told what it needs by a host (main.ts), so the rules (never two entries for one day, never a plain entry
 // beside a locked one) can be tested without a page.
@@ -37,12 +38,23 @@ export interface DiaryPath {
 }
 
 /** A run of the parts with no Latin letter beside it, so the MM of COMMUTE is no month (and those of YYYY年MM月DD日 are parts). */
-const PARTS = /(?<!\p{Script=Latin})(?:YYYY|MM|DD)+(?!\p{Script=Latin})/gu;
-/** What was meant as a part but isn't one (YY, MMM, YYYYY). */
-const NEARLY = /(?<!\p{Script=Latin})(?:Y{2,}|M{3,}|D{3,})(?!\p{Script=Latin})/gu;
+const PARTS = /(?<!\p{Script=Latin})(?:YYYY|MMM?|DD)+(?!\p{Script=Latin})/gu;
+/** Each part of a run. */
+const PART = /YYYY|MMM?|DD/g;
+/** MMM: English on every device and in every language, or one diary would have a folder in each. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** More Ms in a run than any part has: they could be read as MMM and M, or as MM twice. */
+function longMonth(name: string): string | undefined {
+  const runs = [...name.matchAll(/(?<!\p{Script=Latin})[YMD]+(?!\p{Script=Latin})/gu)].map(([run]) => run);
+  return runs.find((run) => /^(?:YYYY|DD|M)+$/.test(run) && run.match(/M+/g)?.every((m) => m.length > 1) && /M{4}/.test(run))?.match(/M{4,}/)![0];
+}
+/** What was meant as a part but isn't one (YY, YYYYY, DDD). */
+const NEARLY = /(?<!\p{Script=Latin})(?:Y{2,}|D{3,})(?!\p{Script=Latin})/gu;
 /** The first of the parts in a name that is there twice, or is nearly one. */
 function wrongPart(name: string): string | undefined {
-  const parts = [...name.matchAll(PARTS)].flatMap(([run]) => run.match(/YYYY|MM|DD/g)!);
+  const long = longMonth(name);
+  if (long) return long;
+  const parts = [...name.matchAll(PARTS)].flatMap(([run]) => run.match(PART)!);
   return parts.find((part, i) => parts.indexOf(part) !== i) ?? [...name.matchAll(NEARLY)].find(([run]) => run !== 'YYYY')?.[0];
 }
 const tidy = (name: string): string => name.normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -55,13 +67,14 @@ export function diaryPath(pattern: DiaryPattern, day: Date): DiaryPath | DiaryPr
   const values: Record<string, string> = {
     YYYY: String(day.getFullYear()).padStart(4, '0'),
     MM: String(day.getMonth() + 1).padStart(2, '0'),
+    MMM: MONTHS[day.getMonth()]!,
     DD: String(day.getDate()).padStart(2, '0'),
   };
   const used = new Set<string>();
   const fill = (text: string): string =>
     text.replace(PARTS, (run) =>
-      run.replace(/YYYY|MM|DD/g, (part) => {
-        used.add(part);
+      run.replace(PART, (part) => {
+        used.add(part === 'MMM' ? 'MM' : part);
         return values[part]!;
       }),
     );
@@ -77,7 +90,8 @@ export function diaryPath(pattern: DiaryPattern, day: Date): DiaryPath | DiaryPr
   let name = fill(tidy(pattern.file));
   if (!name) return { problem: 'fileEmpty', field: 'file' };
   if (safeName(name) !== name || cleanDocumentName(name) !== name) return { problem: 'badName', field: 'file', text: name };
-  const extension = extensionOf(name);
+  // (The Dec of `YYYY.DD.MMM` is none.)
+  const extension = /\.(?:YYYY|MMM?|DD)+$/.test(tidy(pattern.file)) ? '' : extensionOf(name);
   if (!extension) name += '.md';
   const kind = extension ? NEW_KINDS.find((k) => FORMATS[k].extensions[0] === extension.toLowerCase()) : 'md';
   if (!kind) return { problem: 'extension', field: 'file', text: extension };
